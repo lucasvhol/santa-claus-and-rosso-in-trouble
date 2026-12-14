@@ -23,9 +23,14 @@ void Install();                              // startup, known build only
 void OnPad(const XINPUT_GAMEPAD& raw);       // XInput hook, raw state (game thread)
 XINPUT_GAMEPAD PadRaw();
 void OnSchemeInput(uint32_t* out);           // after each of the game's control schemes (game thread)
-// Experimental wall jump: called on a jump press (pad A / keyboard) before the game sees it. True = it kicked off
-// a wall and the press must not reach the game (it would spend the double jump).
-bool TryWallJump();
+// Experimental moves: called on a jump press (pad A / keyboard) before the game sees it. True = the press was
+// used (hanging -> climb, wall run / wall contact -> kick off) and must not reach the game or the jump buffer.
+bool OnJumpPress();
+
+// The clip a move wants this frame (anim_player.cpp asks every animation update). clip -1 = none;
+// stock_state >= 0 = play the game's own clip for that locomotion state instead (1 = the run).
+struct AnimRequest { int clip = -1; uint32_t serial = 0; float phase = 0.f; float length = 0.3f; int stock_state = -1; };
+AnimRequest GetAnimRequest();
 uint32_t PhysicsSteps();                     // Santa's controller moves so far (0 if the hook is missing)
 bool StepCounterLive();
 

@@ -2,6 +2,7 @@
 #include "audio/audio_config.hpp"
 #include "audio/music_player.hpp"
 #include "core/leaderboard_guard.hpp"
+#include "anim/anim_player.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/camera_control.hpp"
 #include "gameplay/gameplay_qol.hpp"
@@ -102,6 +103,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         gameplay::GameplayQol::Instance().InstallHooks();
         gameplay::CameraControl::Instance().InstallHook();
         gameplay::moves::Install();
+        anim::Install();
         gameplay::travel::Install();
     } else {
         pass_through_ = true;

@@ -270,6 +270,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "exp_super_bounce") res.config.exp_super_bounce = ParseBool(val, &ok);
             else if (key == "exp_glide") res.config.exp_glide = ParseBool(val, &ok);
             else if (key == "exp_low_gravity") res.config.exp_low_gravity = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "exp_ledge_grab") res.config.exp_ledge_grab = ParseBool(val, &ok);
+            else if (key == "exp_slide") res.config.exp_slide = ParseBool(val, &ok);
+            else if (key == "exp_wall_run") res.config.exp_wall_run = ParseBool(val, &ok);
+            else if (key == "move_anims") res.config.move_anims = ParseBool(val, &ok);
             else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
             else if (key == "quick_restart_enabled") res.config.quick_restart_enabled = ParseBool(val, &ok);
             else if (key == "quick_restart_key") res.config.quick_restart_key = uval;
@@ -401,6 +405,10 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "exp_super_bounce = " << (cfg.exp_super_bounce ? "true" : "false") << "\n";
     out << "exp_glide = " << (cfg.exp_glide ? "true" : "false") << "\n";
     out << "exp_low_gravity = " << cfg.exp_low_gravity << "\n";
+    out << "exp_ledge_grab = " << (cfg.exp_ledge_grab ? "true" : "false") << "\n";
+    out << "exp_slide = " << (cfg.exp_slide ? "true" : "false") << "\n";
+    out << "exp_wall_run = " << (cfg.exp_wall_run ? "true" : "false") << "\n";
+    out << "move_anims = " << (cfg.move_anims ? "true" : "false") << "\n";
     out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
     out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";
     out << "quick_restart_key = \"" << cfg.quick_restart_key << "\"\n";

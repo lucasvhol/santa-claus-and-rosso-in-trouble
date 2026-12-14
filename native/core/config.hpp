@@ -95,9 +95,13 @@ struct ModConfig {
     bool exp_super_bounce = false; // bounce kills: a timed jump bounces higher
     bool exp_glide = false;        // hold jump while falling after the double jump
     int exp_low_gravity = 0;       // 0 off, 1 moon (0.6x), 2 floaty (0.8x)
+    bool exp_ledge_grab = false;   // grab ledges in the air, climb / vault (scene rays)
+    bool exp_slide = false;        // B / Left Ctrl on the ground: belly slide, faster down slopes, long jump
+    bool exp_wall_run = false;     // run along a wall in the air for a moment
+    bool move_anims = true;        // the moves play their own clips (Off: Santa's stock clips)
     bool AnyExperimental() const {
         return experimental && (exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide ||
-                                exp_low_gravity);
+                                exp_low_gravity || exp_ledge_grab || exp_slide || exp_wall_run);
     }
     bool present_tracker = false;
     bool quick_restart_enabled = false;

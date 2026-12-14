@@ -1,0 +1,1259 @@
+// Ported from the author's earlier santa-patcher project (proxy/animation_data.cpp).
+#include "anim/anim_data.hpp"
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <string>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+
+namespace santa_anim {
+static_assert(sizeof(Track) == 16 && sizeof(Value) == 32, "CAF record layout");
+#if INTPTR_MAX == INT32_MAX
+static_assert(sizeof(NativeClip) == 0x60, "game CAnimation layout");
+static_assert(offsetof(NativeClip, tracks) == 0x0C && offsetof(NativeClip, values) == 0x2C, "game array offsets");
+#endif
+namespace {
+constexpr float pi = 3.14159265358979323846f;
+constexpr uint32_t root = 0xBE74ED39, pelvis = 0xD94FED21;
+constexpr uint32_t spine = 0x34B6367E, spine1 = 0xE657EA37, neck = 0xEAF470D0, head = 0x6D16501F;
+constexpr uint32_t lThigh = 0xBDE4298F, rThigh = 0x84384A64;
+constexpr uint32_t lCalf = 0x91B403E2, rCalf = 0x4E642A01;
+constexpr uint32_t lFoot = 0x7460FC51, rFoot = 0xABB0D5B2;
+constexpr uint32_t lToe = 0x052E0E46, rToe = 0xDAFE27A5;
+constexpr uint32_t lArm = 0xAF3C6113, rArm = 0xCB3EF8F0;
+constexpr uint32_t lForearm = 0x8F0F4F55, rForearm = 0xE63E6C4C;
+constexpr uint32_t lClavicle = 0x3C176694, rClavicle = 0x5815FF77;
+constexpr uint32_t ponytail = 0x7EC55A83, ponytail2 = 0x251117FA;
+struct Reader {
+    const std::string& data;
+    size_t pos = 0;
+    void Read(void* dst, size_t len) {
+        if (pos > data.size() || len > data.size() - pos) throw std::runtime_error("truncated animation/model");
+        if (len) std::memcpy(dst, data.data() + pos, len);
+        pos += len;
+    }
+    uint32_t U32() { uint32_t v; Read(&v, 4); return v; }
+    void Skip(size_t len) { if (len > data.size() - pos) throw std::runtime_error("truncated skeleton"); pos += len; }
+};
+template<class T> void Append(std::string& out, const T& value) {
+    out.append(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+template<class T> void AppendVector(std::string& out, const std::vector<T>& v) {
+    if (!v.empty()) out.append(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(T));
+}
+Vec4 Mul(const Vec4& a, const Vec4& b) {
+    return {a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],
+            a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+            a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],
+            a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]};
+}
+Vec4 Inverse(Vec4 q) {
+    float n=0; for(float v:q) n+=v*v;
+    if (n < 1e-8f) return {0,0,0,1};
+    for(int i=0;i<4;++i) q[i] *= (i==3?1.f:-1.f)/n;
+    return q;
+}
+Vec4 Unit(Vec4 q) { float n=0; for(float v:q)n+=v*v; if(n<1e-8f)return {0,0,0,1}; for(float& v:q)v/=std::sqrt(n); return q; }
+Vec4 Axis(int axis, float degrees) { Vec4 q{0,0,0,std::cos(degrees*pi/360.f)}; q[axis]=std::sin(degrees*pi/360.f); return q; }
+Vec4 Turn(const Vec4& v, const Vec4& q) { Vec4 p=v;p[3]=0; p=Mul(Mul(q,p),Inverse(q));p[3]=v[3];return p; }
+float Smooth(float a,float b,float t) { t=std::clamp((t-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t); }
+void FinishTangents(Clip& c, uint32_t samples, bool cyclic) {
+    for(const Track& t:c.tracks) {
+        if (t.count != samples) continue;
+        for(uint32_t j=0;j<samples;++j) {
+            const uint32_t prev=j?j-1:(cyclic?samples-2:0), next=j+1<samples?j+1:(cyclic?1:samples-1);
+            const float dt=(j==0 || j+1==samples) && !cyclic ? 1.f/float(samples-1) : 2.f/float(samples-1);
+            for(int k=0;k<4;++k) c.values[t.first+j].tangent[k]=(c.values[t.first+next].pose[k]-c.values[t.first+prev].pose[k])/dt;
+        }
+    }
+}
+template<class F> Clip Bake(const Clip& base, uint32_t samples, float duration, bool cyclic, F modify) {
+    Clip out;out.duration=duration;out.loop=cyclic?1u:0u;out.events=std::string(4,'\0');
+    out.tracks.reserve(base.tracks.size());out.times.reserve(base.tracks.size()*samples);out.values.reserve(base.tracks.size()*samples);
+    for(const Track& src:base.tracks) {
+        Track dst{uint32_t(out.times.size()),samples,src.kind,src.bone};out.tracks.push_back(dst);
+        for(uint32_t j=0;j<samples;++j) {
+            const float phase=float(j)/float(samples-1);
+            Vec4 pose=modify(src,phase,Sample(base,src,phase));
+            // Preserve quaternion hemisphere continuity and the original length of unedited keys. The
+            // first key takes the sign of the source clip's key, so a blend between this clip and a stock
+            // one (or another generated one) never passes through a near-zero quaternion: the game's
+            // crossfade showed that as Santa shrinking for a moment.
+            if(src.kind==1) {
+                const Vec4 ref=j?out.values.back().pose:Sample(base,src,phase);
+                float dot=0;for(int k=0;k<4;++k)dot+=pose[k]*ref[k];if(dot<0)for(float& v:pose)v=-v;
+            }
+            out.times.push_back(phase);out.values.push_back({pose,{0,0,0,0}});
+        }
+        if(cyclic)out.values[dst.first+samples-1].pose=out.values[dst.first].pose;
+    }
+    FinishTangents(out,samples,cyclic);return out;
+}
+}
+
+bool Validate(const Clip& c,std::string& error) {
+    auto fail=[&](const char* s){error=s;return false;};
+    if(c.tracks.empty() || c.tracks.size()>4096 || c.times.empty() || c.times.size()>1000000 || c.times.size()!=c.values.size())return fail("invalid track/key counts");
+    if(!std::isfinite(c.duration) || c.duration<=0 || c.duration>600 || c.loop>1)return fail("invalid duration/loop flag");
+    for(size_t i=0;i<c.tracks.size();++i) {
+        const Track& t=c.tracks[i];
+        if(t.kind>1 || !t.count || t.count>=65535 || t.first>c.times.size() || t.count>c.times.size()-t.first)return fail("invalid track range/type");
+        for(size_t k=0;k<i;++k)if(c.tracks[k].bone==t.bone && c.tracks[k].kind==t.kind)return fail("duplicate bone channel");
+        for(uint32_t j=0;j<t.count;++j) {
+            float v=c.times[t.first+j];
+            // Stock idle clips contain a duplicate final key on a few channels.
+            if(!std::isfinite(v) || v<0 || v>1 || (j && v<c.times[t.first+j-1]))return fail("invalid/unsorted key times");
+        }
+    }
+    for(const Value& v:c.values)for(int i=0;i<4;++i)if(!std::isfinite(v.pose[i]) || !std::isfinite(v.tangent[i]))return fail("non-finite animation values");
+    error.clear();return true;
+}
+bool Decode(const std::string& bytes,Clip& out,std::string& error) {
+    try {
+        Reader r{bytes};Clip c;uint32_t n=r.U32();if(!n || n>4096)throw std::runtime_error("unsupported track count");
+        c.tracks.resize(n);r.Read(c.tracks.data(),size_t(n)*16);
+        n=r.U32();if(!n || n>1000000)throw std::runtime_error("unsupported key count");
+        c.times.resize(n);r.Read(c.times.data(),size_t(n)*4);c.values.resize(n);r.Read(c.values.data(),size_t(n)*32);
+        r.Read(&c.duration,4);c.loop=r.U32();c.events=bytes.substr(r.pos);
+        if(c.events.size()<4)throw std::runtime_error("missing event list");
+        if(!Validate(c,error))return false;
+        out=std::move(c);return true;
+    }catch(const std::exception& e){error=e.what();return false;}
+}
+std::string Encode(const Clip& c) {
+    std::string err;if(!Validate(c,err))throw std::runtime_error(err);
+    std::string out;Append(out,uint32_t(c.tracks.size()));AppendVector(out,c.tracks);Append(out,uint32_t(c.times.size()));
+    AppendVector(out,c.times);AppendVector(out,c.values);Append(out,c.duration);Append(out,c.loop);out+=c.events;return out;
+}
+bool ReadSkeleton(const std::string& bytes,std::vector<Bone>& out,std::string& error) {
+    try {
+        Reader r{bytes};if(r.U32()!=0x636E6B66 || r.U32()!=1)throw std::runtime_error("unsupported CRF header");
+        uint32_t directory=r.U32();r.U32();uint32_t chunks=r.U32();
+        if(chunks>4096 || directory>bytes.size() || size_t(chunks)*32>bytes.size()-directory)throw std::runtime_error("invalid CRF directory");
+        uint32_t sk=0,skSize=0;
+        for(uint32_t i=0;i<chunks;++i) {r.pos=size_t(directory)+size_t(i)*32;uint32_t type=r.U32();r.U32();uint32_t offset=r.U32(),size=r.U32();if(type==0xB8FA7643){sk=offset;skSize=size;}}
+        if(!sk || sk>bytes.size() || skSize>bytes.size()-sk)throw std::runtime_error("missing/invalid skeleton chunk");
+        r.pos=sk;if(r.U32()!=1)throw std::runtime_error("unsupported skeleton version");uint32_t n=r.U32();if(!n || n>4096)throw std::runtime_error("invalid skeleton size");
+        std::vector<Bone> bones(n);
+        for(uint32_t i=0;i<n;++i){r.pos=size_t(sk)+8+size_t(i)*64+12;bones[i].parent=int32_t(r.U32());if(bones[i].parent>=int(i) || bones[i].parent < -1)throw std::runtime_error("invalid skeleton hierarchy");}
+        r.pos=size_t(sk)+8+size_t(n)*64;if(r.U32()!=n)throw std::runtime_error("bone-name count mismatch");
+        std::vector<bool> seen(n,false);
+        for(uint32_t i=0;i<n;++i) {uint32_t h=r.U32(),id=r.U32(),len=r.U32();if(id>=n || seen[id] || !len || len>256)throw std::runtime_error("invalid bone name");
+            seen[id]=true;bones[id].hash=h;bones[id].name.resize(len);r.Read(bones[id].name.data(),len);uint32_t children=r.U32();if(children>n)throw std::runtime_error("invalid child list");r.Skip(size_t(children)*4);}
+        if(r.pos>size_t(sk)+skSize)throw std::runtime_error("bone map extends beyond skeleton chunk");
+        out=std::move(bones);error.clear();return true;
+    }catch(const std::exception& e){error=e.what();return false;}
+}
+const Track* Find(const Clip& c,uint32_t bone,uint32_t kind) {for(const Track& t:c.tracks)if(t.bone==bone && t.kind==kind)return &t;return nullptr;}
+Vec4 Sample(const Clip& c,const Track& t,float u) {
+    if(t.count==1)return c.values[t.first].pose;
+    u=std::clamp(u,0.f,1.f);uint32_t a=t.first,b=t.first+t.count-1;
+    auto begin=c.times.begin()+t.first,end=begin+t.count;
+    if(!c.loop && u<=*begin)return c.values[a].pose;
+    if(!c.loop && u>=*(end-1))return c.values[b].pose;
+    auto it=std::upper_bound(begin,end,u);
+    if(it==begin){a=b;b=t.first;}else if(it==end){a=b;b=t.first;}else {b=uint32_t(it-c.times.begin());a=b-1;}
+    float ta=c.times[a],tb=c.times[b];if(b<=a){if(u<ta)ta-=1;else tb+=1;}
+    float dt=tb-ta;if(dt<1e-7f)return c.values[a].pose;
+    float f=(u-ta)/dt,f2=f*f,f3=f2*f;Vec4 v{};
+    for(int k=0;k<4;++k)v[k]=(2*f3-3*f2+1)*c.values[a].pose[k]+(f3-2*f2+f)*dt*c.values[a].tangent[k]+(-2*f3+3*f2)*c.values[b].pose[k]+(f3-f2)*dt*c.values[b].tangent[k];
+    return v;
+}
+std::vector<Vec4> JointPositions(const Clip& c,const std::vector<Bone>& bones,float phase) {
+    std::vector<Vec4> positions(bones.size()),rotations(bones.size());
+    for(size_t i=0;i<bones.size();++i) {
+        const auto* pos=Find(c,bones[i].hash,0);const auto* rot=Find(c,bones[i].hash,1);
+        auto p=pos?Sample(c,*pos,phase):Vec4{0,0,0,1};
+        // The game's bone matrices multiply row vectors. In column-vector notation this
+        // uses the inverse of the quaternion stored in the CAF.
+        auto q=rot?Inverse(Unit(Sample(c,*rot,phase))):Vec4{0,0,0,1};
+        if(bones[i].parent>=0) {
+            const size_t parent=size_t(bones[i].parent);
+            p=Turn(p,rotations[parent]);
+            for(int k=0;k<3;++k)p[k]+=positions[parent][k];
+            q=Mul(rotations[parent],q);
+        }
+        positions[i]=p;rotations[i]=q;
+    }
+    return positions;
+}
+void JointPose(const Clip& c,const std::vector<Bone>& bones,float phase,std::vector<Vec4>& positions,std::vector<Vec4>& rotations) {
+    positions.assign(bones.size(),Vec4{0,0,0,1}); rotations.assign(bones.size(),Vec4{0,0,0,1});
+    for(size_t i=0;i<bones.size();++i) {
+        const auto* pos=Find(c,bones[i].hash,0);const auto* rot=Find(c,bones[i].hash,1);
+        auto p=pos?Sample(c,*pos,phase):Vec4{0,0,0,1};
+        auto q=rot?Inverse(Unit(Sample(c,*rot,phase))):Vec4{0,0,0,1};
+        if(bones[i].parent>=0) {
+            const size_t parent=size_t(bones[i].parent);
+            p=Turn(p,rotations[parent]);
+            for(int k=0;k<3;++k)p[k]+=positions[parent][k];
+            q=Mul(rotations[parent],q);
+        }
+        positions[i]=p;rotations[i]=q;
+    }
+}
+// ---- generated clips ------------------------------------------------------------------------------
+// Rig conventions, read off contact sheets (tools/animation_tool --sheet, MakeProbe):
+//   world: +Y up, -Z forward, -X is Santa's right. Thighs hang from Spine, so only Spine1 turns the chest alone.
+//   root  (p * Axis): 0+ pitch forward, 2- lean right.     spine1 / head: 1+ lean right, 2+ pitch back, 0 yaw.
+//   thigh: 2+ swing forward, 1+ swing toward +X (left leg out, right leg in).   calf: 2+ bend the knee.
+//   foot: 2- toes up.   left upper arm: 2- swing down/back, 1- raise sideways.  The right arm carries the sack.
+namespace {
+bool IsBootBone(const Bone& b) { return b.name.find("Foot")!=std::string::npos || b.name.find("Toe")!=std::string::npos; }
+// World positions from key `j` of a baked clip (every track has the same number of keys).
+std::vector<Vec4> KeyPositions(const Clip& c,const std::vector<Bone>& bones,uint32_t j) {
+    std::vector<Vec4> positions(bones.size()),rotations(bones.size());
+    for(size_t i=0;i<bones.size();++i) {
+        const auto* pos=Find(c,bones[i].hash,0);const auto* rot=Find(c,bones[i].hash,1);
+        auto p=pos?c.values[pos->first+std::min(j,pos->count-1)].pose:Vec4{0,0,0,1};
+        auto q=rot?Inverse(Unit(c.values[rot->first+std::min(j,rot->count-1)].pose)):Vec4{0,0,0,1};
+        if(bones[i].parent>=0) {
+            const size_t parent=size_t(bones[i].parent);
+            p=Turn(p,rotations[parent]);
+            for(int k=0;k<3;++k)p[k]+=positions[parent][k];
+            q=Mul(rotations[parent],q);
+        }
+        positions[i]=p;rotations[i]=q;
+    }
+    return positions;
+}
+float LowestBoot(const std::vector<Vec4>& pose,const std::vector<Bone>& bones) {
+    float y=std::numeric_limits<float>::max();
+    for(size_t i=0;i<bones.size();++i) if(IsBootBone(bones[i])) y=std::min(y,pose[i][1]);
+    return y;
+}
+// Moves the root up or down on every key so the lower boot rests on the floor (the floor is where the
+// boots are in `idle`). `contact` 1 keeps a boot on the floor, 0 only stops boots sinking through it.
+void GroundBoots(Clip& c,const Clip& idle,const std::vector<Bone>& bones,uint32_t samples,bool cyclic,float contact) {
+    const Track* rootPos=Find(c,root,0);
+    if(!rootPos || rootPos->count!=samples) return;
+    const float floor=LowestBoot(KeyPositions(idle,bones,0),bones);
+    for(uint32_t j=0;j<samples;++j) {
+        const float gap=floor-LowestBoot(KeyPositions(c,bones,j),bones);   // > 0: boots are under the floor
+        c.values[rootPos->first+j].pose[1]+=gap>0?gap:gap*contact;
+    }
+    if(cyclic) c.values[rootPos->first+samples-1].pose=c.values[rootPos->first].pose;
+    FinishTangents(c,samples,cyclic);
+}
+Vec4 Nlerp(Vec4 a,const Vec4& b,float t,bool rotation) {
+    float dot=0; for(int k=0;k<4;++k) dot+=a[k]*b[k];
+    const float sign=rotation && dot<0?-1.f:1.f;
+    for(int k=0;k<4;++k) a[k]=a[k]*(1.f-t)+sign*b[k]*t;
+    return rotation?Unit(a):a;
+}
+bool IsLegBone(uint32_t b) { return b==lThigh||b==rThigh||b==lCalf||b==rCalf||b==lFoot||b==rFoot||b==lToe||b==rToe; }
+// Moves the root on every key so `boneHash` stays where it is in `idle`: a rotation of the whole body
+// then turns about that bone instead of about the floor under the boots.
+void PinBone(Clip& c,const Clip& idle,const std::vector<Bone>& bones,uint32_t boneHash,uint32_t samples) {
+    const Track* rootPos=Find(c,root,0);
+    size_t at=bones.size();
+    for(size_t i=0;i<bones.size();++i) if(bones[i].hash==boneHash) at=i;
+    if(!rootPos || rootPos->count!=samples || at==bones.size()) return;
+    const Vec4 rest=KeyPositions(idle,bones,0)[at];
+    for(uint32_t j=0;j<samples;++j) {
+        const Vec4 now=KeyPositions(c,bones,j)[at];
+        for(int k=0;k<3;++k) c.values[rootPos->first+j].pose[k]+=rest[k]-now[k];
+    }
+    FinishTangents(c,samples,false);
+}
+// A full turn leaves a quaternion at minus its starting value (the same pose). Blending that into the
+// next clip could take the long way round, so the track changes sign in the middle instead: key `mid`
+// becomes a copy of the key before it with the opposite sign, a millionth of the clip later, and every
+// later key is negated. The clip then ends on the same values it started from.
+void CloseFullTurn(Clip& c,uint32_t bone) {
+    const Track* t=Find(c,bone,1);
+    if(!t || t->count<8) return;
+    const Value &a=c.values[t->first], &b=c.values[t->first+t->count-1];
+    float dot=0; for(int k=0;k<4;++k) dot+=a.pose[k]*b.pose[k];
+    if(dot>=0) return;                                       // no full turn in this clip
+    const uint32_t mid=t->first+t->count/2;
+    c.values[mid]=c.values[mid-1];
+    c.times[mid]=c.times[mid-1]+1e-6f;
+    for(uint32_t i=mid;i<t->first+t->count;++i) for(int k=0;k<4;++k) { c.values[i].pose[k]=-c.values[i].pose[k]; c.values[i].tangent[k]=-c.values[i].tangent[k]; }
+}
+
+// ---- v5.37: aiming limbs by direction instead of guessed local axes ---------------------------------------------
+// The arm poses before v5.37 were tuned by rotating a bone about one of its local axes read off small probe sheets,
+// and some were wrong (the springy jump's "fist up" swung the arm out sideways). AimBones instead turns a bone so
+// that its child joint points along a direction given in the chest's idle frame (+Y up, -Z forward, +X Santa's
+// left), solving the local rotation from the clip's own forward kinematics. The hand and fingers follow unchanged.
+size_t BoneAt(const std::vector<Bone>& bones,uint32_t hash) { for(size_t i=0;i<bones.size();++i) if(bones[i].hash==hash) return i; return bones.size(); }
+void KeyPose(const Clip& c,const std::vector<Bone>& bones,uint32_t j,std::vector<Vec4>& positions,std::vector<Vec4>& rotations) {
+    positions.assign(bones.size(),Vec4{0,0,0,1}); rotations.assign(bones.size(),Vec4{0,0,0,1});
+    for(size_t i=0;i<bones.size();++i) {
+        const auto* pos=Find(c,bones[i].hash,0);const auto* rot=Find(c,bones[i].hash,1);
+        auto p=pos?c.values[pos->first+std::min(j,pos->count-1)].pose:Vec4{0,0,0,1};
+        auto q=rot?Inverse(Unit(c.values[rot->first+std::min(j,rot->count-1)].pose)):Vec4{0,0,0,1};
+        if(bones[i].parent>=0) {
+            const size_t parent=size_t(bones[i].parent);
+            p=Turn(p,rotations[parent]);
+            for(int k=0;k<3;++k)p[k]+=positions[parent][k];
+            q=Mul(rotations[parent],q);
+        }
+        positions[i]=p;rotations[i]=q;
+    }
+}
+Vec4 Norm3(Vec4 v) { const float l=std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); if(l<1e-6f) return {0,1,0,0}; return {v[0]/l,v[1]/l,v[2]/l,0}; }
+// The shortest rotation taking direction a onto direction b.
+Vec4 FromTo(Vec4 a,Vec4 b) {
+    a=Norm3(a); b=Norm3(b);
+    const float d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    if(d<-0.9999f) { Vec4 ax=std::fabs(a[0])<0.9f?Vec4{0,-a[2],a[1],0}:Vec4{a[2],0,-a[0],0}; ax=Norm3(ax); return {ax[0],ax[1],ax[2],0}; }
+    return Unit({a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0],1.f+d});
+}
+struct Aim { uint32_t bone; Vec4 dir; float weight; };   // dir in the chest's idle frame; the child is the bone's first child
+template<class F> void AimBones(Clip& c,const Clip& idle,const std::vector<Bone>& bones,uint32_t samples,bool cyclic,F aims) {
+    std::vector<Vec4> ip,ir,pos,rot;
+    KeyPose(idle,bones,0,ip,ir);
+    const size_t chest=BoneAt(bones,spine1);
+    std::vector<Aim> list;
+    for(uint32_t j=0;j<samples;++j) {
+        list.clear();
+        aims(float(j)/float(samples-1),list);
+        for(const Aim& a:list) {
+            if(a.weight<=0.f) continue;
+            const size_t bi=BoneAt(bones,a.bone);
+            if(bi==bones.size() || bones[bi].parent<0) continue;
+            size_t ci=bones.size();
+            for(size_t k=bi+1;k<bones.size() && ci==bones.size();++k) if(bones[k].parent==int(bi)) ci=k;
+            const Track* tr=Find(c,a.bone,1);
+            if(ci==bones.size() || !tr || tr->count!=samples) continue;
+            KeyPose(c,bones,j,pos,rot);
+            const Vec4 frame=Mul(rot[chest],Inverse(ir[chest]));
+            const Vec4 want=Norm3(Turn(Norm3(a.dir),frame));
+            const Vec4 now=Norm3({pos[ci][0]-pos[bi][0],pos[ci][1]-pos[bi][1],pos[ci][2]-pos[bi][2],0});
+            const Vec4 w=Nlerp({0,0,0,1},FromTo(now,want),std::min(a.weight,1.f),true);
+            const Vec4 local=Mul(Inverse(rot[size_t(bones[bi].parent)]),Mul(w,rot[bi]));   // what forward kinematics uses
+            Vec4 stored=Unit(Inverse(local));                                               // ... is the inverse of the key
+            const Vec4& ref=j?c.values[tr->first+j-1].pose:c.values[tr->first].pose;
+            float d=0; for(int k=0;k<4;++k) d+=stored[k]*ref[k];
+            if(d<0) for(float& v:stored) v=-v;
+            c.values[tr->first+j].pose=stored;
+        }
+    }
+    if(cyclic) for(const Track& t:c.tracks) if(t.kind==1 && t.count==samples) c.values[t.first+samples-1].pose=c.values[t.first].pose;
+    FinishTangents(c,samples,cyclic);
+}
+Vec4 Dir(float x,float y,float z) { return {x,y,z,0}; }
+// A direction blended from keyed directions by weights (the weights need not add up to 1).
+Vec4 Blend(std::initializer_list<std::pair<float,Vec4>> parts) {
+    Vec4 s{0,0,0,0};
+    for(const auto& p:parts) { const Vec4 d=Norm3(p.second); for(int k=0;k<3;++k) s[k]+=p.first*d[k]; }
+    return Norm3(s);
+}
+}
+
+// v5.37 pose checks: an elbow folded past 150 degrees, a hand inside the body, and (where asked) the free hand
+// not raised: the kinds of mistakes a guessed axis makes.
+std::vector<std::string> PoseProblems(const Clip& c,const Clip& idle,const std::vector<Bone>& bones,float armUpFrom,float armUpTo) {
+    std::vector<std::string> out;
+    auto at=[&](const char* n){ for(size_t i=0;i<bones.size();++i) if(bones[i].name==n) return i; return bones.size(); };
+    const size_t lu=at("Bip01LUpperArm"),lf=at("Bip01LForearm"),lh=at("Bip01LHand"),ru=at("Bip01RUpperArm"),rf=at("Bip01RForearm"),rh=at("Bip01RHand");
+    const size_t sp=at("Bip01Spine"),nk=at("Bip01Neck");
+    if(lu==bones.size()||rh==bones.size()||sp==bones.size()||nk==bones.size()) return out;
+    (void)idle;
+    bool fold=false,inside=false,notUp=false;
+    for(int k=0;k<=24;++k) {
+        const float u=std::min(0.999f,float(k)/24.f);
+        const auto p=JointPositions(c,bones,u);
+        auto sub=[&](size_t a,size_t b){ return Norm3({p[a][0]-p[b][0],p[a][1]-p[b][1],p[a][2]-p[b][2],0}); };
+        for(const auto& arm:{std::array<size_t,3>{lu,lf,lh},std::array<size_t,3>{ru,rf,rh}}) {
+            const Vec4 a=sub(arm[1],arm[0]),b=sub(arm[2],arm[1]);
+            const float bend=std::acos(std::clamp(a[0]*b[0]+a[1]*b[1]+a[2]*b[2],-1.f,1.f))*180.f/pi;
+            if(bend>150.f && !fold) { fold=true; out.push_back("elbow folded past 150 degrees at phase "+std::to_string(u).substr(0,4)); }
+            // The hand's distance from the spine-to-neck line.
+            const Vec4 s0=p[sp],s1=p[nk],h=p[arm[2]];
+            const Vec4 ax=Norm3({s1[0]-s0[0],s1[1]-s0[1],s1[2]-s0[2],0});
+            const float t=(h[0]-s0[0])*ax[0]+(h[1]-s0[1])*ax[1]+(h[2]-s0[2])*ax[2];
+            const float len=std::sqrt((s1[0]-s0[0])*(s1[0]-s0[0])+(s1[1]-s0[1])*(s1[1]-s0[1])+(s1[2]-s0[2])*(s1[2]-s0[2]));
+            if(t>0.f && t<len) {
+                float d2=0; for(int i=0;i<3;++i) { const float v=h[i]-(s0[i]+ax[i]*t); d2+=v*v; }
+                if(std::sqrt(d2)<0.1f && !inside) { inside=true; out.push_back("a hand inside the body at phase "+std::to_string(u).substr(0,4)); }
+            }
+        }
+        if(armUpFrom>=0.f && u>=armUpFrom && u<=armUpTo) {
+            const Vec4 up=sub(lh,lu);
+            const float ang=std::acos(std::clamp(up[1],-1.f,1.f))*180.f/pi;
+            if(ang>40.f && !notUp) { notUp=true; out.push_back("free arm not raised (it points "+std::to_string(int(ang))+" degrees from straight up at phase "+std::to_string(u).substr(0,4)+")"); }
+        }
+    }
+    return out;
+}
+
+Clip MakeDash(const Clip& idle,const std::vector<Bone>& bones,const DashStyle& d) {
+    // Two moves, each usable on the ground or in the air (d.flip). The spin: a skater's twirl. Santa drops into a crouch, spins once on one boot with the other
+    // leg tucked and his free arm flung out, leaning the way he travels. The flip: a tucked somersault
+    // in the travel direction. The root never travels: the controller owns all movement.
+    const uint32_t samples=37;
+    const float len=std::max(0.001f,std::sqrt(d.side*d.side+d.forward*d.forward));
+    const float F=std::max(0.f,d.forward/len), B=std::max(0.f,-d.forward/len), S=d.side/len, aS=std::fabs(S);
+    const float lead=d.lead<0?-1.f:1.f;           // +1: the right leg is the free leg; a combo alternates it
+    const float spin=aS>0.3f?(S>0?1.f:-1.f):lead; // side dashes turn into the dash, the others alternate
+    // Tipping toward the travel direction, about a horizontal axis (root: 0+ pitches forward, 2- leans right).
+    const float ax=(F-B), az=-S;
+    auto Tip=[&](float degrees) { Vec4 q{ax*std::sin(degrees*pi/360.f),0,az*std::sin(degrees*pi/360.f),std::cos(degrees*pi/360.f)}; return q; };
+    Clip c=Bake(idle,samples,0.30f,false,[&](const Track& t,float u,Vec4 p){
+        if(t.kind!=1) return p;
+        const float W=Smooth(0.f,0.10f,u)*(1.f-Smooth(0.10f,0.30f,u))*(d.air?0.4f:1.f);     // wind-up crouch
+        const float P=Smooth(0.04f,0.24f,u)*(1.f-Smooth(0.74f,1.f,u));     // the held pose
+        const float turn=Smooth(0.05f,0.92f,u);                            // share of the full turn done
+        const float late=Smooth(0.25f,0.55f,u)*(1.f-Smooth(0.75f,1.f,u));  // follow-through
+        const bool right=t.bone==rThigh||t.bone==rCalf||t.bone==rFoot||t.bone==rToe;
+        if(d.flip) {
+            if(t.bone==root)   return Mul(p,Tip(360.f*turn));
+            if(t.bone==spine1) return Mul(p,Axis(2,-26.f*P));
+            if(t.bone==head)   return Mul(p,Axis(2,-22.f*P));
+            if(IsLegBone(t.bone)) {
+                const float mine=right?1.f:-1.f, open=mine*lead>0?1.f:0.75f;   // one knee a little higher
+                if(t.bone==lThigh||t.bone==rThigh) return Mul(p,Axis(2,98.f*P*open));
+                if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,112.f*P*open));
+                if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,-18.f*P));
+                return p;
+            }
+            if(t.bone==lArm)     return Mul(Mul(p,Axis(2,38.f*P)),Axis(1,-18.f*P));
+            if(t.bone==lForearm) return Mul(p,Axis(2,62.f*P));
+            if(t.bone==rArm)     return Mul(p,Axis(1,10.f*P));
+            if(t.bone==ponytail || t.bone==ponytail2) return Mul(p,Axis(2,(t.bone==ponytail?26.f:16.f)*late));
+            return p;
+        }
+        if(t.bone==root)   return Mul(p,Mul(Axis(1,360.f*spin*turn),Tip(d.lean*0.8f*P+6.f*W)));
+        if(t.bone==spine1) return Mul(Mul(p,Axis(0,14.f*spin*P)),Axis(2,-6.f*P));
+        if(t.bone==head)   return Mul(p,Axis(0,18.f*spin*P));
+        if(IsLegBone(t.bone)) {
+            const float mine=right?1.f:-1.f;
+            const bool free=mine*lead>0;                    // this leg is tucked; the other one carries the spin
+            const float flex=24.f*W+(free?46.f:10.f)*P, knee=48.f*W+(free?86.f:22.f)*P, out=(free?16.f:4.f)*P;
+            if(t.bone==lThigh||t.bone==rThigh) return Mul(Mul(p,Axis(1,-mine*out)),Axis(2,flex));
+            if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,knee));
+            if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,-(22.f*W+(free?-14.f:8.f)*P)));
+            return p;
+        }
+        // The free arm is flung out by the spin; the sack swings out a little on the other side.
+        if(t.bone==lArm)     return Mul(Mul(p,Axis(1,-62.f*P)),Axis(2,-10.f*W));
+        if(t.bone==lForearm) return Mul(p,Axis(2,18.f*P));
+        if(t.bone==rArm)     return Mul(p,Axis(1,24.f*P));
+        if(t.bone==ponytail || t.bone==ponytail2) return Mul(p,Axis(1,-(t.bone==ponytail?24.f:15.f)*spin*late));
+        return p;
+    });
+    if(d.flip) {
+        // Turn about the middle of the body, and rise so the head clears the ground (a small hop when it starts on the ground).
+        PinBone(c,idle,bones,spine,samples);
+        if(const Track* rp=Find(c,root,0)) {
+            for(uint32_t j=0;j<samples;++j) c.values[rp->first+j].pose[1]+=(d.air?0.22f:0.34f)*std::sin(pi*Smooth(0.05f,0.92f,float(j)/float(samples-1)));
+            FinishTangents(c,samples,false);
+        }
+    }
+    else if(!d.air) GroundBoots(c,idle,bones,samples,false,1.f);
+    if(d.flip && !d.air) GroundBoots(c,idle,bones,samples,false,0.f);   // the boots may leave the floor, not sink into it
+    CloseFullTurn(c,root);
+    return c;
+}
+
+float PlantPhase(const Clip& c,const std::vector<Bone>& bones,bool rightLeg) {
+    // Height of the leg's lowest boot bone through the cycle; the plant is where it comes down to within
+    // a quarter of its travel above its lowest point, after its highest point.
+    const int n=100;
+    std::vector<float> h(n,0.f);
+    for(int i=0;i<n;++i) {
+        const auto pose=JointPositions(c,bones,float(i)/float(n));
+        float y=std::numeric_limits<float>::max();
+        for(size_t b=0;b<bones.size();++b) {
+            const uint32_t id=bones[b].hash;
+            if(rightLeg?(id==rFoot||id==rToe):(id==lFoot||id==lToe)) y=std::min(y,pose[b][1]);
+        }
+        h[size_t(i)]=y;
+    }
+    int top=0; float lo=h[0];
+    for(int i=0;i<n;++i) { if(h[size_t(i)]>h[size_t(top)]) top=i; lo=std::min(lo,h[size_t(i)]); }
+    const float limit=lo+0.25f*(h[size_t(top)]-lo);
+    for(int k=1;k<=n;++k) if(h[size_t((top+k)%n)]<=limit) return float((top+k)%n)/float(n);
+    return 0.25f;
+}
+
+
+void SetStrafeTurn(Clip& c,const Clip& walk,int direction,const StrafeStyle& style,float amount) {
+    const float dir=direction<0?-1.f:1.f, a=std::clamp(amount,0.f,1.f);
+    for(Track& t:c.tracks) {
+        if(t.kind!=1 || (t.bone!=root && t.bone!=spine1 && t.bone!=head) || t.count<3) continue;
+        const Track* src=Find(walk,t.bone,1);
+        if(!src) continue;
+        for(uint32_t j=0;j<t.count;++j) {
+            const float u=c.times[t.first+j];
+            Vec4 p=Sample(walk,*src,std::min(u,0.9999f));
+            const float sway=std::sin(2.f*pi*u);
+            if(t.bone==root)        p=Mul(p,Mul(Axis(1,-dir*style.hipTurn*a),Axis(2,-dir*style.lean*a)));
+            else if(t.bone==spine1) p=Mul(p,Axis(0,(dir*style.hipTurn*style.chestBack+style.sway*sway)*a));
+            else                    p=Mul(p,Axis(0,dir*style.hipTurn*style.headBack*a));
+            const Vec4 ref=j?c.values[t.first+j-1].pose:Sample(walk,*src,0.f);
+            float dot=0; for(int k=0;k<4;++k) dot+=p[k]*ref[k];
+            if(dot<0) for(float& v:p) v=-v;
+            c.values[t.first+j].pose=p;
+        }
+        if(c.loop) c.values[t.first+t.count-1].pose=c.values[t.first].pose;
+        const uint32_t n=t.count;
+        for(uint32_t j=0;j<n;++j) {
+            const uint32_t prev=j?j-1:n-2, next=j+1<n?j+1:1;
+            const float dt=2.f/float(n-1);
+            for(int k=0;k<4;++k) c.values[t.first+j].tangent[k]=(c.values[t.first+next].pose[k]-c.values[t.first+prev].pose[k])/dt;
+        }
+    }
+}
+
+float StanceSpeed(const Clip& c,const std::vector<Bone>& bones) {
+    // Per boot: its lowest height over the cycle; while within 2 cm of it the boot is planted, and its
+    // horizontal speed relative to the root then is how fast the ground passes under Santa.
+    const int n=120;
+    std::vector<std::vector<Vec4>> poses(n);
+    for(int i=0;i<n;++i) poses[size_t(i)]=JointPositions(c,bones,float(i)/float(n));
+    std::vector<float> speeds;
+    for(const uint32_t foot:{lFoot,rFoot}) {
+        size_t fi=bones.size();
+        for(size_t b=0;b<bones.size();++b) if(bones[b].hash==foot) fi=b;
+        if(fi==bones.size()) continue;
+        float lo=1e9f; for(int i=0;i<n;++i) lo=std::min(lo,poses[size_t(i)][fi][1]);
+        for(int i=0;i<n;++i) {
+            const auto& a=poses[size_t(i)]; const auto& b=poses[size_t((i+1)%n)];
+            if(a[fi][1]>lo+0.02f || b[fi][1]>lo+0.02f) continue;
+            const float dx=(b[fi][0]-b[0][0])-(a[fi][0]-a[0][0]), dz=(b[fi][2]-b[0][2])-(a[fi][2]-a[0][2]);
+            speeds.push_back(std::sqrt(dx*dx+dz*dz)*float(n)/std::max(0.001f,c.duration));
+        }
+    }
+    if(speeds.empty()) return 0.f;
+    std::sort(speeds.begin(),speeds.end());
+    return speeds[speeds.size()/2];
+}
+
+namespace {
+// q^k for a unit quaternion: the same axis, k times the angle.
+Vec4 Pow(Vec4 q,float k) {
+    q=Unit(q); if(q[3]<0) for(float& v:q) v=-v;
+    const float w=std::clamp(q[3],-1.f,1.f), s=std::sqrt(std::max(0.f,1.f-w*w));
+    if(s<1e-6f) return {0,0,0,1};
+    const float half=std::acos(w)*k, sh=std::sin(half)/s;
+    return {q[0]*sh,q[1]*sh,q[2]*sh,std::cos(half)};
+}
+// Average pose of every track over a looping clip (rotations: sign-aligned sum, normalized).
+struct Means { std::vector<Vec4> v; };
+Means TrackMeans(const Clip& c,int n=48) {
+    Means m; m.v.resize(c.tracks.size());
+    for(size_t i=0;i<c.tracks.size();++i) {
+        Vec4 sum{0,0,0,0}; const Vec4 first=Sample(c,c.tracks[i],0.f);
+        for(int s=0;s<n;++s) {
+            Vec4 p=Sample(c,c.tracks[i],float(s)/float(n));
+            if(c.tracks[i].kind==1) { p=Unit(p); float d=0; for(int k=0;k<4;++k) d+=p[k]*first[k]; if(d<0) for(float& x:p) x=-x; }
+            for(int k=0;k<4;++k) sum[k]+=p[k];
+        }
+        if(c.tracks[i].kind==1) m.v[i]=Unit(sum); else { for(float& x:sum) x/=float(n); m.v[i]=sum; }
+    }
+    return m;
+}
+// Scales a rotation's swing around the track's average pose (k > 1 livelier, < 1 calmer).
+Vec4 Swing(const Vec4& mean,const Vec4& p,float k) {
+    if(std::fabs(k-1.f)<1e-4f) return p;
+    return Mul(mean,Pow(Mul(Inverse(mean),Unit(p)),k));
+}
+size_t TrackIndex(const Clip& c,const Track& t) { return size_t(&t-c.tracks.data()); }
+// Which leg is ahead through a loop: +1 the left boot fully forward, -1 the right (from the boot
+// positions along the body's forward axis, -Z), at `samples` evenly spaced phases.
+std::vector<float> LegLead(const Clip& c,const std::vector<Bone>& bones,uint32_t samples) {
+    size_t lf=bones.size(),rf=bones.size();
+    for(size_t b=0;b<bones.size();++b){ if(bones[b].hash==lFoot) lf=b; if(bones[b].hash==rFoot) rf=b; }
+    std::vector<float> f(samples,0.f);
+    if(lf==bones.size()||rf==bones.size()) return f;
+    float big=1e-4f;
+    for(uint32_t j=0;j<samples;++j) {
+        const auto pose=JointPositions(c,bones,std::min(float(j)/float(samples-1),0.9999f));
+        f[j]=pose[rf][2]-pose[lf][2];   // > 0: the left boot is further forward (-Z)
+        big=std::max(big,std::fabs(f[j]));
+    }
+    for(float& v:f) v/=big;
+    return f;
+}
+float At(const std::vector<float>& f,float u) { if(f.empty()) return 0.f; const float x=std::clamp(u,0.f,1.f)*float(f.size()-1); const size_t i=std::min(size_t(x),f.size()-2); const float t=x-float(i); return f[i]*(1.f-t)+f[i+1]*t; }
+}
+
+Clip MakeRun(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,const RunStyle& s) {
+    const uint32_t samples=49;
+    const Means m=TrackMeans(walk);
+    // Hips twist with the legs (the hip of the leg in front goes forward) and the shoulders twist the
+    // other way, past square: the counter-rotation of a real run that the stock cycle barely has.
+    const std::vector<float> lead=LegLead(walk,bones,97);
+    // v5.37 follow-through: the hat chain and the sack's bones (and the forearms, a little) trail the body.
+    // Each bone further down the hat / sack chain trails a little more (a wave down the chain); only the first one
+    // swings wider (a wider swing on every bone multiplied down the chain and whipped the hat around).
+    std::vector<std::pair<uint32_t,int>> trailing;   // bone, depth in its chain
+    for(size_t i=0;i<bones.size();++i) {
+        const Bone& b=bones[i];
+        if(b.name.find("Ponytail")==std::string::npos && b.name.rfind("Box",0)!=0) continue;
+        int depth=0;
+        for(int p=b.parent;p>=0;p=bones[size_t(p)].parent) {
+            const std::string& n=bones[size_t(p)].name;
+            if(n.find("Ponytail")==std::string::npos && n.rfind("Box",0)!=0) break;
+            ++depth;
+        }
+        trailing.push_back({b.hash,depth});
+    }
+    auto depthOf=[&](uint32_t h){ for(const auto& t:trailing) if(t.first==h) return t.second; return -1; };
+    auto lagged=[&](const Track& t,float u,float lag){ float v=u-lag; if(v<0.f) v+=1.f; return Sample(walk,t,std::min(v,0.9999f)); };
+    Clip c=Bake(walk,samples,walk.duration,true,[&](const Track& t,float u,Vec4 p){
+        const Vec4& mean=m.v[TrackIndex(walk,t)];
+        if(t.kind==0) {
+            if(t.bone==root) p[1]=mean[1]+(p[1]-mean[1])*s.bounce;
+            return p;
+        }
+        const float f=At(lead,u);
+        if(s.lag>0.f) {
+            if(const int dp=depthOf(t.bone); dp>=0) return Swing(mean,lagged(t,u,s.lag*(1.f+0.4f*float(dp))),dp==0?s.hatSwing:1.f);
+            if(t.bone==lForearm) return Mul(Swing(mean,lagged(t,u,0.5f*s.lag),s.armSwing),Axis(2,s.elbow));
+            if(t.bone==rForearm) return Mul(Swing(mean,lagged(t,u,0.5f*s.lag),s.sackSwing),Axis(2,0.6f*s.elbow));
+        }
+        // v5.37 heel -> toe: the boot in front lands toes up (heel first), the one behind pushes off toes down.
+        // (foot: 2- toes up; f > 0: the left boot is ahead.)
+        if(s.footRoll>0.f) {
+            if(t.bone==lFoot) return Mul(p,Axis(2,-s.footRoll*f));
+            if(t.bone==rFoot) return Mul(p,Axis(2,s.footRoll*f));
+        }
+        if(t.bone==root)                         return Mul(Mul(p,Axis(0,s.lean)),Axis(1,-s.hipTwist*f));
+        if(t.bone==spine1)                       return Mul(Swing(mean,p,s.chestSwing),Axis(0,s.hipTwist*1.6f*f));   // counters root Axis(1,-x) (see MakeStrafe)
+        if(t.bone==head || t.bone==neck)         return Swing(mean,p,s.headSwing);
+        // v5.26: both forearms held bent (elbow) on top of the swing.
+        if(t.bone==lArm)                         return Swing(mean,p,s.armSwing);
+        if(t.bone==lForearm)                     return Mul(Swing(mean,p,s.armSwing),Axis(2,s.elbow));
+        if(t.bone==lClavicle)                    return Swing(mean,p,1.f+(s.armSwing-1.f)*0.5f);
+        if(t.bone==rArm)                         return Swing(mean,p,s.sackSwing);
+        if(t.bone==rForearm)                     return Mul(Swing(mean,p,s.sackSwing),Axis(2,0.6f*s.elbow));
+        if(t.bone==ponytail || t.bone==ponytail2) return Swing(mean,p,1.3f);
+        // Longer strides: at the stock stride the boots pass at about half the run speed (VisualScaling 1.5),
+        // so the stock run slides; matching it by rate alone gives a frantic 9 steps per second.
+        if(t.bone==lThigh || t.bone==rThigh)     return Swing(mean,p,s.stride);
+        if(t.bone==lCalf || t.bone==rCalf)       return Swing(mean,p,s.knee>=0.f?s.knee:1.f+(s.stride-1.f)*0.6f);
+        return p;
+    });
+    GroundBoots(c,idle,bones,samples,true,0.f);   // the bigger bounce must not push a boot into the floor
+    return c;
+}
+
+Clip MakeStrafe(const Clip& walk,int direction,const StrafeStyle& style,const Clip* idle,const std::vector<Bone>* bones) {
+    // The game's own run cycle with the hips turned toward the way Santa travels and the chest and head
+    // turned back toward where he faces. The legs keep the run's hops and timing, now along the travel
+    // direction, the step events stay where the boots land, and the arms, sack and hat keep the run's
+    // bounce. v5.7: the run's longer stride (style.stride), so at the speed that keeps the boots on the
+    // ground the steps aren't hurried (the stock stride needed ~7.5 steps a second at strafe speed).
+    const uint32_t samples=49;
+    const float dir=direction<0?-1.f:1.f;         // +1: Santa moves to his right
+    const Means m=TrackMeans(walk);
+    Clip c=Bake(walk,samples,walk.duration,true,[&](const Track& t,float u,Vec4 p){
+        if(t.kind!=1) return p;
+        const float sway=std::sin(2.f*pi*u);      // one sway per two steps
+        const Vec4& mean=m.v[TrackIndex(walk,t)];
+        if(t.bone==root)   return Mul(p,Mul(Axis(1,-dir*style.hipTurn),Axis(2,-dir*style.lean)));
+        if(t.bone==spine1) return Mul(p,Axis(0,dir*style.hipTurn*style.chestBack+style.sway*sway));
+        if(t.bone==head)   return Mul(p,Axis(0,dir*style.hipTurn*style.headBack));
+        if(t.bone==lThigh || t.bone==rThigh) return Swing(mean,p,style.stride);
+        if(t.bone==lCalf || t.bone==rCalf)   return Swing(mean,p,1.f+(style.stride-1.f)*0.6f);
+        return p;
+    });
+    if(idle && bones && std::fabs(style.stride-1.f)>0.01f) GroundBoots(c,*idle,*bones,samples,true,0.f);   // longer steps must not push a boot into the floor
+    return c;
+}
+
+Clip MakeSidestep(const Clip& walk,int direction,const Clip& idle,const std::vector<Bone>& bones,int style) {
+    if(style==2) return MakeJigStep(idle,walk,bones,direction);
+    if(style==1) return MakeStrafe(walk,direction,{},&idle,&bones);
+    const Clip base=MakeRun(walk,idle,bones,StrafeRunStyle());
+    return MakeStrafe(base,direction,{},&idle,&bones);
+}
+
+Clip MakeJigStep(const Clip& idle,const Clip& walk,const std::vector<Bone>& bones,int direction,const JigStyle& style) {
+    // v5.0-v5.3's sidestep, restored as the "Classic jig" (v5.11; the user missed it). A sidestep on the
+    // walk cycle's own timing. From the stock walk, per leg: where the boot is in its stride (-1 behind ..
+    // +1 in front) and how high it is lifted. Both legs only open outward: the leading leg reaches out
+    // while lifted and is pulled back under the body while planted; the trailing leg is pushed out while
+    // planted and closes while lifted. They never cross.
+    const uint32_t samples=49;
+    const float dir=direction<0?-1.f:1.f;         // +1: Santa moves to his right
+    int hip[2]={-1,-1}, toe[2]={-1,-1};           // 0 left, 1 right
+    for(size_t i=0;i<bones.size();++i) {
+        if(bones[i].hash==lThigh) hip[0]=int(i);
+        if(bones[i].hash==rThigh) hip[1]=int(i);
+        if(bones[i].hash==lToe) toe[0]=int(i);
+        if(bones[i].hash==rToe) toe[1]=int(i);
+    }
+    if(hip[0]<0||hip[1]<0||toe[0]<0||toe[1]<0) throw std::runtime_error("leg bones not found");
+    std::vector<float> stride[2], lift[2];
+    float maxStride=0.01f, maxLift=0.001f, floor=std::numeric_limits<float>::max();
+    for(uint32_t j=0;j<samples;++j) {
+        const auto pose=JointPositions(walk,bones,j+1==samples?0.f:float(j)/float(samples-1));
+        for(int s=0;s<2;++s) {
+            const Vec4 &h=pose[size_t(hip[s])], &f=pose[size_t(toe[s])];
+            stride[s].push_back(std::atan2(h[2]-f[2],h[1]-f[1]));
+            lift[s].push_back(f[1]);
+            maxStride=std::max(maxStride,std::fabs(stride[s].back()));
+            floor=std::min(floor,f[1]);
+        }
+    }
+    for(int s=0;s<2;++s) for(float& v:lift[s]) { v-=floor; maxLift=std::max(maxLift,v); }
+    Clip c=Bake(idle,samples,walk.duration,true,[&](const Track& t,float u,Vec4 p){
+        const uint32_t j=std::min(samples-1,uint32_t(u*float(samples-1)+0.5f));
+        if(t.kind!=1) return p;
+        if(IsLegBone(t.bone)) {
+            const int s=t.bone==rThigh||t.bone==rCalf||t.bone==rFoot||t.bone==rToe?1:0;
+            const float mine=s?1.f:-1.f;
+            const float n=stride[s][j]/maxStride, up=lift[s][j]/maxLift;
+            const bool leading=mine*dir>0;
+            const float out=style.stride*(leading?(n+1.f)*0.5f:(1.f-n)*0.5f);
+            if(t.bone==lThigh||t.bone==rThigh) return Mul(Mul(p,Axis(1,-mine*out)),Axis(2,style.kneeLift*0.45f*up));
+            if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,style.kneeLift*up));
+            if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,-style.kneeLift*0.5f*up));
+            return p;
+        }
+        const float sway=std::sin(2.f*pi*u);      // one sway per two steps
+        if(t.bone==root)   return Mul(p,Axis(2,-dir*style.lean));
+        if(t.bone==pelvis) return Mul(p,Axis(0,3.f*sway));
+        if(t.bone==spine)  return p;              // the legs hang from it
+        // Everything above the hips keeps part of the walk's swing, so the arms, head and hat stay alive.
+        if(const Track* w=Find(walk,t.bone,1)) p=Nlerp(p,Sample(walk,*w,j+1==samples?0.f:u),style.upperBody,true);
+        if(t.bone==spine1) p=Mul(p,Axis(1,-dir*style.lean*0.6f));   // the chest stays a little more upright
+        return p;
+    });
+    GroundBoots(c,idle,bones,samples,true,1.f);
+    return c;
+}
+
+Clip MakeBackpedal(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,const BackStyle& s) {
+    const uint32_t samples=49;
+    const Means m=TrackMeans(walk);
+    const std::vector<float> lead=LegLead(walk,bones,97);
+    Clip c=Bake(walk,samples,walk.duration,true,[&](const Track& t,float u,Vec4){
+        // Backwards in time, like the game's own backward walk (the run played at a negative rate).
+        Vec4 p=Sample(walk,t,1.f-u);
+        if(t.kind==0) return p;
+        const Vec4& mean=m.v[TrackIndex(walk,t)];
+        const float f=At(lead,1.f-u);   // the same legs, backwards in time
+        if(t.bone==root)                         return Mul(Mul(p,Axis(0,-1.5f)),Axis(1,-3.f*f));
+        if(t.bone==spine1)                       return Mul(Mul(Swing(mean,p,0.8f),Axis(2,s.chestBack)),Axis(0,3.f*1.5f*f));
+        if(t.bone==head || t.bone==neck)         return Swing(mean,p,s.headSwing);
+        if(t.bone==lThigh || t.bone==rThigh)     return Swing(mean,p,s.stride);
+        if(t.bone==lCalf || t.bone==rCalf || t.bone==lFoot || t.bone==rFoot) return Swing(mean,p,0.5f+0.5f*s.stride);
+        if(t.bone==lArm)                         return Mul(Swing(mean,p,s.armSwing),Axis(1,-s.armsOut));
+        if(t.bone==lForearm || t.bone==lClavicle) return Swing(mean,p,s.armSwing);
+        if(t.bone==rArm || t.bone==rForearm)     return Swing(mean,p,0.5f+0.5f*s.armSwing);
+        return p;
+    });
+    GroundBoots(c,idle,bones,samples,true,0.f);
+    return c;
+}
+
+LeanTrack PrepareLean(const Clip& c) {
+    LeanTrack t;
+    if(const Track* r=Find(c,root,1)) {
+        t.first=r->first; t.count=r->count;
+        for(uint32_t j=0;j<r->count;++j) t.base.push_back(c.values[r->first+j].pose);
+    }
+    return t;
+}
+void ApplyLean(Clip& c,const LeanTrack& t,float rightDegrees) {
+    if(!t.count || t.first+t.count>c.values.size() || t.base.size()!=t.count) return;
+    const Vec4 tilt=Axis(2,-rightDegrees);   // root: 2- leans right
+    for(uint32_t j=0;j<t.count;++j) c.values[t.first+j].pose=Mul(t.base[j],tilt);
+    // Tangents of this track only (FinishTangents' cyclic rule).
+    const uint32_t n=t.count;
+    for(uint32_t j=0;j<n;++j) {
+        const uint32_t prev=j?j-1:n-2, next=j+1<n?j+1:1;
+        const float dt=2.f/float(n-1);
+        for(int k=0;k<4;++k) c.values[t.first+j].tangent[k]=(c.values[t.first+next].pose[k]-c.values[t.first+prev].pose[k])/dt;
+    }
+}
+// Dev: one test rotation per frame, to read each joint's local axes off a contact sheet.
+// ---- v5.24 movement-set moves ------------------------------------------------------------------------
+namespace {
+bool IsRight(uint32_t b) { return b==rThigh||b==rCalf||b==rFoot||b==rToe; }
+// The tuck shared by the pound, the ball and the kick: knees to the chest, the back rounded, the head
+// down, the free arm around the shins (the sack arm hugs in a little). k: 0 none .. 1 tight.
+Vec4 Tuck(const Track& t,Vec4 p,float k) {
+    if(t.bone==spine1) return Mul(p,Axis(2,-34.f*k));
+    if(t.bone==head)   return Mul(p,Axis(2,-26.f*k));
+    if(t.bone==lThigh||t.bone==rThigh) return Mul(p,Axis(2,112.f*k));
+    if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,128.f*k));
+    if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,-16.f*k));
+    if(t.bone==lArm)     return Mul(Mul(p,Axis(2,48.f*k)),Axis(1,-8.f*k));
+    if(t.bone==lForearm) return Mul(p,Axis(2,74.f*k));
+    if(t.bone==rArm)     return Mul(p,Axis(1,10.f*k));
+    return p;
+}
+// A crouch on the boots: thighs forward, knees bent, the feet turned back flat (foot = thigh - knee).
+Vec4 Squat(const Track& t,Vec4 p,float k,float depth) {
+    const float thigh=78.f*depth, knee=124.f*depth;
+    if(t.bone==lThigh||t.bone==rThigh) return Mul(p,Axis(2,thigh*k));
+    if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,knee*k));
+    if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,-(knee-thigh)*k));
+    if(t.bone==root)   return Mul(p,Axis(0,18.f*depth*k));
+    if(t.bone==spine1) return Mul(p,Axis(2,-16.f*depth*k));
+    if(t.bone==head)   return Mul(p,Axis(2,12.f*depth*k));   // eyes stay ahead
+    return p;
+}
+// Moves the root so the lowest joint of the whole body rests on the floor (the ball rolls on it).
+void GroundBody(Clip& c,const Clip& idle,const std::vector<Bone>& bones,uint32_t samples) {
+    const Track* rootPos=Find(c,root,0);
+    if(!rootPos || rootPos->count!=samples) return;
+    const float floor=LowestBoot(KeyPositions(idle,bones,0),bones);
+    for(uint32_t j=0;j<samples;++j) {
+        const auto pose=KeyPositions(c,bones,j);
+        float low=std::numeric_limits<float>::max();
+        for(const auto& v:pose) low=std::min(low,v[1]);
+        c.values[rootPos->first+j].pose[1]+=floor-low;
+    }
+    FinishTangents(c,samples,false);
+}
+Clip Flip(const Clip& idle,const std::vector<Bone>& bones,float side,float forward,float duration) {
+    DashStyle st; st.air=true; st.flip=true; st.side=side; st.forward=forward;
+    Clip c=MakeDash(idle,bones,st);
+    c.duration=duration;
+    return c;
+}
+}
+
+const char* MoveClipName(int id) {
+    static const char* names[kMvCount]={"crouch","jump2","jump3","longjump","backflip","sideflip_left","sideflip_right","wallkick",
+                                        "pound_spin","pound_drop","pound_land","skid","ball","jumpup","land",
+                                        "hang","climb","roll","sidehop_left","sidehop_right","guard","swipe1","swipe2","slam","spin_attack",
+                                        "jump_attack","jump_attack_land","knockback","ready","whirl","slide","flop","flop_land","jump_arc","settle"};
+    return id>=0 && id<kMvCount ? names[id] : "none";
+}
+bool MoveClipLoops(int id) { return id==kMvBall; }
+
+Clip MakeMove(int id,const Clip& idle,const std::vector<Bone>& bones) {
+    switch(id) {
+    case kMvJump3:     return Flip(idle,bones,0.f,1.f,0.6f);    // tucked forward somersault (phase = the rise)
+    case kMvBack:      return Flip(idle,bones,0.f,-1.f,0.7f);   // backward
+    case kMvSideL:     return Flip(idle,bones,-1.f,0.f,0.6f);   // cartwheel
+    case kMvSideR:     return Flip(idle,bones,1.f,0.f,0.6f);
+    case kMvPoundSpin: return Flip(idle,bones,0.f,1.f,0.25f);
+    case kMvRoll: { DashStyle st; st.flip = true; st.air = false; st.forward = 1.f; Clip c = MakeDash(idle, bones, st); c.duration = 0.4f; return c; }   // v5.30: a forward roll on the ground
+    default: break;
+    }
+    if(id==kMvBall) {
+        // One forward roll per cycle in the tight tuck, turning about the middle of the body, resting on the floor.
+        const uint32_t samples=37;
+        Clip c=Bake(idle,samples,0.5f,false,[&](const Track& t,float u,Vec4 p){
+            if(t.kind!=1) return p;
+            if(t.bone==root) return Mul(p,Axis(0,360.f*u));
+            return Tuck(t,p,1.f);
+        });
+        PinBone(c,idle,bones,spine,samples);
+        GroundBody(c,idle,bones,samples);
+        CloseFullTurn(c,root);   // ends on the values it starts with: it loops without a seam
+        c.loop=1;
+        return c;
+    }
+    const uint32_t samples=25;
+    float duration=0.3f;
+    switch(id) {
+    case kMvCrouch: case kMvSkid: duration=0.15f; break;   // the pose builds up, then is held (phase 1)
+    case kMvLong: duration=0.2f; break;
+    case kMvJump2: duration=0.5f; break;
+    case kMvKick: duration=0.4f; break;
+    case kMvPoundDrop: duration=0.1f; break;
+    case kMvPoundLand: duration=0.3f; break;
+    case kMvJumpUp: duration=0.25f; break;
+    case kMvLand: duration=0.22f; break;
+    case kMvHang: case kMvGuard: case kMvReady: duration=0.15f; break;            // held
+    case kMvJumpAtk: duration=0.2f; break;                          // held
+    case kMvClimb: duration=0.55f; break;
+    case kMvSideHopL: case kMvSideHopR: duration=0.35f; break;
+    case kMvSwipe1: case kMvSwipe2: duration=0.35f; break;
+    case kMvSlam: duration=0.45f; break;
+    case kMvSpinAtk: duration=0.5f; break;
+    case kMvJumpAtkLand: duration=0.25f; break;
+    case kMvKnock: duration=0.35f; break;
+    case kMvWhirl: duration=0.45f; break;                           // v5.36 Whirlwind
+    case kMvSlide: case kMvFlop: duration=0.15f; break;             // held
+    case kMvFlopLand: duration=0.35f; break;
+    case kMvJumpArc: duration=1.f; break;                           // v5.37: phase-driven (vy)
+    case kMvSettle: duration=0.4f; break;
+    default: break;
+    }
+    Clip c=Bake(idle,samples,duration,false,[&](const Track& t,float u,Vec4 p){
+        if(t.kind!=1) return p;
+        const float mine=IsRight(t.bone)?1.f:-1.f;
+        switch(id) {
+        case kMvCrouch:
+            return Squat(t,p,Smooth(0.f,1.f,u),1.f);
+        case kMvSkid: {
+            // Leaning back with the front (left) boot braced ahead, the free arm thrown out for balance.
+            const float k=Smooth(0.f,1.f,u);
+            if(t.bone==root)   return Mul(p,Axis(0,-22.f*k));
+            if(t.bone==spine1) return Mul(p,Axis(2,-10.f*k));
+            if(t.bone==lThigh) return Mul(p,Axis(2,38.f*k));
+            if(t.bone==lCalf)  return Mul(p,Axis(2,8.f*k));
+            if(t.bone==lFoot)  return Mul(p,Axis(2,-24.f*k));
+            if(t.bone==rThigh) return Mul(p,Axis(2,-6.f*k));
+            if(t.bone==rCalf)  return Mul(p,Axis(2,52.f*k));
+            if(t.bone==rFoot)  return Mul(p,Axis(2,-30.f*k));
+            if(t.bone==lArm)   return Mul(p,Axis(1,-72.f*k));
+            if(t.bone==rArm)   return Mul(p,Axis(1,26.f*k));
+            return p;
+        }
+        case kMvLong: {
+            // A dive: the body tipped level, the free arm reaching ahead, the legs together behind, toes pointed.
+            const float k=Smooth(0.f,1.f,u);
+            if(t.bone==root)   return Mul(p,Axis(0,82.f*k));
+            if(t.bone==spine1) return Mul(p,Axis(2,4.f*k));    // chest barely up: the whole body is the arrow
+            if(t.bone==head)   return Mul(p,Axis(2,24.f*k));   // looking ahead, not at the floor
+            // (v5.37: the free arm is aimed after the bake: Axis(2,150) folded it back against the belly.)
+            if(t.bone==rArm)   return Mul(p,Axis(1,18.f*k));
+            if(t.bone==lThigh||t.bone==rThigh) return Mul(Mul(p,Axis(2,-14.f*k)),Axis(1,mine*4.f*k));
+            if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,16.f*k));
+            if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,34.f*k));
+            return p;
+        }
+        case kMvJump2: {
+            // A bigger hop: the free arm flung high, the legs split front and back, then back to the jump pose.
+            const float k=Smooth(0.f,0.25f,u)*(1.f-Smooth(0.65f,1.f,u));
+            if(t.bone==lArm)   return Mul(p,Axis(1,-130.f*k));
+            if(t.bone==lForearm) return Mul(p,Axis(2,-20.f*k));
+            if(t.bone==rArm)   return Mul(p,Axis(1,30.f*k));
+            if(t.bone==spine1) return Mul(p,Axis(2,10.f*k));
+            if(t.bone==head)   return Mul(p,Axis(2,8.f*k));
+            if(t.bone==lThigh) return Mul(p,Axis(2,52.f*k));
+            if(t.bone==lCalf)  return Mul(p,Axis(2,40.f*k));
+            if(t.bone==rThigh) return Mul(p,Axis(2,-34.f*k));
+            if(t.bone==rCalf)  return Mul(p,Axis(2,58.f*k));
+            return p;
+        }
+        case kMvKick: {
+            // Pressed against the wall (a quick half tuck), then spread wide pushing off it.
+            const float press=Smooth(0.f,0.12f,u)*(1.f-Smooth(0.12f,0.3f,u));
+            const float spread=Smooth(0.15f,0.35f,u)*(1.f-Smooth(0.75f,1.f,u));
+            p=Tuck(t,p,0.5f*press);
+            if(t.bone==root)   return Mul(p,Axis(0,-14.f*spread));
+            if(t.bone==spine1) return Mul(p,Axis(2,12.f*spread));
+            if(t.bone==lArm)   return Mul(p,Axis(1,-85.f*spread));
+            if(t.bone==rArm)   return Mul(p,Axis(1,35.f*spread));
+            if(t.bone==lThigh||t.bone==rThigh) return Mul(Mul(p,Axis(1,-mine*24.f*spread)),Axis(2,-10.f*spread));
+            if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,20.f*spread));
+            return p;
+        }
+        case kMvPoundDrop:
+            return Tuck(t,p,0.8f);
+        case kMvPoundLand: {
+            // The impact: from the tuck straight into a deep squat, arms out, then up again.
+            const float k=1.f-Smooth(0.35f,1.f,u), tuck=1.f-Smooth(0.f,0.15f,u);
+            p=Tuck(t,p,0.8f*tuck);
+            p=Squat(t,p,k*(1.f-tuck),1.1f);
+            if(t.bone==lArm) return Mul(p,Axis(1,-45.f*k));
+            if(t.bone==rArm) return Mul(p,Axis(1,20.f*k));
+            return p;
+        }
+        case kMvJumpUp: {
+            // The springy jump: the free arm punched straight up, one knee high, the other leg trailing with the toes
+            // pointed, the chest a little back and the eyes up. Held while Santa rises.
+            // v5.37: the arms are aimed after the bake (AimBones): Axis(1,-150) on the upper arm swung it out sideways.
+            const float k=Smooth(0.f,1.f,u);
+            if(t.bone==spine1)   return Mul(p,Axis(2,8.f*k));
+            if(t.bone==head)     return Mul(p,Axis(2,10.f*k));
+            if(t.bone==lThigh)   return Mul(p,Axis(2,78.f*k));
+            if(t.bone==lCalf)    return Mul(p,Axis(2,96.f*k));
+            if(t.bone==lFoot)    return Mul(p,Axis(2,-18.f*k));
+            if(t.bone==rThigh)   return Mul(p,Axis(2,-14.f*k));
+            if(t.bone==rCalf)    return Mul(p,Axis(2,26.f*k));
+            if(t.bone==rFoot)    return Mul(p,Axis(2,22.f*k));
+            return p;
+        }
+        case kMvLand: {
+            // A quick give at the knees on landing, the free arm out a little for balance, then up again.
+            // v5.37: the arms come down from the fall pose (aimed after the bake), the hat follows through.
+            const float k=Smooth(0.f,0.3f,u)*(1.f-Smooth(0.45f,1.f,u));
+            p=Squat(t,p,k,0.6f);
+            return p;
+        }
+        case kMvJumpArc: {
+            // v5.37 the Lively jump, phase-driven by the vertical speed: take-off (0) -> rise -> top (0.5) -> fall (1).
+            // Body and legs here; the arms and the hat are aimed after the bake. (foot: 2- toes up, + pointed.)
+            const float off=1.f-Smooth(0.f,0.16f,u);
+            const float rise=Smooth(0.04f,0.2f,u)*(1.f-Smooth(0.42f,0.56f,u));
+            const float top=Smooth(0.38f,0.5f,u)*(1.f-Smooth(0.56f,0.68f,u));
+            const float fall=Smooth(0.55f,0.8f,u);
+            if(t.bone==root)   return Mul(p,Axis(0,6.f*off+2.f*rise-4.f*fall));
+            if(t.bone==spine1) return Mul(p,Axis(2,-4.f*off+7.f*rise+2.f*top-3.f*fall));
+            if(t.bone==head)   return Mul(p,Axis(2,6.f*rise-8.f*top-10.f*fall));
+            // The push (legs long, toes pointed) -> the leading knee up, the other trailing -> a short tuck at the top ->
+            // both legs reaching down for the ground, a little bent, toes up.
+            if(t.bone==lThigh) return Mul(p,Axis(2,-6.f*off+58.f*rise+40.f*top+18.f*fall));
+            if(t.bone==lCalf)  return Mul(p,Axis(2,4.f*off+76.f*rise+62.f*top+26.f*fall));
+            if(t.bone==lFoot)  return Mul(p,Axis(2,20.f*off+10.f*rise-4.f*top-10.f*fall));
+            if(t.bone==rThigh) return Mul(p,Axis(2,-12.f*off+10.f*rise+34.f*top+10.f*fall));
+            if(t.bone==rCalf)  return Mul(p,Axis(2,8.f*off+48.f*rise+58.f*top+30.f*fall));
+            if(t.bone==rFoot)  return Mul(p,Axis(2,24.f*off+18.f*rise-6.f*fall));
+            return p;
+        }
+        case kMvSettle: {
+            // v5.37 stopping from a run: the weight rocks forward, back a little past upright, then settles.
+            const float fwd=Smooth(0.f,0.2f,u)*(1.f-Smooth(0.2f,0.5f,u)), back=Smooth(0.35f,0.55f,u)*(1.f-Smooth(0.6f,1.f,u));
+            p=Squat(t,p,0.25f*fwd,1.f);
+            if(t.bone==root)   return Mul(p,Axis(0,7.f*fwd-3.f*back));
+            if(t.bone==spine1) return Mul(p,Axis(2,-5.f*fwd+3.f*back));
+            if(t.bone==head)   return Mul(p,Axis(2,4.f*fwd-2.f*back));
+            return p;
+        }
+        // ---- v5.30 Adventurer. The sack arm (right): Axis 0+ raises it overhead, Axis 1+ swings it out to the
+        // side (probe sheets); spine1 / root Axis 0 / 1 turn the body (yaw), which sweeps the held-out arm.
+        case kMvHang: {
+            // Both arms up on the edge, the body hanging, the legs a little bent.
+            const float k=Smooth(0.f,1.f,u);
+            if(t.bone==lArm)   return Mul(p,Axis(1,-160.f*k));
+            if(t.bone==rArm)   return Mul(p,Axis(0,140.f*k));
+            if(t.bone==lThigh||t.bone==rThigh) return Mul(p,Axis(2,(t.bone==lThigh?18.f:8.f)*k));
+            if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,26.f*k));
+            if(t.bone==lFoot||t.bone==rFoot)   return Mul(p,Axis(2,14.f*k));
+            if(t.bone==head)   return Mul(p,Axis(2,12.f*k));   // looking up at the edge
+            return p;
+        }
+        case kMvClimb: {
+            // Pull up (arms from overhead down to a push), the left knee comes up onto the edge, then stand.
+            const float pull=1.f-Smooth(0.f,0.55f,u), knee=Smooth(0.25f,0.55f,u)*(1.f-Smooth(0.75f,1.f,u));
+            const float lean=Smooth(0.2f,0.5f,u)*(1.f-Smooth(0.8f,1.f,u));
+            if(t.bone==lArm)   return Mul(p,Axis(1,-160.f*pull-20.f*(1.f-pull)*(1.f-Smooth(0.8f,1.f,u))));
+            if(t.bone==rArm)   return Mul(p,Axis(0,140.f*pull));
+            if(t.bone==root)   return Mul(p,Axis(0,28.f*lean));
+            if(t.bone==lThigh) return Mul(p,Axis(2,92.f*knee));
+            if(t.bone==lCalf)  return Mul(p,Axis(2,110.f*knee));
+            if(t.bone==rThigh) return Mul(p,Axis(2,-10.f*knee));
+            if(t.bone==rCalf)  return Mul(p,Axis(2,30.f*knee));
+            return p;
+        }
+        case kMvSideHopL: case kMvSideHopR: {
+            // A quick sideways hop: the body leans into it, the knees tuck a little.
+            // v5.33: a clearer tuck, the arms out for balance.
+            const float k=Smooth(0.f,0.2f,u)*(1.f-Smooth(0.7f,1.f,u)), side=id==kMvSideHopR?1.f:-1.f;
+            p=Tuck(t,p,0.7f*k);
+            if(t.bone==root) return Mul(p,Axis(2,-side*22.f*k));
+            if(t.bone==lArm) return Mul(p,Axis(1,-70.f*k));
+            if(t.bone==rArm) return Mul(p,Axis(1,30.f*k));
+            return p;
+        }
+        case kMvReady: {
+            // v5.33: the combat stance while locked on: side-on, knees bent, the sack held out low and ready, the free
+            // arm forward, the eyes on the target.
+            const float k=Smooth(0.f,1.f,u);
+            p=Squat(t,p,0.3f*k,1.f);
+            if(t.bone==root)     return Mul(p,Axis(1,16.f*k));
+            if(t.bone==spine1)   return Mul(p,Axis(0,-6.f*k));
+            if(t.bone==head)     return Mul(p,Axis(0,-10.f*k));
+            if(t.bone==rArm)     return Mul(Mul(p,Axis(1,32.f*k)),Axis(2,14.f*k));
+            if(t.bone==rForearm) return Mul(p,Axis(2,28.f*k));
+            if(t.bone==lArm)     return Mul(p,Axis(2,26.f*k));
+            if(t.bone==lForearm) return Mul(p,Axis(2,36.f*k));
+            return p;
+        }
+        case kMvGuard: {
+            // The sack held up in front, the free arm forward, a low ready stance.
+            const float k=Smooth(0.f,1.f,u);
+            p=Squat(t,p,0.35f*k,1.f);
+            if(t.bone==rArm)     return Mul(p,Axis(2,48.f*k));
+            if(t.bone==rForearm) return Mul(p,Axis(2,40.f*k));
+            if(t.bone==lArm)     return Mul(p,Axis(2,34.f*k));
+            if(t.bone==lForearm) return Mul(p,Axis(2,30.f*k));
+            return p;
+        }
+        case kMvSwipe1: case kMvSwipe2: {
+            // v5.33: wind up (the sack drawn back, the elbow bent), step in with the left foot, the hips lead the
+            // swing and the chest whips round after them, the arm straightens through it; a held follow-through.
+            const float dir=id==kMvSwipe1?1.f:-1.f;
+            const float wind=Smooth(0.f,0.22f,u), back=Smooth(0.75f,1.f,u);
+            const float hips=Smooth(0.18f,0.45f,u), chest=Smooth(0.22f,0.52f,u);
+            const float rootYaw=dir*(35.f*wind-95.f*hips)*(1.f-back);
+            const float chestYaw=dir*(55.f*wind-135.f*chest)*(1.f-back);
+            const float out=Smooth(0.f,0.18f,u)*(1.f-back);
+            const float step=Smooth(0.12f,0.38f,u)*(1.f-back);
+            const float elbow=wind*(1.f-chest);
+            p=Squat(t,p,0.45f*out,1.f);
+            if(t.bone==root)     return Mul(Mul(p,Axis(1,rootYaw)),Axis(0,5.f*step));
+            if(t.bone==spine1)   return Mul(p,Axis(0,chestYaw));
+            if(t.bone==head)     return Mul(p,Axis(0,-0.5f*(rootYaw+chestYaw)));   // eyes stay on the target
+            if(t.bone==rArm)     return Mul(Mul(p,Axis(1,80.f*out)),Axis(0,18.f*out));
+            if(t.bone==rForearm) return Mul(p,Axis(2,45.f*elbow));
+            if(t.bone==lArm)     return Mul(Mul(p,Axis(1,-40.f*out)),Axis(2,22.f*chest*(1.f-back)));
+            if(t.bone==lThigh)   return Mul(p,Axis(2,14.f*step));
+            if(t.bone==lCalf)    return Mul(p,Axis(2,8.f*step));
+            if(t.bone==rThigh)   return Mul(p,Axis(2,-8.f*step));
+            if(t.bone==rCalf)    return Mul(p,Axis(2,14.f*step));
+            return p;
+        }
+        case kMvSlam: {
+            // v5.33: a crouch and the sack drawn up overhead with the chest arched back, a step in, then brought
+            // down hard in front with a deep bend, held a moment on the ground before standing.
+            const float raise=Smooth(0.f,0.3f,u), down=Smooth(0.3f,0.45f,u), back=Smooth(0.75f,1.f,u);
+            const float arm=(120.f*raise-140.f*down)*(1.f-back);
+            const float bend=down*(1.f-back);
+            const float dip=Smooth(0.f,0.12f,u)*(1.f-Smooth(0.12f,0.3f,u));
+            const float step=Smooth(0.15f,0.4f,u)*(1.f-back);
+            p=Squat(t,p,0.3f*dip+0.75f*bend,1.f);
+            if(t.bone==rArm)     return Mul(p,Axis(0,arm));
+            if(t.bone==rForearm) return Mul(p,Axis(2,30.f*raise*(1.f-down)));
+            if(t.bone==spine1)   return Mul(p,Axis(2,14.f*raise*(1.f-down)-32.f*bend));
+            if(t.bone==head)     return Mul(p,Axis(2,10.f*bend));
+            if(t.bone==lArm)     return Mul(p,Axis(1,-30.f*raise*(1.f-down)-45.f*bend));
+            if(t.bone==lThigh)   return Mul(p,Axis(2,26.f*step));
+            if(t.bone==lCalf)    return Mul(p,Axis(2,20.f*step));
+            if(t.bone==rThigh)   return Mul(p,Axis(2,-12.f*step));
+            return p;
+        }
+        case kMvSpinAtk: {
+            // One full turn with the sack held straight out, low on the knees.
+            const float out=Smooth(0.f,0.15f,u)*(1.f-Smooth(0.85f,1.f,u));
+            p=Squat(t,p,0.5f*out,1.f);
+            if(t.bone==root) return Mul(p,Axis(1,360.f*Smooth(0.05f,0.9f,u)));
+            if(t.bone==rArm) return Mul(p,Axis(1,80.f*out));
+            if(t.bone==lArm) return Mul(p,Axis(1,-60.f*out));
+            return p;
+        }
+        case kMvJumpAtk: {
+            // In the air: the sack raised overhead, the knees drawn up, ready to bring it down.
+            const float k=Smooth(0.f,1.f,u);
+            p=Tuck(t,p,0.35f*k);
+            if(t.bone==rArm) return Mul(p,Axis(0,120.f*k));
+            if(t.bone==lArm) return Mul(p,Axis(1,-45.f*k));
+            return p;
+        }
+        case kMvJumpAtkLand: {
+            // Landing: the sack brought down on the ground in front, a deep crouch, then up.
+            const float down=Smooth(0.f,0.3f,u), rise=Smooth(0.5f,1.f,u);
+            p=Squat(t,p,0.8f*down*(1.f-rise),1.f);
+            if(t.bone==rArm)   return Mul(p,Axis(0,(120.f-140.f*down)*(1.f-rise)));
+            if(t.bone==spine1) return Mul(p,Axis(2,-24.f*down*(1.f-rise)));
+            return p;
+        }
+        case kMvKnock: {
+            // Thrown back by a hit: the body tips back, the arms fly out (v5.33: a sharper jolt first, further back).
+            const float k=Smooth(0.f,0.12f,u)*(1.f-Smooth(0.6f,1.f,u));
+            p=Tuck(t,p,0.4f*k);
+            if(t.bone==spine1) return Mul(p,Axis(2,14.f*k));
+            if(t.bone==root) return Mul(p,Axis(0,-34.f*k));
+            if(t.bone==lArm) return Mul(p,Axis(1,-70.f*k));
+            if(t.bone==rArm) return Mul(p,Axis(1,45.f*k));
+            if(t.bone==head) return Mul(p,Axis(2,15.f*k));
+            return p;
+        }
+        // ---- v5.36 Whirlwind ----
+        case kMvWhirl: {
+            // Two fast turns on bent knees, both arms flung out wide (the sack swinging round), the chest a little forward.
+            const float out=Smooth(0.f,0.12f,u)*(1.f-Smooth(0.88f,1.f,u));
+            p=Squat(t,p,0.35f*out,1.f);
+            if(t.bone==root)     return Mul(p,Axis(1,720.f*Smooth(0.04f,0.94f,u)));
+            if(t.bone==rArm)     return Mul(p,Axis(1,85.f*out));
+            if(t.bone==rForearm) return Mul(p,Axis(2,-10.f*out));
+            if(t.bone==lArm)     return Mul(p,Axis(1,-85.f*out));
+            if(t.bone==spine1)   return Mul(p,Axis(2,-8.f*out));
+            return p;
+        }
+        case kMvSlide: {
+            // Low and leaning back, the left leg stretched out ahead with the toes up, the right one folded under,
+            // the free arm out behind for balance and the sack arm out to the side. Held while sliding.
+            const float k=Smooth(0.f,1.f,u);
+            if(t.bone==root)   return Mul(p,Axis(0,-38.f*k));
+            if(t.bone==spine1) return Mul(p,Axis(2,-12.f*k));
+            if(t.bone==head)   return Mul(p,Axis(2,-6.f*k));
+            if(t.bone==lThigh) return Mul(p,Axis(2,70.f*k));
+            if(t.bone==lCalf)  return Mul(p,Axis(2,6.f*k));
+            if(t.bone==lFoot)  return Mul(p,Axis(2,24.f*k));
+            if(t.bone==rThigh) return Mul(p,Axis(2,40.f*k));
+            if(t.bone==rCalf)  return Mul(p,Axis(2,120.f*k));
+            if(t.bone==rFoot)  return Mul(p,Axis(2,-30.f*k));
+            if(t.bone==lArm)   return Mul(p,Axis(1,-50.f*k));
+            if(t.bone==rArm)   return Mul(p,Axis(1,40.f*k));
+            return p;
+        }
+        case kMvFlop: case kMvFlopLand: {
+            // The belly flop: the body tipped flat face down, arms and legs spread wide, the head up. The landing
+            // starts flat on the floor, holds a moment, then pushes back up to standing.
+            const float k=id==kMvFlop ? Smooth(0.f,1.f,u) : 1.f-Smooth(0.45f,1.f,u);
+            const float push=id==kMvFlopLand ? Smooth(0.35f,0.6f,u)*(1.f-Smooth(0.85f,1.f,u)) : 0.f;
+            if(t.bone==root)     return Mul(p,Axis(0,85.f*k));
+            if(t.bone==spine1)   return Mul(p,Axis(2,10.f*k));
+            if(t.bone==head)     return Mul(p,Axis(2,30.f*k));
+            if(t.bone==lArm)     return Mul(p,Axis(1,-100.f*k+30.f*push));
+            if(t.bone==rArm)     return Mul(p,Axis(1,90.f*k-25.f*push));
+            if(t.bone==lForearm||t.bone==rForearm) return Mul(p,Axis(2,30.f*push));
+            if(t.bone==lThigh||t.bone==rThigh) return Mul(Mul(p,Axis(1,mine*22.f*k)),Axis(2,-12.f*k));
+            if(t.bone==lCalf||t.bone==rCalf)   return Mul(p,Axis(2,14.f*k));
+            return p;
+        }
+        default: return p;
+        }
+    });
+    if(id==kMvCrouch || id==kMvSkid || id==kMvPoundLand || id==kMvLand ||
+       id==kMvGuard || id==kMvReady || id==kMvSwipe1 || id==kMvSwipe2 || id==kMvSlam || id==kMvSpinAtk || id==kMvJumpAtkLand || id==kMvWhirl ||
+       id==kMvSettle) GroundBoots(c,idle,bones,samples,false,1.f);
+    // v5.37: arms (and the hat) aimed by direction in the chest's idle frame (+Y up, -Z forward, +X Santa's left).
+    uint32_t hat=0;
+    for(const Bone& b:bones) if(b.name=="Bip01Ponytail1") hat=b.hash;
+    if(id==kMvJumpUp) AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
+        const float k=Smooth(0.f,1.f,u);
+        a.push_back({lArm,Dir(0.15f,1.f,-0.15f),k});        // the fist punched straight up
+        a.push_back({lForearm,Dir(0.1f,1.f,-0.2f),k});
+        a.push_back({rArm,Dir(-0.3f,-0.85f,0.4f),0.4f*k});  // the sack drawn back a little
+    });
+    if(id==kMvJumpArc) AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
+        const float off=1.f-Smooth(0.f,0.16f,u);
+        const float rise=Smooth(0.04f,0.2f,u)*(1.f-Smooth(0.42f,0.56f,u));
+        const float top=Smooth(0.38f,0.5f,u)*(1.f-Smooth(0.56f,0.68f,u));
+        const float fall=Smooth(0.55f,0.8f,u);
+        // The free arm swings forward and up with the push, is high at the rise, opens out at the top and stays up and
+        // out for balance in the fall; the elbow follows a little behind.
+        a.push_back({lArm,Blend({{off,Dir(0.25f,-0.35f,-0.9f)},{rise,Dir(0.3f,0.85f,-0.4f)},{top,Dir(0.8f,0.45f,-0.2f)},{fall,Dir(0.75f,0.6f,0.1f)}}),1.f});
+        a.push_back({lForearm,Blend({{off,Dir(0.2f,-0.1f,-1.f)},{rise,Dir(0.15f,0.95f,-0.3f)},{top,Dir(0.85f,0.5f,-0.1f)},{fall,Dir(0.6f,0.8f,0.f)}}),1.f});
+        // The sack arm stays low (the sack's weight) and drifts out to the side as Santa falls.
+        a.push_back({rArm,Blend({{off,Dir(-0.25f,-0.85f,0.45f)},{rise,Dir(-0.3f,-0.9f,0.3f)},{top,Dir(-0.55f,-0.75f,0.15f)},{fall,Dir(-0.7f,-0.45f,0.1f)}}),0.7f});
+        // The hat's tip lags: down while rising, up in the fall.
+        if(hat) a.push_back({hat,Blend({{off+rise,Dir(0.1f,-0.65f,0.75f)},{top,Dir(0.1f,-0.1f,1.f)},{fall,Dir(0.1f,0.6f,0.8f)}}),0.6f});
+    });
+    if(id==kMvLong) AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
+        // The dive: the free arm reaching ahead past the head (the chest frame turns with the body, so that is "up").
+        const float k=Smooth(0.f,1.f,u);
+        a.push_back({lArm,Dir(0.2f,1.f,-0.25f),k});
+        a.push_back({lForearm,Dir(0.15f,1.f,-0.3f),k});
+    });
+    if(id==kMvLand) AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
+        // From the fall's balance pose the free arm drops past the body a little, then settles at rest.
+        const float s=Smooth(0.15f,0.5f,u), w=1.f-Smooth(0.55f,1.f,u);
+        a.push_back({lArm,Blend({{1.f-s,Dir(0.7f,0.45f,-0.1f)},{s,Dir(0.3f,-0.9f,-0.3f)}}),w});
+        if(hat) a.push_back({hat,Dir(0.1f,0.4f,0.9f),0.5f*(1.f-Smooth(0.f,0.6f,u))});
+    });
+    if(id==kMvSettle) AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
+        const float fwd=Smooth(0.f,0.2f,u)*(1.f-Smooth(0.2f,0.6f,u));
+        a.push_back({lArm,Dir(0.2f,-0.6f,-0.75f),0.8f*fwd});
+        a.push_back({rArm,Dir(-0.3f,-0.8f,-0.5f),0.4f*fwd});
+        if(hat) a.push_back({hat,Dir(0.1f,-0.5f,0.85f),0.5f*fwd});
+    });
+    if(id==kMvLong || id==kMvFlop) PinBone(c,idle,bones,spine,samples);
+    if(id==kMvSlide || id==kMvFlopLand) GroundBody(c,idle,bones,samples);   // v5.36: low / lying on the floor
+    if(id==kMvSpinAtk || id==kMvWhirl) CloseFullTurn(c,root);   // whole turns: back where it started without a seam
+    c.loop=0;
+    return c;
+}
+
+Clip MakeProbe(const Clip& idle, int set) {
+    struct T { uint32_t bone; int axis; float deg; };
+    static const T sets[3][12] = {
+        { {0,0,0}, {lCalf,2,-60}, {lFoot,2,-30}, {lFoot,2,30}, {rCalf,2,-60}, {lToe,2,30}, {lToe,2,-30}, {lArm,0,-40}, {lArm,1,-40}, {lArm,2,-40}, {rArm,1,-40}, {rArm,2,-40} },
+        { {0,0,0}, {lArm,0,40}, {lArm,1,40}, {lArm,2,40}, {rArm,0,40}, {rArm,1,40}, {rArm,2,40}, {lForearm,2,40}, {rForearm,2,40}, {lClavicle,1,30}, {lClavicle,2,30}, {lForearm,1,40} },
+        { {0,0,0}, {spine,0,30}, {spine,1,30}, {spine,2,30}, {pelvis,0,30}, {pelvis,1,30}, {pelvis,2,30}, {head,0,30}, {head,1,30}, {head,2,30}, {ponytail,1,40}, {ponytail,2,40} } };
+    return Bake(idle,12,1.f,false,[&](const Track& t,float u,Vec4 p){
+        const T& k=sets[set][int(u*11.f+0.5f)];
+        if(t.kind==1 && k.bone && t.bone==k.bone) p=Mul(p,Axis(k.axis,k.deg));
+        return p;
+    });
+}
+void RuntimeClip::Bind(const char* label) {
+    native={};native.loop=clip.loop;native.duration=clip.duration;native.trackCount=uint32_t(clip.tracks.size());
+    native.tracks={clip.tracks.data(),clip.tracks.data(),uint32_t(clip.tracks.size()),uint32_t(clip.tracks.size())};
+    native.times={clip.times.data(),clip.times.data(),uint32_t(clip.times.size()),uint32_t(clip.times.size())};
+    native.values={clip.values.data(),clip.values.data(),uint32_t(clip.values.size()),uint32_t(clip.values.size())};
+    std::strncpy(native.name,label,15);native.nameLength=uint32_t(std::strlen(native.name));
+}
+}

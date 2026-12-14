@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — v7: ledge grab, belly slide, wall run, move animations, gameplay styles
+
+- **Scene rays**: the mod now asks PhysX for rays against the level (wall and ground normals, ledge tops). It
+  confirms them once on solid ground (`ray: works`) and turns the ray moves off if anything fails.
+- **New Experimental moves**:
+  - Ledge grab + climb: reach a ledge 0.9-2.1 m up in the air to hang. Jump or push forward to climb; back or
+    B / Left Ctrl lets go. Ledges under 1.4 m are vaulted straight over.
+  - Belly slide (B / Left Ctrl while running): a burst that eases back to the run. Down slopes it keeps going and
+    speeds up while held (up to 2x run). Jump out of it for a low, fast long jump. It knocks creatures over.
+  - Wall run: running fast along a wall in the air carries Santa along it for up to 0.8 s; jump kicks off.
+  - The wall jump now uses the wall's real normal.
+- **Move animations**: hang, climb, slide, long-jump dive, wall kick and the pound's tumble / drop / landing play
+  their own clips. They are generated in memory from Santa's installed rig and played by the game's animation
+  player; nothing in the game files changes. "Move animations" Off keeps the stock clips.
+- **Gameplay styles** (Quick setup > Preset): Classic, Recommended, Turbo, Explorer, Acrobat, Speedrunner, Moon.
+  Each sets every gameplay setting (assists, camera, moves, experimental moves); any change afterwards shows
+  Custom. A Style line describes the current one.
+- The ray and animation code is ported from the author's earlier santa-patcher project.
+
 ## Unreleased — v6: cleaner gift finder, Experimental moves
 
 - **Gift finder** in the style of the game's present counter: the candy-cane arrow, the present of the target's

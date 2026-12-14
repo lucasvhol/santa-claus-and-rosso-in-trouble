@@ -4,6 +4,8 @@
 #include "game/game_api.hpp"
 #include "gameplay/analog_move.hpp"
 #include "gameplay/exp_math.hpp"
+#include "game/scene_ray.hpp"
+#include "anim/anim_data.hpp"
 #include "gameplay/travel.hpp"
 #include "menu/native_menu.hpp"
 
@@ -119,11 +121,29 @@ void ResetDash() {
 }
 
 // ---- experimental moves (Experimental page) --------------------------------------------------------------
-// One owner per physics step: Pound > Dash / air dash > wall kick; then the soft effects (hop carry, wall slide,
-// glide, low gravity) only touch what no owner holds.
-enum class Exp { None, WallKick, PoundHover, PoundSlam };
+// One owner per physics step: Hang / Climb > Pound > Dash / air dash > wall kick > wall run > slide; then the soft
+// effects (hop / long-jump carry, wall slide, glide, low gravity) only touch what no owner holds.
+enum class Exp { None, WallKick, PoundHover, PoundSlam, Hang, Climb, WallRun, Slide };
 Exp g_exp = Exp::None;
 float g_expTime = 0.f;
+double g_stateAt = 0.0;          // when the current state started (animation phase, serial)
+// v7: ledge grab / climb
+float g_ledgeTop = 0.f, g_hangY = 0.f, g_toWallX = 0.f, g_toWallZ = 1.f;
+float g_climbUp = 0.45f, g_climbFwd = 0.2f, g_climbStartY = 0.f, g_lastClimbY = 0.f;
+int g_climbStuck = 0;
+double g_ledgeCooldownUntil = 0.0;
+bool g_hangFwdReleased = false, g_fwdPrev = false;
+uint32_t g_rayStep = 0;
+// v7: wall run
+float g_runNX = 0.f, g_runNZ = 0.f, g_runTX = 0.f, g_runTZ = 0.f, g_runSpeed = 0.f;
+double g_wallRunCooldownUntil = 0.0;
+// v7: belly slide and its long jump
+float g_slideDirX = 0.f, g_slideDirZ = 1.f, g_slideSpeed = 0.f, g_slopeAccel = 0.f;
+bool g_slideHeld = false;
+double g_slideEndAt = -1.0;
+bool g_longJump = false;
+float g_longSpeed = 0.f;
+double g_longAt = 0.0, g_kickAnimAt = -1.0;
 float g_kickX = 0.f, g_kickZ = 0.f;
 double g_wallAt = -1.0;          // last wall contact in the air
 float g_wallNX = 0.f, g_wallNZ = 0.f;
@@ -143,9 +163,18 @@ constexpr float kWallSlide = 2.5f;         // m/s max fall against a wall
 constexpr float kGlideFall = 1.8f;
 constexpr float kPoundHover = 0.15f, kPoundSpeed = 20.f;
 constexpr float kGravity = 9.2f;           // global.txt
+constexpr float kWallRunTime = 0.8f;
+constexpr float kSlideTime = 0.5f;
+
+void SetExp(Exp e) {
+    g_exp = e;
+    g_expTime = 0.f;
+    g_stateAt = Now();
+}
 
 bool ExpOn() { const auto& c = Cfg(); return c.gameplay_enabled && c.experimental; }
 bool Pounding() { return g_exp == Exp::PoundHover || g_exp == Exp::PoundSlam; }
+bool OnLedge() { return g_exp == Exp::Hang || g_exp == Exp::Climb; }
 
 void ExpLog(const char* fmt, ...) {
     if (++g_expLogs > 40) return;
@@ -159,6 +188,9 @@ void ExpLog(const char* fmt, ...) {
 
 void ResetExp() {
     g_exp = Exp::None;
+    g_longJump = false;
+    g_slideEndAt = -1.0;
+    g_kickAnimAt = -1.0;
     g_wallAt = -1.0;
     g_wallJumps = 0;
     g_hopActive = false;
@@ -365,8 +397,106 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     const bool airborne = AirTime() > 0.f || !g_prevGround;
     const float vyBefore = GetVy();
     bool ownsY = false;
+    game::Vec3 feet{};
+    const bool haveFeet = game::GetPos(feet);
+    if (haveFeet && !game::ray::Usable()) game::ray::Confirm(self, feet.x, feet.y, feet.z, !airborne);
+    const bool rays = xon && haveFeet && game::ray::Usable();
+    const float run = std::max(1.f, game::MoveSpeed());
 
-    if (Pounding()) {
+    // v7: ledge grab (in the air, moving toward a wall, not rising fast). Rays on every 2nd step only.
+    if (rays && xc.exp_ledge_grab && airborne && g_exp == Exp::None && g_dash == DashState::None && g_forwardHeld &&
+        vyBefore < 3.f && AirTime() > 0.1f && Now() >= g_ledgeCooldownUntil && (++g_rayStep & 1) == 0) {
+        game::ray::Hit wall, top, room;
+        if (game::ray::Cast(self, feet.x, feet.y + 1.0f, feet.z, fx, 0.f, fz, 0.8f, wall) == 1 &&
+            wall.nx * fx + wall.nz * fz < -0.6f && std::fabs(wall.ny) < 0.4f) {
+            const float px = feet.x + fx * (wall.dist + 0.3f), pz = feet.z + fz * (wall.dist + 0.3f);
+            const float from = feet.y + 2.4f;
+            if (game::ray::Cast(self, px, from, pz, 0.f, -1.f, 0.f, 2.4f, top) == 1 && top.dist > 0.05f && top.ny > 0.7f) {
+                const float topY = from - top.dist, ht = topY - feet.y;
+                const int kind = exp::LedgeKind(ht);
+                const float nl = std::sqrt(wall.nx * wall.nx + wall.nz * wall.nz);
+                if (kind && nl > 0.01f && game::ray::Cast(self, px, topY + 0.05f, pz, 0.f, 1.f, 0.f, 1.8f, room) == 0) {
+                    g_toWallX = -wall.nx / nl;
+                    g_toWallZ = -wall.nz / nl;
+                    g_ledgeTop = topY;
+                    if (uint8_t* pl = game::Player()) game::WriteF(pl + game::kPlayerYaw, exp::YawFacing(g_toWallX, g_toWallZ));
+                    game::SetVelocity(game::Vec3{ 0.f, 0.f, 0.f });
+                    g_hopActive = false;
+                    g_longJump = false;
+                    g_climbStartY = feet.y;
+                    g_lastClimbY = feet.y;
+                    g_climbStuck = 0;
+                    if (kind == 1) {
+                        g_climbUp = 0.25f; g_climbFwd = 0.15f;
+                        SetExp(Exp::Climb);
+                        ExpLog("ledge: vault (%.2f m)", double(ht));
+                    } else {
+                        g_hangY = topY - 1.55f;
+                        g_hangFwdReleased = false;
+                        SetExp(Exp::Hang);
+                        ExpLog("ledge: grab at %.2f m", double(ht));
+                    }
+                }
+            }
+        }
+    }
+    // v7: wall run (in the air, fast, moving along a wall on Santa's left or right).
+    if (rays && xc.exp_wall_run && airborne && g_exp == Exp::None && g_dash == DashState::None && g_forwardHeld &&
+        AirTime() > 0.08f && Now() >= g_wallRunCooldownUntil && g_lastAirSpeed >= 0.8f * run && (++g_rayStep & 1) == 0) {
+        const float horiz = std::sqrt(d.x * d.x + d.z * d.z);
+        const float mx = horiz > 1e-5f ? d.x / horiz : fx, mz = horiz > 1e-5f ? d.z / horiz : fz;
+        for (int side : { 1, -1 }) {
+            const float sx = fz * float(side), sz = -fx * float(side);   // Santa's right is (cos yaw, -sin yaw)
+            game::ray::Hit w;
+            if (game::ray::Cast(self, feet.x, feet.y + 0.9f, feet.z, sx, 0.f, sz, 0.7f, w) != 1 || std::fabs(w.ny) > 0.3f) continue;
+            const float nl = std::sqrt(w.nx * w.nx + w.nz * w.nz);
+            if (nl < 0.01f || !exp::WallRunOk(mx, mz, w.nx, w.nz)) continue;
+            g_runNX = w.nx / nl;
+            g_runNZ = w.nz / nl;
+            const float dot = mx * g_runNX + mz * g_runNZ;
+            float tx = mx - dot * g_runNX, tz = mz - dot * g_runNZ;
+            const float tl = std::sqrt(tx * tx + tz * tz);
+            if (tl < 0.1f) continue;
+            g_runTX = tx / tl;
+            g_runTZ = tz / tl;
+            g_runSpeed = std::clamp(g_lastAirSpeed, run, 2.2f * run);
+            g_hopActive = false;
+            g_longJump = false;
+            SetExp(Exp::WallRun);
+            ExpLog("wall run (%s side, %.1f m/s)", side > 0 ? "right" : "left", double(g_runSpeed));
+            break;
+        }
+    }
+
+    if (g_exp == Exp::Hang) {
+        // Hanging from the ledge: held at the hanging height, still.
+        g_dash = DashState::None;
+        g_dashJump = false;
+        d.x = d.z = 0.f;
+        d.y = haveFeet ? std::clamp(g_hangY - feet.y, -4.f * dt, 4.f * dt) : 0.f;
+        SetVy(0.f);
+        ownsY = true;
+    } else if (g_exp == Exp::Climb) {
+        // Up to the top, then forward onto it.
+        g_expTime += dt;
+        const float t = g_expTime, up = g_climbUp, total = g_climbUp + g_climbFwd;
+        d.x = d.z = 0.f;
+        if (t < up) {
+            d.y = (g_ledgeTop + 0.15f - g_climbStartY) / up * dt;
+        } else {
+            d.y = 0.f;
+            d.x = g_toWallX * (0.5f / g_climbFwd) * dt;
+            d.z = g_toWallZ * (0.5f / g_climbFwd) * dt;
+        }
+        SetVy(0.f);
+        ownsY = true;
+        if (haveFeet && t < up) {
+            g_climbStuck = feet.y <= g_lastClimbY + 0.001f ? g_climbStuck + 1 : 0;
+            g_lastClimbY = feet.y;
+        }
+        if (t >= total) { g_exp = Exp::None; ExpLog("ledge: up"); }
+        else if (g_climbStuck > 6 && t > 0.1f) { g_exp = Exp::None; g_ledgeCooldownUntil = Now() + 0.5; ExpLog("ledge: climb blocked"); }
+    } else if (Pounding()) {
         // Ground pound: a short hover, then straight down.
         g_expTime += dt;
         g_dash = DashState::None;
@@ -376,7 +506,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         if (g_exp == Exp::PoundHover) {
             d.y = 0.f;
             SetVy(0.f);
-            if (g_expTime >= kPoundHover) { g_exp = Exp::PoundSlam; g_expTime = 0.f; }
+            if (g_expTime >= kPoundHover) SetExp(Exp::PoundSlam);
         } else {
             d.y = -kPoundSpeed * dt;
             SetVy(-kPoundSpeed);
@@ -398,6 +528,46 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         d.x = g_kickX * kKickOut * dt;
         d.z = g_kickZ * kKickOut * dt;
         if (g_expTime >= kKickTime) g_exp = Exp::None;
+    } else if (g_exp == Exp::WallRun) {
+        // Along the wall: a small rise then a sink, pressed lightly against it.
+        g_expTime += dt;
+        const float vy = 1.6f - 4.f * g_expTime;
+        d.x = (g_runTX * g_runSpeed - g_runNX * 0.5f) * dt;
+        d.z = (g_runTZ * g_runSpeed - g_runNZ * 0.5f) * dt;
+        d.y = vy * dt;
+        SetVy(vy);
+        ownsY = true;
+        bool keep = g_expTime < kWallRunTime && g_forwardHeld;
+        if (keep && rays && (g_rayStep++ % 3) == 0) {
+            game::ray::Hit w;
+            keep = game::ray::Cast(self, feet.x, feet.y + 0.9f, feet.z, -g_runNX, 0.f, -g_runNZ, 1.0f, w) == 1;
+        }
+        if (!keep) {
+            g_exp = Exp::None;
+            g_wallRunCooldownUntil = Now() + 0.3;
+        }
+    } else if (g_exp == Exp::Slide) {
+        // Belly slide: steer toward the facing; downhill it speeds up while held, on the flat it eases to the run.
+        g_expTime += dt;
+        g_slideDirX += (fx - g_slideDirX) * std::min(1.f, 4.f * dt);
+        g_slideDirZ += (fz - g_slideDirZ) * std::min(1.f, 4.f * dt);
+        const float l = std::sqrt(g_slideDirX * g_slideDirX + g_slideDirZ * g_slideDirZ);
+        if (l > 1e-4f) { g_slideDirX /= l; g_slideDirZ /= l; }
+        g_slopeAccel = 0.f;
+        if (rays && (g_rayStep++ & 1) == 0) {
+            game::ray::Hit gnd;
+            if (game::ray::Cast(self, feet.x, feet.y + 0.3f, feet.z, 0.f, -1.f, 0.f, 1.0f, gnd) == 1)
+                g_slopeAccel = exp::SlopeAccel(gnd.nx, gnd.ny, gnd.nz, g_slideDirX, g_slideDirZ, kGravity);
+        }
+        if (g_slopeAccel > 0.f && g_slideHeld) g_slideSpeed = std::min(g_slideSpeed + g_slopeAccel * dt, 2.f * run);
+        else g_slideSpeed += (run - g_slideSpeed) * std::min(1.f, dt / 0.25f);
+        d.x = g_slideDirX * g_slideSpeed * dt;
+        d.z = g_slideDirZ * g_slideSpeed * dt;
+        const bool onSlope = g_slopeAccel > 0.f && g_slideHeld;
+        if (!onSlope && (g_expTime >= kSlideTime || (!g_slideHeld && g_expTime >= 0.25f))) {
+            g_exp = Exp::None;
+            g_slideEndAt = Now();
+        }
     } else if (!g_dashJump && AirTime() <= 0.f) {
         // 3D analog: a partly tilted stick walks.
         const float k = analog::SpeedScale();
@@ -427,9 +597,9 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             d.y = std::max(d.y, -cap * dt);
         }
     }
-    if (xon && xc.exp_bunny_hop && g_hopActive && airborne && g_dash == DashState::None && g_exp == Exp::None &&
-        g_forwardHeld) {
-        const float horiz = std::sqrt(d.x * d.x + d.z * d.z), want = g_hopSpeed * dt;
+    const float carry = g_longJump ? g_longSpeed : (xc.exp_bunny_hop && g_hopActive ? g_hopSpeed : 0.f);
+    if (xon && carry > 0.f && airborne && g_dash == DashState::None && g_exp == Exp::None && g_forwardHeld) {
+        const float horiz = std::sqrt(d.x * d.x + d.z * d.z), want = carry * dt;
         if (horiz < want) {
             const float ux = horiz > 1e-5f ? d.x / horiz : fx, uz = horiz > 1e-5f ? d.z / horiz : fz;
             d.x = ux * want;
@@ -456,10 +626,17 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     const bool ground = (bits & eCOLLISION_DOWN) != 0;
     if (xon) {
         const float horiz = std::sqrt(d.x * d.x + d.z * d.z) / dt;
-        if (!ground && (bits & eCOLLISION_SIDES)) {
+        if (!ground && (bits & eCOLLISION_SIDES) && g_exp != Exp::Climb && g_exp != Exp::Hang) {
             g_hopActive = false;
+            g_longJump = false;
             float nx = 0.f, nz = 0.f;
             if (xc.exp_wall_jump && exp::WallAway(d.x, d.z, fx, fz, nx, nz)) {
+                // v7: the wall's real normal when a ray finds it (the blocked move is only an estimate).
+                game::ray::Hit w;
+                if (rays && game::ray::Cast(self, feet.x, feet.y + 0.9f, feet.z, -nx, 0.f, -nz, 1.2f, w) == 1 && std::fabs(w.ny) < 0.5f) {
+                    const float nl = std::sqrt(w.nx * w.nx + w.nz * w.nz);
+                    if (nl > 0.01f) { nx = w.nx / nl; nz = w.nz / nl; }
+                }
                 g_wallAt = Now();
                 g_wallNX = nx;
                 g_wallNZ = nz;
@@ -472,19 +649,34 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             g_hopActive = false;
             g_wallJumps = 0;
             g_wallAt = -1.0;
-            if (g_exp == Exp::WallKick) g_exp = Exp::None;
+            g_longJump = false;
+            if (g_exp == Exp::WallKick || g_exp == Exp::WallRun || g_exp == Exp::Hang) g_exp = Exp::None;
             if (Pounding()) {
                 g_exp = Exp::None;
                 g_poundLandAt = Now();
-                game::Vec3 feet{};
-                if (game::GetPos(feet)) {
-                    game::SpawnPresentSparkle(feet, 2);
-                    game::PlaySound("Jumper_Action", &feet, 1.0f);
+                game::Vec3 at{};
+                if (game::GetPos(at)) {
+                    game::SpawnPresentSparkle(at, 2);
+                    game::PlaySound("Jumper_Action", &at, 1.0f);
                 }
                 ExpLog("pound");
             }
         }
-        if (!ground && g_prevGround && vyBefore > 0.5f) {
+        if (!ground && g_prevGround && g_exp == Exp::Slide && vyBefore <= 0.5f) {
+            g_exp = Exp::None;   // slid off an edge: the fall is the game's
+            g_slideEndAt = Now();
+        }
+        if (!ground && g_prevGround && vyBefore > 0.5f &&
+            (g_exp == Exp::Slide || (g_slideEndAt >= 0.0 && Now() - g_slideEndAt <= 0.15))) {
+            // Jump out of a slide: a long jump, low and fast.
+            g_longSpeed = std::max(g_slideSpeed, run) * 1.1f;
+            g_longJump = true;
+            g_longAt = Now();
+            g_exp = Exp::None;
+            g_slideEndAt = -1.0;
+            SetVy(game::JumpForce() * 0.75f);
+            ExpLog("long jump at %.1f m/s", double(g_longSpeed));
+        } else if (!ground && g_prevGround && vyBefore > 0.5f) {
             // Took off with a jump.
             if (xc.exp_ground_pound && g_poundLandAt >= 0.0 && Now() - g_poundLandAt <= 0.25) {
                 SetVy(game::JumpForce() * 1.4f);
@@ -582,6 +774,18 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
     if (elem == g_graceElem && Now() < g_graceUntil) return 1;   // just bounced off it
 
+    // v7: a belly slide knocks creatures over (no bounce).
+    if (g_exp == Exp::Slide) {
+        uint32_t ef = 0;
+        if (!game::ReadU32(elem + game::kElemFlags, ef) || !game::WriteU32(elem + game::kElemFlags, ef | 1u)) return 0;
+        g_graceElem = elem;
+        g_graceUntil = Now() + kStompGrace;
+        game::Vec3 at{ enemyPos[0], enemyPos[1], enemyPos[2] };
+        game::SpawnPresentSparkle(at, 0);
+        game::PlaySound("Jumper_Action", &at, 0.9f);
+        ExpLog("slide knocked a creature over");
+        return 1;
+    }
     // Falling, feet above the creature's collision sphere centre.
     game::Vec3 vel{}, feet{};
     float yoff = 0.f, ey = 0.f;
@@ -728,20 +932,50 @@ void OnSchemeInput(uint32_t* out) {
     if (g_cooldown > 0.f) g_cooldown -= dt;
     const bool on = c.gameplay_enabled && c.dash_enabled;
     if (!on) ResetDash();
-    // Experimental: ground pound (air only; it outranks the dash).
+    // Experimental. B / Left Ctrl: hanging = let go, in the air = ground pound, on the ground = belly slide.
+    const bool poundPress = poundHeld && !g_poundHeldPrev;
+    const bool backHeld = (out[0] & 4u) != 0;
     if (!ExpOn()) ResetExp();
-    else if (Cfg().exp_ground_pound && poundHeld && !g_poundHeldPrev && airborne && AirTime() > 0.1f && !Pounding()) {
+    else if (g_exp == Exp::Hang) {
+        if (!g_forwardHeld) g_hangFwdReleased = true;
+        if (poundPress || backHeld) {
+            g_exp = Exp::None;
+            g_ledgeCooldownUntil = Now() + 0.5;
+            ExpLog("ledge: let go");
+        } else if (g_forwardHeld && g_hangFwdReleased) {
+            g_climbUp = 0.45f; g_climbFwd = 0.2f;
+            SetExp(Exp::Climb);
+            ExpLog("ledge: climb");
+        }
+        out[0] &= ~(2u | 4u);   // the game must not walk or turn Santa off the ledge
+    } else if (Cfg().exp_ground_pound && poundPress && airborne && AirTime() > 0.1f && !Pounding() && !OnLedge()) {
         if (g_dash != DashState::None) EndDash("pound");
         g_dashJump = false;
         g_hopActive = false;
-        g_exp = Exp::PoundHover;
-        g_expTime = 0.f;
+        g_longJump = false;
+        SetExp(Exp::PoundHover);
         game::Vec3 feet{};
         if (game::GetPos(feet)) game::PlaySound("Player_Jump_2nd", &feet, 0.8f);
         ExpLog("pound start");
+    } else if (Cfg().exp_slide && poundPress && !airborne && g_exp == Exp::None && g_dash == DashState::None) {
+        game::Vec3 v{};
+        float fx = 0.f, fz = 0.f;
+        const float run = std::max(1.f, game::MoveSpeed());
+        const float speed = game::GetVelocity(v) ? std::sqrt(v.x * v.x + v.z * v.z) : 0.f;
+        if (speed > 0.6f * run && Facing(fx, fz)) {
+            g_slideDirX = fx;
+            g_slideDirZ = fz;
+            g_slideSpeed = std::max(speed, run) * 1.5f;
+            SetExp(Exp::Slide);
+            game::Vec3 feet{};
+            if (game::GetPos(feet)) game::PlaySound("Player_Jump_2nd", &feet, 0.6f);
+            ExpLog("slide at %.1f m/s", double(g_slideSpeed));
+        }
     }
+    g_slideHeld = poundHeld;
+    if (g_exp == Exp::Climb) out[0] &= ~(2u | 4u);
     g_poundHeldPrev = poundHeld;
-    if (on && dashHeld && !g_dashHeldPrev && g_dash == DashState::None && g_cooldown <= 0.f && !Pounding()) {
+    if (on && dashHeld && !g_dashHeldPrev && g_dash == DashState::None && g_cooldown <= 0.f && !Pounding() && !OnLedge()) {
         if (!airborne) StartDash(true);
         else if (!g_airDashUsed) StartDash(false);
     }
@@ -753,9 +987,26 @@ void OnSchemeInput(uint32_t* out) {
     if (g_forceForward) out[0] = (out[0] | 2u) & ~4u;
 }
 
-bool TryWallJump() {
+bool OnJumpPress() {
     const auto& c = Cfg();
-    if (!ExpOn() || !c.exp_wall_jump || !Playing() || Pounding()) return false;
+    if (!ExpOn() || !Playing() || Pounding()) return false;
+    if (g_exp == Exp::Climb) return true;   // already climbing: swallow it
+    if (g_exp == Exp::Hang) {
+        g_climbUp = 0.45f; g_climbFwd = 0.2f;
+        SetExp(Exp::Climb);
+        ExpLog("ledge: climb");
+        return true;
+    }
+    if (g_exp == Exp::WallRun) {
+        // Kick away from the wall being run on.
+        g_wallAt = Now();
+        g_wallNX = g_runNX;
+        g_wallNZ = g_runNZ;
+        g_exp = Exp::None;
+        g_wallRunCooldownUntil = Now() + 0.3;
+    } else if (!c.exp_wall_jump) {
+        return false;
+    }
     if (AirTime() <= 0.05f || g_wallAt < 0.0 || Now() - g_wallAt > 0.15 || g_wallJumps >= 3) return false;
     uint8_t* pl = game::Player();
     if (!pl) return false;
@@ -767,8 +1018,9 @@ bool TryWallJump() {
     game::WriteF(pl + game::kPlayerYaw, exp::YawFacing(g_wallNX, g_wallNZ));
     game::WriteF(pl + game::kPlayerYawVel, 0.f);
     game::AllowDoubleJumpAgain();
-    g_exp = Exp::WallKick;
-    g_expTime = 0.f;
+    SetExp(Exp::WallKick);
+    g_kickAnimAt = Now();
+    g_longJump = false;
     g_kickX = g_wallNX;
     g_kickZ = g_wallNZ;
     g_wallAt = -1.0;
@@ -780,6 +1032,34 @@ bool TryWallJump() {
     }
     ExpLog("wall jump %d", g_wallJumps);
     return true;
+}
+
+AnimRequest GetAnimRequest() {
+    if (!ExpOn() || !Playing()) return {};
+    const double now = Now();
+    auto make = [](int clip, double since, float length, bool held) {
+        AnimRequest r;
+        const float ph = float((Now() - since) / std::max(0.01f, length));
+        if (ph >= 1.f && !held) return r;
+        r.clip = clip;
+        r.serial = uint32_t(since * 1000.0) ^ uint32_t(clip << 24);
+        r.phase = std::min(ph, 0.999f);
+        r.length = length;
+        return r;
+    };
+    switch (g_exp) {
+    case Exp::Hang: return make(santa_anim::kMvHang, g_stateAt, 0.15f, true);
+    case Exp::Climb: return make(santa_anim::kMvClimb, g_stateAt, g_climbUp + g_climbFwd, true);
+    case Exp::PoundHover: return make(santa_anim::kMvPoundSpin, g_stateAt, kPoundHover, true);
+    case Exp::PoundSlam: return make(santa_anim::kMvPoundDrop, g_stateAt, 0.1f, true);
+    case Exp::Slide: return make(santa_anim::kMvSlide, g_stateAt, 0.15f, true);
+    case Exp::WallRun: { AnimRequest r; r.stock_state = 1; return r; }   // the game's own run, in the air
+    default: break;
+    }
+    if (g_kickAnimAt >= 0.0 && now - g_kickAnimAt < 0.4) return make(santa_anim::kMvKick, g_kickAnimAt, 0.4f, false);
+    if (g_poundLandAt >= 0.0 && now - g_poundLandAt < 0.3) return make(santa_anim::kMvPoundLand, g_poundLandAt, 0.3f, false);
+    if (g_longJump) return make(santa_anim::kMvLong, g_longAt, 0.2f, true);
+    return {};
 }
 
 uint32_t PhysicsSteps() { return g_steps.load(); }

@@ -1,0 +1,189 @@
+// Ported from the author's earlier santa-patcher project (proxy/animation_data.h): Santa's CAF clips and
+// the in-memory clip generator. Pure code (no game access), unit-tested against the installed paks.
+#pragma once
+// Santa's own CAF format, decoded from CAnimation::Read (game RVA 0x69E00).
+// Kept independent of the injected DLL so the asset tools can validate it offline.
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace santa_anim {
+using Vec4 = std::array<float, 4>;
+struct Track { uint32_t first, count, kind, bone; }; // kind 0 position, 1 quaternion
+struct alignas(16) Value { Vec4 pose, tangent; };
+struct Clip {
+    std::vector<Track> tracks;
+    std::vector<float> times; // normalized cycle position, independently sorted within each track
+    std::vector<Value> values;
+    float duration = 0;
+    uint32_t loop = 1;
+    std::string events; // original serialized event list, preserved for exact round trips
+};
+struct Bone { uint32_t hash = 0; int parent = -1; std::string name; };
+bool Decode(const std::string& bytes, Clip& out, std::string& error);
+std::string Encode(const Clip& clip);
+bool Validate(const Clip& clip, std::string& error);
+bool ReadSkeleton(const std::string& crf, std::vector<Bone>& out, std::string& error);
+Vec4 Sample(const Clip& clip, const Track& track, float phase);
+const Track* Find(const Clip& clip, uint32_t bone, uint32_t kind);
+std::vector<Vec4> JointPositions(const Clip& clip, const std::vector<Bone>& bones, float phase);
+// v5.37: positions and world rotations (forward kinematics) at a phase.
+void JointPose(const Clip& clip, const std::vector<Bone>& bones, float phase, std::vector<Vec4>& positions, std::vector<Vec4>& rotations);
+// v5.37 pose checks (SantaAnimationTool): problems found in a generated clip (empty = fine). armUpFrom >= 0: from that
+// phase on the free (left) hand must be raised above the shoulder within 40 degrees of straight up.
+std::vector<std::string> PoseProblems(const Clip& clip, const Clip& idle, const std::vector<Bone>& bones, float armUpFrom = -1.f, float armUpTo = 1.f);
+// New clips are baked from the player's installed assets, preserving facial/prop tracks.
+struct DashStyle {
+    float lean = 22.f;             // degrees the body tips into a ground dash
+    float side = 0.f, forward = 1.f;   // direction relative to Santa (side > 0: to his right)
+    int   lead = 1;                // +1 the right leg is tucked, -1 the left (alternates along a dash combo, and so does the spin)
+    bool  air = false;             // no floor contact
+    bool  flip = false;            // a somersault in the travel direction instead of the spin
+};
+// v5.8: the stock run below the waist, untouched (the user found the longer-stride, 45-degree version
+// "weird, fast and janky"): the hips turn only a little toward the travel direction, the chest and head
+// stay square to the camera. (v5.4 62 deg / v5.6 45 deg with 1.4x strides; both read as odd.)
+struct StrafeStyle {
+    float hipTurn = 15.f;          // degrees the hips and legs turn toward the travel direction
+    float chestBack = 1.f;         // share of that turn the chest takes back (1 = chest square to where Santa faces)
+    float headBack = 0.f;          // ... and the head, on top of the chest
+    float lean = 3.f;              // degrees the body tips into the movement
+    float sway = 0.f;              // degrees the chest swings with the steps
+    float stride = 1.f;            // thigh swing x the stock run (calves 60% of that)
+};
+inline StrafeStyle DiagonalStyle() { StrafeStyle s; s.hipTurn = 25.f; s.lean = 4.f; return s; }   // forward and sideways at once
+Clip MakeDash(const Clip& idle, const std::vector<Bone>& bones, const DashStyle& style);
+// direction > 0: Santa moves to his right. The stock run cycle with the hips turned into the movement.
+Clip MakeStrafe(const Clip& walk, int direction, const StrafeStyle& style = {}, const Clip* idle = nullptr, const std::vector<Bone>* bones = nullptr);
+// Live: rewrites the root / Spine1 / Head rotation keys of a MakeStrafe clip (in place, with tangents)
+// for `amount` (0..1) of the style's turn. At 0 the clip is the stock run, so a strafe can start from
+// standing with a plain run blend and turn its hips in, and turn them back out while it fades away.
+void SetStrafeTurn(Clip& clip, const Clip& walk, int direction, const StrafeStyle& style, float amount);
+// How fast a planted boot moves backward under the body at playback rate 1 (skeleton units / s): the
+// ground speed at which the clip's feet don't slide. Compare clips by ratio.
+float StanceSpeed(const Clip& clip, const std::vector<Bone>& bones);
+// The stock run livened up: the free arm, the sack arm, the chest and the bounce swing further around
+// their average pose, the head stays steadier, the body tips forward a little. Legs untouched (no sliding).
+struct RunStyle {
+    float armSwing = 1.6f;         // free (left) arm and forearm: x the stock swing
+    float sackSwing = 1.15f;       // right arm (carries the sack)
+    float chestSwing = 1.25f;      // spine1 counter-rotation
+    float headSwing = 0.7f;        // < 1: a steadier head
+    float bounce = 1.45f;          // root up/down travel
+    float lean = 3.f;              // degrees forward
+    float hipTwist = 5.f;          // degrees the hips twist with the leading leg (the shoulders 1.6x that the other way)
+    float stride = 1.4f;           // thigh swing x the stock run (calves 60% of that), for longer steps
+    // v5.26 (0 = as before): forearms held bent (pumping arms; the sack arm 60%),
+    // and the calves' own swing factor (< 0: follow the stride as before, 1 + (stride - 1) x 0.6; more = higher knees).
+    float elbow = 0.f;
+    float knee = -1.f;
+    // v5.37 follow-through (0 = as before): the hat chain, the sack bones and the forearms trail the body by this share
+    // of a cycle (sampled that much earlier), with x hatSwing their swing; feet roll heel -> toe through the step (degrees).
+    float lag = 0.07f;
+    float hatSwing = 1.25f;
+    float footRoll = 14.f;
+};
+Clip MakeRun(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones, const RunStyle& style = {});
+// v5.9: the sidestep's base, "a bit" of the lively run: its legs exactly (stride 1.4, the legs of slow analog
+// running), the arms, chest and bounce part of the way, no forward lean (a sidestep leans sideways instead).
+inline RunStyle StrafeRunStyle() {
+    RunStyle s; s.armSwing = 1.35f; s.sackSwing = 1.1f; s.chestSwing = 1.15f; s.headSwing = 0.8f;
+    s.bounce = 1.25f; s.lean = 0.f; s.hipTwist = 3.f;
+    s.lag = 0.f; s.hatSwing = 1.f; s.footRoll = 0.f;   // (v5.37: the sidesteps stay as they were)
+    return s;
+}
+// v5.0-v5.3's sidestep ("Classic jig"): the legs open outward with a knee lift on the stock walk's timing.
+struct JigStyle {
+    float stride = 30.f;           // degrees a leg opens sideways
+    float kneeLift = 46.f;         // degrees the knee bends on the lifted leg
+    float lean = 5.f;              // degrees the body tips into the movement
+    float upperBody = 0.55f;       // how much of the walk's arm / head swing is kept (0..1)
+};
+Clip MakeJigStep(const Clip& idle, const Clip& walk, const std::vector<Bone>& bones, int direction, const JigStyle& style = {});
+// The sidestep loop by [Animations] Sidestep: 0 MakeStrafe (15-degree hip turn) over the lively run's legs,
+// 1 over the stock run (v5.8), 2 the Classic jig (MakeJigStep).
+Clip MakeSidestep(const Clip& walk, int direction, const Clip& idle, const std::vector<Bone>& bones, int style = 0);
+// Walking backward: the stock run played backwards (as the game does) with a shorter stride, quieter
+// arms held a little out from the body, and the chest upright. Play it at (speed / run speed) / stride.
+struct BackStyle {
+    float stride = 0.8f;           // x the stock leg swing
+    float armSwing = 0.55f;
+    float armsOut = 10.f;          // degrees the free arm is held out sideways
+    float chestBack = 3.f;         // degrees the chest leans back
+    float headSwing = 0.6f;
+};
+Clip MakeBackpedal(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones, const BackStyle& style = {});
+// Lean into a turn, applied live to a playing clip: the root's rotation keys are rewritten in place
+// (the arrays never move, the game only borrows them). rightDegrees > 0 leans to Santa's right.
+struct LeanTrack { uint32_t first = 0, count = 0; std::vector<Vec4> base; };
+LeanTrack PrepareLean(const Clip& clip);
+void ApplyLean(Clip& clip, const LeanTrack& track, float rightDegrees);
+// Cycle position (0..1) at which a leg's boot comes down in a looping clip, for timing its step sound.
+float PlantPhase(const Clip& clip, const std::vector<Bone>& bones, bool rightLeg);
+Clip MakeProbe(const Clip& idle, int set); // dev: one test rotation per frame
+// v5.24 movement-set moves (proxy/moveset.cpp says which one plays). Flips reuse MakeDash's tucked
+// somersault; the rest are built from the idle pose. Ball loops (one forward roll per cycle, the same
+// values at both ends); the others are one-shots driven by the move's own timer.
+enum MoveClip { kMvNone = -1, kMvCrouch = 0, kMvJump2, kMvJump3, kMvLong, kMvBack, kMvSideL, kMvSideR, kMvKick,
+                kMvPoundSpin, kMvPoundDrop, kMvPoundLand, kMvSkid, kMvBall,
+                kMvJumpUp, kMvLand,   // v5.25 "Jump animations: Acrobat": the springy jump and the landing crouch
+                // v5.30 Adventurer: ledge hang + climb, roll, side hops, guard, the sack swings, the jump attack, knockback
+                kMvHang, kMvClimb, kMvRoll, kMvSideHopL, kMvSideHopR, kMvGuard, kMvSwipe1, kMvSwipe2, kMvSlam, kMvSpinAtk,
+                kMvJumpAtk, kMvJumpAtkLand, kMvKnock,
+                kMvReady,   // v5.33: the combat stance (locked on, standing)
+                kMvWhirl, kMvSlide, kMvFlop, kMvFlopLand,   // v5.36 Whirlwind: the spin, the slide, the belly flop drop + landing
+                kMvJumpArc,  // v5.37 the Lively jump: take-off (0) -> rise -> top (0.5) -> fall (1); jumpanim drives the phase from vy
+                kMvSettle,   // v5.37 coming to a stop from a run: the weight rocks forward and back, arms and sack swing on
+                kMvCount };
+const char* MoveClipName(int id);
+bool MoveClipLoops(int id);
+Clip MakeMove(int id, const Clip& idle, const std::vector<Bone>& bones);
+// The Speed set's high-speed run: the lively run leaning hard into the speed, quieter arms.
+inline RunStyle SpeedRunStyle() {
+    // v5.26: the sprint: a strong lean, the arms quiet and low, the elbows a little bent.
+    RunStyle s; s.lean = 14.f; s.armSwing = 0.35f; s.sackSwing = 0.6f; s.chestSwing = 1.1f; s.headSwing = 0.6f; s.elbow = 20.f;
+    s.bounce = 1.2f; s.hipTwist = 4.f; s.stride = 1.5f; return s;
+}
+// v5.26 "Running: Acrobat / Speed": a bouncy run with high knees and pumping bent arms, and a leaning
+// long-striding run; each with a calmer walk for a slow stick. All from the stock run's legs and timing.
+inline RunStyle AcrobatRunStyle() {
+    RunStyle s; s.bounce = 1.8f; s.stride = 1.45f; s.knee = 1.7f; s.armSwing = 2.0f; s.sackSwing = 1.2f; s.elbow = 50.f;
+    s.chestSwing = 1.3f; s.headSwing = 0.6f; s.lean = 6.f; return s;
+}
+inline RunStyle AcrobatWalkStyle() {
+    // v5.27: long, calm steps (v5.26 used short ones, 0.8: at walking speed the legs then cycled faster than in the run).
+    RunStyle s; s.stride = 1.45f; s.bounce = 0.45f; s.knee = 1.1f; s.armSwing = 1.25f; s.sackSwing = 1.f; s.elbow = 25.f;
+    s.chestSwing = 1.1f; s.headSwing = 0.8f; s.lean = 2.f; s.hipTwist = 3.f; return s;
+}
+inline RunStyle SpeedRunStyle2() {
+    RunStyle s; s.lean = 10.f; s.stride = 1.6f; s.knee = 1.5f; s.armSwing = 1.4f; s.sackSwing = 1.f; s.elbow = 60.f;
+    s.bounce = 1.0f; s.headSwing = 0.6f; return s;
+}
+inline RunStyle SpeedWalkStyle() {
+    RunStyle s; s.stride = 1.5f; s.bounce = 0.4f; s.armSwing = 1.0f; s.sackSwing = 1.f; s.elbow = 15.f; s.lean = 3.f;
+    s.hipTwist = 3.f; s.knee = 1.05f; return s;
+}
+// v5.27: the Lively style's walk (a slow stick): long relaxed steps, little bounce, an easy arm swing.
+inline RunStyle LivelyWalkStyle() {
+    RunStyle s; s.stride = 1.4f; s.bounce = 0.45f; s.knee = 1.05f; s.armSwing = 1.1f; s.sackSwing = 1.f; s.chestSwing = 1.f;
+    s.headSwing = 0.8f; s.lean = 1.f; s.hipTwist = 3.f; return s;
+}
+
+// Binary layout of ani::CAnimation on this 32-bit game. The engine only borrows these
+// buffers during playback; it must never destroy a mod-owned NativeClip.
+struct NativeArray { void* allocation; void* data; uint32_t size, capacity; };
+struct NativeClip {
+    uint32_t loop = 1, trackCount = 0;
+    float duration = 0;
+    NativeArray tracks{}, times{}, values{};
+    void *eventsBegin = nullptr, *eventsEnd = nullptr, *eventsCapacity = nullptr;
+    char name[16] = {};
+    uint32_t nameLength = 0, nameCapacity = 15;
+};
+struct RuntimeClip {
+    Clip clip;
+    NativeClip native;
+    void Bind(const char* name); // call only after the backing Clip has reached its final address
+};
+}

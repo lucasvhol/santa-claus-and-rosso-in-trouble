@@ -67,6 +67,18 @@ Jump2ndForceFactor +0x7C, JumpMoveForce +0x80, Jump2ndMoveForceFactor +0x84, Jum
 Jump2ndMinDelay +0x8C, VelocityDampingFactor +0x90, AirMovementForce +0x94. Gravity -9.2 (global.txt).
 The vertical velocity at NX+0x38 is integrated by the game each step: writing it changes the next displacement.
 
+## Scene rays and animation (v7)
+Rays: `PxController::getScene()` = Santa's controller vtable slot 19; `PxScene::raycast` = scene vtable slot 86
+(87 is sweep, called by the controller at 0x572EA0). Both lie in PhysX_32.dll. The hit buffer uses the game's
+`PxHitBuffer<PxRaycastHit>` vtable (RVA 0x24DA38); hits are 64 bytes with hasBlock at +0x44. Query static
+geometry only (PxQueryFlag::eSTATIC), from inside the controller move.
+Animation: CCharacter::Update calls PlayerAnim::Update(locoState) at 0x4275E8 (E8 -> 0x42A4F0, thiscall,
+dt in xmm1, ret 4); PlayerAnim = player+0x9D8, stock clip table +0x9E0 (5 = idle), animator +0xA00 (current
+clip +0x80, rate +8, phase +0xC / +0x2C), selected index +0xA94 (8 = none), idle timer +0xA98. The animator's
+start function is 0x4897C0 (clip, loop, 1, blend, 0). Locomotion states: 0 idle, 1 walk, 2 walk back, 3 keep,
+4 jump, 5 fall. Santa's rig: 48 bones in `assets/santa_claus_01.crf`; CAF clips alternate position / rotation
+tracks per bone.
+
 ## Camera
 Camera `[world+0x1B4]`, settings `[cam+0x1C]` (parsed global.txt, read every frame by Camera::Update 0x4241A0):
 CameraFOV +0xF8 (degrees), CameraTargetHeightOffset +0xFC, CameraPositionOffset +0x9C (vec3, 0 / 3 / -7).

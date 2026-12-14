@@ -30,6 +30,8 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+
+#include "core/presets.hpp"
 #include <string>
 #include <vector>
 
@@ -143,52 +145,8 @@ template <class T> int IndexOf(const std::vector<T>& list, const T& v) {
 // ---- presets (Quick setup) --------------------------------------------------------------------------
 // Presets are resets: every gameplay and camera setting is set, so Classic is exactly the original game.
 // HUD items, the restart key, display, controls and audio are left alone.
-struct PresetValues {
-    float speed; bool buffer; int bufferMs; bool coyote; int coyoteMs; float air; bool lives;
-    float fov; float dist; float height; float smooth; bool dash; bool stomp; bool finder;
-};
-const PresetValues kPresets[] = {
-    // Classic: the original game.
-    { 1.00f, false, 120, false, 150, 1.00f, false, 100.f, 1.f, 1.f, 0.00f, false, false, false },
-    // Recommended: forgiving jumps, a bit quicker, a softer camera.
-    { 1.15f, true, 120, true, 150, 1.25f, false, 100.f, 1.f, 1.f, 0.33f, true, true, true },
-    // Turbo: Recommended with a much faster Santa and a wider view.
-    { 1.30f, true, 160, true, 200, 1.25f, false, 110.f, 1.1f, 1.f, 0.33f, true, true, true },
-};
-const wchar_t* kPresetNames[] = { L"Classic", L"Recommended", L"Turbo" };
-
-void ApplyPreset(core::ModConfig& c, int i) {
-    const PresetValues& p = kPresets[i];
-    c.santa_speed = p.speed;
-    c.jump_buffering = p.buffer; c.jump_buffer_ms = p.bufferMs;
-    c.coyote_time_override = p.coyote; c.coyote_time_ms = p.coyoteMs;
-    c.air_control_scale = p.air;
-    c.infinite_lives = p.lives;
-    c.fov_degrees = p.fov; c.camera_distance = p.dist; c.camera_height = p.height; c.camera_smoothing = p.smooth;
-    c.dash_enabled = p.dash; c.stomp_kills = p.stomp; c.gift_finder = p.finder; c.gift_finder_mode = 0;
-    c.checkpoint_travel = p.finder;
-    // Movement style is the player's choice, but Classic is the original game in every way.
-    if (i == 0) { c.free_move = false; c.music_source = 0; }
-    // Experimental moves are never part of a preset: every preset turns them off.
-    c.experimental = false;
-    c.exp_bunny_hop = 0; c.exp_wall_jump = false; c.exp_ground_pound = false; c.exp_super_bounce = false;
-    c.exp_glide = false; c.exp_low_gravity = 0;
-}
-
-int DetectPreset(const core::ModConfig& c) {
-    auto eq = [](float a, float b) { return std::fabs(a - b) < 0.005f; };
-    for (int i = 0; i < 3; ++i) {
-        const PresetValues& p = kPresets[i];
-        if (eq(c.santa_speed, p.speed) && c.jump_buffering == p.buffer && (!p.buffer || c.jump_buffer_ms == p.bufferMs) &&
-            c.coyote_time_override == p.coyote && (!p.coyote || c.coyote_time_ms == p.coyoteMs) && eq(c.air_control_scale, p.air) &&
-            c.infinite_lives == p.lives && eq(c.fov_degrees, p.fov) && eq(c.camera_distance, p.dist) &&
-            eq(c.camera_height, p.height) && eq(c.camera_smoothing, p.smooth) && c.dash_enabled == p.dash &&
-            c.stomp_kills == p.stomp && c.gift_finder == p.finder && (!p.finder || c.gift_finder_mode == 0) &&
-            c.checkpoint_travel == p.finder && (i != 0 || !c.free_move) && !c.AnyExperimental())
-            return i;
-    }
-    return -1;
-}
+void ApplyPreset(core::ModConfig& c, int i) { core::presets::Apply(c, i); }
+int DetectPreset(const core::ModConfig& c) { return core::presets::Detect(c); }
 
 // The feature groups' master switches follow their settings, so the menu has no "enable" rows.
 void NormalizeMasters(core::ModConfig& c) {
@@ -270,8 +228,10 @@ std::vector<Page> BuildPages() {
     // -- Quick setup --
     {
         Page pg{ L"Quick setup", {} };
-        pg.rows.push_back(Choice(L"Preset", { kPresetNames[0], kPresetNames[1], kPresetNames[2] },
-                                 [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); }));
+        std::vector<std::wstring> names;
+        for (int i = 0; i < core::presets::Count(); ++i) names.push_back(core::presets::Name(i));
+        pg.rows.push_back(Choice(L"Preset", names, [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); }));
+        pg.rows.push_back(Row{ L"Style", [&c] { return std::wstring(core::presets::Blurb(DetectPreset(c))); }, [](int) {} });
         pg.rows.push_back(MovementRow(c));
         pg.rows.push_back(SpeedRow(c));
         pg.rows.push_back(Toggle(L"Dash (RB/Shift)", c.dash_enabled));
@@ -333,6 +293,10 @@ std::vector<Page> BuildPages() {
         add(Toggle(L"Glide (hold jump)", c.exp_glide), on);
         add(Choice(L"Low gravity", { L"Off", L"Moon", L"Floaty" }, [&c] { return c.exp_low_gravity; },
                    [&c](int i) { c.exp_low_gravity = i; }), on);
+        add(Toggle(L"Ledge grab + climb", c.exp_ledge_grab), on);
+        add(Toggle(L"Belly slide (B/Ctrl)", c.exp_slide), on);
+        add(Toggle(L"Wall run", c.exp_wall_run), on);
+        add(Toggle(L"Move animations", c.move_anims), on);
         p.push_back(std::move(pg));
     }
 

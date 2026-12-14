@@ -2,6 +2,8 @@
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "gameplay/exp_math.hpp"
+#include "anim/anim_data.hpp"
+#include "core/presets.hpp"
 #include <string>
 #include <windows.h>
 #include <cmath>
@@ -378,7 +380,95 @@ int TestExperimental() {
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
     CHECK(back.experimental && back.exp_bunny_hop == 2 && back.exp_wall_jump && back.exp_ground_pound &&
           back.exp_super_bounce && back.exp_glide && back.exp_low_gravity == 1);
+    c.exp_ledge_grab = true; c.exp_slide = true; c.exp_wall_run = true; c.move_anims = false;
+    const auto back7 = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+    CHECK(back7.exp_ledge_grab && back7.exp_slide && back7.exp_wall_run && !back7.move_anims);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nexp_bunny_hop = 9\nexp_low_gravity = -3\n").config.exp_bunny_hop == 2);
+    return 0;
+}
+
+// v7: Santa's move clips, generated from the installed rig (skipped outside the game folder).
+int TestMoveClips() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir = exe, pak;
+    for (int up = 0; up < 5 && pak.empty(); ++up) {
+        dir = dir.substr(0, dir.find_last_of(L"\\/"));
+        if (GetFileAttributesW((dir + L"\\data_assets_win32.pak").c_str()) != INVALID_FILE_ATTRIBUTES) pak = dir + L"\\data_assets_win32.pak";
+    }
+    if (pak.empty()) return 0;
+    std::string crf, idleB, walkB, err;
+    std::vector<santa_anim::Bone> bones;
+    santa_anim::Clip idle, walk;
+    CHECK(scit::menu::PakReadFile(pak, "assets/santa_claus_01.crf", crf) && santa_anim::ReadSkeleton(crf, bones, err));
+    CHECK(bones.size() == 48);
+    CHECK(scit::menu::PakReadFile(pak, "assets/santa_claus_idle_loop_01.caf", idleB) && santa_anim::Decode(idleB, idle, err));
+    CHECK(scit::menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", walkB) && santa_anim::Decode(walkB, walk, err));
+    CHECK(santa_anim::Encode(idle) == idleB);   // exact round trip
+    for (int id : { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
+                    santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand }) {
+        const santa_anim::Clip c = santa_anim::MakeMove(id, idle, bones);
+        const bool ok = santa_anim::Validate(c, err);
+        if (!ok) std::printf("  clip %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
+        CHECK(ok && c.duration > 0.f && c.tracks.size() == idle.tracks.size());
+    }
+    std::printf("  anim: 9 move clips built from Santa's rig\n");
+    // Developer: SCIT_CLIP_DUMP=<file.csv> writes joint positions (clip, phase, joint, parent, x, y, z) for a contact sheet.
+    char dump[MAX_PATH] = {};
+    if (GetEnvironmentVariableA("SCIT_CLIP_DUMP", dump, MAX_PATH) > 0) {
+        FILE* f = nullptr;
+        if (fopen_s(&f, dump, "w") == 0 && f) {
+            for (int id : { santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvKick,
+                            santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand }) {
+                const santa_anim::Clip c = santa_anim::MakeMove(id, idle, bones);
+                for (int k = 0; k < 5; ++k) {
+                    const float ph = float(k) / 4.f * 0.999f;
+                    const auto pos = santa_anim::JointPositions(c, bones, ph);
+                    for (size_t j = 0; j < pos.size() && j < bones.size(); ++j)
+                        std::fprintf(f, "%s,%.3f,%zu,%d,%.4f,%.4f,%.4f\n", santa_anim::MoveClipName(id), double(ph), j, bones[j].parent,
+                                     double(pos[j][0]), double(pos[j][1]), double(pos[j][2]));
+                }
+            }
+            fclose(f);
+        }
+    }
+    return 0;
+}
+
+// v7: gameplay styles and the ray-based helpers.
+int TestStylesV7() {
+    namespace ps = scit::core::presets;
+    namespace ex = scit::gameplay::exp;
+    CHECK(ps::Count() == 7);
+    scit::core::ModConfig fresh;
+    CHECK(ps::Detect(fresh) == 0);                                   // the defaults are the original game
+    for (int i = 0; i < ps::Count(); ++i) {
+        scit::core::ModConfig c;
+        // Start from another style: a preset must reset everything it covers.
+        ps::Apply(c, (i + 3) % ps::Count());
+        c.free_move = true;
+        c.music_source = 2;
+        ps::Apply(c, i);
+        const int got = ps::Detect(c);
+        if (got != i) std::printf("  preset %ls detected as %d\n", ps::Name(i), got);
+        CHECK(got == i);
+        CHECK(!c.exp_super_bounce || c.stomp_kills);                 // super bounce needs bounce kills
+        CHECK(c.experimental == c.AnyExperimental() || !c.experimental);
+        if (i == 0) CHECK(!c.free_move && c.music_source == 0 && !c.AnyExperimental() && !c.dash_enabled);
+        else CHECK(c.free_move);                                       // the movement style stays the player's
+        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+        CHECK(ps::Detect(back) == i);
+        c.santa_speed += 0.25f;                                       // any change = custom
+        CHECK(ps::Detect(c) == -1 || ps::Detect(c) != i);
+    }
+    CHECK(std::wstring(ps::Blurb(-1)) == L"Your own mix");
+
+    CHECK(ex::LedgeKind(0.5f) == 0 && ex::LedgeKind(1.0f) == 1 && ex::LedgeKind(1.8f) == 2 && ex::LedgeKind(2.5f) == 0);
+    // A 30-degree slope falling toward +x: normal (sin30, cos30, 0).
+    CHECK(std::fabs(ex::SlopeAccel(0.5f, 0.866f, 0.f, 1.f, 0.f, 9.2f) - 4.6f) < 0.01f);
+    CHECK(ex::SlopeAccel(0.5f, 0.866f, 0.f, -1.f, 0.f, 9.2f) == 0.f);   // uphill
+    CHECK(ex::SlopeAccel(0.1f, 0.995f, 0.f, 1.f, 0.f, 9.2f) == 0.f);    // under 12 degrees
+    CHECK(ex::WallRunOk(1.f, 0.f, 0.f, 1.f) && !ex::WallRunOk(0.f, -1.f, 0.f, 1.f));
     return 0;
 }
 
@@ -393,6 +483,8 @@ int main() {
     if (TestSkinAndConfigV5() != 0) return 1;
     if (TestGameFont() != 0) return 1;
     if (TestExperimental() != 0) return 1;
+    if (TestMoveClips() != 0) return 1;
+    if (TestStylesV7() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

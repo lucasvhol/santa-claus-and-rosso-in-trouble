@@ -108,7 +108,7 @@ char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
     game::ReadI32(mgr + game::kMgrJump, j1);
     game::ReadI32(mgr + game::kMgrJumpAlt, j2);
     if (j1 == 1 || j2 == 1) {
-        if (moves::TryWallJump()) {
+        if (moves::OnJumpPress()) {
             // The press was a wall jump: the game must not see it (it would spend the double jump).
             game::WriteI32(mgr + game::kMgrJump, 0);
             game::WriteI32(mgr + game::kMgrJumpAlt, 0);
@@ -158,7 +158,7 @@ void GameplayQol::FilterPad(WORD& buttons) {
     const bool a = (buttons & XINPUT_GAMEPAD_A) != 0;
     static bool swallowA = false;   // a wall jump took this press: hide A from the game until it is released
     if (a && !g_padADown) {
-        if (moves::TryWallJump()) swallowA = true;
+        if (moves::OnJumpPress()) swallowA = true;
         else RememberPress(true);
     }
     g_padADown = a;

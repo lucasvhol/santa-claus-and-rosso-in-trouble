@@ -52,6 +52,10 @@ add_library(scit_core STATIC
     native/audio/music_player.cpp
     native/overlay/game_skin.cpp
     native/overlay/game_font.cpp
+    native/core/presets.cpp
+    native/anim/anim_data.cpp
+    native/anim/anim_player.cpp
+    native/game/scene_ray.cpp
     native/input/input_manager.cpp
     native/input/controller_hooks.cpp
     native/gameplay/gameplay_qol.cpp

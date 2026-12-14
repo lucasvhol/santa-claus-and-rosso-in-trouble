@@ -1,0 +1,256 @@
+#include "anim/anim_player.hpp"
+
+#include "anim/anim_data.hpp"
+#include "core/plugin_main.hpp"
+#include "diagnostics/logger.hpp"
+#include "game/game_api.hpp"
+#include "gameplay/moves.hpp"
+#include "menu/menu_files.hpp"
+#include "menu/native_menu.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace scit::anim {
+namespace {
+
+using diagnostics::LogLevel;
+
+constexpr uint32_t kRvaChooser = 0x2A4F0;       // PlayerAnim::Update(int locoState), dt in xmm1, ret 4
+constexpr uint32_t kRvaChooserCall = 0x275E8;   // E8 rel32 -> kRvaChooser, in CCharacter::Update
+constexpr uint32_t kRvaStartClip = 0x897C0;     // thiscall Animator::Start(clip, mode, ?, blend, ?)
+constexpr uint32_t kPlayerAnim = 0x9D8;         // CCharacter -> PlayerAnim
+constexpr uint32_t kPlayerTable = 0x9E0;        // PlayerAnim -> stock clip table (5 = idle)
+constexpr uint32_t kAnimator = 0xA00, kCurrentIndex = 0xA94, kIdleTimer = 0xA98;
+constexpr int kLocoKeep = 3;
+
+void* g_origChooser = nullptr;
+char g_status[96] = "not installed";
+bool g_safe = false, g_tried = false, g_loaded = false;
+santa_anim::Clip g_idle;
+std::vector<santa_anim::Bone> g_bones;
+santa_anim::RuntimeClip g_move[santa_anim::kMvCount];
+bool g_built[santa_anim::kMvCount] = {};
+uint32_t g_lastSerial = 0;
+int g_lastClip = -1;
+void* g_lastObject = nullptr;
+bool g_wasCustom = false;
+uint32_t g_logs = 0;
+
+void Log(LogLevel lv, const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    diagnostics::Logger::Instance().Log(lv, "anim", "%s", buf);
+}
+
+std::wstring GameDir() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring d = exe;
+    return d.substr(0, d.find_last_of(L"\\/"));
+}
+
+void CallOriginal(void* object, int state, float dt) {
+    __asm {
+        mov ecx, object
+        movss xmm1, dt
+        push state
+        call dword ptr [g_origChooser]
+    }
+}
+
+bool LiveChannelsMatch(void* object) {
+    __try {
+        auto** table = reinterpret_cast<santa_anim::NativeClip**>(static_cast<uint8_t*>(object) + kPlayerTable);
+        const auto* idle = table[5];
+        if (!idle || !table[0] || idle->trackCount != g_idle.tracks.size() || idle->tracks.size != g_idle.tracks.size() ||
+            !idle->tracks.data) return false;
+        const auto* channels = static_cast<const santa_anim::Track*>(idle->tracks.data);
+        for (size_t i = 0; i < g_idle.tracks.size(); ++i) {
+            if (channels[i].bone != g_idle.tracks[i].bone || channels[i].kind != g_idle.tracks[i].kind) return false;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// The clips the moves use (see moves::AnimRequest).
+const int kUsed[] = { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
+                      santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand };
+
+bool EnsureClips(void* object) {
+    if (g_tried) return g_loaded;
+    g_tried = true;
+    const ULONGLONG t0 = GetTickCount64();
+    try {
+        const std::wstring pak = GameDir() + L"\\data_assets_win32.pak";
+        std::string bytes, err;
+        if (!menu::PakReadFile(pak, "assets/santa_claus_01.crf", bytes) || !santa_anim::ReadSkeleton(bytes, g_bones, err) ||
+            g_bones.size() != 48) {
+            Log(LogLevel::Warn, "move clips off: Santa's skeleton unreadable (%s)", err.c_str());
+            return false;
+        }
+        if (!menu::PakReadFile(pak, "assets/santa_claus_idle_loop_01.caf", bytes) || !santa_anim::Decode(bytes, g_idle, err)) {
+            Log(LogLevel::Warn, "move clips off: idle clip unreadable (%s)", err.c_str());
+            return false;
+        }
+        if (g_idle.tracks.size() != g_bones.size() * 2 || !LiveChannelsMatch(object)) {
+            Log(LogLevel::Warn, "move clips off: the live clip layout differs");
+            return false;
+        }
+        for (int id : kUsed) {
+            g_move[id].clip = santa_anim::MakeMove(id, g_idle, g_bones);
+            if (!santa_anim::Validate(g_move[id].clip, err)) {
+                Log(LogLevel::Warn, "clip %s rejected (%s)", santa_anim::MoveClipName(id), err.c_str());
+                continue;
+            }
+            g_move[id].Bind("mod_move");
+            g_built[id] = true;
+        }
+    } catch (const std::exception& e) {
+        Log(LogLevel::Warn, "move clips off: %s", e.what());
+        return false;
+    }
+    g_loaded = true;
+    Log(LogLevel::Info, "move clips ready (%llu ms)", GetTickCount64() - t0);
+    return true;
+}
+
+using StartFn = void(__fastcall*)(void*, void*, santa_anim::NativeClip*, int, int, float, int);
+
+// One-shot clips are driven by their phase (mode 0); loops play at `speed` (mode 1).
+bool PlayCustom(void* object, santa_anim::NativeClip* clip, bool loops, bool restart, float speed, float phase) {
+    __try {
+        auto* obj = static_cast<uint8_t*>(object);
+        auto* animator = obj + kAnimator;
+        void* playing = *reinterpret_cast<void**>(animator + 0x80);
+        if (playing != clip || restart) {
+            *reinterpret_cast<uint16_t*>(animator + 4) &= ~uint16_t(8);   // clear "walk backwards"
+            reinterpret_cast<StartFn>(game::Base() + kRvaStartClip)(animator, nullptr, clip, loops ? 1 : 0, 1, 0.08f, 0);
+            *reinterpret_cast<uint32_t*>(obj + kCurrentIndex) = loops ? 0u : 1u;
+        }
+        *reinterpret_cast<float*>(animator + 8) = speed;
+        if (!loops) {
+            *reinterpret_cast<float*>(animator + 0x0C) = phase;
+            *reinterpret_cast<float*>(animator + 0x2C) = phase;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Hands the animator back to the game's chooser (it picks its own clip again on this call).
+void PrepareVanilla(void* object) {
+    __try {
+        auto* p = static_cast<uint8_t*>(object);
+        *reinterpret_cast<uint32_t*>(p + kCurrentIndex) = 8;   // the constructor's "nothing selected"
+        *reinterpret_cast<float*>(p + kIdleTimer) = -1.f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+} // namespace
+
+extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
+    uint8_t* player = game::Player();
+    float death = -1.f;
+    const bool alive = player && object == player + kPlayerAnim && game::ReadF(player + game::kPlayerDeath, death) && death < 0.f;
+    const auto& c = core::PluginMain::Instance().GetConfig();
+    gameplay::moves::AnimRequest req;
+    if (g_safe && alive && c.move_anims && game::InLevel() && !game::Paused() && !menu::IsOpen() && state != kLocoKeep) {
+        req = gameplay::moves::GetAnimRequest();
+        // Build the clips once a level runs (not in the middle of a move; the log says how long it took).
+        if (!g_tried) EnsureClips(object);
+    }
+    if (req.clip >= 0 && req.clip < santa_anim::kMvCount && g_loaded && g_built[req.clip]) {
+        santa_anim::NativeClip* clip = &g_move[req.clip].native;
+        const bool loops = santa_anim::MoveClipLoops(req.clip);
+        const bool restart = object != g_lastObject || req.serial != g_lastSerial || req.clip != g_lastClip;
+        const float speed = loops ? 1.f : clip->duration / std::max(0.05f, req.length);
+        if (PlayCustom(object, clip, loops, restart, speed, std::clamp(req.phase, 0.f, 0.999f))) {
+            if (restart && ++g_logs <= 30) Log(LogLevel::Info, "move %s", santa_anim::MoveClipName(req.clip));
+            g_lastObject = object;
+            g_lastSerial = req.serial;
+            g_lastClip = req.clip;
+            g_wasCustom = true;
+            return;
+        }
+        g_safe = false;
+        strcpy_s(g_status, "custom playback failed; stock animations");
+        Log(LogLevel::Warn, "custom playback failed; stock animations from now on");
+    }
+    if (g_wasCustom) {
+        PrepareVanilla(object);
+        g_wasCustom = false;
+        g_lastClip = -1;
+    }
+    g_lastObject = object;
+    CallOriginal(object, req.stock_state >= 0 ? req.stock_state : state, dt);
+}
+
+extern "C" __declspec(naked) void ScitAnimThunk() {
+    __asm {
+        // ECX = PlayerAnim, XMM1 = dt, [esp+4] = the locomotion state.
+        push ecx
+        sub esp, 128
+        movdqu xmmword ptr [esp], xmm0
+        movdqu xmmword ptr [esp + 16], xmm1
+        movdqu xmmword ptr [esp + 32], xmm2
+        movdqu xmmword ptr [esp + 48], xmm3
+        movdqu xmmword ptr [esp + 64], xmm4
+        movdqu xmmword ptr [esp + 80], xmm5
+        movdqu xmmword ptr [esp + 96], xmm6
+        movdqu xmmword ptr [esp + 112], xmm7
+        mov eax, dword ptr [esp + 136]
+        mov edx, dword ptr [esp + 128]
+        push dword ptr [esp + 16]
+        push eax
+        push edx
+        call ScitAnimDispatch
+        movdqu xmm0, xmmword ptr [esp]
+        movdqu xmm1, xmmword ptr [esp + 16]
+        movdqu xmm2, xmmword ptr [esp + 32]
+        movdqu xmm3, xmmword ptr [esp + 48]
+        movdqu xmm4, xmmword ptr [esp + 64]
+        movdqu xmm5, xmmword ptr [esp + 80]
+        movdqu xmm6, xmmword ptr [esp + 96]
+        movdqu xmm7, xmmword ptr [esp + 112]
+        add esp, 128
+        pop ecx
+        ret 4
+    }
+}
+
+void Install() {
+    if (!game::Ready()) { strcpy_s(g_status, "off (unknown game build)"); return; }
+    uint8_t* call = game::Rva<uint8_t>(kRvaChooserCall);
+    int32_t rel = 0;
+    memcpy(&rel, call + 1, 4);
+    if (call[0] != 0xE8 || call + 5 + rel != game::Rva<uint8_t>(kRvaChooser)) {
+        strcpy_s(g_status, "off (call site differs)");
+        Log(LogLevel::Warn, "chooser call site differs: move animations off");
+        return;
+    }
+    static const uint8_t kStartSig[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x8B, 0xF1, 0x0F, 0x57, 0xC0 };
+    g_safe = memcmp(game::Rva<uint8_t>(kRvaStartClip), kStartSig, sizeof kStartSig) == 0;
+    g_origChooser = game::Rva(kRvaChooser);
+    const int32_t newRel = int32_t(reinterpret_cast<uint8_t*>(&ScitAnimThunk) - (call + 5));
+    DWORD old = 0;
+    if (!VirtualProtect(call + 1, 4, PAGE_EXECUTE_READWRITE, &old)) { strcpy_s(g_status, "off (protect failed)"); return; }
+    memcpy(call + 1, &newRel, 4);
+    VirtualProtect(call + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), call, 5);
+    strcpy_s(g_status, g_safe ? "ready" : "stock only (player signature differs)");
+    Log(LogLevel::Info, "locomotion hook installed; move clips %s", g_safe ? "enabled" : "off (player signature differs)");
+}
+
+const char* Status() { return g_status; }
+
+} // namespace scit::anim
