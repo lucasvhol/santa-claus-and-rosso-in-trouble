@@ -32,6 +32,25 @@ Lost-device recovery at 0x4D8B54: Present → D3DERR_DEVICELOST → TestCooperat
 Sound categories (config `volume` table 0x6734D8): Interface 0, FX 1, Ambient 2, Music 3, Voices 4.
 0x4C3DA0 creates one FMOD ChannelGroup per category, named "2D", "001", "ambient", "music", "voices";
 0x513590 sets a category's volume as `ChannelControl::setVolume(group, v*v)`.
+Music (FMOD 1.10.05, sndplaylistfmodex.cpp): the loader at ~0x4433E0 lists `audio/music/*.mp3` (0x467A10) and loads each through
+the sound system's vtable +0x28 → 0x513DF0 → `System::createStream(name, 0x4288, no exinfo)` via the game's
+pak file system (`setFileSystem`, 0x513470). The playlist (0x514A90) creates a ChannelGroup "playlist" once
+(callback 0x514D30), stops it, then plays every stream into it paused, sets loop mode, schedules them back to back
+with `setDelay` (from `getLength`) and unpauses. The game ships one file (`playlist01.mp3`), so one track loops.
+FMOD_CREATESOUNDEXINFO is 148 bytes here (fmod.dll 0x100C4496 accepts cbsize 4..0x94), ignoresetfilesystem +128.
+`Studio::System::update` (fmodstudio.dll import) runs once per game frame on the game thread.
+
+## Gameplay addresses (v4)
+Yaw: forward = (sin yaw, cos yaw) (0x42841E / 0x4885C0); turning right RAISES the yaw (0x427D47), so right =
+(cos yaw, -sin yaw). Respawn point `player+0x155C`, yaw velocity `player+0x1548`. Savepoint behaviour id 10.
+Teleport = the respawn sequence: position, `NX vtbl[2]`, SetMoveTarget 0x48DCE0 (0, 1, 1), SetVelocity 0x48DDD0.
+Steady effects: `SpawnFxById` 0x48B6F0, id = u16 at entry+0x18 of the type's steady list (+0x74 / +0x78).
+Game::Update vtable slot at 0x68E6F8 → 0x4228F0 (skipping it pauses the game).
+
+## UI art
+`textures/ui/ui_main_dm_01.dds` in data_textures_win32.pak: 2048x2048 DXT5 menu atlas (sprites per
+ui/interface.cui: presents 2/3/4, holly 6, arrow 27 (points right), check 22, candy cane 19, parchment quarter
+438,556-864,1188 with a 110 px holly edge). The game's menu text colours: 0x6D180C, focused 0x3A4F1C.
 
 ## Camera
 Camera `[world+0x1B4]`, settings `[cam+0x1C]` (parsed global.txt, read every frame by Camera::Update 0x4241A0):

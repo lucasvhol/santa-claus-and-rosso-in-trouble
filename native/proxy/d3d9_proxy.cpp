@@ -1,4 +1,5 @@
 #include "audio/audio_config.hpp"
+#include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "proxy/d3d9_wrappers.hpp"
@@ -148,6 +149,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
         DisableThreadLibraryCalls(hModule);
         // Before the game creates its sound channel groups (only patches the exe's FMOD import slots).
         scit::audio::AudioMixer::Instance().InstallEarly();
+        scit::audio::music::InstallEarly();
     } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
         scit::core::PluginMain::Instance().Shutdown();
         if (g_real_d3d9) {

@@ -21,6 +21,7 @@ using PFN_SetVolume = int(__stdcall*)(void* control, float volume);
 uintptr_t g_origCreate = 0;
 uintptr_t g_origSetVolume = 0;
 void* volatile g_groups[AudioMixer::kCategories] = {};
+void* volatile g_playlist = nullptr;   // the music player's group (0x514A90 creates it as "playlist")
 float g_gameVolume[AudioMixer::kCategories] = { 1.f, 1.f, 1.f, 1.f, 1.f };
 
 int CategoryOf(const char* name) {
@@ -47,6 +48,7 @@ float Scale(int cat) {
 
 int __stdcall HookCreateGroup(void* system, const char* name, void** out_group) {
     const int r = reinterpret_cast<PFN_CreateGroup>(g_origCreate)(system, name, out_group);
+    if (r == 0 && name && out_group && !_stricmp(name, "playlist")) g_playlist = *out_group;
     const int cat = CategoryOf(name);
     if (r == 0 && cat >= 0 && out_group && *out_group) {
         g_groups[cat] = *out_group;
@@ -130,6 +132,8 @@ void AudioMixer::Apply(const core::ModConfig& cfg) {
         if (g_groups[i]) reinterpret_cast<PFN_SetVolume>(g_origSetVolume)(g_groups[i], g_gameVolume[i] * Scale(i));
     }
 }
+
+void* AudioMixer::PlaylistGroup() const { return g_playlist; }
 
 bool AudioMixer::GroupCaptured(int category) const {
     return category >= 0 && category < kCategories && g_groups[category] != nullptr;

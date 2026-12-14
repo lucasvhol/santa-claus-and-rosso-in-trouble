@@ -192,7 +192,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     pp.BackBufferFormat = D3DFMT_UNKNOWN;
     pp.BackBufferWidth = bbW;
     pp.BackBufferHeight = bbH;
-    if (!shotsDir.empty()) pp.SwapEffect = D3DSWAPEFFECT_COPY; // keep the back buffer readable after Present
+    if (!shotsDir.empty() || (lpCmdLine && std::strstr(lpCmdLine, "--ui-shot "))) pp.SwapEffect = D3DSWAPEFFECT_COPY; // keep the back buffer readable after Present
     pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
 
     IDirect3DDevice9* dev = nullptr;
@@ -222,6 +222,27 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     D3DPERF_BeginEvent(0xFFFFFFFF, L"HarnessFrame");
     D3DPERF_EndEvent();
 
+    // --ui-shot <file.bmp>: 60 frames of the fake scene with the HUD (set SCIT_UI_PREVIEW), then one shot.
+    if (lpCmdLine && std::strstr(lpCmdLine, "--ui-shot ")) {
+        std::string file = std::strstr(lpCmdLine, "--ui-shot ") + 10;
+        const size_t sp = file.find(" --");
+        if (sp != std::string::npos) file.resize(sp);
+        for (int i = 0; i < 60; ++i) {
+            DrawFakeScene(dev, bbW, bbH);
+            if (SUCCEEDED(dev->BeginScene())) dev->EndScene();
+            dev->Present(nullptr, nullptr, nullptr, nullptr);
+            Sleep(16);
+        }
+        // The overlay draws inside Present; SwapEffect COPY keeps the back buffer readable afterwards.
+        DrawFakeScene(dev, bbW, bbH);
+        if (SUCCEEDED(dev->BeginScene())) dev->EndScene();
+        dev->Present(nullptr, nullptr, nullptr, nullptr);
+        const bool ok = SaveBackBufferBmp(dev, file);
+        dev->Release();
+        d3d->Release();
+        DestroyWindow(hwnd);
+        return ok ? 0 : 6;
+    }
     if (!shotsDir.empty()) {
         const int rc = RunScreenshots(dev, hwnd, shotsDir, bbW, bbH);
         dev->Release();

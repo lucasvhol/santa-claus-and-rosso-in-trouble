@@ -244,6 +244,7 @@ void FinderUpdate() {
     v.height = e.pos.y - feet.y;
     const Lonely* l = LonelyInfo(e.elem);
     v.hidden = l && l->lonely;
+    v.variant = l ? l->variant : 0;
     int left = 0, total = 0;
     game::CountPresents(total, left);
     v.left = total - left;
@@ -558,7 +559,26 @@ void OnSchemeInput(uint32_t* out) {
 
 uint32_t PhysicsSteps() { return g_steps.load(); }
 bool StepCounterLive() { return g_numHooked > 0; }
-FinderView Finder() { return g_view; }
+FinderView Finder() {
+    // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=finder shows a sample finder.
+    static const int preview = [] {
+        char buf[32]{};
+        return GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf) && strstr(buf, "finder") ? 1 : 0;
+    }();
+    if (preview) {
+        FinderView v;
+        v.visible = true;
+        v.fade = 1.f;
+        v.angle_deg = 35.f;
+        v.distance = 27.f;
+        v.height = 4.f;
+        v.hidden = true;
+        v.left = 9;
+        v.variant = 2;
+        return v;
+    }
+    return g_view;
+}
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
 
 } // namespace scit::gameplay::moves

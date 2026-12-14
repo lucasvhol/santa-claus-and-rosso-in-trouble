@@ -35,6 +35,7 @@ struct FinderView {
     float height = 0.f;       // metres, + above Santa
     bool hidden = false;      // the target sits off the present trails
     int left = 0;             // presents left in the level
+    int variant = 0;          // the target present's kind (0 common .. 2 rare)
 };
 FinderView Finder();
 

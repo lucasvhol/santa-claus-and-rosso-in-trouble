@@ -168,7 +168,7 @@ void ApplyPreset(core::ModConfig& c, int i) {
     c.dash_enabled = p.dash; c.stomp_kills = p.stomp; c.gift_finder = p.finder; c.gift_finder_mode = 0;
     c.checkpoint_travel = p.finder;
     // Movement style is the player's choice, but Classic is the original game in every way.
-    if (i == 0) c.free_move = false;
+    if (i == 0) { c.free_move = false; c.music_source = 0; }
 }
 
 int DetectPreset(const core::ModConfig& c) {
@@ -412,6 +412,9 @@ std::vector<Page> BuildPages() {
     // -- Audio (on top of the game's own Music / Effects volumes) --
     {
         Page pg{ L"Audio", {} };
+        pg.rows.push_back(Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder" },
+                                 [&c] { return c.music_source; }, [&c](int i) { c.music_source = i; }));
+        pg.rows.push_back(Toggle(L"Shuffle music", c.music_shuffle));
         pg.rows.push_back(Volume(L"Effects", c.fx_volume));
         pg.rows.push_back(Volume(L"Music", c.music_volume));
         pg.rows.push_back(Volume(L"Ambience", c.ambient_volume));

@@ -275,6 +275,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "interface_volume") res.config.interface_volume = ParseFloat(val, &ok);
             else if (key == "ambient_volume") res.config.ambient_volume = ParseFloat(val, &ok);
             else if (key == "voices_volume") res.config.voices_volume = ParseFloat(val, &ok);
+            else if (key == "music_source") res.config.music_source = std::clamp(ParseInt(val, &ok), 0, 5);
+            else if (key == "music_shuffle") res.config.music_shuffle = ParseBool(val, &ok);
             else res.warnings.push_back("Unknown key [Audio]." + key);
         } else if (section == "Interface") {
             if (key == "overlay_hotkey") res.config.overlay_hotkey = uval;
@@ -396,7 +398,9 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "music_volume = " << cfg.music_volume << "\n";
     out << "interface_volume = " << cfg.interface_volume << "\n";
     out << "ambient_volume = " << cfg.ambient_volume << "\n";
-    out << "voices_volume = " << cfg.voices_volume << "\n\n";
+    out << "voices_volume = " << cfg.voices_volume << "\n";
+    out << "music_source = " << cfg.music_source << "\n";
+    out << "music_shuffle = " << (cfg.music_shuffle ? "true" : "false") << "\n\n";
 
     out << "[Interface]\n";
     out << "overlay_hotkey = \"" << cfg.overlay_hotkey << "\"\n";

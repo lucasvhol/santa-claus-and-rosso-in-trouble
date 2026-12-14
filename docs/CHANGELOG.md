@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — v5: the game's look for travel and the gift finder, soundtrack choice
+
+- **Game-style panels**: checkpoint travel, its prompt and the gift finder now use the game's own menu art, read at
+  runtime from the player's `data_textures_win32.pak` (`ui_main_dm_01.dds`: holly parchment, arrow, presents, check
+  mark) and Inika, the menus' typeface (bundled, SIL OFL). Decoding runs once on a background thread at startup
+  (~20-30 ms); drawing adds one texture switch per panel. Falls back to the v4 drawing if the pak can't be read.
+- **Soundtrack** (Audio page): Game / Classic / Classic + Game / Christmas MIDI / Everything / Custom folder, plus
+  Shuffle. The player's own files go in `<game>\scit-music\classic`, `midi` and `custom` (mp3, ogg, wav, flac,
+  mid); classic tracks with "menu" in the name play in the menus. The music keeps the game's channel group, so
+  pausing, level changes, the game's music volume and the mod's music slider still apply. Changes are live.
+  The Classic preset resets it to the game's soundtrack.
+- **Docs**: `docs/ROADMAP.md` (improvement ideas) and `docs/COOP.md` (online co-op design).
+- Developer: `SCIT_UI_PREVIEW=travel|prompt|finder d3d9_harness --ui-shot <file.bmp>` renders the panels offline.
+
 ## Unreleased — v4: checkpoint travel, 3D analog movement, festive gift finder
 
 - **Checkpoint travel** (Y / E at a glowing point): the level start and every checkpoint touched glow (the

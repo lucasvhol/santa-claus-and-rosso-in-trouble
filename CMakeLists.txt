@@ -25,6 +25,16 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+# Embedded Inika Bold: the typeface of the game's menus (SIL OFL 1.1, third_party/inika/OFL.txt).
+set(SCIT_GEN_DIR ${CMAKE_BINARY_DIR}/gen)
+function(scit_embed_binary src var out)
+    file(READ ${src} hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," arr "${hex}")
+    file(WRITE ${out} "// generated from third_party (see CMakeLists.txt)\n#pragma once\nalignas(4) static const unsigned char ${var}[] = {${arr}};\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${src})
+endfunction()
+scit_embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/third_party/inika/Inika-Bold.ttf kInikaBold ${SCIT_GEN_DIR}/inika_bold.h)
+
 # Core shared library (static) for unit testing and proxy inclusion
 add_library(scit_core STATIC
     native/core/version_detect.cpp
@@ -39,6 +49,8 @@ add_library(scit_core STATIC
     native/performance/frame_limiter.cpp
     native/rendering/render_manager.cpp
     native/audio/audio_config.cpp
+    native/audio/music_player.cpp
+    native/overlay/game_skin.cpp
     native/input/input_manager.cpp
     native/input/controller_hooks.cpp
     native/gameplay/gameplay_qol.cpp
@@ -54,6 +66,7 @@ add_library(scit_core STATIC
 
 target_include_directories(scit_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native
+    ${SCIT_GEN_DIR}
 )
 
 target_link_libraries(scit_core PUBLIC

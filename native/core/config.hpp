@@ -99,6 +99,8 @@ struct ModConfig {
     float interface_volume = -1.0f;
     float ambient_volume = -1.0f;
     float voices_volume = -1.0f;
+    int music_source = 0;          // 0 game OST, 1 classic, 2 classic + game, 3 Christmas MIDI, 4 everything, 5 custom
+    bool music_shuffle = true;     // random order (never the same track twice in a row)
 
     // [Interface]
     std::string overlay_hotkey = "F10";

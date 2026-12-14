@@ -23,7 +23,8 @@ enum class OverlayTab {
     Count,
 };
 
-enum class FontId { Title = 0, Heading, Body, Small, Count };
+// Game* = Inika Bold, the game's menu typeface (for the panels drawn in the game's style).
+enum class FontId { Title = 0, Heading, Body, Small, GameTitle, GameBody, GameSmall, Count };
 
 struct Glyph {
     float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
@@ -73,6 +74,20 @@ private:
     void Quad(float x0, float y0, float x1, float y1,
               float u0, float v0, float u1, float v1,
               D3DCOLOR top, D3DCOLOR bottom);
+    void QuadRaw(float x0, float y0, float x1, float y1,
+                 float u0, float v0, float u1, float v1,
+                 D3DCOLOR top, D3DCOLOR bottom);
+    void UseTex(IDirect3DTexture9* tex);   // vertices from here on use `tex` (one draw call per switch)
+
+    // --- the game's menu art (overlay/game_skin.hpp); only when skin_tex_ is loaded
+    void EnsureSkin(IDirect3DDevice9* device);
+    void SkinBlit(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, D3DCOLOR tint);
+    void SkinSprite(int id, float x, float y, float w, float h, D3DCOLOR tint = 0xFFFFFFFF, bool flipX = false);
+    float SkinSpriteH(int id, float x, float y, float h, D3DCOLOR tint = 0xFFFFFFFF, bool flipX = false);
+    void SkinSpriteRot(int id, float cx, float cy, float w, float h, float rad, D3DCOLOR tint = 0xFFFFFFFF);
+    void Parchment(float x, float y, float w, float h, float border);
+    void DrawGiftFinderSkin(float W);
+    void DrawTravelSkin(float W, float H);
     void Rect(float x, float y, float w, float h, D3DCOLOR c);
     void RectV(float x, float y, float w, float h, D3DCOLOR top, D3DCOLOR bottom);
     void RoundRect(float x, float y, float w, float h, float r, D3DCOLOR top, D3DCOLOR bottom);
@@ -104,6 +119,10 @@ private:
     double Now() const;
 
     IDirect3DTexture9* atlas_ = nullptr;
+    IDirect3DTexture9* skin_tex_ = nullptr;   // the game's menu atlas (managed pool)
+    bool skin_upload_failed_ = false;
+    IDirect3DTexture9* cur_tex_ = nullptr;
+    std::vector<std::pair<size_t, IDirect3DTexture9*>> segs_;   // texture switches: first vertex, texture
     IDirect3DStateBlock9* state_block_ = nullptr;
     int atlas_size_ = 0;
     float atlas_scale_ = 0.0f;

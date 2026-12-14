@@ -1,4 +1,6 @@
 #include "overlay/overlay_renderer.hpp"
+#include "overlay/game_skin.hpp"
+#include "inika_bold.h"
 #include "menu/native_menu.hpp"
 #include "audio/audio_config.hpp"
 #include "core/leaderboard_guard.hpp"
@@ -195,6 +197,13 @@ OverlayRenderer& OverlayRenderer::Instance() {
 
 void OverlayRenderer::Initialize(IDirect3DDevice9* device) {
     if (!device) return;
+    {
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring dir = exe;
+        const size_t sl = dir.find_last_of(L"\\/");
+        skin::StartLoad(sl == std::wstring::npos ? L"." : dir.substr(0, sl));
+    }
     if (!state_block_) {
         device->CreateStateBlock(D3DSBT_ALL, &state_block_);
     }
@@ -214,6 +223,10 @@ void OverlayRenderer::OnDeviceReset(IDirect3DDevice9* device) {
 void OverlayRenderer::Shutdown() {
     OnDeviceLost();
     ReleaseAtlas();
+    if (skin_tex_) {
+        skin_tex_->Release();
+        skin_tex_ = nullptr;
+    }
 }
 
 void OverlayRenderer::ReleaseAtlas() {
@@ -264,13 +277,29 @@ struct Packer {
 struct FontSpec {
     float units;
     int weight;
+    const wchar_t* face;
 };
 constexpr FontSpec kFontSpecs[] = {
-    {23.0f, FW_BOLD},     // Title
-    {18.0f, FW_SEMIBOLD}, // Heading
-    {15.0f, FW_NORMAL},   // Body
-    {12.5f, FW_NORMAL},   // Small
+    {23.0f, FW_BOLD, L"Segoe UI"},     // Title
+    {18.0f, FW_SEMIBOLD, L"Segoe UI"}, // Heading
+    {15.0f, FW_NORMAL, L"Segoe UI"},   // Body
+    {12.5f, FW_NORMAL, L"Segoe UI"},   // Small
+    {27.0f, FW_BOLD, L"Inika"},        // GameTitle
+    {19.0f, FW_BOLD, L"Inika"},        // GameBody
+    {14.0f, FW_BOLD, L"Inika"},        // GameSmall
 };
+static_assert(sizeof(kFontSpecs) / sizeof(kFontSpecs[0]) == static_cast<size_t>(FontId::Count));
+
+// Inika Bold, registered privately for this process (GDI then finds it by name).
+void RegisterGameFont() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    DWORD n = 0;
+    if (!AddFontMemResourceEx(const_cast<unsigned char*>(kInikaBold), static_cast<DWORD>(sizeof kInikaBold), nullptr, &n)) {
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Warn, "overlay", "could not register the Inika font; Segoe UI is used");
+    }
+}
 
 struct PendingGlyph {
     int font;
@@ -286,6 +315,7 @@ bool OverlayRenderer::BuildAtlas(IDirect3DDevice9* device, float scale) {
 
     HDC hdc = CreateCompatibleDC(nullptr);
     if (!hdc) return false;
+    RegisterGameFont();
 
     HFONT fonts[static_cast<int>(FontId::Count)]{};
     std::vector<uint32_t> cps;
@@ -297,7 +327,7 @@ bool OverlayRenderer::BuildAtlas(IDirect3DDevice9* device, float scale) {
         const int px = std::max(8, static_cast<int>(std::lround(kFontSpecs[f].units * scale)));
         fonts[f] = CreateFontW(-px, 0, 0, 0, kFontSpecs[f].weight, FALSE, FALSE, FALSE,
                                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                               ANTIALIASED_QUALITY, VARIABLE_PITCH | FF_SWISS, L"Segoe UI");
+                               ANTIALIASED_QUALITY, VARIABLE_PITCH | FF_SWISS, kFontSpecs[f].face);
         SelectObject(hdc, fonts[f]);
         TEXTMETRICW tm{};
         GetTextMetricsW(hdc, &tm);
@@ -530,9 +560,23 @@ bool OverlayRenderer::BuildAtlas(IDirect3DDevice9* device, float scale) {
 // Batched drawing
 // ============================================================================
 
+void OverlayRenderer::UseTex(IDirect3DTexture9* tex) {
+    if (tex == cur_tex_) return;
+    if (!segs_.empty() && segs_.back().first == verts_.size()) segs_.back().second = tex;
+    else segs_.emplace_back(verts_.size(), tex);
+    cur_tex_ = tex;
+}
+
 void OverlayRenderer::Quad(float x0, float y0, float x1, float y1,
                            float u0, float v0, float u1, float v1,
                            D3DCOLOR top, D3DCOLOR bottom) {
+    UseTex(atlas_);
+    QuadRaw(x0, y0, x1, y1, u0, v0, u1, v1, top, bottom);
+}
+
+void OverlayRenderer::QuadRaw(float x0, float y0, float x1, float y1,
+                              float u0, float v0, float u1, float v1,
+                              D3DCOLOR top, D3DCOLOR bottom) {
     if (x1 <= x0 || y1 <= y0) return;
     if (alpha_mul_ < 0.999f) {
         top = WithAlpha(top, alpha_mul_);
@@ -596,6 +640,7 @@ void OverlayRenderer::Circle(float cx, float cy, float radius, D3DCOLOR c) {
 }
 
 void OverlayRenderer::Tri(float x0, float y0, float x1, float y1, float x2, float y2, D3DCOLOR c) {
+    UseTex(atlas_);
     if (alpha_mul_ < 0.999f) c = WithAlpha(c, alpha_mul_);
     const float u = (white_.u0 + white_.u1) * 0.5f;
     const float v = (white_.v0 + white_.v1) * 0.5f;
@@ -643,6 +688,10 @@ void OverlayRenderer::GiftIcon(float x, float y, float size, D3DCOLOR box, D3DCO
 void OverlayRenderer::DrawGiftFinder(float W) {
     const auto v = gameplay::moves::Finder();
     if (!v.visible) return;
+    if (skin_tex_) {
+        DrawGiftFinderSkin(W);
+        return;
+    }
     alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
     const float top = S(16);
     const float t = static_cast<float>(Now());
@@ -705,6 +754,10 @@ void OverlayRenderer::DrawGiftFinder(float W) {
 
 // Checkpoint travel: the prompt at a point, the list (the game is paused), and the fade around a travel.
 void OverlayRenderer::DrawTravel(float W, float H) {
+    if (skin_tex_) {
+        DrawTravelSkin(W, H);
+        return;
+    }
     const auto& v = gameplay::travel::Get();
     const float t = static_cast<float>(Now());
     if (v.prompt && !v.open) {
@@ -795,13 +848,258 @@ void OverlayRenderer::DrawTravel(float W, float H) {
     if (v.fade > 0.001f) Rect(0, 0, W, H, Argb(static_cast<int>(std::clamp(v.fade, 0.0f, 1.0f) * 255.0f), 0, 0, 0));
 }
 
+// ---- The game's menu art ---------------------------------------------------------------------------------
+namespace {
+// interface.cui text colours.
+constexpr D3DCOLOR kGameRed = Argb(255, 0x6D, 0x18, 0x0C);     // normal text
+constexpr D3DCOLOR kGameGreen = Argb(255, 0x3A, 0x4F, 0x1C);   // focused
+constexpr D3DCOLOR kGameGrey = Argb(241, 0x60, 0x54, 0x53);    // secondary
+constexpr D3DCOLOR kParchUnder = Argb(215, 236, 224, 200);     // under the translucent parchment
+constexpr int kPresentIcon[3] = { skin::kPresentPurple, skin::kPresentYellow, skin::kPresentRainbow };
+} // namespace
+
+void OverlayRenderer::EnsureSkin(IDirect3DDevice9* device) {
+    if (skin_tex_ || skin_upload_failed_ || !device) return;
+    const skin::Image* img = skin::Loaded();
+    if (!img) return;
+    IDirect3DTexture9* tex = nullptr;
+    const UINT levels = static_cast<UINT>(img->levels.size());
+    if (FAILED(device->CreateTexture(img->w, img->h, levels, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) || !tex) {
+        skin_upload_failed_ = true;
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Warn, "skin", "could not create the menu atlas texture; plain style");
+        return;
+    }
+    uint32_t w = img->w, h = img->h;
+    for (UINT lv = 0; lv < levels && lv < tex->GetLevelCount(); ++lv) {
+        D3DLOCKED_RECT lr{};
+        if (FAILED(tex->LockRect(lv, &lr, nullptr, 0))) {
+            tex->Release();
+            skin_upload_failed_ = true;
+            return;
+        }
+        const auto& src = img->levels[lv];
+        for (uint32_t y = 0; y < h; ++y) {
+            std::memcpy(static_cast<uint8_t*>(lr.pBits) + size_t(y) * lr.Pitch, &src[size_t(y) * w * 4], size_t(w) * 4);
+        }
+        tex->UnlockRect(lv);
+        w = w > 1 ? w / 2 : 1;
+        h = h > 1 ? h / 2 : 1;
+    }
+    skin_tex_ = tex;
+    skin::ReleaseCpuCopy();
+    diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "skin", "game menu atlas ready (%u levels)", levels);
+}
+
+void OverlayRenderer::SkinBlit(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, D3DCOLOR tint) {
+    if (!skin_tex_) return;
+    if (x0 > x1) { std::swap(x0, x1); std::swap(u0, u1); }
+    if (y0 > y1) { std::swap(y0, y1); std::swap(v0, v1); }
+    UseTex(skin_tex_);
+    QuadRaw(x0, y0, x1, y1, u0, v0, u1, v1, tint, tint);
+}
+
+void OverlayRenderer::SkinSprite(int id, float x, float y, float w, float h, D3DCOLOR tint, bool flipX) {
+    skin::UvRect r{};
+    if (!skin::SpriteUv(id, r)) return;
+    if (flipX) std::swap(r.u0, r.u1);
+    SkinBlit(x, y, x + w, y + h, r.u0, r.v0, r.u1, r.v1, tint);
+}
+
+float OverlayRenderer::SkinSpriteH(int id, float x, float y, float h, D3DCOLOR tint, bool flipX) {
+    skin::UvRect r{};
+    if (!skin::SpriteUv(id, r) || r.h <= 0.f) return 0.f;
+    const float w = r.w * h / r.h;
+    SkinSprite(id, x, y, w, h, tint, flipX);
+    return w;
+}
+
+void OverlayRenderer::SkinSpriteRot(int id, float cx, float cy, float w, float h, float rad, D3DCOLOR tint) {
+    skin::UvRect r{};
+    if (!skin_tex_ || !skin::SpriteUv(id, r)) return;
+    if (alpha_mul_ < 0.999f) tint = WithAlpha(tint, alpha_mul_);
+    UseTex(skin_tex_);
+    const float cs = std::cos(rad), sn = std::sin(rad), hx = w * 0.5f, hy = h * 0.5f;
+    auto P = [&](float x, float y, float u, float v) {
+        return Vertex{ cx + x * cs - y * sn - 0.5f, cy + x * sn + y * cs - 0.5f, 0.0f, 1.0f, tint, u, v };
+    };
+    const Vertex a = P(-hx, -hy, r.u0, r.v0), b = P(hx, -hy, r.u1, r.v0), c = P(-hx, hy, r.u0, r.v1), d = P(hx, hy, r.u1, r.v1);
+    verts_.push_back(a); verts_.push_back(b); verts_.push_back(c);
+    verts_.push_back(c); verts_.push_back(b); verts_.push_back(d);
+}
+
+// The game's parchment message panel: the atlas holds its bottom-left quarter (holly on the left and bottom
+// edges); the game mirrors it for the other three. Each quarter is a 9-slice so the holly keeps its shape.
+void OverlayRenderer::Parchment(float x, float y, float w, float h, float border) {
+    using namespace skin;
+    border = std::min({ border, w * 0.45f, h * 0.45f });
+    Rect(x + border * 0.5f, y + border * 0.5f, w - border, h - border, kParchUnder);
+    const float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    const float A = kAtlasSize;
+    auto quarter = [&](float qx0, float qy0, float qx1, float qy1, bool fx, bool fy) {
+        const float ox = fx ? qx1 : qx0, ix = fx ? qx0 : qx1;   // outer / inner x
+        const float oy = fy ? qy0 : qy1, iy = fy ? qy1 : qy0;   // outer / inner y
+        const float ex = ox + (fx ? -border : border), ey = oy + (fy ? border : -border);
+        const float L = kParchL / A, R = kParchR / A, T = kParchT / A, B = kParchB / A, E = kParchEdge / A;
+        SkinBlit(ox, oy, ex, ey, L, B, L + E, B - E, 0xFFFFFFFF);          // corner
+        SkinBlit(ox, ey, ex, iy, L, B - E, L + E, T, 0xFFFFFFFF);          // side edge
+        SkinBlit(ex, oy, ix, ey, L + E, B, R, B - E, 0xFFFFFFFF);          // top / bottom edge
+        SkinBlit(ex, ey, ix, iy, L + E, B - E, R, T, 0xFFFFFFFF);          // interior
+    };
+    quarter(x, y, cx, cy, false, true);
+    quarter(cx, y, x + w, cy, true, true);
+    quarter(x, cy, cx, y + h, false, false);
+    quarter(cx, cy, x + w, y + h, true, false);
+}
+
+// Gift finder in the game's style: a parchment medallion with holly, the game's arrow pointing at the
+// present (up = ahead on screen), and a parchment plaque with the present's kind, distance and height.
+void OverlayRenderer::DrawGiftFinderSkin(float W) {
+    const auto v = gameplay::moves::Finder();
+    alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
+    const float top = S(14);
+    if (v.none_left) {
+        const char* msg = "All presents found!";
+        const float b = S(14), pad = S(12), ic = S(26);
+        const float w = (b + pad) * 2 + ic + S(10) + Measure(FontId::GameBody, msg), h = S(58);
+        const float x = std::round((W - w) * 0.5f);
+        Parchment(x, top, w, h, b);
+        SkinSpriteH(skin::kCheck, x + b + pad, top + (h - ic) * 0.5f, ic);
+        Text(FontId::GameBody, x + b + pad + ic + S(10), top + (h - FontH(FontId::GameBody)) * 0.5f, msg, kGameGreen);
+        alpha_mul_ = 1.0f;
+        return;
+    }
+    const float rad = S(34);
+    const float cx = std::round(W * 0.5f), cy = top + rad + S(6);
+    Circle(cx, cy + S(3), rad + S(7), Argb(90, 0, 0, 0));
+    Circle(cx, cy, rad + S(4), Argb(255, 92, 30, 16));              // wooden rim, the menus' dark red-brown
+    Circle(cx, cy, rad + S(1.5f), Argb(255, 196, 150, 82));          // gold line
+    Circle(cx, cy, rad, Argb(255, 236, 224, 200));                    // parchment
+    SkinSpriteH(skin::kHolly, cx - S(30), cy - rad - S(12), S(26));
+    SkinSpriteH(skin::kHolly, cx + S(4), cy - rad - S(12), S(26), 0xFFFFFFFF, true);
+    // The game's arrow points right; the finder's angle is clockwise from "ahead" (up).
+    const float a = v.angle_deg * 0.017453292f;
+    SkinSpriteRot(skin::kArrow, cx, cy, rad * 1.45f, rad * 1.06f, a - 1.5707963f);
+
+    std::string txt = Fmt("%.0f m", static_cast<double>(v.distance));
+    if (v.height > 2.5f) txt += "  above";
+    else if (v.height < -2.5f) txt += "  below";
+    const float b = S(14), pad = S(12), ic = S(28);
+    const float pw = (b + pad) * 2 + ic + S(8) + Measure(FontId::GameBody, txt), ph = S(58);
+    const float px0 = std::round(cx - pw * 0.5f), py0 = cy + rad + S(8);
+    Parchment(px0, py0, pw, ph, b);
+    SkinSpriteH(kPresentIcon[std::clamp(v.variant, 0, 2)], px0 + b + pad, py0 + (ph - ic) * 0.5f, ic);
+    Text(FontId::GameBody, px0 + b + pad + ic + S(8), py0 + (ph - FontH(FontId::GameBody)) * 0.5f, txt, kGameRed);
+    const std::string tag = v.hidden ? Fmt("Hidden gift  -  %d left", v.left) : Fmt("%d left", v.left);
+    const float tw = Measure(FontId::GameSmall, tag);
+    const float tx = std::round(cx - tw * 0.5f), ty = py0 + ph + S(2);
+    for (int i = 0; i < 4; ++i) Text(FontId::GameSmall, tx + (i & 1 ? 1.f : -1.f), ty + (i & 2 ? 1.f : -1.f), tag, Argb(200, 40, 12, 6));
+    Text(FontId::GameSmall, tx, ty, tag, v.hidden ? Argb(255, 255, 214, 96) : Argb(255, 255, 248, 232));
+    alpha_mul_ = 1.0f;
+}
+
+// Checkpoint travel in the game's style: the parchment message panel with holly, Inika text in the menus'
+// red, the focused row green with the game's arrow, present icons and the check mark.
+void OverlayRenderer::DrawTravelSkin(float W, float H) {
+    const auto& v = gameplay::travel::Get();
+    const float t = static_cast<float>(Now());
+    if (v.prompt && !v.open) {
+        const float pulse = 0.8f + 0.2f * std::sin(t * 4.0f);
+        const char* msg = "Travel";
+        const float b = S(14), pad = S(12), kw = S(30), kh = S(28), holly = S(26);
+        const float w = (b + pad) * 2 + holly + S(6) + kw + S(6) + Measure(FontId::GameSmall, "/") + S(6) + kw + S(12) + Measure(FontId::GameBody, msg);
+        const float h = S(60);
+        const float x = std::round((W - w) * 0.5f), y = std::round(H * 0.74f);
+        Parchment(x, y, w, h, b);
+        float cx = x + b + pad;
+        cx += SkinSpriteH(skin::kHolly, cx, y + (h - holly) * 0.5f, holly) + S(6);
+        auto key = [&](const char* k) {
+            RoundRect(cx, y + (h - kh) * 0.5f, kw, kh, S(6), WithAlpha(kGameGreen, pulse));
+            const float kwid = Measure(FontId::GameBody, k);
+            Text(FontId::GameBody, cx + (kw - kwid) * 0.5f, y + (h - FontH(FontId::GameBody)) * 0.5f, k, Argb(255, 255, 248, 232));
+            cx += kw;
+        };
+        key("Y");
+        cx += S(6);
+        cx += Text(FontId::GameSmall, cx, y + (h - FontH(FontId::GameSmall)) * 0.5f, "/", kGameGrey) + S(6);
+        key("E");
+        Text(FontId::GameBody, cx + S(12), y + (h - FontH(FontId::GameBody)) * 0.5f, msg, kGameRed);
+    }
+
+    if (v.open) {
+        const float k = std::clamp(v.open_anim, 0.0f, 1.0f);
+        alpha_mul_ = k;
+        Rect(0, 0, W, H, Argb(110, 0, 0, 0));
+        const int n = static_cast<int>(v.rows.size());
+        const float b = S(40), rowH = S(40), titleH = S(52), footH = S(58);
+        const float pw = S(500), ph = 2 * b + titleH + rowH * n + footH;
+        const float px = std::round((W - pw) * 0.5f), py = std::round((H - ph) * 0.5f + (1.0f - k) * S(14));
+        Parchment(px, py, pw, ph, b);
+        SkinSpriteH(skin::kHolly, px + b * 0.55f, py + b * 0.45f, S(46));
+        const char* title = "Checkpoint Travel";
+        Text(FontId::GameTitle, std::round(px + (pw - Measure(FontId::GameTitle, title)) * 0.5f),
+             py + b + (titleH - FontH(FontId::GameTitle)) * 0.4f, title, kGameRed);
+        float ry = py + b + titleH;
+        for (int i = 0; i < n; ++i) {
+            const auto& row = v.rows[static_cast<size_t>(i)];
+            const bool sel = i == v.sel;
+            const float cy = ry + rowH * 0.5f;
+            if (sel) {
+                RoundRect(px + b + S(12), ry + S(2), pw - 2 * b - S(24), rowH - S(4), S(8), Argb(120, 255, 248, 225));
+                SkinSpriteH(skin::kArrow, px + b + S(18), cy - S(11), S(22));
+            }
+            const D3DCOLOR col = sel ? kGameGreen : kGameRed;
+            const float nx = px + b + S(54);
+            const float nw = Text(FontId::GameBody, nx, cy - FontH(FontId::GameBody) * 0.5f, row.name, col);
+            if (row.here) Text(FontId::GameSmall, nx + nw + S(10), cy - FontH(FontId::GameSmall) * 0.5f + S(1), "you are here", kGameGrey);
+            const float right = px + pw - b - S(20);
+            if (row.presents > 0) {
+                const std::string cnt = Fmt("%d", row.presents);
+                const float cw = Measure(FontId::GameBody, cnt);
+                Text(FontId::GameBody, right - cw, cy - FontH(FontId::GameBody) * 0.5f, cnt, col);
+                const float ih = S(26);
+                skin::UvRect r{};
+                skin::SpriteUv(skin::kPresentRainbow, r);
+                SkinSpriteH(skin::kPresentRainbow, right - cw - S(6) - r.w * ih / r.h, cy - ih * 0.5f, ih);
+            } else {
+                SkinSpriteH(skin::kCheck, right - S(26), cy - S(13), S(26));
+            }
+            ry += rowH;
+        }
+        const float fy = py + ph - b - footH;
+        std::string info = Fmt("%d presents still hidden", v.left);
+        if (v.ahead > 0) info += Fmt("  -  %d near checkpoints ahead", v.ahead);
+        Text(FontId::GameSmall, std::round(px + (pw - Measure(FontId::GameSmall, info)) * 0.5f), fy + S(12), info, kGameRed);
+        const char* hint = "A / Enter  Travel        B / Esc  Back";
+        Text(FontId::GameSmall, std::round(px + (pw - Measure(FontId::GameSmall, hint)) * 0.5f), fy + S(36), hint, kGameGrey);
+        alpha_mul_ = 1.0f;
+    }
+
+    if (v.fade > 0.001f) Rect(0, 0, W, H, Argb(static_cast<int>(std::clamp(v.fade, 0.0f, 1.0f) * 255.0f), 0, 0, 0));
+}
+
 void OverlayRenderer::Flush(IDirect3DDevice9* device) {
     constexpr size_t kMaxVertsPerCall = 6 * 10000;
-    for (size_t off = 0; off < verts_.size(); off += kMaxVertsPerCall) {
-        const size_t n = std::min(kMaxVertsPerCall, verts_.size() - off);
-        device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(n / 3), verts_.data() + off, sizeof(Vertex));
+    auto draw = [&](size_t from, size_t to, IDirect3DTexture9* tex) {
+        if (to <= from) return;
+        device->SetTexture(0, tex);
+        // The skin atlas has mips (it's drawn much smaller than 2048 px); the font atlas has one level.
+        device->SetSamplerState(0, D3DSAMP_MIPFILTER, tex == skin_tex_ && tex ? D3DTEXF_LINEAR : D3DTEXF_NONE);
+        for (size_t off = from; off < to; off += kMaxVertsPerCall) {
+            const size_t n = std::min(kMaxVertsPerCall, to - off);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(n / 3), verts_.data() + off, sizeof(Vertex));
+        }
+    };
+    size_t from = 0;
+    IDirect3DTexture9* tex = atlas_;
+    for (const auto& [start, t] : segs_) {
+        draw(from, start, tex);
+        from = start;
+        tex = t;
     }
+    draw(from, verts_.size(), tex);
     verts_.clear();
+    segs_.clear();
+    cur_tex_ = atlas_;
 }
 
 // ============================================================================
@@ -1005,8 +1303,11 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
     device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, 0);
     device->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0);
 
+    EnsureSkin(device);
     if (SUCCEEDED(device->BeginScene())) {
         verts_.clear();
+        segs_.clear();
+        cur_tex_ = atlas_;
         alpha_mul_ = 1.0f;
         if (overlay_open && !was_open_) {
             open_time_ = Now();

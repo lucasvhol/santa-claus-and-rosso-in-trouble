@@ -405,6 +405,30 @@ bool KeyHidden(uint8_t dik) {
     }
 }
 
-const View& Get() { return g_view; }
+// Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=travel / prompt shows sample views.
+const View* PreviewView() {
+    static const View* pv = [] () -> const View* {
+        char buf[32]{};
+        if (!GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf)) return nullptr;
+        static View v;
+        if (strstr(buf, "travel")) {
+            v.open = true;
+            v.open_anim = 1.f;
+            v.rows = { { "Level start", 2, false }, { "Checkpoint 1", 0, false }, { "Checkpoint 2", 3, true }, { "Checkpoint 3", 1, false } };
+            v.sel = 1;
+            v.left = 9;
+            v.ahead = 3;
+            return &v;
+        }
+        if (strstr(buf, "prompt")) { v.prompt = true; return &v; }
+        return nullptr;
+    }();
+    return pv;
+}
+
+const View& Get() {
+    if (const View* pv = PreviewView()) return *pv;
+    return g_view;
+}
 
 } // namespace scit::gameplay::travel

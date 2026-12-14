@@ -31,6 +31,8 @@ public:
     // Re-applies the volumes after a settings change.
     void Apply(const core::ModConfig& cfg);
     bool GroupCaptured(int category) const;
+    // The game's music channel group ("playlist"), once created (null before the first music plays).
+    void* PlaylistGroup() const;
 
     static constexpr int kCategories = 5;   // Interface, FX, Ambient, Music, Voices (the game's ids)
 

@@ -1,0 +1,20 @@
+# Roadmap: improvements that fit the game
+
+Ranked by how well they fit a short, collect-the-presents 3D platformer and by effort, given what the mod already
+has: native Mod Options, physics and controller hooks, level elements, teleport, the game's own effects, sounds
+and menu art. Each is optional and off in the Classic preset.
+
+| # | Idea | Why it fits | Builds on | Effort |
+|---|------|-------------|-----------|--------|
+| 1 | **Level stats on the level select**: presents found per level and best time, shown next to each level in the game's own level menu | The game is about finding every present; today you can't see which levels still hide some | `ForEachElement` present counts, level detection, native menu files (`interface.cui`) | M |
+| 2 | **Ghost replay / time trial**: record Santa's position, yaw and animation per physics step; replay your best run as a translucent Santa or a marker | Short levels with a timer invite replays; it is also step 1 of online co-op (a remote player is a ghost fed from the network) | Physics-step counter (`moves::PhysicsSteps`), camera hook, `docs/COOP.md` | M–L |
+| 3 | **Safe-ground pit respawn (assist)**: a fall into a pit puts Santa back on the last solid ground he stood on, minus nothing or a small time penalty, instead of costing a life | The game's pits are the main frustration; checkpoint travel already does the hard part (teleport) | `game::Teleport`, air-time tracking | S |
+| 4 | **Present "warmer / colder" chime**: an audio-only gift finder mode (a jingle that speeds up as you get closer) | Keeps the screen clean; fits the festive theme | Finder target picking, `game::PlaySound` | S |
+| 5 | **Rumble**: a short pulse on stomp, damage, present pickup and dash | The game has no rumble; the pad hook already exists | `input::ControllerHooks` (XInputSetState) | S |
+| 6 | **Photo mode**: pause, hide the HUD, free camera with the sticks, then screenshot | The HD art is pretty; the camera hook can already override position / yaw | `camera_control` thunk, travel pause (Game::Update skip) | M |
+| 7 | **Per-level present map in the travel list**: which checkpoint zones are cleared, as a small strip of present icons per row | Extends checkpoint travel naturally | `travel::BuildRows` | S |
+| 8 | **Wider camera presets per level type** (tight interiors vs open snowfields), switched automatically | The single camera distance is a compromise | `camera_control` | S |
+| 9 | **Achievement-style mod challenges** (no-damage run, all presents without the finder) shown in the game's menu style | Replay value | Level stats (#1), skinned panels | M |
+
+Recommended next batch: **#3 safe-ground respawn**, **#5 rumble**, **#7 present map** (all small, they reuse
+v4/v5 code), then **#2 ghost replay** as the first step towards co-op.

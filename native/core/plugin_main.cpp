@@ -1,5 +1,6 @@
 #include "core/plugin_main.hpp"
 #include "audio/audio_config.hpp"
+#include "audio/music_player.hpp"
 #include "core/leaderboard_guard.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/camera_control.hpp"
@@ -108,6 +109,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     }
 
     audio::AudioMixer::Instance().InstallLate();
+    audio::music::InstallLate();
     audio::AudioMixer::Instance().Apply(config_);
 
     display::DisplayManager::Instance().ApplyDpiAwareness(config_);

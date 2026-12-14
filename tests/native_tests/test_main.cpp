@@ -1,4 +1,7 @@
 #include "menu/menu_files.hpp"
+#include "overlay/game_skin.hpp"
+#include <string>
+#include <windows.h>
 #include <cmath>
 #include "core/aob_scanner.hpp"
 #include "core/config.hpp"
@@ -229,6 +232,76 @@ int TestMenuFiles() {
 
 } // namespace
 
+// Game menu skin (DDS decode, mips) and the new v4/v5 config keys.
+int TestSkinAndConfigV5() {
+    namespace skin = scit::overlay::skin;
+    auto dds = [](const char* fourcc, const std::vector<uint8_t>& block) {
+        std::string d(128, '\0');
+        std::memcpy(d.data(), "DDS ", 4);
+        uint32_t hd[31] = {};
+        hd[0] = 124; hd[2] = 4; hd[3] = 4;   // size, height, width
+        hd[19] = 4;                          // pixel format flags: FOURCC
+        std::memcpy(&hd[20], fourcc, 4);
+        std::memcpy(d.data() + 4, hd, sizeof hd);
+        d.append(reinterpret_cast<const char*>(block.data()), block.size());
+        return d;
+    };
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    // DXT1: c0 = red (0xF800), c1 = blue (0x001F); pixel 0 index 0, pixel 1 index 1, rest 0.
+    CHECK(skin::DecodeDds(dds("DXT1", { 0x00, 0xF8, 0x1F, 0x00, 0x04, 0x00, 0x00, 0x00 }), rgba, w, h));
+    CHECK(w == 4 && h == 4 && rgba.size() == 64);
+    CHECK(rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0 && rgba[3] == 255);
+    CHECK(rgba[4] == 0 && rgba[6] == 255 && rgba[7] == 255);
+    // DXT5: alpha a0 = 200, a1 = 0, all alpha indices 0 -> 200; colour all c0 (green 0x07E0).
+    CHECK(skin::DecodeDds(dds("DXT5", { 200, 0, 0, 0, 0, 0, 0, 0, 0xE0, 0x07, 0x00, 0x00, 0, 0, 0, 0 }), rgba, w, h));
+    CHECK(rgba[1] == 255 && rgba[0] == 0 && rgba[3] == 200 && rgba[63] == 200);
+    CHECK(!skin::DecodeDds(std::string("not a dds"), rgba, w, h));
+    // Mips: 4x4 -> 3 levels, BGRA order.
+    const auto img = skin::BuildMips(rgba, 4, 4);
+    CHECK(img.levels.size() == 3 && img.levels[2].size() == 4);
+    CHECK(img.levels[0][1] == 255 && img.levels[0][2] == 0 && img.levels[0][3] == 200);
+    skin::UvRect r{};
+    CHECK(skin::SpriteUv(skin::kArrow, r) && r.w > 100.f && r.h > 50.f);
+    CHECK(!skin::SpriteUv(999, r));
+
+    // The real atlas from the player's texture pak, when the tests run inside the game folder.
+    {
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring dir = exe;
+        std::wstring pak;
+        for (int up = 0; up < 5 && pak.empty(); ++up) {
+            dir = dir.substr(0, dir.find_last_of(L"\\/"));
+            const std::wstring cand = dir + L"\\data_textures_win32.pak";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) pak = cand;
+        }
+        if (!pak.empty()) {
+            std::string atlas;
+            CHECK(scit::menu::PakReadFile(pak, "textures/ui/ui_main_dm_01.dds", atlas));
+            CHECK(skin::DecodeDds(atlas, rgba, w, h));
+            CHECK(w == 2048 && h == 2048);
+            std::printf("  skin: ui_main_dm_01.dds decoded from the game's pak (%ux%u)\n", w, h);
+        } else {
+            std::printf("  skin: game pak not found, real-atlas check skipped\n");
+        }
+    }
+
+    // Config round trip of the v4 / v5 keys.
+    scit::core::ModConfig c;
+    c.music_source = 3;
+    c.music_shuffle = false;
+    c.hud_corner = 1;
+    c.gift_finder_mode = 1;
+    c.checkpoint_travel = true;
+    c.free_move = true;
+    const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+    CHECK(back.music_source == 3 && !back.music_shuffle);
+    CHECK(back.hud_corner == 1 && back.gift_finder_mode == 1 && back.checkpoint_travel && back.free_move);
+    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 5);
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -237,6 +310,7 @@ int main() {
     if (TestPeDetection() != 0) return 1;
     if (TestControllerAndProjection() != 0) return 1;
     if (TestMenuFiles() != 0) return 1;
+    if (TestSkinAndConfigV5() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }
