@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — v6: cleaner gift finder, Experimental moves
+
+- **Gift finder** in the style of the game's present counter: the candy-cane arrow, the present of the target's
+  kind and the distance, all outlined like the game's HUD, with no panel behind them.
+- **Experimental page** (Mod Options; everything off by default, the rows show once "Experimental moves" is on):
+  - Bunny hop: Keep speed / Build speed (jump within 120 ms of landing keeps the speed, or adds 8 % per hop up to
+    1.6x the run speed).
+  - Wall jump + slide: jump while touching a wall in the air to kick off it (up to 3 before landing, refunds the
+    double jump); hold toward a wall to slide down slowly.
+  - Ground pound (B / Left Ctrl in the air): hover, slam down, bounce-kill creatures below; jump right after
+    landing for a 1.4x pound jump.
+  - Super bounce (with Bounce kills): a jump pressed just before a bounce gives 1.6x height.
+  - Glide: hold jump while falling after the double jump.
+  - Low gravity: Moon (0.6x) / Floaty (0.8x).
+  - One move owns Santa's motion at a time (pound > dash > wall kick > soft effects). A wall-jump press never
+    reaches the game or the jump buffer. Every preset turns all of them off, and the leaderboard guard counts them
+    as gameplay-altering.
+
 ## Unreleased — v5.1: the game's own font, soundtrack fix
 
 - **Game font**: the travel list, its prompt and the gift finder now draw their text with the game's own menu font

@@ -1,6 +1,7 @@
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
+#include "gameplay/exp_math.hpp"
 #include <string>
 #include <windows.h>
 #include <cmath>
@@ -350,6 +351,37 @@ int TestGameFont() {
     return 0;
 }
 
+// Experimental moves: pure helpers and config.
+int TestExperimental() {
+    namespace ex = scit::gameplay::exp;
+    const float run = 6.f;
+    CHECK(ex::NextHopSpeed(1, 5.f, run) == 5.f);                       // keep: the landing speed
+    CHECK(std::fabs(ex::NextHopSpeed(2, 6.f, run) - 6.48f) < 1e-4f);    // build: +8 %
+    CHECK(ex::NextHopSpeed(2, 9.5f, run) == 9.6f);                      // build: capped at 1.6x run
+    CHECK(ex::NextHopSpeed(2, 12.f, run) == 12.f);                      // a dash-jump landing keeps its speed
+    CHECK(ex::NextHopSpeed(1, 30.f, run) == 2.2f * run);                // never past the dash speed
+    CHECK(ex::NextHopSpeed(1, 0.f, run) == 0.f);
+    float nx = 0, nz = 0;
+    CHECK(ex::WallAway(0.f, 0.1f, 1.f, 0.f, nx, nz) && nx == 0.f && nz == -1.f);   // against the attempted move
+    CHECK(ex::WallAway(0.f, 0.f, 1.f, 0.f, nx, nz) && nx == -1.f && nz == 0.f);    // against the facing
+    CHECK(!ex::WallAway(0.f, 0.f, 0.f, 0.f, nx, nz));
+    CHECK(std::fabs(ex::YawFacing(1.f, 0.f) - 90.f) < 1e-3f && std::fabs(ex::YawFacing(0.f, 1.f)) < 1e-3f);
+    CHECK(std::fabs(ex::LowGravityLift(1, 9.2f, 0.5f) - 1.84f) < 1e-4f && ex::LowGravityLift(0, 9.2f, 1.f) == 0.f);
+
+    scit::core::ModConfig c;
+    CHECK(!c.experimental && !c.AnyExperimental());
+    c.experimental = true;
+    CHECK(!c.AnyExperimental());                                         // the master alone changes nothing
+    c.exp_bunny_hop = 2; c.exp_wall_jump = true; c.exp_ground_pound = true; c.exp_super_bounce = true;
+    c.exp_glide = true; c.exp_low_gravity = 1;
+    CHECK(c.AnyExperimental());
+    const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+    CHECK(back.experimental && back.exp_bunny_hop == 2 && back.exp_wall_jump && back.exp_ground_pound &&
+          back.exp_super_bounce && back.exp_glide && back.exp_low_gravity == 1);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\nexp_bunny_hop = 9\nexp_low_gravity = -3\n").config.exp_bunny_hop == 2);
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -360,6 +392,7 @@ int main() {
     if (TestMenuFiles() != 0) return 1;
     if (TestSkinAndConfigV5() != 0) return 1;
     if (TestGameFont() != 0) return 1;
+    if (TestExperimental() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

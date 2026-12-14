@@ -25,7 +25,7 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
          std::fabs(cfg.santa_speed - 1.0f) > 0.01f ||
          cfg.dash_enabled || cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move ||
          cfg.practice_mode ||
-         cfg.infinite_lives);
+         cfg.infinite_lives || cfg.AnyExperimental());
 
     std::vector<FeatureDescriptor> features = {
         {"borderless", "Borderless Fullscreen", FeatureCategory::Compatibility, cfg.window_mode == WindowMode::Borderless},

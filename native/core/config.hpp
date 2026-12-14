@@ -87,6 +87,18 @@ struct ModConfig {
     int gift_finder_mode = 0;      // 0 hidden first (lonely presents away from the trails), 1 nearest
     bool checkpoint_travel = false; // Y / E at a reached checkpoint (or the level start): travel between them
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
+    // Experimental moves (Experimental page). Nothing below runs unless `experimental` is on.
+    bool experimental = false;
+    int exp_bunny_hop = 0;         // 0 off, 1 keep speed, 2 build speed
+    bool exp_wall_jump = false;    // wall jump + wall slide
+    bool exp_ground_pound = false; // B / Left Ctrl in the air
+    bool exp_super_bounce = false; // bounce kills: a timed jump bounces higher
+    bool exp_glide = false;        // hold jump while falling after the double jump
+    int exp_low_gravity = 0;       // 0 off, 1 moon (0.6x), 2 floaty (0.8x)
+    bool AnyExperimental() const {
+        return experimental && (exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide ||
+                                exp_low_gravity);
+    }
     bool present_tracker = false;
     bool quick_restart_enabled = false;
     std::string quick_restart_key = "F5";

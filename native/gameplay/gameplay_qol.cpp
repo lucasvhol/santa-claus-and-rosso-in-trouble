@@ -107,7 +107,18 @@ char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
     int32_t j1 = 0, j2 = 0;
     game::ReadI32(mgr + game::kMgrJump, j1);
     game::ReadI32(mgr + game::kMgrJumpAlt, j2);
-    if (j1 == 1 || j2 == 1) RememberPress(false);
+    if (j1 == 1 || j2 == 1) {
+        if (moves::TryWallJump()) {
+            // The press was a wall jump: the game must not see it (it would spend the double jump).
+            game::WriteI32(mgr + game::kMgrJump, 0);
+            game::WriteI32(mgr + game::kMgrJumpAlt, 0);
+            const char r = g_realKb(self, edx, ctx, dt, out);
+            game::WriteI32(mgr + game::kMgrJump, j1);
+            game::WriteI32(mgr + game::kMgrJumpAlt, j2);
+            return r;
+        }
+        RememberPress(false);
+    }
 
     if (g_injectKb.exchange(false) && JumpBufferOn()) {
         // A fresh press for this one call, then the real key state again.
@@ -145,8 +156,16 @@ void GameplayQol::InstallHooks() {
 
 void GameplayQol::FilterPad(WORD& buttons) {
     const bool a = (buttons & XINPUT_GAMEPAD_A) != 0;
-    if (a && !g_padADown) RememberPress(true);
+    static bool swallowA = false;   // a wall jump took this press: hide A from the game until it is released
+    if (a && !g_padADown) {
+        if (moves::TryWallJump()) swallowA = true;
+        else RememberPress(true);
+    }
     g_padADown = a;
+    if (swallowA) {
+        if (a) buttons &= ~XINPUT_GAMEPAD_A;
+        else swallowA = false;
+    }
     switch (g_padPhase.load()) {
     case 1: buttons &= ~XINPUT_GAMEPAD_A; g_padPhase = 2; break;
     case 2: buttons |= XINPUT_GAMEPAD_A; g_padPhase = 3; break;

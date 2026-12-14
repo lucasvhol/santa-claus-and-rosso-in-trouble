@@ -86,6 +86,8 @@ private:
     float SkinSpriteH(int id, float x, float y, float h, D3DCOLOR tint = 0xFFFFFFFF, bool flipX = false);
     void SkinSpriteRot(int id, float cx, float cy, float w, float h, float rad, D3DCOLOR tint = 0xFFFFFFFF);
     void Parchment(float x, float y, float w, float h, float border);
+    // The sprite with a solid outline (8 offset copies in the outline colour), like the game's HUD art.
+    void SkinSpriteOutlined(int id, float x, float y, float w, float h, D3DCOLOR outline);
     // Text in the game's own menu font (FntInika from the paks); falls back to the bundled Inika.
     float GameText(float px, float x, float y, std::string_view s, D3DCOLOR c);
     void GameTextOutlined(float px, float x, float y, std::string_view s, D3DCOLOR c, D3DCOLOR outline);

@@ -3,12 +3,15 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/analog_move.hpp"
+#include "gameplay/exp_math.hpp"
 #include "gameplay/travel.hpp"
 #include "menu/native_menu.hpp"
 
 #include <Xinput.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdarg>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -107,12 +110,75 @@ void EndDash(const char* why) {
     g_cooldown = kDashCooldown;
 }
 
-void ResetMoves() {
+void ResetDash() {
     g_dash = DashState::None;
     g_dashJump = false;
     g_airDashUsed = false;
     g_cooldown = 0.f;
     g_forceForward = false;
+}
+
+// ---- experimental moves (Experimental page) --------------------------------------------------------------
+// One owner per physics step: Pound > Dash / air dash > wall kick; then the soft effects (hop carry, wall slide,
+// glide, low gravity) only touch what no owner holds.
+enum class Exp { None, WallKick, PoundHover, PoundSlam };
+Exp g_exp = Exp::None;
+float g_expTime = 0.f;
+float g_kickX = 0.f, g_kickZ = 0.f;
+double g_wallAt = -1.0;          // last wall contact in the air
+float g_wallNX = 0.f, g_wallNZ = 0.f;
+int g_wallJumps = 0;
+double g_landAt = -1.0;
+float g_landSpeed = 0.f, g_lastAirSpeed = 0.f, g_hopSpeed = 0.f;
+bool g_hopActive = false;
+int g_hopChain = 0;
+bool g_prevGround = true;
+double g_poundLandAt = -1.0;
+double g_jumpPressAt = -1.0;
+bool g_jumpHeldPrev = false, g_poundHeldPrev = false;
+uint32_t g_expLogs = 0;
+constexpr float kKickOut = 5.0f;           // m/s away from the wall
+constexpr float kKickTime = 0.30f;         // s the kick owns the horizontal motion
+constexpr float kWallSlide = 2.5f;         // m/s max fall against a wall
+constexpr float kGlideFall = 1.8f;
+constexpr float kPoundHover = 0.15f, kPoundSpeed = 20.f;
+constexpr float kGravity = 9.2f;           // global.txt
+
+bool ExpOn() { const auto& c = Cfg(); return c.gameplay_enabled && c.experimental; }
+bool Pounding() { return g_exp == Exp::PoundHover || g_exp == Exp::PoundSlam; }
+
+void ExpLog(const char* fmt, ...) {
+    if (++g_expLogs > 40) return;
+    char buf[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "%s", buf);
+}
+
+void ResetExp() {
+    g_exp = Exp::None;
+    g_wallAt = -1.0;
+    g_wallJumps = 0;
+    g_hopActive = false;
+    g_hopChain = 0;
+    g_landAt = -1.0;
+    g_poundLandAt = -1.0;
+}
+
+void ResetMoves() {
+    ResetDash();
+    ResetExp();
+}
+
+void SetVy(float vy) {
+    if (uint8_t* nx = game::NX()) game::WriteF(nx + game::kNXVelocity + 4, vy);
+}
+float GetVy() {
+    float vy = 0.f;
+    if (uint8_t* nx = game::NX()) game::ReadF(nx + game::kNXVelocity + 4, vy);
+    return vy;
 }
 
 void StartDash(bool ground) {
@@ -293,7 +359,30 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     const float speed = game::MoveSpeed() * kDashSpeedMul;
     if (!on || !haveFacing) { g_dash = DashState::None; g_dashJump = false; }
 
-    if (g_dash != DashState::None) {
+    const auto& xc = Cfg();
+    const bool xon = ExpOn() && haveFacing;
+    if (!xon && g_exp != Exp::None) g_exp = Exp::None;
+    const bool airborne = AirTime() > 0.f || !g_prevGround;
+    const float vyBefore = GetVy();
+    bool ownsY = false;
+
+    if (Pounding()) {
+        // Ground pound: a short hover, then straight down.
+        g_expTime += dt;
+        g_dash = DashState::None;
+        g_dashJump = false;
+        g_hopActive = false;
+        d.x = d.z = 0.f;
+        if (g_exp == Exp::PoundHover) {
+            d.y = 0.f;
+            SetVy(0.f);
+            if (g_expTime >= kPoundHover) { g_exp = Exp::PoundSlam; g_expTime = 0.f; }
+        } else {
+            d.y = -kPoundSpeed * dt;
+            SetVy(-kPoundSpeed);
+        }
+        ownsY = true;
+    } else if (g_dash != DashState::None) {
         g_dashTime += dt;
         d.x = fx * speed * dt;
         d.z = fz * speed * dt;
@@ -301,7 +390,14 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             // Level flight: no gravity build-up while it lasts.
             d.y = 0.f;
             if (uint8_t* nx = game::NX()) game::WriteF(nx + game::kNXVelocity + 4, 0.f);
+            ownsY = true;
         }
+    } else if (g_exp == Exp::WallKick) {
+        // Off the wall: the kick owns the horizontal motion briefly so air control can't cancel it.
+        g_expTime += dt;
+        d.x = g_kickX * kKickOut * dt;
+        d.z = g_kickZ * kKickOut * dt;
+        if (g_expTime >= kKickTime) g_exp = Exp::None;
     } else if (!g_dashJump && AirTime() <= 0.f) {
         // 3D analog: a partly tilted stick walks.
         const float k = analog::SpeedScale();
@@ -311,6 +407,34 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         // Dash-jump: the dash speed carries through the air while forward is held (steer by turning).
         const float horiz = std::sqrt(d.x * d.x + d.z * d.z);
         if (horiz < speed * dt) { d.x = fx * speed * dt; d.z = fz * speed * dt; }
+    }
+
+    // Soft effects: only what no owner holds.
+    if (xon && airborne && !ownsY) {
+        float vy = vyBefore;
+        if (xc.exp_low_gravity && vy != 0.f) {
+            vy += exp::LowGravityLift(xc.exp_low_gravity, kGravity, dt);
+            SetVy(vy);
+        }
+        float cap = 0.f;
+        if (xc.exp_wall_jump && g_wallAt >= 0.0 && Now() - g_wallAt < 0.1 && g_forwardHeld) cap = kWallSlide;
+        uint32_t pflags = 0;
+        uint8_t* pl = game::Player();
+        if (xc.exp_glide && g_jumpHeld && pl && game::ReadU32(pl + game::kPlayerFlags, pflags) && (pflags & 4))
+            cap = cap > 0.f ? std::min(cap, kGlideFall) : kGlideFall;
+        if (cap > 0.f && vy < -cap) {
+            SetVy(-cap);
+            d.y = std::max(d.y, -cap * dt);
+        }
+    }
+    if (xon && xc.exp_bunny_hop && g_hopActive && airborne && g_dash == DashState::None && g_exp == Exp::None &&
+        g_forwardHeld) {
+        const float horiz = std::sqrt(d.x * d.x + d.z * d.z), want = g_hopSpeed * dt;
+        if (horiz < want) {
+            const float ux = horiz > 1e-5f ? d.x / horiz : fx, uz = horiz > 1e-5f ? d.z / horiz : fz;
+            d.x = ux * want;
+            d.z = uz * want;
+        }
     }
 
     CollisionFlags* r = h->orig(self, edx, ret, &d, minDist, elapsedTime, filters, obstacles);
@@ -327,6 +451,57 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     } else if (g_dashJump && (bits & eCOLLISION_SIDES)) {
         g_dashJump = false;
     }
+
+    // Experimental: wall contact, landing and take-off.
+    const bool ground = (bits & eCOLLISION_DOWN) != 0;
+    if (xon) {
+        const float horiz = std::sqrt(d.x * d.x + d.z * d.z) / dt;
+        if (!ground && (bits & eCOLLISION_SIDES)) {
+            g_hopActive = false;
+            float nx = 0.f, nz = 0.f;
+            if (xc.exp_wall_jump && exp::WallAway(d.x, d.z, fx, fz, nx, nz)) {
+                g_wallAt = Now();
+                g_wallNX = nx;
+                g_wallNZ = nz;
+            }
+        }
+        if (!ground) g_lastAirSpeed = horiz;
+        if (ground && !g_prevGround) {
+            g_landAt = Now();
+            g_landSpeed = g_lastAirSpeed;
+            g_hopActive = false;
+            g_wallJumps = 0;
+            g_wallAt = -1.0;
+            if (g_exp == Exp::WallKick) g_exp = Exp::None;
+            if (Pounding()) {
+                g_exp = Exp::None;
+                g_poundLandAt = Now();
+                game::Vec3 feet{};
+                if (game::GetPos(feet)) {
+                    game::SpawnPresentSparkle(feet, 2);
+                    game::PlaySound("Jumper_Action", &feet, 1.0f);
+                }
+                ExpLog("pound");
+            }
+        }
+        if (!ground && g_prevGround && vyBefore > 0.5f) {
+            // Took off with a jump.
+            if (xc.exp_ground_pound && g_poundLandAt >= 0.0 && Now() - g_poundLandAt <= 0.25) {
+                SetVy(game::JumpForce() * 1.4f);
+                g_poundLandAt = -1.0;
+                ExpLog("pound jump");
+            }
+            if (xc.exp_bunny_hop && g_landAt >= 0.0 && Now() - g_landAt <= exp::kHopWindow && g_landSpeed > 0.5f) {
+                g_hopSpeed = exp::NextHopSpeed(xc.exp_bunny_hop, g_landSpeed, game::MoveSpeed());
+                g_hopActive = g_hopSpeed > 0.f;
+                ++g_hopChain;
+                ExpLog("hop %d at %.1f m/s (x%.2f run)", g_hopChain, double(g_hopSpeed), double(g_hopSpeed / game::MoveSpeed()));
+            } else {
+                g_hopChain = 0;
+            }
+        }
+    }
+    g_prevGround = ground;
     return r;
 }
 
@@ -416,7 +591,11 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
 
     uint32_t ef = 0;
     if (!game::ReadU32(elem + game::kElemFlags, ef) || !game::WriteU32(elem + game::kElemFlags, ef | 1u)) return 0;
-    vel.y = game::JumpForce() * (g_jumpHeld ? 1.25f : 1.0f);
+    float mul = g_jumpHeld ? 1.25f : 1.0f;
+    if (ExpOn() && c.exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
+    if (Pounding()) { g_exp = Exp::None; mul = std::max(mul, 1.4f); ExpLog("pound landed on a creature"); }
+    if (mul >= 1.6f) ExpLog("super bounce");
+    vel.y = game::JumpForce() * mul;
     game::SetVelocity(vel);
     game::AllowDoubleJumpAgain();
     g_airDashUsed = false;
@@ -514,6 +693,9 @@ void OnSchemeInput(uint32_t* out) {
     const bool dashHeld = (pad & XINPUT_GAMEPAD_RIGHT_SHOULDER) || (focused && KeyDown(VK_LSHIFT));
     const bool finderHeld = (pad & XINPUT_GAMEPAD_LEFT_SHOULDER) || (focused && KeyDown(VK_TAB));
     g_jumpHeld = (pad & XINPUT_GAMEPAD_A) || (focused && KeyDown(VK_SPACE));
+    if (g_jumpHeld && !g_jumpHeldPrev) g_jumpPressAt = Now();
+    g_jumpHeldPrev = g_jumpHeld;
+    const bool poundHeld = (pad & XINPUT_GAMEPAD_B) || (focused && KeyDown(VK_LCONTROL));
     // 3D analog movement rewrites the game's tank input first (dash and dash-jump then read its "forward").
     analog::Frame();
     analog::FixOutput(out);
@@ -527,6 +709,7 @@ void OnSchemeInput(uint32_t* out) {
 
     if (!Playing()) {
         ResetMoves();
+        g_poundHeldPrev = poundHeld;
         g_dashHeldPrev = dashHeld;
         g_finderHeldPrev = finderHeld;
         FinderUpdate();
@@ -544,8 +727,21 @@ void OnSchemeInput(uint32_t* out) {
     g_wasAirborne = airborne;
     if (g_cooldown > 0.f) g_cooldown -= dt;
     const bool on = c.gameplay_enabled && c.dash_enabled;
-    if (!on) ResetMoves();
-    if (on && dashHeld && !g_dashHeldPrev && g_dash == DashState::None && g_cooldown <= 0.f) {
+    if (!on) ResetDash();
+    // Experimental: ground pound (air only; it outranks the dash).
+    if (!ExpOn()) ResetExp();
+    else if (Cfg().exp_ground_pound && poundHeld && !g_poundHeldPrev && airborne && AirTime() > 0.1f && !Pounding()) {
+        if (g_dash != DashState::None) EndDash("pound");
+        g_dashJump = false;
+        g_hopActive = false;
+        g_exp = Exp::PoundHover;
+        g_expTime = 0.f;
+        game::Vec3 feet{};
+        if (game::GetPos(feet)) game::PlaySound("Player_Jump_2nd", &feet, 0.8f);
+        ExpLog("pound start");
+    }
+    g_poundHeldPrev = poundHeld;
+    if (on && dashHeld && !g_dashHeldPrev && g_dash == DashState::None && g_cooldown <= 0.f && !Pounding()) {
         if (!airborne) StartDash(true);
         else if (!g_airDashUsed) StartDash(false);
     }
@@ -555,6 +751,35 @@ void OnSchemeInput(uint32_t* out) {
     // A ground dash runs Santa's own run (animation, footsteps): report "forward" to the game.
     g_forceForward = g_dash == DashState::Ground;
     if (g_forceForward) out[0] = (out[0] | 2u) & ~4u;
+}
+
+bool TryWallJump() {
+    const auto& c = Cfg();
+    if (!ExpOn() || !c.exp_wall_jump || !Playing() || Pounding()) return false;
+    if (AirTime() <= 0.05f || g_wallAt < 0.0 || Now() - g_wallAt > 0.15 || g_wallJumps >= 3) return false;
+    uint8_t* pl = game::Player();
+    if (!pl) return false;
+    if (g_dash != DashState::None) EndDash("wall jump");
+    g_dashJump = false;
+    g_hopActive = false;
+    const game::Vec3 v{ g_wallNX * kKickOut, game::JumpForce() * 0.95f, g_wallNZ * kKickOut };
+    if (!game::SetVelocity(v)) return false;
+    game::WriteF(pl + game::kPlayerYaw, exp::YawFacing(g_wallNX, g_wallNZ));
+    game::WriteF(pl + game::kPlayerYawVel, 0.f);
+    game::AllowDoubleJumpAgain();
+    g_exp = Exp::WallKick;
+    g_expTime = 0.f;
+    g_kickX = g_wallNX;
+    g_kickZ = g_wallNZ;
+    g_wallAt = -1.0;
+    ++g_wallJumps;
+    game::Vec3 feet{};
+    if (game::GetPos(feet)) {
+        game::SpawnPresentSparkle(feet, 1);
+        game::PlaySound("Player_Jump_2nd", &feet, 0.8f);
+    }
+    ExpLog("wall jump %d", g_wallJumps);
+    return true;
 }
 
 uint32_t PhysicsSteps() { return g_steps.load(); }

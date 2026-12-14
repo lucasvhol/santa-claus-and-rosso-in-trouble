@@ -169,6 +169,10 @@ void ApplyPreset(core::ModConfig& c, int i) {
     c.checkpoint_travel = p.finder;
     // Movement style is the player's choice, but Classic is the original game in every way.
     if (i == 0) { c.free_move = false; c.music_source = 0; }
+    // Experimental moves are never part of a preset: every preset turns them off.
+    c.experimental = false;
+    c.exp_bunny_hop = 0; c.exp_wall_jump = false; c.exp_ground_pound = false; c.exp_super_bounce = false;
+    c.exp_glide = false; c.exp_low_gravity = 0;
 }
 
 int DetectPreset(const core::ModConfig& c) {
@@ -180,7 +184,7 @@ int DetectPreset(const core::ModConfig& c) {
             c.infinite_lives == p.lives && eq(c.fov_degrees, p.fov) && eq(c.camera_distance, p.dist) &&
             eq(c.camera_height, p.height) && eq(c.camera_smoothing, p.smooth) && c.dash_enabled == p.dash &&
             c.stomp_kills == p.stomp && c.gift_finder == p.finder && (!p.finder || c.gift_finder_mode == 0) &&
-            c.checkpoint_travel == p.finder && (i != 0 || !c.free_move))
+            c.checkpoint_travel == p.finder && (i != 0 || !c.free_move) && !c.AnyExperimental())
             return i;
     }
     return -1;
@@ -191,7 +195,7 @@ void NormalizeMasters(core::ModConfig& c) {
     c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
                          std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
                          c.dash_enabled || c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move ||
-                         c.practice_mode || c.infinite_lives;
+                         c.practice_mode || c.infinite_lives || c.AnyExperimental();
     c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
                        std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;
     c.controls_enabled = std::fabs(c.left_stick_deadzone - 0.15f) > 0.001f || std::fabs(c.right_stick_deadzone - 0.15f) > 0.001f ||
@@ -312,6 +316,23 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Toggle(L"Bounce kills", c.stomp_kills));
         pg.rows.push_back(FinderRow(c));
         pg.rows.push_back(Toggle(L"Checkpoint travel", c.checkpoint_travel));
+        p.push_back(std::move(pg));
+    }
+
+    // -- Experimental --
+    {
+        Page pg{ L"Experimental", {} };
+        pg.rows.push_back(Toggle(L"Experimental moves", c.experimental));
+        auto on = [&c] { return c.experimental; };
+        auto add = [&](Row r, std::function<bool()> visible) { r.visible = std::move(visible); pg.rows.push_back(std::move(r)); };
+        add(Choice(L"Bunny hop", { L"Off", L"Keep speed", L"Build speed" }, [&c] { return c.exp_bunny_hop; },
+                   [&c](int i) { c.exp_bunny_hop = i; }), on);
+        add(Toggle(L"Wall jump + slide", c.exp_wall_jump), on);
+        add(Toggle(L"Ground pound (B/Ctrl)", c.exp_ground_pound), on);
+        add(Toggle(L"Super bounce", c.exp_super_bounce), [&c] { return c.experimental && c.stomp_kills; });
+        add(Toggle(L"Glide (hold jump)", c.exp_glide), on);
+        add(Choice(L"Low gravity", { L"Off", L"Moon", L"Floaty" }, [&c] { return c.exp_low_gravity; },
+                   [&c](int i) { c.exp_low_gravity = i; }), on);
         p.push_back(std::move(pg));
     }
 

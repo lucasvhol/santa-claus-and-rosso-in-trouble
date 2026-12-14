@@ -58,6 +58,15 @@ Game::Update vtable slot at 0x68E6F8 → 0x4228F0 (skipping it pauses the game).
 ui/interface.cui: presents 2/3/4, holly 6, arrow 27 (points right), check 22, candy cane 19, parchment quarter
 438,556-864,1188 with a 110 px holly edge). The game's menu text colours: 0x6D180C, focused 0x3A4F1C.
 
+## Movement (character.txt)
+Settings table in the exe at 0x28D790: 0x84-byte entries (name[0x80], id); value offset in
+`[[player+0xC]+0x38]` = (id + 16) * 4. JumpStopTimer +0x50, JumpHorizontalForceFactor +0x54,
+JumpGroundContactReleaseTime +0x58, SlipperyJumpPreserveStrength +0x5C, SlipperyJumpDirectionRandom +0x60,
+MaxSlopeAngle +0x64, MaxStepSize +0x68, JumpForce +0x74 (6.3), JumpXYForcePreservation +0x78 (0.6),
+Jump2ndForceFactor +0x7C, JumpMoveForce +0x80, Jump2ndMoveForceFactor +0x84, JumpRepeatMinDelay +0x88 (0.5),
+Jump2ndMinDelay +0x8C, VelocityDampingFactor +0x90, AirMovementForce +0x94. Gravity -9.2 (global.txt).
+The vertical velocity at NX+0x38 is integrated by the game each step: writing it changes the next displacement.
+
 ## Camera
 Camera `[world+0x1B4]`, settings `[cam+0x1C]` (parsed global.txt, read every frame by Camera::Update 0x4241A0):
 CameraFOV +0xF8 (degrees), CameraTargetHeightOffset +0xFC, CameraPositionOffset +0x9C (vec3, 0 / 3 / -7).

@@ -994,6 +994,15 @@ float OverlayRenderer::SkinSpriteH(int id, float x, float y, float h, D3DCOLOR t
     return w;
 }
 
+void OverlayRenderer::SkinSpriteOutlined(int id, float x, float y, float w, float h, D3DCOLOR outline) {
+    const float o = std::max(1.5f, S(2.5f));
+    for (int i = 0; i < 8; ++i) {
+        const float t = float(i) * 0.785398f;
+        SkinSprite(id, x + std::cos(t) * o, y + std::sin(t) * o, w, h, outline);
+    }
+    SkinSprite(id, x, y, w, h);
+}
+
 void OverlayRenderer::SkinSpriteRot(int id, float cx, float cy, float w, float h, float rad, D3DCOLOR tint) {
     skin::UvRect r{};
     if (!skin_tex_ || !skin::SpriteUv(id, r)) return;
@@ -1034,48 +1043,49 @@ void OverlayRenderer::Parchment(float x, float y, float w, float h, float border
 
 // Gift finder in the game's style: a parchment medallion with holly, the game's arrow pointing at the
 // present (up = ahead on screen), and a parchment plaque with the present's kind, distance and height.
+// The gift finder in the style of the game's present counter (top right): no panel, just the game's art and
+// outlined text. The candy-cane arrow, then the present of the target's kind beside the distance, then one
+// small line.
 void OverlayRenderer::DrawGiftFinderSkin(float W) {
-    const float kGB = S(22), kGS = S(15);
+    const float kBig = S(34), kGS = S(16);
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
     const auto v = gameplay::moves::Finder();
     alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
-    const float top = S(14);
+    const float top = S(16), cx = std::round(W * 0.5f);
     if (v.none_left) {
         const char* msg = "All presents found!";
-        const float b = S(14), pad = S(12), ic = S(26);
-        const float w = (b + pad) * 2 + ic + S(10) + GameMeasure(kGB, msg), h = S(58);
-        const float x = std::round((W - w) * 0.5f);
-        Parchment(x, top, w, h, b);
-        SkinSpriteH(skin::kCheck, x + b + pad, top + (h - ic) * 0.5f, ic);
-        GameText(kGB, x + b + pad + ic + S(10), top + (h - GameH(kGB)) * 0.5f, msg, kGameGreen);
+        const float ic = S(40), w = ic + S(10) + GameMeasure(kBig, msg);
+        const float x = std::round(cx - w * 0.5f);
+        SkinSpriteOutlined(skin::kCheck, x, top, ic, ic, kLine);
+        GameTextOutlined(kBig, x + ic + S(10), top + (ic - GameH(kBig)) * 0.5f, msg, kFill, kLine);
         alpha_mul_ = 1.0f;
         return;
     }
-    const float rad = S(34);
-    const float cx = std::round(W * 0.5f), cy = top + rad + S(6);
-    Circle(cx, cy + S(3), rad + S(7), Argb(90, 0, 0, 0));
-    Circle(cx, cy, rad + S(4), Argb(255, 92, 30, 16));              // wooden rim, the menus' dark red-brown
-    Circle(cx, cy, rad + S(1.5f), Argb(255, 196, 150, 82));          // gold line
-    Circle(cx, cy, rad, Argb(255, 236, 224, 200));                    // parchment
-    SkinSpriteH(skin::kHolly, cx - S(30), cy - rad - S(12), S(26));
-    SkinSpriteH(skin::kHolly, cx + S(4), cy - rad - S(12), S(26), 0xFFFFFFFF, true);
-    // The game's arrow points right; the finder's angle is clockwise from "ahead" (up).
-    const float a = v.angle_deg * 0.017453292f;
-    SkinSpriteRot(skin::kArrow, cx, cy, rad * 1.45f, rad * 1.06f, a - 1.5707963f);
+    // Arrow: the game's arrow points right; the finder's angle is clockwise from "ahead" (up).
+    const float aw = S(70), ah = S(50), acy = top + S(34);
+    const float a = v.angle_deg * 0.017453292f - 1.5707963f;
+    const float o = std::max(1.5f, S(2.5f));
+    for (int i = 0; i < 8; ++i) {
+        const float t = float(i) * 0.785398f;
+        SkinSpriteRot(skin::kArrow, cx + std::cos(t) * o, acy + std::sin(t) * o, aw, ah, a, kLine);
+    }
+    SkinSpriteRot(skin::kArrow, cx, acy, aw, ah, a);
 
-    std::string txt = Fmt("%.0f m", static_cast<double>(v.distance));
-    if (v.height > 2.5f) txt += "  above";
-    else if (v.height < -2.5f) txt += "  below";
-    const float b = S(14), pad = S(12), ic = S(28);
-    const float pw = (b + pad) * 2 + ic + S(8) + GameMeasure(kGB, txt), ph = S(58);
-    const float px0 = std::round(cx - pw * 0.5f), py0 = cy + rad + S(8);
-    Parchment(px0, py0, pw, ph, b);
-    SkinSpriteH(kPresentIcon[std::clamp(v.variant, 0, 2)], px0 + b + pad, py0 + (ph - ic) * 0.5f, ic);
-    GameText(kGB, px0 + b + pad + ic + S(8), py0 + (ph - GameH(kGB)) * 0.5f, txt, kGameRed);
-    const std::string tag = v.hidden ? Fmt("Hidden gift  -  %d left", v.left) : Fmt("%d left", v.left);
+    // Present + distance, like the counter's sprite and number.
+    const std::string dist = Fmt("%.0f m", static_cast<double>(v.distance));
+    const float ic = S(44), gap = S(8);
+    const float rowW = ic + gap + GameMeasure(kBig, dist);
+    const float rx = std::round(cx - rowW * 0.5f), ry = acy + S(36);
+    SkinSpriteOutlined(kPresentIcon[std::clamp(v.variant, 0, 2)], rx, ry, ic, ic, kLine);
+    GameTextOutlined(kBig, rx + ic + gap, ry + (ic - GameH(kBig)) * 0.5f, dist, kFill, kLine);
+
+    // One small line: above / below, hidden, presents left.
+    std::string tag;
+    if (v.height > 2.5f) tag = "above  -  ";
+    else if (v.height < -2.5f) tag = "below  -  ";
+    tag += v.hidden ? Fmt("hidden gift  -  %d left", v.left) : Fmt("%d left", v.left);
     const float tw = GameMeasure(kGS, tag);
-    const float tx = std::round(cx - tw * 0.5f), ty = py0 + ph + S(2);
-    for (int i = 0; i < 4; ++i) GameText(kGS, tx + (i & 1 ? 1.f : -1.f), ty + (i & 2 ? 1.f : -1.f), tag, Argb(200, 40, 12, 6));
-    GameText(kGS, tx, ty, tag, v.hidden ? Argb(255, 255, 214, 96) : Argb(255, 255, 248, 232));
+    GameTextOutlined(kGS, std::round(cx - tw * 0.5f), ry + ic + S(2), tag, v.hidden ? kTagGold : kFill, kLine);
     alpha_mul_ = 1.0f;
 }
 

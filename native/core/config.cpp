@@ -263,6 +263,13 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "gift_finder_mode") res.config.gift_finder_mode = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "checkpoint_travel") res.config.checkpoint_travel = ParseBool(val, &ok);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
+            else if (key == "experimental") res.config.experimental = ParseBool(val, &ok);
+            else if (key == "exp_bunny_hop") res.config.exp_bunny_hop = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "exp_wall_jump") res.config.exp_wall_jump = ParseBool(val, &ok);
+            else if (key == "exp_ground_pound") res.config.exp_ground_pound = ParseBool(val, &ok);
+            else if (key == "exp_super_bounce") res.config.exp_super_bounce = ParseBool(val, &ok);
+            else if (key == "exp_glide") res.config.exp_glide = ParseBool(val, &ok);
+            else if (key == "exp_low_gravity") res.config.exp_low_gravity = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
             else if (key == "quick_restart_enabled") res.config.quick_restart_enabled = ParseBool(val, &ok);
             else if (key == "quick_restart_key") res.config.quick_restart_key = uval;
@@ -387,6 +394,13 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "gift_finder_mode = " << cfg.gift_finder_mode << "\n";
     out << "checkpoint_travel = " << (cfg.checkpoint_travel ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
+    out << "experimental = " << (cfg.experimental ? "true" : "false") << "\n";
+    out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";
+    out << "exp_wall_jump = " << (cfg.exp_wall_jump ? "true" : "false") << "\n";
+    out << "exp_ground_pound = " << (cfg.exp_ground_pound ? "true" : "false") << "\n";
+    out << "exp_super_bounce = " << (cfg.exp_super_bounce ? "true" : "false") << "\n";
+    out << "exp_glide = " << (cfg.exp_glide ? "true" : "false") << "\n";
+    out << "exp_low_gravity = " << cfg.exp_low_gravity << "\n";
     out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
     out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";
     out << "quick_restart_key = \"" << cfg.quick_restart_key << "\"\n";

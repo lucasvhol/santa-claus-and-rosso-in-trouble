@@ -18,3 +18,10 @@ and menu art. Each is optional and off in the Classic preset.
 
 Recommended next batch: **#3 safe-ground respawn**, **#5 rumble**, **#7 present map** (all small, they reuse
 v4/v5 code), then **#2 ghost replay** as the first step towards co-op.
+
+## Experimental moves not built yet
+Researched for the v6 Experimental page and left out because they need things the mod doesn't have yet:
+- **Ledge grab**: needs a raycast against the level from the hands, plus a hang animation.
+- **Belly slide on snow slopes**: needs the ground normal (the controller hit callback), plus a slide pose.
+- **Wall run**: needs the wall normal along the run and an animation; the current wall direction is estimated
+  from the blocked move.
