@@ -25,7 +25,7 @@ constexpr uint32_t kRandomNameId  = 11;
 // kCmdRow + 2i (left) / +1 (right). Both: a framed list, a help text under it, a hint line and Back.
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
-constexpr int kHubRows        = 7;
+constexpr int kHubRows        = 8;   // v13: + Co-op
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 

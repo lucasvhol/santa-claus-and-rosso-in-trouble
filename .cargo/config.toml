@@ -1,0 +1,3 @@
+# The proxy is 32-bit with the static CRT (/MT): the co-op library is built the same way.
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

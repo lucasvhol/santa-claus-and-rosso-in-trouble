@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — v13: co-op back, with its rules in Rust
+
+- **Co-op is back** in Mod Options, as an eighth group ("Co-op") on the hub. The hub's rows are now as far
+  apart as a page's rows (44 instead of 48), so eight fit above the help line.
+- **The co-op rules moved to Rust** (`crates/coop`, linked into `d3d9.dll` as a 32-bit static library). The
+  C++ side only reads the game, passes Steam packets through and does what the core asks
+  (`native/net/scit_coop.h`). Wire protocol 2: a v11 mod can't play with a v13 one, and says why.
+- **New: shared creatures, lives and level end.**
+  - A creature one of you defeats is defeated for both. A respawn brings creatures back only in that
+    player's own game, like before.
+  - Lives are one pool, held by whoever invited. Losing or picking up a life changes it for both. An extra
+    life counts once. The pool never sets anyone below 1: whoever dies on the last life gets the game over.
+  - Whoever reaches the exit first pulls the partner there, so both games finish the level.
+- **Fixed** (also in v11): when the versions didn't match, the one joining waited forever. They now get
+  "can't play with you". Joining an invite nobody answers stops after 30 s.
+- **`crates/coop-sim`**: two cores over a simulated network (latency, jitter, loss, duplicates, a pulled
+  cable), with stand-in games. 13 scenarios run in `ctest` (`rust_coop`). `cargo run -p scit-coop-sim`
+  prints both players' logs for a scripted session.
+
 ## Unreleased — v12: Hard chapters of their own, a new Mod Options window
 
 - **Each Hard chapter has its own look**: 1 Moonlit Night, 2 Blizzard (white fog close in, thick snow),

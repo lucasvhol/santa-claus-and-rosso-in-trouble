@@ -7,6 +7,17 @@ name = "scit-config"
 version = "0.1.0"
 
 [[package]]
+name = "scit-coop"
+version = "0.1.0"
+
+[[package]]
+name = "scit-coop-sim"
+version = "0.1.0"
+dependencies = [
+ "scit-coop",
+]
+
+[[package]]
 name = "scit-installer"
 version = "0.1.0"
 

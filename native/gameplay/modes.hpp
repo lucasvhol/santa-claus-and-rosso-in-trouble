@@ -33,5 +33,7 @@ void Frame(const core::ModConfig& c, double dt);
 View Get();
 // v9: this level's run gets no rank or record (it was skipped).
 void VoidRun();
+// v13 co-op: Santa (feet) stands in one of this level's exits; exitPos = its centre.
+bool AtExitNow(const float feet[3], float exitPos[3]);
 
 } // namespace scit::gameplay::modes

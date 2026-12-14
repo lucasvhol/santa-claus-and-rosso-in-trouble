@@ -215,6 +215,17 @@ bool AtExit(const game::Vec3& feet) {
     return false;
 }
 
+bool ExitNear(const float feet[3], float exitPos[3]) {
+    for (const Exit& x : g_exits) {
+        const float dx = feet[0] - x.pos.x, dz = feet[2] - x.pos.z, dy = feet[1] - x.pos.y;
+        if (dx * dx + dz * dz <= (x.radius + 0.6f) * (x.radius + 0.6f) && std::fabs(dy) <= x.radius + 2.5f) {
+            exitPos[0] = x.pos.x; exitPos[1] = x.pos.y; exitPos[2] = x.pos.z;
+            return true;
+        }
+    }
+    return false;
+}
+
 void Finish(int mode) {
     g_finished = true;
     g_finishAt = GetTickCount64() / 1000.0;
@@ -253,6 +264,8 @@ void Finish(int mode) {
 }
 
 } // namespace
+
+bool AtExitNow(const float feet[3], float exitPos[3]) { return ExitNear(feet, exitPos); }
 
 const wchar_t* Name(int m) { return m >= 0 && m < kModeCount ? kNames[m] : L"?"; }
 const wchar_t* Goal(int m) { return m >= 0 && m < kModeCount ? kGoals[m] : L""; }

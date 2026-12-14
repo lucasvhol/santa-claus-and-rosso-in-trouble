@@ -1,0 +1,10 @@
+[package]
+name = "scit-coop"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Online co-op rules for scit-hd-enhanced: wire format, session, shared progress (no game or Steam access)"
+
+[lib]
+name = "scit_coop"
+crate-type = ["staticlib", "rlib"]

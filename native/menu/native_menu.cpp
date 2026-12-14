@@ -463,6 +463,30 @@ std::vector<Page> BuildPages() {
     }
 
     // -- Hard chapters (v10): only from the chapter select's "Hard" row; v12: each with a look of its own --
+    // -- Co-op (v11; v13: the Rust core): the Steam friends playing the game right now --
+    {
+        Page pg{ L"Co-op", {}, false, true };
+        pg.rows.push_back(Help(Row{ L"Together", [] { return gameplay::coop::StatusText(); }, [](int) {} },
+                               L"Whoever invites leads; the partner follows them into their level."));
+        for (int i = 0; i < 5; ++i) {   // at most 7 rows show at once
+            Row r{ L"", [i] { return gameplay::coop::FriendAction(i); }, [i](int) { gameplay::coop::PickFriend(i); },
+                   [i] { return i < gameplay::coop::FriendCount(); } };
+            r.dynLabel = [i] { return gameplay::coop::FriendName(i); };
+            pg.rows.push_back(Help(r, L"Invite this friend, or join if they invited you. Same mod version needed."));
+        }
+        Row none{ L"Friends in game", [] { return std::wstring(L"None right now"); }, [](int) {},
+                  [] { return !gameplay::coop::Active() && gameplay::coop::FriendCount() == 0 && gameplay::coop::Available(); } };
+        pg.rows.push_back(Help(none, L"Steam friends show here while they play the game."));
+        Row go{ L"Go to your partner", [] { return std::wstring(L"Travel now"); }, [](int) { gameplay::coop::GoToPartner(); },
+                [] { return gameplay::coop::CanGoToPartner(); } };
+        go.action = true;
+        pg.rows.push_back(Help(go, L"Jump to where your partner is in this level."));
+        Row leave{ L"Stop playing together", [] { return std::wstring(L"Leave"); }, [](int) { gameplay::coop::Leave(); },
+                   [] { return gameplay::coop::CanLeave(); } };
+        pg.rows.push_back(Help(leave, L"End the session; you both keep playing on your own."));
+        p.push_back(std::move(pg));
+    }
+
     {
         Page pg{ L"Hard chapters", {}, true, true };
         static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
@@ -494,9 +518,10 @@ std::vector<Category>& Categories() {
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {} },
             { L"Screen & HUD", L"Window, frame rate and what shows on screen.", {} },
             { L"Sound", L"Soundtrack and volumes.", {} },
+            { L"Co-op", L"Play online with a Steam friend who has the game and this mod.", {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Moves" }, { L"Helpers" }, { L"Extra moves" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" } };
+            { L"Play style" }, { L"Moves" }, { L"Helpers" }, { L"Extra moves" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)

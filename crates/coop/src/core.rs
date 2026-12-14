@@ -1,0 +1,706 @@
+//! The co-op session: handshake, presence, level follow, shared elements, the lives pool and the
+//! shared level end. One `Core` per game; the proxy calls it from the game thread once a frame.
+//!
+//! Rules (docs/COOP.md):
+//! - The inviter leads. The partner's game starts the leader's level when the partner is in the menus.
+//! - A present / checkpoint / creature / extra life one player takes is taken for both. A partner's
+//!   checkpoint moves my respawn point only if it is further along the route than mine.
+//! - Lives are one pool held by the leader: the partner reports changes, the leader sends the count.
+//!   Nobody is set below 1 by the pool (the game itself decides game over for whoever dies on 1).
+//! - Whoever reaches the exit first pulls the other to it, so both games finish the level themselves.
+
+use std::collections::VecDeque;
+
+use crate::interp::{SeqFilter, Trail};
+use crate::progress::{moves_respawn, Level};
+use crate::proto::{self, Body, ElemKind, Message, Where};
+
+/// No word from the partner this long: gone.
+pub const TIMEOUT: f64 = 12.0;
+/// The partner is drawn this far in the past (smooth between samples).
+pub const DRAW_DELAY: f64 = 0.12;
+pub const PRESENCE_EVERY: f64 = 0.05;
+/// Joining an invite nobody answers stops after this long (an invite itself waits).
+pub const JOIN_GIVE_UP: f64 = 30.0;
+/// The loopback partner's Steam id.
+pub const ECHO_ID: u64 = 1;
+/// Episode 6 holds the Random / Hard chapters.
+pub const SPECIAL_EPISODE: i16 = 6;
+
+/// What the proxy read from the game this frame.
+#[derive(Clone, Debug, Default)]
+pub struct FrameIn {
+    pub now: f64,
+    pub my_id: u64,
+    pub at: Where,
+    pub in_level: bool,
+    /// In the game's own menus (where the partner may be sent into the leader's level).
+    pub in_menus: bool,
+    pub feet: [f32; 3],
+    pub yaw: f32,
+    pub airborne: bool,
+    /// The session's lives now (-1: unknown).
+    pub lives: i32,
+    /// Santa stands in a level exit, and where it is.
+    pub at_exit: bool,
+    pub exit_pos: [f32; 3],
+    pub game_stamp: u32,
+    pub hard_version: u32,
+    /// Developer test: play with a delayed echo of yourself.
+    pub loopback: bool,
+}
+
+/// What the proxy must do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cmd {
+    Send { to: u64, reliable: bool, data: Vec<u8> },
+    SetPresence(String),
+    Accept(u64),
+    Close(u64),
+    /// A present the partner took: collect and count it here too (sparkle and sound included).
+    CollectPresent { index: u32 },
+    /// Set these bits in the element's flags (bit 0: collected / defeated / reached).
+    MarkElement { index: u32, bits: u32 },
+    SetRespawn { pos: [f32; 3], yaw: f32 },
+    StartLevel { at: Where },
+    Teleport { pos: [f32; 3] },
+    SetLives(i32),
+    Sound { name: &'static str, pos: [f32; 3] },
+    Notify { text: String, secs: f32 },
+    Log(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Idle = 0,
+    Inviting = 1,
+    Joining = 2,
+    Connected = 3,
+}
+
+#[derive(Clone, Debug)]
+pub struct PartnerPresence {
+    pub at: Where,
+    pub in_level: bool,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub airborne: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Status {
+    pub state: State,
+    pub leader: bool,
+    pub partner: u64,
+    pub name: String,
+    pub presence: Option<PartnerPresence>,
+}
+
+/// Names in the game font: Latin letters only, at most 20.
+pub fn plain_name(utf8: &str) -> String {
+    let mut out = String::new();
+    for &ch in utf8.as_bytes() {
+        if out.len() >= 20 {
+            break;
+        }
+        if (0x20..0x7F).contains(&ch) {
+            out.push(ch as char);
+        } else if ch >= 0xC0 {
+            out.push('?'); // the start of a multi-byte letter
+        }
+    }
+    if out.trim().is_empty() {
+        "Friend".to_string()
+    } else {
+        out
+    }
+}
+
+pub struct Core {
+    state: State,
+    partner: u64,
+    name: String,
+    leader: bool,
+    inp: FrameIn,
+    last_heard: f64,
+    last_hello: f64,
+    joined_at: f64,
+    last_presence: f64,
+    seq: u32,
+    seq_in: SeqFilter,
+    trail: Trail,
+    partner_last: Option<PartnerPresence>,
+    loopback_was: bool,
+    echo: VecDeque<(f64, Vec<u8>)>,
+    inbox: VecDeque<Vec<u8>>,
+    level: Option<Level>,
+    out: VecDeque<Cmd>,
+    last_follow: f64,
+    last_elsewhere: f64,
+    // lives
+    lives_seen: i32,
+    pending_count: Option<i32>,
+    pending_delta: i32,
+    // level end
+    exit_sent: bool,
+    was_at_exit: bool,
+}
+
+impl Default for Core {
+    fn default() -> Self { Self::new() }
+}
+
+impl Core {
+    pub fn new() -> Core {
+        Core {
+            state: State::Idle,
+            partner: 0,
+            name: String::new(),
+            leader: false,
+            inp: FrameIn { lives: -1, ..FrameIn::default() },
+            last_heard: 0.0,
+            last_hello: -10.0,
+            joined_at: 0.0,
+            last_presence: -10.0,
+            seq: 0,
+            seq_in: SeqFilter::default(),
+            trail: Trail::default(),
+            partner_last: None,
+            loopback_was: false,
+            echo: VecDeque::new(),
+            inbox: VecDeque::new(),
+            level: None,
+            out: VecDeque::new(),
+            last_follow: -100.0,
+            last_elsewhere: -100.0,
+            lives_seen: -1,
+            pending_count: None,
+            pending_delta: 0,
+            exit_sent: false,
+            was_at_exit: false,
+        }
+    }
+
+    // ---- what the proxy reads back ----
+
+    pub fn next_cmd(&mut self) -> Option<Cmd> { self.out.pop_front() }
+    pub fn state(&self) -> State { self.state }
+    pub fn active(&self) -> bool { self.state == State::Connected }
+    pub fn level(&self) -> Option<&Level> { self.level.as_ref() }
+
+    pub fn status(&self) -> Status {
+        Status {
+            state: self.state,
+            leader: self.leader,
+            partner: self.partner,
+            name: self.name.clone(),
+            presence: if self.active() { self.partner_last.clone() } else { None },
+        }
+    }
+
+    /// Where to draw the partner now: same level, in it, with a trail.
+    pub fn view(&self) -> Option<[f32; 3]> {
+        let p = self.partner_last.as_ref()?;
+        if !self.active() || !self.inp.in_level || !p.in_level || p.at != self.inp.at {
+            return None;
+        }
+        self.trail.at(self.inp.now - DRAW_DELAY)
+    }
+
+    // ---- the Co-op page ----
+
+    pub fn invite(&mut self, id: u64, name: &str) { self.start(id, name, true); }
+    pub fn join(&mut self, id: u64, name: &str) { self.start(id, name, false); }
+
+    fn start(&mut self, id: u64, name: &str, lead: bool) {
+        if self.state == State::Connected || self.inp.loopback || (self.partner == id && self.state != State::Idle) {
+            return;
+        }
+        self.reset("a new choice");
+        self.partner = id;
+        self.name = plain_name(name);
+        self.last_hello = -10.0;
+        self.leader = lead;
+        if lead {
+            self.state = State::Inviting;
+            self.presence(format!("invite:{id}"));
+            self.log(format!("inviting {}", self.name));
+        } else {
+            self.state = State::Joining;
+            self.joined_at = self.inp.now;
+            self.out.push_back(Cmd::Accept(id));
+            self.presence(format!("joining:{id}"));
+            self.log(format!("joining {}", self.name));
+        }
+    }
+
+    pub fn leave(&mut self) {
+        if self.state == State::Connected {
+            self.send(Body::Bye);
+        }
+        self.reset("left");
+    }
+
+    // ---- the level ----
+
+    /// A new level was read (or the same one started again). `elems`: index, kind, place, consumed.
+    pub fn set_level(&mut self, at: Where, start: [f32; 3], elems: &[(u32, ElemKind, [f32; 3], bool)]) {
+        let l = Level::new(at, start, elems);
+        self.log(format!(
+            "level {}-{}{}: {} shared elements tracked",
+            at.episode,
+            at.level,
+            if at.hard != 0 { " (Hard)" } else { "" },
+            l.items.len()
+        ));
+        self.level = Some(l);
+        self.exit_sent = false;
+        self.was_at_exit = false;
+        self.lives_seen = -1; // a new level may come with a new session: read lives afresh
+    }
+
+    pub fn clear_level(&mut self) {
+        self.level = None;
+        self.lives_seen = -1;
+    }
+
+    /// A packet Steam delivered (handled in the next frame).
+    pub fn packet(&mut self, data: &[u8]) {
+        if self.inbox.len() < 256 {
+            self.inbox.push_back(data.to_vec());
+        }
+    }
+
+    /// Once a frame. `flags[k]`: bit 0 of the k-th element given to `set_level`, as read now.
+    pub fn frame(&mut self, inp: &FrameIn, flags: &[u8]) {
+        let now = inp.now;
+        self.inp = inp.clone();
+
+        if inp.loopback != self.loopback_was {
+            self.reset("loopback switched");
+            self.loopback_was = inp.loopback;
+            if inp.loopback {
+                self.state = State::Connected;
+                self.partner = ECHO_ID;
+                self.name = "Echo".into();
+                self.leader = true;
+                self.last_heard = now;
+                self.log("loopback on: playing with your own echo".into());
+            }
+        }
+
+        // Received (and, in loopback, our own echo coming back).
+        while let Some(data) = self.inbox.pop_front() {
+            match proto::decode(&data) {
+                Some(m) if m.sender != inp.my_id || inp.loopback => self.handle(m),
+                Some(_) => {}
+                None => self.log(format!("dropped a packet that isn't ours ({} bytes)", data.len())),
+            }
+        }
+        while matches!(self.echo.front(), Some(&(t, _)) if t <= now) {
+            let (_, data) = self.echo.pop_front().unwrap();
+            if let Some(m) = proto::decode(&data) {
+                if !matches!(m.body, Body::Hello { .. }) {
+                    self.handle(m);
+                }
+            }
+        }
+
+        // Handshake: Hellos every second until both sides have one.
+        if self.state == State::Joining && now - self.joined_at > JOIN_GIVE_UP {
+            self.notify(format!("{} didn't answer", self.name), 6.0);
+            self.reset("no answer to joining");
+        }
+        if matches!(self.state, State::Inviting | State::Joining) && now - self.last_hello > 1.0 {
+            self.last_hello = now;
+            if self.state == State::Joining {
+                self.out.push_back(Cmd::Accept(self.partner));
+            }
+            self.send_hello(false);
+        }
+        if self.state == State::Connected {
+            if inp.loopback {
+                self.last_heard = now;
+            } else if now - self.last_heard > TIMEOUT {
+                self.notify(format!("Lost the connection to {}", self.name), 8.0);
+                self.reset("timeout");
+            }
+        }
+
+        self.watch(flags);
+        if self.state != State::Connected {
+            return;
+        }
+        if now - self.last_presence >= PRESENCE_EVERY {
+            self.last_presence = now;
+            self.seq = self.seq.wrapping_add(1);
+            let body = Body::Presence {
+                seq: self.seq,
+                at: if inp.in_level { inp.at } else { Where::default() },
+                in_level: inp.in_level,
+                pos: if inp.in_level { inp.feet } else { [0.0; 3] },
+                yaw: inp.yaw,
+                airborne: inp.airborne,
+            };
+            self.send(body);
+        }
+        self.follow();
+        self.lives();
+        self.level_end();
+    }
+
+    // ---- internals ----
+
+    fn log(&mut self, s: String) { self.out.push_back(Cmd::Log(s)); }
+    fn notify(&mut self, text: String, secs: f32) { self.out.push_back(Cmd::Notify { text, secs }); }
+    fn presence(&mut self, v: String) {
+        if !self.inp.loopback {
+            self.out.push_back(Cmd::SetPresence(v));
+        }
+    }
+
+    fn send(&mut self, body: Body) {
+        let reliable = body.reliable();
+        if self.inp.loopback {
+            let mut body = body;
+            if let Body::Presence { pos, .. } = &mut body {
+                pos[0] += 2.0; // beside you, so you can see it
+            }
+            let data = proto::encode(&Message { sender: ECHO_ID, body });
+            self.echo.push_back((self.inp.now + 1.0, data));
+            return;
+        }
+        let data = proto::encode(&Message { sender: self.inp.my_id, body });
+        self.out.push_back(Cmd::Send { to: self.partner, reliable, data });
+    }
+
+    fn send_hello(&mut self, reply: bool) {
+        let body = Body::Hello {
+            game_stamp: self.inp.game_stamp,
+            hard_version: self.inp.hard_version,
+            rules_version: proto::RULES_VERSION,
+            leader: self.leader,
+            reply,
+        };
+        self.send(body);
+    }
+
+    fn reset(&mut self, why: &str) {
+        if self.state != State::Idle {
+            self.log(format!("session ended: {why}"));
+        }
+        if self.partner != 0 && self.partner != ECHO_ID {
+            self.out.push_back(Cmd::Close(self.partner));
+        }
+        let was_active = self.state != State::Idle || self.partner != 0;
+        self.state = State::Idle;
+        self.partner = 0;
+        self.leader = false;
+        self.name.clear();
+        self.trail.clear();
+        self.seq_in = SeqFilter::default();
+        self.partner_last = None;
+        self.echo.clear();
+        self.pending_count = None;
+        self.pending_delta = 0;
+        if was_active {
+            self.presence(String::new());
+        }
+    }
+
+    fn handle(&mut self, m: Message) {
+        let now = self.inp.now;
+        if let Body::Hello { game_stamp, hard_version, rules_version, reply, .. } = m.body {
+            // Invites are seen through rich presence; a Hello only counts from the one we chose.
+            if self.state == State::Idle || m.sender != self.partner {
+                return;
+            }
+            let mine = (self.inp.game_stamp, self.inp.hard_version, proto::RULES_VERSION);
+            if let Some(why) = proto::incompatible(mine, (game_stamp, hard_version, rules_version)) {
+                self.notify(format!("Can't play with {}: {why}", self.name), 8.0);
+                self.send(Body::Bye);
+                self.reset(why);
+                return;
+            }
+            self.last_heard = now;
+            if self.state != State::Connected {
+                self.state = State::Connected;
+                self.presence(format!("with:{}", self.partner));
+                let who = if self.leader { "you lead" } else { "they lead" };
+                self.notify(format!("Playing together with {} - {who}", self.name), 6.0);
+                self.log(format!("connected to {} ({})", self.name, if self.leader { "leader" } else { "partner" }));
+                self.lives_seen = -1; // the pool starts from the leader's lives
+                if !reply {
+                    self.send_hello(true);
+                }
+            }
+            return;
+        }
+        if m.sender != self.partner || self.state == State::Idle {
+            return;
+        }
+        if self.state != State::Connected {
+            // Still shaking hands: only a refusal counts (the other side found us incompatible).
+            if m.body == Body::Bye {
+                self.notify(format!("{} can't play with you (different game or mod version)", self.name), 8.0);
+                self.reset("refused by the partner");
+            }
+            return;
+        }
+        self.last_heard = now;
+        let here = self.inp.at;
+        let in_level = self.inp.in_level;
+        match m.body {
+            Body::Presence { seq, at, in_level: their_in, pos, yaw, airborne } => {
+                if !self.seq_in.accept(seq) {
+                    return;
+                }
+                let moved = self.partner_last.as_ref().map_or(true, |p| p.at != at || p.in_level != their_in);
+                if moved {
+                    self.trail.clear();
+                    // The partner went into a level: they get the pool from the leader there.
+                    if self.leader && their_in && self.lives_seen > 0 {
+                        self.send(Body::LifeCount { count: self.lives_seen as i16 });
+                    }
+                }
+                self.partner_last = Some(PartnerPresence { at, in_level: their_in, pos, yaw, airborne });
+                if their_in {
+                    self.trail.add(now, pos);
+                }
+            }
+            Body::Element { kind, at, index, pos, yaw } => {
+                if in_level && at == here {
+                    self.apply_element(kind, index, pos, yaw);
+                }
+            }
+            Body::LifeDelta { delta } => {
+                if self.leader {
+                    self.pending_delta += delta as i32;
+                    self.lives();
+                }
+            }
+            Body::LifeCount { count } => {
+                if !self.leader {
+                    self.pending_count = Some(count as i32);
+                    self.lives();
+                }
+            }
+            Body::LevelEnd { at, pos } => {
+                if in_level && at == here && !self.exit_sent && !self.inp.at_exit {
+                    self.exit_sent = true;
+                    self.out.push_back(Cmd::Teleport { pos: [pos[0], pos[1] + 0.3, pos[2]] });
+                    self.notify(format!("{} reached the exit!", self.name), 5.0);
+                    self.log("partner reached the exit: pulled there".into());
+                }
+            }
+            Body::Bye => {
+                self.notify(format!("{} left the game together", self.name), 6.0);
+                self.reset("the partner left");
+            }
+            Body::Hello { .. } => unreachable!(),
+        }
+    }
+
+    /// My own pickups, checkpoints, kills, sent to the partner (only rising edges: the game restores
+    /// some bits on a respawn, which is nothing to tell).
+    fn watch(&mut self, flags: &[u8]) {
+        let Some(level) = self.level.as_mut() else { return };
+        if !self.inp.in_level || level.at != self.inp.at {
+            return;
+        }
+        let mut events = Vec::new();
+        for (k, t) in level.items.iter_mut().enumerate() {
+            let Some(&f) = flags.get(k) else { break };
+            let now = f & 1 != 0;
+            if now && !t.had {
+                if t.kind == ElemKind::Checkpoint {
+                    level.my_furthest = level.my_furthest.max(t.order);
+                }
+                events.push((t.kind, t.index, t.pos, t.order));
+            }
+            t.had = now;
+        }
+        if self.state != State::Connected {
+            return;
+        }
+        for (kind, index, pos, order) in events {
+            let (pos, yaw) = if kind == ElemKind::Checkpoint { (self.inp.feet, self.inp.yaw) } else { (pos, 0.0) };
+            self.send(Body::Element { kind, at: self.inp.at, index, pos, yaw });
+            self.log(format!("{kind:?} #{index}{} taken here: sent", if order >= 0 { format!(" (route place {order})") } else { String::new() }));
+        }
+    }
+
+    fn apply_element(&mut self, kind: ElemKind, index: u32, pos: [f32; 3], yaw: f32) {
+        let name = self.name.clone();
+        let Some(level) = self.level.as_mut() else { return };
+        let Some(k) = level.find(kind, index, pos) else {
+            self.log(format!("partner's {kind:?} #{index}: not this level's (ignored)"));
+            return;
+        };
+        let t = &mut level.items[k];
+        let (my_index, had, epos, order) = (t.index, t.had, t.pos, t.order);
+        t.had = true;
+        let mut cmds = Vec::new();
+        let mut notice = None;
+        let what = match kind {
+            ElemKind::Present if had => "taken here already",
+            ElemKind::Present => {
+                cmds.push(Cmd::CollectPresent { index: my_index });
+                "collected here"
+            }
+            ElemKind::Creature | ElemKind::ExtraLife if had => "gone here already",
+            ElemKind::Creature => {
+                cmds.push(Cmd::MarkElement { index: my_index, bits: 1 });
+                "defeated here"
+            }
+            ElemKind::ExtraLife => {
+                cmds.push(Cmd::MarkElement { index: my_index, bits: 1 });
+                "taken here (the life comes through the pool)"
+            }
+            ElemKind::Checkpoint => {
+                // Respawn first, so checkpoint travel takes the new respawn point as this checkpoint's place.
+                let moves = moves_respawn(order, level.my_furthest);
+                if moves {
+                    cmds.push(Cmd::SetRespawn { pos, yaw });
+                    level.my_furthest = order;
+                    notice = Some(format!("{name} reached a checkpoint - you'll come back there"));
+                }
+                if !had {
+                    cmds.push(Cmd::MarkElement { index: my_index, bits: 1 });
+                    cmds.push(Cmd::Sound { name: "Waypoint_Reached", pos: epos });
+                }
+                if moves { "my respawn moves there" } else { "behind mine, respawn kept" }
+            }
+        };
+        self.out.extend(cmds);
+        self.log(format!("partner's {kind:?} #{index}: {what}"));
+        if let Some(n) = notice {
+            self.notify(n, 4.0);
+        }
+    }
+
+    fn follow(&mut self) {
+        let now = self.inp.now;
+        let Some(p) = self.partner_last.clone() else { return };
+        if self.leader || !p.in_level {
+            return;
+        }
+        let lead = p.at;
+        if self.inp.in_level {
+            if self.inp.at != lead && now - self.last_elsewhere > 20.0 {
+                self.last_elsewhere = now;
+                self.notify(format!("{} is in level {}-{} - quit to the menu to join", self.name, lead.episode, lead.level), 6.0);
+            }
+            return;
+        }
+        if !self.inp.in_menus || now - self.last_follow < 6.0 {
+            return;
+        }
+        self.last_follow = now;
+        if lead.episode == SPECIAL_EPISODE && lead.hard == 0 {
+            self.log("leader is in a Random level: can't follow".into());
+            return;
+        }
+        if !(1..=SPECIAL_EPISODE).contains(&lead.episode) || !(1..=9).contains(&lead.level) {
+            return;
+        }
+        self.log(format!("following {} into level {}-{}", self.name, lead.episode, lead.level));
+        self.out.push_back(Cmd::StartLevel { at: lead });
+    }
+
+    /// The lives pool. Only while both know their lives (in a level, a session running).
+    fn lives(&mut self) {
+        let lives = self.inp.lives;
+        if self.state != State::Connected || !self.inp.in_level || lives < 0 {
+            return;
+        }
+        if self.leader {
+            if self.lives_seen < 0 {
+                self.lives_seen = lives; // the pool starts from my lives
+                self.send(Body::LifeCount { count: lives as i16 });
+            } else if lives != self.lives_seen {
+                self.lives_seen = lives;
+                self.send(Body::LifeCount { count: lives as i16 });
+            }
+            if self.pending_delta != 0 {
+                let want = self.lives_seen + self.pending_delta;
+                self.pending_delta = 0;
+                let set = want.clamp(1, 99);
+                if want < 1 {
+                    self.notify("No lives left together - this one is the last!".into(), 6.0);
+                }
+                if set != self.lives_seen && self.lives_seen > 0 {
+                    self.set_lives(set);
+                }
+                self.log(format!("lives pool: {set}"));
+                self.send(Body::LifeCount { count: set as i16 });
+            }
+        } else {
+            if self.lives_seen >= 0 && lives != self.lives_seen {
+                let delta = (lives - self.lives_seen).clamp(-99, 99);
+                self.send(Body::LifeDelta { delta: delta as i8 });
+            }
+            self.lives_seen = lives;
+            if let Some(count) = self.pending_count.take() {
+                let set = count.clamp(1, 99);
+                if count < 1 {
+                    self.notify("No lives left together - this one is the last!".into(), 6.0);
+                }
+                // Never raise a game that is already over (it lost its last life itself).
+                if set != lives && lives > 0 {
+                    self.set_lives(set);
+                }
+            }
+        }
+    }
+
+    /// The game takes it after this frame: from here on, that's what it has.
+    fn set_lives(&mut self, n: i32) {
+        self.out.push_back(Cmd::SetLives(n));
+        self.lives_seen = n;
+        self.inp.lives = n;
+    }
+
+    fn level_end(&mut self) {
+        let at_exit = self.inp.in_level && self.inp.at_exit;
+        if at_exit && !self.was_at_exit && !self.exit_sent {
+            self.exit_sent = true;
+            self.send(Body::LevelEnd { at: self.inp.at, pos: self.inp.exit_pos });
+            self.log("reached the exit: partner pulled along".into());
+        }
+        self.was_at_exit = at_exit;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(plain_name("Bob"), "Bob");
+        assert_eq!(plain_name("Zoë"), "Zo?");
+        assert_eq!(plain_name(""), "Friend");
+        assert_eq!(plain_name("   "), "Friend");
+        assert_eq!(plain_name("abcdefghijklmnopqrstuvwxyz").len(), 20);
+    }
+
+    #[test]
+    fn loopback_connects_and_echoes() {
+        let mut c = Core::new();
+        let at = Where { episode: 1, level: 2, hard: 0 };
+        c.set_level(at, [0.0; 3], &[]);
+        let mut inp = FrameIn { now: 0.0, my_id: 99, at, in_level: true, lives: 3, loopback: true, ..FrameIn::default() };
+        for i in 0..60 {
+            inp.now = i as f64 / 30.0;
+            inp.feet = [inp.now as f32, 0.0, 0.0];
+            c.frame(&inp, &[]);
+        }
+        assert!(c.active());
+        let v = c.view().expect("echo visible");
+        assert!((v[0] - (inp.feet[0] - 1.0 - DRAW_DELAY as f32 + 2.0)).abs() < 0.1, "{v:?}");
+        while let Some(cmd) = c.next_cmd() {
+            assert!(!matches!(cmd, Cmd::Send { .. } | Cmd::SetPresence(_)), "loopback never touches Steam: {cmd:?}");
+        }
+    }
+}

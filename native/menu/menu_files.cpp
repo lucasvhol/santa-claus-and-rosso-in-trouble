@@ -239,8 +239,8 @@ std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16
 }
 
 // "ModOptions" (v12): the hub and the pages in one window, built from the game's own widgets so the mod
-// knows every element's index by name: FrameHub1..7, FramePage1..8, Title, Label0..7, Value0..7, Hub0..6,
-// HelpHub1..7, HelpPage1..8, Note, Back (see native_menu.cpp). Layout in the game's 1024 x 700 menu space, inside the parchment of
+// knows every element's index by name: FrameHub1..8, FramePage1..8, Title, Label0..7, Value0..7, Hub0..7,
+// HelpHub1..8, HelpPage1..8, Note, Back (see native_menu.cpp). Layout in the game's 1024 x 700 menu space, inside the parchment of
 // FrameTemplateDefault (64..960 x 66..638).
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     std::string els;
@@ -248,7 +248,7 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     auto add = [&](const std::string& e) { els += e; ++count; };
     // v12.1: a frame (and a help line right under it) for every row count, so the frame fits its rows.
     for (int n = 1; n <= kHubRows; ++n)
-        add(FrameElement("FrameHub" + std::to_string(n), 184, 136, 656, uint16_t(16 + 48 * n)));   // like the chapter list
+        add(FrameElement("FrameHub" + std::to_string(n), 184, 136, 656, uint16_t(16 + 44 * n)));   // like the chapter list (v13: 44 apart, as the pages)
     for (int n = 1; n <= kNativeRows; ++n)
         add(FrameElement("FramePage" + std::to_string(n), 84, 136, 856, uint16_t(16 + 44 * n)));
     add(Element(2, 0x00, 5, 1, 3, "Title", 192, 88, 640, 44, textId, 0, 0xFFFFFFFF, 0));
@@ -257,12 +257,12 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     for (int i = 0; i < kNativeRows; ++i)
         add(Element(2, 0x10, 9, 3, 3, "Value" + std::to_string(i), 490, uint16_t(144 + 44 * i), 430, 44, textId, uint32_t(kCmdRow + 2 * i), 1,
                     uint32_t(i)));
-    for (int i = 0; i < kHubRows; ++i)   // the chapter select's Episode buttons: 640 wide, 48 apart
-        add(Element(2, 0x10, 9, 3, 3, "Hub" + std::to_string(i), 192, uint16_t(144 + 48 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
+    for (int i = 0; i < kHubRows; ++i)   // the chapter select's Episode buttons: 640 wide (v13: 44 apart, 8 of them fit)
+        add(Element(2, 0x10, 9, 3, 3, "Hub" + std::to_string(i), 192, uint16_t(144 + 44 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
     // The Help screen's text, centred under the frame.
     for (int n = 1; n <= kHubRows; ++n)
-        add(Element(2, 0x01, 10, 1, 3, "HelpHub" + std::to_string(n), 104, uint16_t(160 + 48 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
+        add(Element(2, 0x01, 10, 1, 3, "HelpHub" + std::to_string(n), 104, uint16_t(160 + 44 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
     for (int n = 1; n <= kNativeRows; ++n)
         add(Element(2, 0x01, 10, 1, 3, "HelpPage" + std::to_string(n), 104, uint16_t(160 + 44 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
     // Button hints in the row labels' font, small, left of OK.

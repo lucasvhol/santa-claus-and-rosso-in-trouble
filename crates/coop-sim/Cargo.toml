@@ -1,0 +1,13 @@
+[package]
+name = "scit-coop-sim"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Two scit-coop cores over a simulated network, with scripted stand-in games (no game files)"
+
+[dependencies]
+scit-coop = { path = "../coop" }
+
+[[bin]]
+name = "coop-sim"
+path = "src/main.rs"

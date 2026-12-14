@@ -4,4 +4,6 @@ members = [
     "crates/pak",
     "crates/config",
     "crates/installer",
+    "crates/coop",
+    "crates/coop-sim",
 ]

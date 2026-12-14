@@ -49,6 +49,26 @@ add_library(scit_random STATIC
 )
 target_include_directories(scit_random PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/native)
 
+# v13: the Rust co-op core (crates/coop), a 32-bit static library with the static CRT (.cargo/config.toml).
+find_program(CARGO cargo REQUIRED)
+set(SCIT_RUST_TARGET i686-pc-windows-msvc)
+set(SCIT_COOP_LIB ${CMAKE_CURRENT_SOURCE_DIR}/target/${SCIT_RUST_TARGET}/release/scit_coop.lib)
+file(GLOB SCIT_COOP_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/crates/coop/src/*.rs)
+add_custom_command(
+    OUTPUT ${SCIT_COOP_LIB}
+    COMMAND ${CARGO} build -p scit-coop --lib --release --target ${SCIT_RUST_TARGET}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    DEPENDS ${SCIT_COOP_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/crates/coop/Cargo.toml ${CMAKE_CURRENT_SOURCE_DIR}/.cargo/config.toml
+    COMMENT "Building the Rust co-op core (scit-coop, ${SCIT_RUST_TARGET})"
+    VERBATIM)
+add_custom_target(scit_coop_build DEPENDS ${SCIT_COOP_LIB})
+add_library(scit_coop STATIC IMPORTED GLOBAL)
+set_target_properties(scit_coop PROPERTIES
+    IMPORTED_LOCATION ${SCIT_COOP_LIB}
+    # what `--print native-static-libs` reports for the Rust standard library
+    INTERFACE_LINK_LIBRARIES "ntdll;userenv;ws2_32;dbghelp;synchronization")
+add_dependencies(scit_coop scit_coop_build)
+
 # Core shared library (static) for unit testing and proxy inclusion
 add_library(scit_core STATIC
     native/core/version_detect.cpp
@@ -96,6 +116,7 @@ target_include_directories(scit_core PUBLIC
 
 target_link_libraries(scit_core PUBLIC
     scit_random
+    scit_coop
     user32
     gdi32
     advapi32
@@ -128,6 +149,9 @@ add_executable(scit_native_tests
 )
 target_link_libraries(scit_native_tests PRIVATE scit_core)
 add_test(NAME scit_native_tests COMMAND scit_native_tests)
+# v13: the co-op rules and the two-player network simulator, run as 32-bit like the proxy.
+add_test(NAME rust_coop COMMAND ${CARGO} test -p scit-coop -p scit-coop-sim --target ${SCIT_RUST_TARGET}
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Developer check, not in ctest (needs the game's fmod.dll and the player's scit-music folder).
 add_executable(music_probe tests/music_probe/main.cpp)

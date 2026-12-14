@@ -1,13 +1,52 @@
 # Online co-op: design
 
-Goal: two players (Steam friends) play the same level together, each with their own Santa, sharing presents and
-checkpoints. Status (v11): steps 1-3 are in, untested with two players. Step 1 is the marker (the Time Attack ghost,
-`gameplay/ghost` + `rendering/world_camera`). Steps 2-3 (`net/steam_link`, `gameplay/coop`,
-`gameplay/coop_proto`): friends in the game, invite / join through rich presence ("scit_coop" =
-`invite:<id>`, `joining:<id>`, `with:<id>`), Hellos with the game build and Hard version, the partner
-following the leader's level (desk command 0xE), presence at 20 Hz drawn as a marker, and shared presents
-(counted with the game's own Session::AddPresent + HUD event) and checkpoints (respawn moved when further
-along). No lobbies and no Steam callbacks: everything is polled. Step 4 (creatures, lives, level end) is next.
+Goal: two players (Steam friends) play the same level together, each with their own Santa, sharing presents,
+checkpoints, creatures, lives and the level's end. Status (v13): steps 1-4 are in, not yet tested with two
+players. Step 1 is the marker (the Time Attack ghost, `gameplay/ghost` + `rendering/world_camera`).
+
+## v13 architecture: a Rust core, a thin C++ shell
+
+The original game stays the engine. The co-op rules are a "sans-IO" Rust library, `crates/coop`
+(`scit_coop.lib`, i686, static CRT, linked into `d3d9.dll`). It never touches game memory or Steam:
+
+- **Into the core, each frame** (`gameplay/coop.cpp`): the level and where Santa is, whether he's in the
+  menus, his position, yaw, air time and lives (session +0x50), whether he stands in an exit
+  (`modes::AtExitNow`), and bit 0 of every shared element's flags. The shared elements are presents (6),
+  checkpoints (10), creatures (9/13/16/18) and extra lives (11), keyed by element index. The game's
+  packets go in too.
+- **Out of the core: commands.** Send bytes (reliable on channel 1, presence unreliable on 0), set the rich
+  presence, accept or close a session, collect a present, mark an element, move the respawn point, start a
+  level, teleport, set lives, play a sound, show a notice, log.
+- **Steam stays in C++** (`net/steam_link`, the game's own steam_api.dll, polled). The Rust side only sees bytes,
+  so `crates/coop-sim` can put a fake network in its place.
+- **`coop_loopback = true`** is handled in the core: your own messages come back a second later, 2 m to the side.
+- **The ABI** is in `native/net/scit_coop.h` (mirrors `src/ffi.rs`). `scit_coop_abi` checks the struct sizes
+  at start, and every entry point catches panics. After a panic co-op stops and the game goes on.
+
+### Rules (crates/coop/src/core.rs)
+- **Session**: invites go through rich presence (`invite:<id>`, `joining:<id>`, `with:<id>`). Each side sends a
+  Hello every second until it gets one. The Hellos compare the game build, the Hard version and the rules
+  version. Either side can refuse with a Bye. A join gives up after 30 s; a connection is lost after 12 s of
+  silence. The inviter leads.
+- **Follow**: from the menus, the partner's game starts the leader's level, retrying every 6 s. Hard chapters
+  are put in the slot first. A Random level can't be followed.
+- **Elements**: an element is sent when its bit 0 turns on (a rising edge only, so the game's respawn
+  restores aren't sent). The receiver matches it by index, then checks the place (present 1.5 m,
+  checkpoint 12 m, creature 60 m). If the index doesn't match, it takes the nearest element of that kind.
+  A present is collected and counted. A creature or extra life is marked. A checkpoint is marked, and moves
+  the respawn point only if it is further along the route than my own furthest.
+- **Lives**: one pool. The partner sends `LifeDelta`; the leader applies it and sends `LifeCount`. Whenever
+  the partner enters a level, the leader sends the count again. The pool never sets anyone below 1, and never
+  raises a game that is already over.
+- **Level end**: reaching an exit sends `LevelEnd`. The other player is teleported 0.3 m above that exit, so
+  their own game finishes the level. It is sent once per level, and a level end that came in isn't sent back.
+
+### Still open
+- Not yet seen in game: whether writing lives at session +0x50 updates the HUD, whether a creature marked with
+  bit 0 really stops, and level end in vanilla levels with no exit element (`modes` reads exits from the
+  level file there).
+- The partner is drawn as an arrow marker. A second animated Santa still needs the game's character
+  construction (below).
 
 v10 puppet research: the game has a static Santa decoration (element 356 `DECO_Santa_Claus`,
 `santa_claus_deco_01.crf`, scaling 7.5: a large statue), not a second player model. The player's model is
