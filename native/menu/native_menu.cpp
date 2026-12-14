@@ -1,18 +1,20 @@
 // The mod's settings as a real game window.
 //
-// menu_files.cpp appends a "ModOptions" template (index 21) to the game's interface.cui with the layout
-// of the game's own Options screen: a title, 9 rows of label (StaticTextMedium) + left/right value button
-// (ButtonBig), a note line and a Back button. This file builds a window from that template exactly the
-// way the game's desktop init builds its own (0x42C590 / COptionsWindow ctor 0x4491E0), adds it to the
-// desktop, and fills the texts at runtime with CWindowElement::SetText.
+// menu_files.cpp appends a "ModOptions" template (index 21) to the game's interface.cui, built from the
+// game's own widgets: frames, the chapter select's buttons (the hub), rows of label + left/right value
+// button (a page), the Help screen's text (the help under the list), a note line and Back. This file builds
+// a window from that template exactly the way the game's desktop init builds its own (0x42C590 /
+// COptionsWindow ctor 0x4491E0), adds it to the desktop, and fills the texts at runtime with
+// CWindowElement::SetText.
 //
 // Every menu command goes through XMas::CDesktop::OnCommand (0x42DB40, vtable slot rva 0x290374,
 // thiscall(u8, int cmd, int param) ret 0Ch), which only knows 0..0x12. The hook takes our ids: 0x40 / 0x41
-// open the window, 0x50.. are its rows, 0x12 (Back) closes it. While it is open the game's own menu
-// windows are disabled exactly the way the game does it for its Options screen.
+// open the window, 0x70.. are the hub's groups, 0x50.. a page's rows, 0x12 (Back) goes back to the hub or
+// closes. While it is open the game's own menu windows are disabled the way the game does it for Options.
 //
-// Row 0 picks the page; rows 1..8 are settings. Values apply live (the mod reads its config every frame;
-// screen mode / vsync changes go through the game's own lost-device recovery) and are saved on close.
+// v12: the window opens on the hub (Categories()); a group opens its page, LB / RB step through the pages,
+// and the help text follows the focus (window +0x70). Values apply live (the mod reads its config every
+// frame; screen mode / vsync changes go through the game's own lost-device recovery), saved on close.
 #include "menu/native_menu.hpp"
 #include "menu/menu_files.hpp"
 #include "core/plugin_main.hpp"
@@ -68,11 +70,33 @@ constexpr int kCmdContinue = 6;     // pause menu "Continue"
 constexpr int kCmdPlayLevel = 0xE;  // level select: param = episode << 8 | level
 
 // Element indexes = positions in our name table (unique names, so the game's lookup is exact).
-constexpr int kTitle = 0, kLabel0 = 1, kValue0 = 1 + kNativeRows, kNote = 1 + 2 * kNativeRows, kBack = kNote + 1, kElems = kBack + 1;
-const char* kNames[kElems] = { "Title",
-    "Label0", "Label1", "Label2", "Label3", "Label4", "Label5", "Label6", "Label7", "Label8",
-    "Value0", "Value1", "Value2", "Value3", "Value4", "Value5", "Value6", "Value7", "Value8",
-    "Note", "Back" };
+// v12.1: a frame and a help line per row count (FrameHub<n>, HelpPage<n>, ...), so the frame fits its rows.
+constexpr int kTitle = 0, kLabel0 = 1, kValue0 = kLabel0 + kNativeRows, kHub0 = kValue0 + kNativeRows,
+              kFrameHub1 = kHub0 + kHubRows, kFramePage1 = kFrameHub1 + kHubRows, kHelpHub1 = kFramePage1 + kNativeRows,
+              kHelpPage1 = kHelpHub1 + kHubRows, kNote = kHelpPage1 + kNativeRows, kBack = kNote + 1, kElems = kBack + 1;
+const char** ElemNames() {
+    static std::vector<std::string> s;
+    static const char* p[kElems] = {};
+    if (s.empty()) {
+        s.resize(kElems);
+        s[kTitle] = "Title";
+        for (int i = 0; i < kNativeRows; ++i) {
+            s[size_t(kLabel0 + i)] = "Label" + std::to_string(i);
+            s[size_t(kValue0 + i)] = "Value" + std::to_string(i);
+            s[size_t(kFramePage1 + i)] = "FramePage" + std::to_string(i + 1);
+            s[size_t(kHelpPage1 + i)] = "HelpPage" + std::to_string(i + 1);
+        }
+        for (int i = 0; i < kHubRows; ++i) {
+            s[size_t(kHub0 + i)] = "Hub" + std::to_string(i);
+            s[size_t(kFrameHub1 + i)] = "FrameHub" + std::to_string(i + 1);
+            s[size_t(kHelpHub1 + i)] = "HelpHub" + std::to_string(i + 1);
+        }
+        s[kNote] = "Note";
+        s[kBack] = "Back";
+        for (int i = 0; i < kElems; ++i) p[i] = s[size_t(i)].c_str();
+    }
+    return p;
+}
 
 static_assert(sizeof(std::wstring) == 24, "SetText expects the MSVC x86 std::wstring layout");
 
@@ -82,6 +106,12 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
+enum class View { Hub, Page };
+View     g_view = View::Hub;          // v12: the category list or one page
+int      g_cat = 0;                   // v12: the category the page belongs to
+int      g_helpFor = -2;              // v12: the element the help text was last written for
+int      g_helpElem = -1;             // v12.1: the help line in use (the one under the frame shown)
+std::vector<void*> g_hidden;          // v12.1: the chapter select, hidden while the Hard list is open
 bool     g_hardOnly = false;          // v10: opened from the chapter select's "Hard" row: the Hard page only
 void*    g_hardDesk = nullptr;        // the chapter select's desk and argument, for starting episode 6
 int      g_hardArg = 0;
@@ -120,6 +150,7 @@ struct Row {
     bool display = false;                   // needs the device reset (applied shortly after the last change)
     bool action = false;                    // runs something; the window closes
     std::function<std::wstring()> dynLabel; // v11: a label that changes (a friend's name)
+    std::function<std::wstring()> help;     // v12: the help text while the row has the focus
 };
 struct Page { const wchar_t* name; std::vector<Row> rows; bool hardList = false; bool live = false; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
@@ -230,162 +261,129 @@ Row Scale(const wchar_t* label, float& v, float lo, float hi, float step) {
              [=, &v](int dir) { v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi); } };
 }
 
+// v12: one plain sentence for the help text under the list (shown while the row has the focus).
+Row Help(Row r, const wchar_t* text) { std::wstring t = text; r.help = [t] { return t; }; return r; }
+Row HelpFn(Row r, std::function<std::wstring()> f) { r.help = std::move(f); return r; }
+
+// v12 layout: the hub lists the categories; a category is one or two pages (LB / RB between pages).
+// Every setting is on exactly one page.
 std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
     std::vector<Page> p;
 
-    // -- Quick setup --
+    // -- Play style --
     {
-        Page pg{ L"Quick setup", {} };
+        Page pg{ L"Play style", {} };
         std::vector<std::wstring> names;
         for (int i = 0; i < core::presets::Count(); ++i) names.push_back(core::presets::Name(i));
-        pg.rows.push_back(Choice(L"Preset", names, [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); }));
-        pg.rows.push_back(Row{ L"Style", [&c] { return std::wstring(core::presets::Blurb(DetectPreset(c))); }, [](int) {} });
+        pg.rows.push_back(HelpFn(Choice(L"Preset", names, [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); }),
+                                 [&c] { return std::wstring(core::presets::Blurb(DetectPreset(c))) + L"  Picking one resets the gameplay settings."; }));
         std::vector<std::wstring> modes;
         for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
-        pg.rows.push_back(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }));
-        pg.rows.push_back(Row{ L"Goal", [&c] { return std::wstring(gameplay::modes::Goal(c.game_mode)); }, [](int) {} });
+        pg.rows.push_back(HelpFn(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }),
+                                 [&c] { return std::wstring(gameplay::modes::Goal(c.game_mode)); }));
         {   // v10: the level's best Time Attack run as a ghost marker
-            Row ghostRow = Toggle(L"Race your best run", c.ta_ghost);
+            Row ghostRow = Help(Toggle(L"Race your best run", c.ta_ghost), L"Shows where your best Time Attack run was at this moment.");
             ghostRow.visible = [&c] { return c.game_mode == 3; };
             pg.rows.push_back(ghostRow);
         }
-        pg.rows.push_back(MovementRow(c));
-        pg.rows.push_back(SpeedRow(c));
-        pg.rows.push_back(Toggle(L"Dash (RB/Shift)", c.dash_enabled));
-        pg.rows.push_back(Toggle(L"Bounce kills", c.stomp_kills));
-        pg.rows.push_back(FinderRow(c));
-        pg.rows.push_back(Toggle(L"Checkpoint travel", c.checkpoint_travel));
         Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
-        pg.rows.push_back(restart);
-        p.push_back(std::move(pg));
-    }
-
-    // -- Hard chapters (v10): only from the chapter select's "Hard" row --
-    {
-        Page pg{ L"Hard chapters", {}, true };
-        static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
-        for (int ch = 1; ch <= 5; ++ch) {
-            Row r{ kHardNames[ch], [ch] { return gameplay::random_chapter::HardStatus(ch); }, [ch](int) { StartHardChapter(ch); } };
-            r.action = true;
-            pg.rows.push_back(r);
-        }
-        pg.rows.push_back(Row{ L"Hard levels", [] { return std::wstring(L"Longer, wider gaps, fewer checkpoints"); }, [](int) {} });
-        p.push_back(std::move(pg));
-    }
-
-    // -- Co-op (v11): the Steam friends playing the game right now --
-    {
-        Page pg{ L"Co-op", {}, false, true };
-        pg.rows.push_back(Row{ L"Together", [] { return gameplay::coop::StatusText(); }, [](int) {} });
-        for (int i = 0; i < 5; ++i) {   // the window has 8 rows under the page row
-            Row r{ L"", [i] { return gameplay::coop::FriendAction(i); }, [i](int) { gameplay::coop::PickFriend(i); },
-                   [i] { return i < gameplay::coop::FriendCount(); } };
-            r.dynLabel = [i] { return gameplay::coop::FriendName(i); };
-            pg.rows.push_back(r);
-        }
-        pg.rows.push_back(Row{ L"Friends in game", [] { return std::wstring(L"None right now"); }, [](int) {},
-                               [] { return !gameplay::coop::Active() && gameplay::coop::FriendCount() == 0 && gameplay::coop::Available(); } });
-        Row go{ L"Go to your partner", [] { return std::wstring(L"Travel now"); }, [](int) { gameplay::coop::GoToPartner(); },
-                [] { return gameplay::coop::CanGoToPartner(); } };
-        go.action = true;
-        pg.rows.push_back(go);
-        pg.rows.push_back(Row{ L"Stop playing together", [] { return std::wstring(L"Leave"); }, [](int) { gameplay::coop::Leave(); },
-                               [] { return gameplay::coop::CanLeave(); } });
-        p.push_back(std::move(pg));
-    }
-
-    // -- Random chapter (v9; off in v10) --
-    if (gameplay::random_chapter::RandomEnabled()) {
-        Page pg{ L"Random chapter", {} };
-        pg.rows.push_back(Choice(L"Random plays", { L"A new chapter", L"The last one again" }, [&c] { return c.random_replay ? 1 : 0; },
-                                 [&c](int i) { c.random_replay = i == 1; }));
-        pg.rows.push_back(Row{ L"This chapter", [] { return gameplay::random_chapter::CurrentText(); }, [](int) {} });
-        pg.rows.push_back(Row{ L"Next chapter", [] { return gameplay::random_chapter::Status(); }, [](int) {} });
-        Row skip{ L"Skip this level", [] { return std::wstring(L"Go to the exit"); }, [](int) { gameplay::random_chapter::RequestSkip(); },
-                  [] { return g_fromPause && gameplay::random_chapter::CanSkip(); } };
-        skip.action = true;
-        pg.rows.push_back(skip);
-        p.push_back(std::move(pg));
-    }
-
-    // -- Gameplay --
-    {
-        Page pg{ L"Gameplay", {} };
-        pg.rows.push_back(SpeedRow(c));
-        static const std::vector<int> buf = { 0, 80, 120, 160, 200 };
-        pg.rows.push_back(Choice(L"Jump buffer", { L"Off", L"80 ms", L"120 ms", L"160 ms", L"200 ms" },
-                                 [&c] { return c.jump_buffering ? IndexOf(buf, c.jump_buffer_ms) : 0; },
-                                 [&c](int i) { c.jump_buffering = i > 0; if (i > 0) c.jump_buffer_ms = buf[size_t(i)]; }));
-        static const std::vector<int> coyote = { 0, 150, 200, 250, 300 };
-        pg.rows.push_back(Choice(L"Ledge jump time", { L"Original", L"150 ms", L"200 ms", L"250 ms", L"300 ms" },
-                                 [&c] { return c.coyote_time_override ? IndexOf(coyote, c.coyote_time_ms) : 0; },
-                                 [&c](int i) { c.coyote_time_override = i > 0; if (i > 0) c.coyote_time_ms = coyote[size_t(i)]; }));
-        pg.rows.push_back(Scale(L"Air control", c.air_control_scale, 0.5f, 2.f, 0.25f));
-        pg.rows.push_back(Toggle(L"Infinite lives", c.infinite_lives));
-        static const std::vector<std::string> keys = { "", "F5", "F6", "F7", "F8", "BACKSPACE" };
-        pg.rows.push_back(Choice(L"Restart key", { L"Off", L"F5", L"F6", L"F7", L"F8", L"Backspace" },
-                                 [&c] { return c.quick_restart_enabled ? IndexOf(keys, c.quick_restart_key) : 0; },
-                                 [&c](int i) { c.quick_restart_enabled = i > 0; if (i > 0) c.quick_restart_key = keys[size_t(i)]; }));
-        Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
-        restart.action = true;
-        pg.rows.push_back(restart);
+        pg.rows.push_back(Help(restart, L"Starts this level again from the beginning."));
         p.push_back(std::move(pg));
     }
 
     // -- Moves --
     {
         Page pg{ L"Moves", {} };
-        pg.rows.push_back(MovementRow(c));
-        pg.rows.push_back(Toggle(L"Dash (RB/Shift)", c.dash_enabled));
-        pg.rows.push_back(Toggle(L"Bounce kills", c.stomp_kills));
-        pg.rows.push_back(FinderRow(c));
-        pg.rows.push_back(Toggle(L"Checkpoint travel", c.checkpoint_travel));
+        pg.rows.push_back(Help(MovementRow(c), L"Classic moves like the original game; 3D analog lets Santa walk at any angle."));
+        pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
+        pg.rows.push_back(Help(Toggle(L"Dash (RB/Shift)", c.dash_enabled), L"A quick burst forward, on the ground and in the air."));
+        pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
         p.push_back(std::move(pg));
     }
 
-    // -- Experimental --
+    // -- Helpers --
     {
-        Page pg{ L"Experimental", {} };
-        pg.rows.push_back(Toggle(L"Experimental moves", c.experimental));
-        auto on = [&c] { return c.experimental; };
-        auto add = [&](Row r, std::function<bool()> visible) { r.visible = std::move(visible); pg.rows.push_back(std::move(r)); };
-        add(Choice(L"Bunny hop", { L"Off", L"Keep speed", L"Build speed" }, [&c] { return c.exp_bunny_hop; },
-                   [&c](int i) { c.exp_bunny_hop = i; }), on);
-        add(Toggle(L"Wall jump + slide", c.exp_wall_jump), on);
-        add(Toggle(L"Ground pound (B/Ctrl)", c.exp_ground_pound), on);
-        add(Toggle(L"Super bounce", c.exp_super_bounce), [&c] { return c.experimental && c.stomp_kills; });
-        add(Toggle(L"Glide (hold jump)", c.exp_glide), on);
-        add(Choice(L"Low gravity", { L"Off", L"Moon", L"Floaty" }, [&c] { return c.exp_low_gravity; },
-                   [&c](int i) { c.exp_low_gravity = i; }), on);
-        add(Toggle(L"Ledge grab + climb", c.exp_ledge_grab), on);
-        add(Toggle(L"Belly slide (B/Ctrl)", c.exp_slide), on);
-        add(Toggle(L"Wall run", c.exp_wall_run), on);
-        add(Toggle(L"Sack attack (X/F)", c.exp_sack_attack), on);
-        add(Toggle(L"Move animations", c.move_anims), on);
+        Page pg{ L"Helpers", {} };
+        pg.rows.push_back(Help(FinderRow(c), L"Hold LB / Tab for an arrow to the next present."));
+        pg.rows.push_back(Help(Toggle(L"Checkpoint travel", c.checkpoint_travel), L"At a checkpoint, press Y / E to travel to any checkpoint you have reached."));
+        static const std::vector<int> buf = { 0, 80, 120, 160, 200 };
+        pg.rows.push_back(Help(Choice(L"Jump buffer", { L"Off", L"80 ms", L"120 ms", L"160 ms", L"200 ms" },
+                                      [&c] { return c.jump_buffering ? IndexOf(buf, c.jump_buffer_ms) : 0; },
+                                      [&c](int i) { c.jump_buffering = i > 0; if (i > 0) c.jump_buffer_ms = buf[size_t(i)]; }),
+                               L"A jump pressed just before landing still happens."));
+        static const std::vector<int> coyote = { 0, 150, 200, 250, 300 };
+        pg.rows.push_back(Help(Choice(L"Ledge jump time", { L"Original", L"150 ms", L"200 ms", L"250 ms", L"300 ms" },
+                                      [&c] { return c.coyote_time_override ? IndexOf(coyote, c.coyote_time_ms) : 0; },
+                                      [&c](int i) { c.coyote_time_override = i > 0; if (i > 0) c.coyote_time_ms = coyote[size_t(i)]; }),
+                               L"How long after running off a ledge Santa can still jump."));
+        pg.rows.push_back(Help(Scale(L"Air control", c.air_control_scale, 0.5f, 2.f, 0.25f), L"How much Santa can steer in the air."));
+        pg.rows.push_back(Help(Toggle(L"Infinite lives", c.infinite_lives), L"Falling or getting hurt never ends the game."));
+        static const std::vector<std::string> keys = { "", "F5", "F6", "F7", "F8", "BACKSPACE" };
+        pg.rows.push_back(Help(Choice(L"Restart key", { L"Off", L"F5", L"F6", L"F7", L"F8", L"Backspace" },
+                                      [&c] { return c.quick_restart_enabled ? IndexOf(keys, c.quick_restart_key) : 0; },
+                                      [&c](int i) { c.quick_restart_enabled = i > 0; if (i > 0) c.quick_restart_key = keys[size_t(i)]; }),
+                               L"A keyboard key that restarts the level at once."));
         p.push_back(std::move(pg));
     }
 
-    // -- Camera --
+    // -- Extra moves (two pages; the moves show while the switch is on) --
+    {
+        auto on = [&c] { return c.experimental; };
+        auto add = [&](Page& pg, Row r, std::function<bool()> visible) { r.visible = std::move(visible); pg.rows.push_back(std::move(r)); };
+        Page a{ L"Extra moves", {} };
+        a.rows.push_back(Help(Toggle(L"Extra moves", c.experimental), L"New moves that the original game does not have. Turn on, then pick them below."));
+        add(a, Help(Choice(L"Bunny hop", { L"Off", L"Keep speed", L"Build speed" }, [&c] { return c.exp_bunny_hop; }, [&c](int i) { c.exp_bunny_hop = i; }),
+                    L"Jumping again right as Santa lands keeps (or builds) his speed."), on);
+        add(a, Help(Toggle(L"Wall jump + slide", c.exp_wall_jump), L"Slide down walls and jump off them."), on);
+        add(a, Help(Toggle(L"Ground pound (B/Ctrl)", c.exp_ground_pound), L"Slam down from the air."), on);
+        add(a, Help(Toggle(L"Super bounce", c.exp_super_bounce), L"Hold jump while bouncing on a creature to fly much higher."),
+            [&c] { return c.experimental && c.stomp_kills; });
+        add(a, Help(Toggle(L"Glide (hold jump)", c.exp_glide), L"Hold jump while falling to float down slowly."), on);
+        add(a, Help(Choice(L"Low gravity", { L"Off", L"Moon", L"Floaty" }, [&c] { return c.exp_low_gravity; }, [&c](int i) { c.exp_low_gravity = i; }),
+                    L"Higher, longer jumps."), on);
+        add(a, Help(Toggle(L"Ledge grab + climb", c.exp_ledge_grab), L"Catch ledges you just miss and pull up."), on);
+        p.push_back(std::move(a));
+        Page b{ L"Extra moves", {} };
+        add(b, Help(Toggle(L"Belly slide (B/Ctrl)", c.exp_slide), L"Slide on Santa's belly while running."), on);
+        add(b, Help(Toggle(L"Wall run", c.exp_wall_run), L"Run along walls for a short way."), on);
+        add(b, Help(Toggle(L"Sack attack (X/F)", c.exp_sack_attack), L"Swing the sack to knock out creatures nearby."), on);
+        add(b, Help(Toggle(L"Move animations", c.move_anims), L"Animations made for the new moves."), on);
+        p.push_back(std::move(b));
+    }
+
+    // -- Camera & controls --
     {
         Page pg{ L"Camera", {} };
-        pg.rows.push_back(FovRow(c));
-        pg.rows.push_back(Scale(L"Distance", c.camera_distance, 0.6f, 1.6f, 0.1f));
-        pg.rows.push_back(Scale(L"Height", c.camera_height, 0.5f, 2.f, 0.1f));
+        pg.rows.push_back(Help(FovRow(c), L"How wide the camera sees."));
+        pg.rows.push_back(Help(Scale(L"Distance", c.camera_distance, 0.6f, 1.6f, 0.1f), L"How far the camera stays behind Santa."));
+        pg.rows.push_back(Help(Scale(L"Height", c.camera_height, 0.5f, 2.f, 0.1f), L"How high the camera sits."));
         static const std::vector<float> smooth = { 0.f, 0.33f, 0.66f, 1.f };
-        pg.rows.push_back(Choice(L"Smooth follow", { L"Off", L"Light", L"Medium", L"Strong" },
-                                 [&c] {
-                                     for (size_t i = 0; i < smooth.size(); ++i) if (std::fabs(c.camera_smoothing - smooth[i]) < 0.02f) return int(i);
-                                     return -1;
-                                 },
-                                 [&c](int i) { c.camera_smoothing = smooth[size_t(i)]; }));
+        pg.rows.push_back(Help(Choice(L"Smooth follow", { L"Off", L"Light", L"Medium", L"Strong" },
+                                      [&c] {
+                                          for (size_t i = 0; i < smooth.size(); ++i) if (std::fabs(c.camera_smoothing - smooth[i]) < 0.02f) return int(i);
+                                          return -1;
+                                      },
+                                      [&c](int i) { c.camera_smoothing = smooth[size_t(i)]; }),
+                               L"The camera eases after Santa instead of following every step."));
+        p.push_back(std::move(pg));
+    }
+    {
+        Page pg{ L"Controls", {} };
+        pg.rows.push_back(Help(Number(L"Move deadzone", c.left_stick_deadzone, 0.f, 0.5f, 0.05f, L"%.2f"), L"How far the left stick moves before Santa does."));
+        pg.rows.push_back(Help(Number(L"Camera deadzone", c.right_stick_deadzone, 0.f, 0.5f, 0.05f, L"%.2f"), L"The same for the right stick."));
+        pg.rows.push_back(Help(Number(L"Camera stick speed", c.right_stick_sensitivity, 0.5f, 2.5f, 0.25f, L"%.2fx"), L"How fast the right stick turns the camera."));
+        pg.rows.push_back(Help(Toggle(L"Invert camera X", c.invert_camera_x), L"Turns the camera the other way left and right."));
+        pg.rows.push_back(Help(Toggle(L"Invert camera Y", c.invert_camera_y), L"Turns the camera the other way up and down."));
+        pg.rows.push_back(Help(Number(L"Mouse speed", c.mouse_sensitivity, 0.25f, 3.f, 0.25f, L"%.2fx"), L"How fast the mouse turns the camera."));
+        pg.rows.push_back(Help(Number(L"Vibration", c.rumble_scale, 0.f, 1.f, 0.25f, L"%.0f%%", 100.f), L"Controller rumble strength."));
         p.push_back(std::move(pg));
     }
 
-    // -- Display --
+    // -- Screen & HUD --
     {
-        Page pg{ L"Display", {} };
+        Page pg{ L"Screen", {} };
         Row mode = Choice(L"Window", { L"Original", L"Fullscreen", L"Borderless", L"Windowed" },
                           [&c] {
                               switch (c.window_mode) {
@@ -401,7 +399,7 @@ std::vector<Page> BuildPages() {
                               c.window_mode = m[i];
                           });
         mode.display = true;
-        pg.rows.push_back(mode);
+        pg.rows.push_back(Help(mode, L"How the game shows on your screen. Changes apply in a moment."));
 
         static const std::vector<std::pair<int, int>> sizes = { { 0, 0 }, { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 } };
         Row size = Choice(L"Window size", { L"Original", L"1280 x 720", L"1600 x 900", L"1920 x 1080", L"2560 x 1440" },
@@ -409,7 +407,7 @@ std::vector<Page> BuildPages() {
                           [&c](int i) { c.width = sizes[size_t(i)].first; c.height = sizes[size_t(i)].second; });
         size.display = true;
         size.visible = [&c] { return c.window_mode == core::WindowMode::Windowed; };
-        pg.rows.push_back(size);
+        pg.rows.push_back(Help(size, L"The size of the game's window."));
 
         Row mon{ L"Monitor",
                  [&c] { return Fmt(L"Monitor %.0f", double(c.monitor_index + 1)); },
@@ -419,64 +417,96 @@ std::vector<Page> BuildPages() {
                  },
                  [&c] { return c.window_mode != core::WindowMode::Vanilla && display::DisplayManager::Instance().GetMonitors().size() > 1; } };
         mon.display = true;
-        pg.rows.push_back(mon);
+        pg.rows.push_back(Help(mon, L"Which screen the game uses."));
 
         Row vs = Choice(L"Vertical sync", { L"Original", L"On", L"Off" },
                         [&c] { return c.vsync == core::VSyncMode::Vanilla ? 0 : c.vsync == core::VSyncMode::On ? 1 : 2; },
                         [&c](int i) { c.vsync = i == 0 ? core::VSyncMode::Vanilla : i == 1 ? core::VSyncMode::On : core::VSyncMode::Off; });
         vs.display = true;
-        pg.rows.push_back(vs);
+        pg.rows.push_back(Help(vs, L"Waits for the screen's refresh: no tearing, a little more delay."));
 
         static const std::vector<int> fps = { 0, 30, 60, 75, 90, 120, 144 };
-        pg.rows.push_back(Choice(L"Frame rate limit", { L"Off", L"30 fps", L"60 fps", L"75 fps", L"90 fps", L"120 fps", L"144 fps" },
-                                 [&c] { return IndexOf(fps, c.fps_limit); }, [&c](int i) { c.fps_limit = fps[size_t(i)]; }));
+        pg.rows.push_back(Help(Choice(L"Frame rate limit", { L"Off", L"30 fps", L"60 fps", L"75 fps", L"90 fps", L"120 fps", L"144 fps" },
+                                      [&c] { return IndexOf(fps, c.fps_limit); }, [&c](int i) { c.fps_limit = fps[size_t(i)]; }),
+                               L"The most frames per second the game draws."));
         static const std::vector<int> aniso = { -1, 2, 4, 8, 16 };
-        pg.rows.push_back(Choice(L"Texture filtering", { L"Original", L"2x", L"4x", L"8x", L"16x" },
-                                 [&c] { return IndexOf(aniso, c.anisotropy); }, [&c](int i) { c.anisotropy = aniso[size_t(i)]; }));
+        pg.rows.push_back(Help(Choice(L"Texture filtering", { L"Original", L"2x", L"4x", L"8x", L"16x" },
+                                      [&c] { return IndexOf(aniso, c.anisotropy); }, [&c](int i) { c.anisotropy = aniso[size_t(i)]; }),
+                               L"Sharper ground and walls at a distance."));
         p.push_back(std::move(pg));
     }
-
-    // -- HUD --
     {
         Page pg{ L"HUD", {} };
-        pg.rows.push_back(Choice(L"HUD position", { L"Top left", L"Top right", L"Bottom left", L"Bottom right" },
-                                 [&c] { return c.hud_corner; }, [&c](int i) { c.hud_corner = i; }));
-        pg.rows.push_back(Toggle(L"Presents left", c.present_tracker));
-        pg.rows.push_back(Toggle(L"Level timer", c.practice_mode));
-        pg.rows.push_back(Toggle(L"FPS counter", c.show_fps_counter));
-        pg.rows.push_back(Toggle(L"Frame time graph", c.show_frametime_graph));
+        pg.rows.push_back(Help(Choice(L"Mod info position", { L"Top left", L"Top right", L"Bottom left", L"Bottom right" },
+                                      [&c] { return c.hud_corner; }, [&c](int i) { c.hud_corner = i; }),
+                               L"Where the mod's own counters sit on screen."));
+        pg.rows.push_back(Help(Toggle(L"Presents left", c.present_tracker), L"How many presents are still hidden in the level."));
+        pg.rows.push_back(Help(Toggle(L"Level timer", c.practice_mode), L"A clock for the current level."));
+        pg.rows.push_back(Help(Toggle(L"FPS counter", c.show_fps_counter), L"Frames per second."));
+        pg.rows.push_back(Help(Toggle(L"Frame time graph", c.show_frametime_graph), L"A small graph of how smoothly frames arrive."));
         p.push_back(std::move(pg));
     }
 
-    // -- Controls --
+    // -- Sound (on top of the game's own Music / Effects volumes) --
     {
-        Page pg{ L"Controls", {} };
-        pg.rows.push_back(Number(L"Move deadzone", c.left_stick_deadzone, 0.f, 0.5f, 0.05f, L"%.2f"));
-        pg.rows.push_back(Number(L"Camera deadzone", c.right_stick_deadzone, 0.f, 0.5f, 0.05f, L"%.2f"));
-        pg.rows.push_back(Number(L"Camera stick speed", c.right_stick_sensitivity, 0.5f, 2.5f, 0.25f, L"%.2fx"));
-        pg.rows.push_back(Toggle(L"Invert camera X", c.invert_camera_x));
-        pg.rows.push_back(Toggle(L"Invert camera Y", c.invert_camera_y));
-        pg.rows.push_back(Number(L"Mouse speed", c.mouse_sensitivity, 0.25f, 3.f, 0.25f, L"%.2fx"));
-        pg.rows.push_back(Number(L"Vibration", c.rumble_scale, 0.f, 1.f, 0.25f, L"%.0f%%", 100.f));
+        Page pg{ L"Sound", {} };
+        pg.rows.push_back(Help(Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder" },
+                                      [&c] { return c.music_source; }, [&c](int i) { c.music_source = i; }),
+                               L"What plays in the levels: the game's music, Christmas classics, or your own folder."));
+        pg.rows.push_back(Help(Toggle(L"Shuffle music", c.music_shuffle), L"Plays the soundtrack in a random order."));
+        pg.rows.push_back(Help(Volume(L"Effects", c.fx_volume), L"On top of the game's own volume settings."));
+        pg.rows.push_back(Help(Volume(L"Music", c.music_volume), L"On top of the game's own volume settings."));
+        pg.rows.push_back(Help(Volume(L"Ambience", c.ambient_volume), L"Wind, fire and other background sounds."));
+        pg.rows.push_back(Help(Volume(L"Voices", c.voices_volume), L"Santa's and the creatures' voices."));
+        pg.rows.push_back(Help(Volume(L"Menu sounds", c.interface_volume), L"Clicks in the menus."));
         p.push_back(std::move(pg));
     }
 
-    // -- Audio (on top of the game's own Music / Effects volumes) --
+    // -- Hard chapters (v10): only from the chapter select's "Hard" row; v12: each with a look of its own --
     {
-        Page pg{ L"Audio", {} };
-        pg.rows.push_back(Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder" },
-                                 [&c] { return c.music_source; }, [&c](int i) { c.music_source = i; }));
-        pg.rows.push_back(Toggle(L"Shuffle music", c.music_shuffle));
-        pg.rows.push_back(Volume(L"Effects", c.fx_volume));
-        pg.rows.push_back(Volume(L"Music", c.music_volume));
-        pg.rows.push_back(Volume(L"Ambience", c.ambient_volume));
-        pg.rows.push_back(Volume(L"Voices", c.voices_volume));
-        pg.rows.push_back(Volume(L"Menu sounds", c.interface_volume));
+        Page pg{ L"Hard chapters", {}, true, true };
+        static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
+        for (int ch = 1; ch <= 5; ++ch) {
+            Row r{ kHardNames[ch], [ch] { return gameplay::random_chapter::HardStatus(ch); }, [ch](int) { StartHardChapter(ch); } };
+            r.action = true;
+            r.dynLabel = [ch] { return std::wstring(L"Chapter ") + std::to_wstring(ch) + L": " + gameplay::random_chapter::HardThemeName(ch); };
+            r.help = [ch] {
+                return gameplay::random_chapter::HardThemeBlurb(ch) +
+                       L"  Longer levels with stretches from other chapters, new traps and creatures, fewer checkpoints.";
+            };
+            pg.rows.push_back(r);
+        }
         p.push_back(std::move(pg));
     }
     return p;
 }
 std::vector<Page>& Pages() { static std::vector<Page> p = BuildPages(); return p; }
+
+// The hub's categories: pages of Pages() by name, in order.
+struct Category { const wchar_t* name; const wchar_t* blurb; std::vector<int> pages; };
+std::vector<Category>& Categories() {
+    static std::vector<Category> cats = [] {
+        std::vector<Category> v = {
+            { L"Play style", L"Presets, game modes and restarting the level.", {} },
+            { L"Moves", L"How Santa moves: speed, dash, bouncing on creatures.", {} },
+            { L"Helpers", L"Gift finder, checkpoint travel and other help.", {} },
+            { L"Extra moves", L"New moves: wall jumps, glide, ground pound and more.", {} },
+            { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {} },
+            { L"Screen & HUD", L"Window, frame rate and what shows on screen.", {} },
+            { L"Sound", L"Soundtrack and volumes.", {} },
+        };
+        static const std::vector<std::vector<const wchar_t*>> of = {
+            { L"Play style" }, { L"Moves" }, { L"Helpers" }, { L"Extra moves" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" } };
+        for (size_t k = 0; k < v.size(); ++k)
+            for (const wchar_t* nm : of[k])
+                for (size_t i = 0; i < Pages().size(); ++i)
+                    if (!Pages()[i].hardList && wcscmp(Pages()[i].name, nm) == 0 &&
+                        std::find(v[k].pages.begin(), v[k].pages.end(), int(i)) == v[k].pages.end())
+                        v[k].pages.push_back(int(i));
+        return v;
+    }();
+    return cats;
+}
 std::vector<Row*> g_shown;   // the current page's visible rows, row r = g_shown[r - 1]
 
 // ---- game calls (SEH-guarded) -----------------------------------------------------------------------
@@ -515,43 +545,162 @@ bool GameCommand(int cmd, int param) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+const Page& HardPage() {
+    for (const Page& p : Pages()) if (p.hardList) return p;
+    return Pages().back();
+}
+// The hub's buttons: the categories, or the Hard chapters (v12.1: the chapter select's look).
+int HubCount() { return g_hardOnly ? int(HardPage().rows.size()) : int(Categories().size()); }
+
 void Refresh() {
-    Page& page = Pages()[size_t(g_page)];
+    const bool hub = g_view == View::Hub;
     g_shown.clear();
-    for (Row& r : page.rows) if (!r.visible || r.visible()) g_shown.push_back(&r);
-    wchar_t buf[96];
-    swprintf_s(buf, L"Mod Options  -  %ls", page.name);
-    SetText(kTitle, buf);
-    SetText(kLabel0, L"Page");
-    int shownPages = 0, myIndex = 0;
-    for (size_t i = 0; i < Pages().size(); ++i) {
-        if (Pages()[i].hardList) continue;
-        ++shownPages;
-        if (int(i) <= g_page) myIndex = shownPages;
+    int rows = 0;
+    if (hub) {
+        rows = std::min(HubCount(), kHubRows);
+        for (int i = 0; i < kHubRows; ++i) {
+            const bool on = i < rows;
+            ShowElem(kHub0 + i, on);
+            if (!on) continue;
+            if (g_hardOnly) {
+                const Row& r = HardPage().rows[size_t(i)];
+                std::wstring t = LabelOf(r);
+                const std::wstring st = r.value();
+                if (st != L"Ready") t += L"  (" + st + L")";
+                SetText(kHub0 + i, t);
+            } else {
+                SetText(kHub0 + i, Categories()[size_t(i)].name);
+            }
+        }
+        for (int r = 0; r < kNativeRows; ++r) { ShowElem(kLabel0 + r, false); ShowElem(kValue0 + r, false); }
+        SetText(kTitle, g_hardOnly ? L"Hard chapters" : L"Mod Options");
+        SetText(kNote, g_hardOnly ? L"A: play    B: back" : L"A: open    B: close");
+    } else {
+        for (int i = 0; i < kHubRows; ++i) ShowElem(kHub0 + i, false);
+        Page& page = Pages()[size_t(g_page)];
+        for (Row& r : page.rows) if (!r.visible || r.visible()) g_shown.push_back(&r);
+        rows = std::min(int(g_shown.size()), kNativeRows);
+        // Pages of this category with something to show (LB / RB), and where this one is among them.
+        int count = 0, mine = 0;
+        for (int pi : Categories()[size_t(g_cat)].pages) {
+            bool any = false;
+            for (Row& r : Pages()[size_t(pi)].rows) any |= !r.visible || r.visible();
+            if (!any && pi != g_page) continue;
+            ++count;
+            if (pi == g_page) mine = count;
+        }
+        wchar_t buf[96];
+        if (count > 1) swprintf_s(buf, L"%ls  %d/%d", page.name, mine, count);
+        else swprintf_s(buf, L"%ls", page.name);
+        SetText(kTitle, buf);
+        for (int r = 0; r < kNativeRows; ++r) {
+            const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
+            ShowElem(kLabel0 + r, row != nullptr);
+            ShowElem(kValue0 + r, row != nullptr);
+            if (!row) continue;
+            SetText(kLabel0 + r, LabelOf(*row));
+            SetText(kValue0 + r, row->value());
+        }
+        SetText(kNote, count > 1 ? L"LB / RB: page    B: back" : L"B: back");
     }
-    if (g_hardOnly) swprintf_s(buf, L"%ls", page.name);
-    else swprintf_s(buf, L"%ls  %d/%d", page.name, myIndex, shownPages);
-    SetText(kValue0, buf);
-    for (int r = 1; r < kNativeRows; ++r) {
-        const Row* row = size_t(r - 1) < g_shown.size() ? g_shown[size_t(r - 1)] : nullptr;
-        ShowElem(kLabel0 + r, row != nullptr);
-        ShowElem(kValue0 + r, row != nullptr);
-        if (!row) continue;
-        SetText(kLabel0 + r, LabelOf(*row));
-        SetText(kValue0 + r, row->value());
-    }
+    rows = std::max(rows, 1);
+    for (int n = 1; n <= kHubRows; ++n) ShowElem(kFrameHub1 + n - 1, hub && n == rows);
+    for (int n = 1; n <= kNativeRows; ++n) ShowElem(kFramePage1 + n - 1, !hub && n == rows);
+    const int help = hub ? kHelpHub1 + rows - 1 : kHelpPage1 + rows - 1;
+    for (int i = 0; i < kHubRows; ++i) ShowElem(kHelpHub1 + i, false);
+    for (int i = 0; i < kNativeRows; ++i) ShowElem(kHelpPage1 + i, false);
+    g_helpElem = help;
     ShowElem(kNote, true);
-    SetText(kNote, g_hardOnly ? L"Pick a chapter - B / Esc: back" : L"LB / RB or Q / E: page");
+    g_helpFor = -2;   // the help text follows on the next frame
 }
 
-void ChangePage(int dir) {
-    if (g_hardOnly) return;
-    const int n = int(Pages().size());
-    for (int guard = 0; guard < n; ++guard) {   // the Hard page is not in the cycle
-        g_page = Wrap(g_page + dir, n);
-        if (!Pages()[size_t(g_page)].hardList) break;
+// v12 focus: the window keeps the focused element's position at +0x70 (x, y words, as FocusFirst 0x481240
+// returns them from the element's +0x14 / +0x16); the element at that position is the one with the focus.
+uint32_t ElemPos(int idx) {
+    __try {
+        auto* e = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(Names(), nullptr, idx));
+        return e ? *reinterpret_cast<uint32_t*>(e + 0x14) : 0xFFFFFFFFu;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0xFFFFFFFFu; }
+}
+// The desktop (window +0x4C) keeps its own copy at its +0x70 while keys / pad drive the menus
+// ([desk+0x134] == 1); that copy is the one the game moves and draws the arrows for (0x424020 / 0x42B13B).
+uint8_t* FocusDesk() {
+    if (!g_win) return nullptr;
+    __try {
+        auto* d = *reinterpret_cast<uint8_t**>(g_win + 0x4C);
+        return d && *reinterpret_cast<int*>(d + 0x134) == 1 ? d : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+int FocusedElem() {
+    if (!g_win) return -1;
+    uint8_t* d = FocusDesk();
+    const uint32_t f = *reinterpret_cast<uint32_t*>((d ? d : g_win) + 0x70);
+    if (g_view == View::Hub) {
+        for (int i = 0; i < kHubRows; ++i) if (ElemPos(kHub0 + i) == f) return kHub0 + i;
+    } else {
+        for (int i = 0; i < kNativeRows; ++i) if (ElemPos(kValue0 + i) == f) return kValue0 + i;
     }
+    if (ElemPos(kBack) == f) return kBack;
+    return -1;
+}
+// Puts the focus on element idx (its position, as the game's own focus moves do).
+void FocusElem(int idx) {
+    const uint32_t p = ElemPos(idx);
+    if (!g_win || p == 0xFFFFFFFFu) return;
+    *reinterpret_cast<uint32_t*>(g_win + 0x70) = p;
+    if (uint8_t* d = FocusDesk()) *reinterpret_cast<uint32_t*>(d + 0x70) = p;
+}
+void UpdateHelp() {
+    const int f = FocusedElem();
+    if (f == g_helpFor) return;
+    g_helpFor = f;
+    std::wstring text;
+    if (g_view == View::Hub && g_hardOnly) {
+        if (f >= kHub0 && f < kHub0 + kHubRows && size_t(f - kHub0) < HardPage().rows.size()) text = HardPage().rows[size_t(f - kHub0)].help();
+        else text = L"The five chapters, longer and harder, each with a look of its own.";
+    } else if (g_view == View::Hub) {
+        if (f >= kHub0 && f < kHub0 + kHubRows && size_t(f - kHub0) < Categories().size()) text = Categories()[size_t(f - kHub0)].blurb;
+        else text = L"Every setting applies at once and is saved when you leave.";
+    } else if (f >= kValue0 && f < kValue0 + kNativeRows && size_t(f - kValue0) < g_shown.size()) {
+        const Row* r = g_shown[size_t(f - kValue0)];
+        if (r->help) text = r->help();
+    }
+    if (g_helpElem < 0) return;
+    SetText(g_helpElem, text);
+    ShowElem(g_helpElem, !text.empty());
+}
+
+void ShowHub(int focusCat) {
+    g_view = View::Hub;
     Refresh();
+    FocusElem(kHub0 + std::clamp(focusCat, 0, HubCount() - 1));
+}
+void ShowPage(int page) {
+    g_view = View::Page;
+    g_page = page;
+    Refresh();
+    FocusElem(kValue0);
+}
+
+// LB / RB: the next page of this category with something to show, else the next category's first.
+void ChangePage(int dir) {
+    if (g_hardOnly || g_view != View::Page) return;
+    auto shows = [](int pi) {
+        for (Row& r : Pages()[size_t(pi)].rows) if (!r.visible || r.visible()) return true;
+        return false;
+    };
+    // The flat order of every category's pages.
+    std::vector<std::pair<int, int>> order;   // (category, page)
+    for (size_t k = 0; k < Categories().size(); ++k)
+        for (int pi : Categories()[k].pages) order.push_back({ int(k), pi });
+    int at = 0;
+    for (size_t i = 0; i < order.size(); ++i) if (order[i].second == g_page && order[i].first == g_cat) at = int(i);
+    for (size_t guard = 0; guard < order.size(); ++guard) {
+        at = Wrap(at + dir, int(order.size()));
+        if (shows(order[size_t(at)].second)) break;
+    }
+    g_cat = order[size_t(at)].first;
+    ShowPage(order[size_t(at)].second);
     PlayMenuSound(3);
 }
 
@@ -583,7 +732,7 @@ bool Create() {
         *reinterpret_cast<void**>(win + 0x40) = game::Rva(kRvaFactoryVtbl);
         *reinterpret_cast<uint32_t*>(win + 0x48) = kNativeTemplate;
         *reinterpret_cast<void**>(win + 0x4C) = desk;
-        Fn<void(__fastcall*)(void*, void*, int, const char**)>(kRvaNameTable)(win + 0x50, nullptr, kElems, kNames);
+        Fn<void(__fastcall*)(void*, void*, int, const char**)>(kRvaNameTable)(win + 0x50, nullptr, kElems, ElemNames());
         *reinterpret_cast<uint16_t*>(win + 0x70) = 0xFFFF;
         *reinterpret_cast<uint16_t*>(win + 0x72) = 0xFFFF;
         win[0x74] = 0;
@@ -623,10 +772,35 @@ void ApplyDisplayNow() {
     Log("Display settings changed: resetting the device through the game's own recovery");
 }
 
+// v12.1: the Hard list hides the chapter select behind it (the desktop's child list at +0x1C:
+// std::list nodes, window at +8; visible = flags +4 bit 0 clear) and shows it again on close.
+void HideOtherWindows() {
+    g_hidden.clear();
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    if (!desk) return;
+    auto setVisible = Fn<void(__fastcall*)(void*, void*, int)>(kRvaSetVisible);
+    __try {
+        auto* head = *reinterpret_cast<uint8_t**>(desk + 0x1C);
+        int guard = 0;
+        for (auto* n = *reinterpret_cast<uint8_t**>(head); n && n != head && guard < 64; n = *reinterpret_cast<uint8_t**>(n), ++guard) {
+            auto* w = *reinterpret_cast<uint8_t**>(n + 8);
+            if (!w || w == g_win || (*reinterpret_cast<uint32_t*>(w + 4) & 1)) continue;
+            g_hidden.push_back(w);
+        }
+        for (void* w : g_hidden) setVisible(w, nullptr, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_hidden.clear(); }
+}
+void ShowOtherWindows() {
+    auto setVisible = Fn<void(__fastcall*)(void*, void*, int)>(kRvaSetVisible);
+    for (void* w : g_hidden) { __try { setVisible(w, nullptr, 1); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+    g_hidden.clear();
+}
+
 void Close(bool save) {
     if (!g_open) return;
     g_open = false;
     SetWindowVisible(false);
+    ShowOtherWindows();
     SetGameMenusEnabled(true);
     PlayMenuSound(0);
     ApplyDisplayNow();
@@ -642,12 +816,13 @@ bool Open(bool fromPause) {
     if (g_open) return true;
     g_fromPause = fromPause;
     g_page = 0;
+    g_cat = 0;
     g_hardOnly = false;
     SetGameMenusEnabled(false);
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
     g_openedAt = Now();
-    Refresh();
+    ShowHub(0);
     PlayMenuSound(0);
     Log("Mod Options opened from the %s menu", fromPause ? "pause" : "main");
     return true;
@@ -655,11 +830,9 @@ bool Open(bool fromPause) {
 
 bool RowCommand(int cmd) {
     const int r = (cmd - kCmdRow) / 2, dir = (cmd - kCmdRow) % 2 ? 1 : -1;
-    if (r == 0) {
-        ChangePage(dir);
-        return true;
-    } else if (size_t(r - 1) < g_shown.size()) {
-        Row* row = g_shown[size_t(r - 1)];
+    if (g_view != View::Page) return true;
+    if (size_t(r) < g_shown.size()) {
+        Row* row = g_shown[size_t(r)];
         if (row->action) {
             Close(true);
             row->step(dir);
@@ -679,11 +852,43 @@ bool RowCommand(int cmd) {
     return true;
 }
 
+// v12: Back / B / Esc: from a page back to the list (its category in focus); from the list, or from the
+// Hard chapters opened by the chapter select, the window closes.
+void GoBack() {
+    if (g_view == View::Page) { ShowHub(g_cat); PlayMenuSound(0); return; }
+    Close(true);
+}
+
+bool HubCommand(int i) {
+    if (g_view != View::Hub) return true;
+    if (g_hardOnly) {   // a Hard chapter picked: the window closes, the chapter starts
+        if (size_t(i) >= HardPage().rows.size()) return true;
+        Row r = HardPage().rows[size_t(i)];
+        Close(true);
+        r.step(1);
+        return true;
+    }
+    if (size_t(i) >= Categories().size()) return true;
+    const Category& cat = Categories()[size_t(i)];
+    if (cat.pages.empty()) return true;
+    g_cat = i;
+    int first = cat.pages.front();
+    for (int pi : cat.pages) {   // the first page with something to show
+        bool any = false;
+        for (Row& r : Pages()[size_t(pi)].rows) any |= !r.visible || r.visible();
+        if (any) { first = pi; break; }
+    }
+    ShowPage(first);
+    PlayMenuSound(0);
+    return true;
+}
+
 bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param) {
     game::SetDesk(desk);
     if (g_open) {
-        if (cmd == kCmdBack) { Close(true); return true; }
+        if (cmd == kCmdBack) { GoBack(); return true; }
         if (cmd >= kCmdRow && cmd < kCmdRow + 2 * kNativeRows) return RowCommand(cmd);
+        if (cmd >= kCmdHub && cmd < kCmdHub + kHubRows) return HubCommand(cmd - kCmdHub);
     }
     if (cmd == kCmdModOptionsMain || cmd == kCmdModOptionsPause) {
         if (g_available) Open(cmd == kCmdModOptionsPause);
@@ -694,9 +899,9 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         g_hardDesk = desk;
         g_hardArg = a;
         if (g_available && Open(false)) {
-            for (size_t i = 0; i < Pages().size(); ++i) if (Pages()[i].hardList) g_page = int(i);
             g_hardOnly = true;
-            Refresh();
+            HideOtherWindows();
+            ShowHub(0);
             Log("Hard chapters opened from the chapter select");
         }
         return true;
@@ -833,10 +1038,11 @@ bool StartLevel(int episode, int level) {
 void OnFrame() {
     // v11: a live page (Co-op) shows changes as they happen.
     static double lastLive = 0;
-    if (g_open && Pages()[size_t(g_page)].live && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
+    if (g_open && (g_hardOnly || (g_view == View::Page && Pages()[size_t(g_page)].live)) && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
+    if (g_open) UpdateHelp();
     static bool wasBack = false;
     const bool back = BackDown();
-    if (g_open && Now() - g_openedAt > 0.15 && back && !wasBack) Close(true);
+    if (g_open && Now() - g_openedAt > 0.15 && back && !wasBack) GoBack();
     if (g_hold && !back) g_hold = false;
     wasBack = back;
     // Leaving the level / main menu behind the window's back (e.g. the game's own focus-loss pause):

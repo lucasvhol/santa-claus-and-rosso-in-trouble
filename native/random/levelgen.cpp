@@ -38,6 +38,7 @@
 #include <random>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1463,7 +1464,7 @@ bool BuildChapter(const Library& lib, uint32_t seed, Chapter& out, std::string& 
 
 // ---- Hard chapters ----------------------------------------------------------------------------------
 namespace {
-bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, bool thin, HardLevel& out,
+bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, int chapter, HardLevel& out,
             std::vector<int>* newIndexOut, std::string& err);   // below, with BuildHard
 // The sections of seq joined in this order (no choice of sections): each placed by the first of its joins
 // whose route works (a section that follows its own predecessor keeps its place in its own level).
@@ -1528,6 +1529,182 @@ bool ReloadAsSource(const Chapter& ch, const Elements& el, const levelwalk::Limi
     };
     return LoadSource(read, el, lim, number, s, err);
 }
+
+// v12 remix: the level played backwards. The game always spawns Santa at the trailer's spawn (every original:
+// x = z = 0, 4 m above the ground) facing the trailer's last float (degrees: +z 0, +x 90, -z 180, -x 270), so the
+// whole level moves to put the old exit under the spawn. The exit record becomes a large snow platform in
+// place (Platform_Exit is that platform's body under another mesh, so it keeps its lightmap) and a new exit
+// is added at the old start, lit as a second placement of the old exit's source piece. Arrow signs turn
+// round. Kept only when the start reaches every checkpoint and the new exit over the walk graph and the
+// forward level's own links (one way: a slide or drop the level was built around does not count backwards).
+// Record order stays (the exit is added last), so the forward links still name the right records (`links`
+// out, for Harden).
+bool TryReverse(Chapter& ch, int number, const Elements& el, const levelwalk::Limits& lim, LevelReport& rep, std::vector<std::pair<int, int>>& links,
+                std::string& why) {
+    Source fwd;
+    std::string err;
+    if (!ReloadAsSource(ch, el, lim, number, fwd, err)) { why = "reread: " + err; return false; }
+    char base[32];
+    snprintf(base, sizeof base, "levels/%03d", number);
+    Level lv = fwd.lv;
+    if (rep.origin.size() != lv.records.size() || rep.slotOf.size() != lv.records.size()) { why = "report out of step"; return false; }
+    uint32_t standIn = 0;
+    for (auto& [id, e] : el.info) if (e.name == "Platform_Snow_Large" && !e.randomRotation) standIn = id;
+    int exitRec = -1;
+    for (size_t i = 0; i < lv.records.size(); ++i)
+        if (lv.records[i].kind == 1 && el.Of(lv.records[i].element) == kExit) { exitRec = int(i); break; }
+    if (exitRec < 0 || !standIn || el.Get(lv.records[size_t(exitRec)].element).randomRotation) { why = "no exit / stand-in"; return false; }
+    const Record exitR = lv.records[size_t(exitRec)];
+    // The start's ground.
+    levelwalk::Graph g0;
+    g0.Build(lv.records, el, lim);
+    const int start0 = levelwalk::StartNode(g0, lv);
+    if (start0 < 0) { why = "no start ground"; return false; }
+    const Vec3 spawn = levelwalk::Spawn(lv);
+    const float startGround = g0.Nodes()[size_t(start0)].r.y1;
+    // The new exit near the old start (its top 1 m above the ground, like most originals), a few metres off the
+    // spawn spot itself; nothing may stand in the part of it above the ground.
+    Record nx = exitR;
+    bool placed = false;
+    std::vector<std::pair<float, float>> offs;   // nearest first (after the move Santa starts at the old exit)
+    for (float x = -10.f; x <= 10.01f; x += 1.f)
+        for (float z = -10.f; z <= 10.01f; z += 1.f)
+            offs.push_back({x, z});
+    std::sort(offs.begin(), offs.end(), [](auto& a, auto& b) { return hypotf(a.first, a.second) < hypotf(b.first, b.second); });
+    for (auto [ox, oz] : offs) {
+        {
+            const Vec3 at{spawn.x + ox, startGround + 1.0f, spawn.z + oz};
+            bool ground = true;
+            for (float dx : {-1.f, 1.f})
+                for (float dz : {-1.f, 1.f}) {
+                    const int under = g0.Under(Vec3{at.x + dx, startGround + 0.5f, at.z + dz}, 1.0f, 0.f);
+                    ground = ground && under >= 0 && fabsf(g0.Nodes()[size_t(under)].r.y1 - startGround) < 0.3f;
+                }
+            if (!ground) continue;
+            std::vector<Rect> rects;
+            levelwalk::BoxesAt(el.Get(exitR.element), exitR, at, true, rects);
+            bool hit = false;
+            for (const Rect& rb : rects)
+                for (size_t i = 0; i < lv.records.size() && !hit; ++i) {
+                    if (lv.records[i].kind != 1 || fwd.bounds[i].y0 > fwd.bounds[i].y1) continue;
+                    const ElementInfo& oe = el.Get(lv.records[i].element);
+                    const Kind k = oe.kind;
+                    if (k != kSolid && k != kFloor && k != kSave && !(k == kDeco && oe.Phys())) continue;
+                    const Rect& o = fwd.bounds[i];
+                    if (std::min(rb.x1, o.x1) - std::max(rb.x0, o.x0) > 0.05f && std::min(rb.z1, o.z1) - std::max(rb.z0, o.z0) > 0.05f &&
+                        std::min(rb.y1, o.y1) - std::max(startGround + 0.1f, o.y0) > 0.05f)
+                        hit = true;
+                }
+            if (hit) continue;
+            nx.a = nx.b = at;
+            placed = true;
+        }
+        if (placed) break;
+    }
+    if (!placed) { why = "no room for the exit at the start"; return false; }
+    // The old exit becomes the stand-in platform; the new exit goes last, lit like the old one.
+    lv.records[size_t(exitRec)].element = standIn;
+    nx.index = int32_t(lv.records.size());
+    lv.records.push_back(nx);
+    Lightmap lm;
+    if (!ParseLightmap(ch.files[std::string(base) + ".lmd"], lm, err)) { why = "lightmap: " + err; return false; }
+    {
+        const int32_t oldId = exitR.index;
+        std::vector<LightEntry> copies;
+        for (const LightEntry& e : lm.entries)
+            if (oldId >= 0 && int32_t(e.record) == oldId) { LightEntry c = e; c.record = uint32_t(nx.index); copies.push_back(c); }
+        if (copies.empty()) { why = "the exit has no lightmap"; return false; }
+        lm.entries.insert(lm.entries.end(), copies.begin(), copies.end());
+    }
+    // Move everything so the old exit's top lies on the spawn's ground height, under the spawn.
+    const Vec3 d{spawn.x - exitR.a.x, startGround - exitR.a.y, spawn.z - exitR.a.z};
+    for (Record& r : lv.records) { r.a = Add(r.a, d); r.b = Add(r.b, d); }
+    for (Path& p : lv.paths) for (Vec3& q : p.points) q = Add(q, d);
+    for (Record& r : lv.records)
+        if (r.kind == 1 && IsArrowSign(el.Get(r.element).name) && !el.Get(r.element).randomRotation) r.rotation = uint8_t((r.rotation + 2) & 3);
+    // The walk, start -> every checkpoint and the exit.
+    levelwalk::Graph g;
+    g.Build(lv.records, el, lim);
+    for (auto& [a, b] : fwd.links) g.AddLink(a, b);
+    const int start = levelwalk::StartNode(g, lv);
+    if (start < 0) { why = "no ground under the spawn after the move"; return false; }
+    const auto dist = g.Distances(start);
+    int firstTarget = -1;
+    float firstDist = 1e9f, exitDist = -1;
+    for (size_t i = 0; i < lv.records.size(); ++i) {
+        if (lv.records[i].kind != 1) continue;
+        const Kind k = el.Of(lv.records[i].element);
+        if (k != kSave && k != kExit) continue;
+        const int t = levelwalk::TargetNode(g, lv, el, int(i));
+        if (t < 0 || dist[size_t(t)] < 0) { why = std::string(k == kExit ? "exit" : "a checkpoint") + " not reachable backwards"; return false; }
+        if (k == kExit) exitDist = dist[size_t(t)];
+        else if (dist[size_t(t)] < firstDist) { firstDist = dist[size_t(t)]; firstTarget = t; }
+    }
+    if (exitDist < fwd.length * 0.6f) { why = "the way back is a short cut"; return false; }
+    // Facing: the way the route leaves the start.
+    float yaw = 0.f;
+    {
+        int to = firstTarget;
+        if (to < 0) to = levelwalk::TargetNode(g, lv, el, int(lv.records.size()) - 1);
+        const std::vector<int> route = to >= 0 ? g.Route(start, to) : std::vector<int>{};
+        const Vec3 s0{spawn.x, startGround, spawn.z};
+        for (int n : route) {
+            const Rect& r = g.Nodes()[size_t(n)].r;
+            const Vec3 c{(r.x0 + r.x1) * 0.5f, r.y1, (r.z0 + r.z1) * 0.5f};
+            if (DistXZ(c, s0) < 6.f) continue;
+            const float deg = atan2f(c.x - s0.x, c.z - s0.z) * 57.29578f;
+            yaw = float((int(lroundf(deg / 90.f)) & 3) * 90);
+            break;
+        }
+    }
+    memcpy(lv.trailer + 20, &yaw, 4);
+    // Height keys of the level settings move with the level.
+    std::string txt = ch.files[std::string(base) + ".txt"];
+    if (fabsf(d.y) > 0.01f) {
+        std::string outTxt;
+        std::istringstream in(txt);
+        std::string line;
+        bool dead = false, fog = false, snow = false;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::istringstream ls(line);
+            std::string key;
+            ls >> key;
+            std::vector<float> v;
+            float f;
+            while (ls >> f) v.push_back(f);
+            char buf[96];
+            if ((key == "LevelDeadZoneHeightStart" || key == "SnowFieldLowerYLimit") && v.size() == 1) {
+                snprintf(buf, sizeof buf, "%s\t%.1f", key.c_str(), v[0] + d.y);
+                line = buf;
+                dead |= key == "LevelDeadZoneHeightStart";
+                snow |= key == "SnowFieldLowerYLimit";
+            } else if (key == "FogHeightRanges" && v.size() == 2) {
+                snprintf(buf, sizeof buf, "%s\t%.1f  %.1f", key.c_str(), v[0] + d.y, v[1] + d.y);
+                line = buf;
+                fog = true;
+            }
+            outTxt += line + "\r\n";
+        }
+        // Keys the level left to environment_01.txt (absolute heights there): moved too.
+        char buf[64];
+        if (!dead) { snprintf(buf, sizeof buf, "LevelDeadZoneHeightStart\t%.1f\r\n", -3.f + d.y); outTxt += buf; }
+        if (!fog) { snprintf(buf, sizeof buf, "FogHeightRanges\t%.1f  %.1f\r\n", -15.f + d.y, 18.f + d.y); outTxt += buf; }
+        if (!snow) { snprintf(buf, sizeof buf, "SnowFieldLowerYLimit\t%.1f\r\n", d.y); outTxt += buf; }
+        txt = outTxt;
+    }
+    ch.files[std::string(base) + ".dat"] = Pack(lv);
+    ch.files[std::string(base) + ".lmd"] = WriteLightmap(lm);
+    ch.files[std::string(base) + ".txt"] = txt;
+    rep.origin.push_back(rep.origin[size_t(exitRec)]);
+    rep.slotOf.push_back(rep.slotOf[size_t(exitRec)]);
+    rep.records = int(lv.records.size());
+    links = fwd.links;
+    char buf[96];
+    snprintf(buf, sizeof buf, "moved %.0f %.0f %.0f, facing %.0f", d.x, d.y, d.z, yaw);
+    why = buf;
+    return true;
+}
 }  // namespace
 
 uint32_t HardSeed(int number) { return 0x48A50000u + uint32_t(number) * 7919u; }
@@ -1543,6 +1720,8 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
     out.sourceMs = lib.loadMs;
     PieceCache cache(el);
     std::set<const Section*> usedDetours;   // variety: a stretch is a detour in one level of the chapter only
+    bool reversedOne = false;
+    const int reverseFrom = 1 + int(HardSeed(chapter * 100) % 3u);   // v12: tried from this level on
     for (int lvl = 1; lvl <= 4; ++lvl) {
         const int n = chapter * 100 + lvl, number = 600 + lvl;
         uint32_t seed = HardSeed(n);
@@ -1570,6 +1749,8 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
         std::vector<const Section*> base;
         for (const Section& sec : own) base.push_back(&sec);
         int tries = 0, shortLong = 0, noJoin = 0, noBuild = 0, tooBig = 0;
+        std::vector<const Section*> chosen = base;   // v12: the sections of the level as built
+        size_t firstAt = size_t(-1);                 // where the sibling stretch went in
         static const bool why = getenv("SCIT_HARD_WHY") != nullptr;
         for (const Section* d : detours) {
             if (done || tries >= 48) break;
@@ -1594,6 +1775,8 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
                 rep.detour = det;
                 usedDetours.insert(d);
                 out = std::move(trial);
+                chosen = seq;
+                firstAt = cut + 1;
                 done = true;
             }
         }
@@ -1614,12 +1797,76 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
             rep.pagesEstimate = EstimatePages(trial.files[std::string("levels/") + std::to_string(number) + ".lmd"]);
             out = std::move(trial);
         }
+        // v12 remix: a second, shorter stretch from a neighbouring chapter (its look, its creatures), away from
+        // the first one, if one joins up and the lighting stays in budget.
+        {
+            std::vector<const Section*> cross;
+            for (int nc : {chapter - 1, chapter + 1}) {
+                if (nc < 1 || nc > 5) continue;
+                for (int sib = 1; sib <= 4; ++sib)
+                    for (const Section& sec : lib.impl_->sections.at(nc * 100 + sib))
+                        if (sec.usable && !sec.start && !sec.end && !usedDetours.count(&sec)) cross.push_back(&sec);
+            }
+            for (size_t i = cross.size(); i > 1; --i) std::swap(cross[i - 1], cross[rng.Int(int(i))]);
+            const float len = std::accumulate(chosen.begin(), chosen.end(), 0.f, [](float a, const Section* x) { return a + x->length; });
+            std::vector<size_t> at;   // insert before chosen[k]; not next to the sibling stretch, not first
+            for (size_t k = 1; k < chosen.size(); ++k)
+                if (firstAt == size_t(-1) || (k + 1 < firstAt || k > firstAt + 1)) at.push_back(k);
+            for (size_t i = at.size(); i > 1; --i) std::swap(at[i - 1], at[rng.Int(int(i))]);
+            int tries2 = 0;
+            bool done2 = false;
+            for (const Section* d : cross) {
+                if (done2 || tries2 >= 40) break;
+                if (d->length < len * 0.08f || d->length > len * 0.4f) continue;
+                for (size_t k : at) {
+                    if (done2 || ++tries2 > 40) break;
+                    std::vector<const Section*> seq = chosen;
+                    seq.insert(seq.begin() + long(k), d);
+                    LevelReport r2;
+                    r2.chapters = {chapter, d->src->number / 100};
+                    r2.sourceLevels = rep.sourceLevels;
+                    r2.sourceLevels.push_back(d->src->number);
+                    r2.attempts = rep.attempts + tries2;
+                    r2.detour = rep.detour;
+                    std::vector<Placed> placed;
+                    Chapter trial = out;
+                    if (!StitchSequence(seq, rng, el, lim, placed, r2, cache)) continue;
+                    if (!Build(placed, el, lim, rng, number, lib.impl_->signs, lib.impl_->kits, lib.impl_->sources, trial, r2)) continue;
+                    r2.pagesEstimate = EstimatePages(trial.files[std::string("levels/") + std::to_string(number) + ".lmd"]);
+                    if (r2.pagesEstimate > kHardPageBudget) continue;
+                    char det[64];
+                    snprintf(det, sizeof det, "%s%s%03d s%d (chapter %d)", r2.detour.c_str(), r2.detour.empty() ? "" : " + ", d->src->number, d->index,
+                             d->src->number / 100);
+                    r2.detour = det;
+                    usedDetours.insert(d);
+                    out = std::move(trial);
+                    rep = std::move(r2);
+                    chosen = std::move(seq);
+                    done2 = true;
+                }
+            }
+            if (why) fprintf(stderr, "hard %d: second stretch %s after %d tries\n", n, done2 ? "in" : "none", tries2);
+        }
+        // v12: one level of the chapter is played backwards (the first, from a level picked by the chapter, that
+        // walks backwards).
+        std::vector<std::pair<int, int>> fwdLinks;
+        bool reversed = false;
+        if (!reversedOne && lvl >= reverseFrom) {
+            const Chapter keep = out;
+            std::string why;
+            const LevelReport keepRep = rep;
+            reversed = TryReverse(out, number, el, lim, rep, fwdLinks, why);
+            if (!reversed) { out = keep; rep = keepRep; }
+            else { reversedOne = true; rep.detour += (rep.detour.empty() ? "" : "; ") + std::string("reversed (") + why + ")"; }
+            if (getenv("SCIT_HARD_WHY")) fprintf(stderr, "hard %d: backwards %s (%s)\n", n, reversed ? "yes" : "no", why.c_str());
+        }
         // Harder: gaps, presents off the route, more creatures, fewer checkpoints.
         Source built;
         if (!ReloadAsSource(out, el, lim, number, built, err)) { err = "level " + std::to_string(n) + " reread: " + err; return false; }
+        if (reversed) built.links = fwdLinks;   // learned backwards, links could explain moves that only work forwards
         HardLevel hl;
         std::vector<int> newIndex;
-        if (!Harden(built, el, lim, seed ^ 0x9E3779B9u, true, hl, &newIndex, err)) { err = "level " + std::to_string(n) + ": " + err; return false; }
+        if (!Harden(built, el, lim, seed ^ 0x9E3779B9u, chapter, hl, &newIndex, err)) { err = "level " + std::to_string(n) + ": " + err; return false; }
         Level lv;
         std::string raw;
         if (!Unpack(hl.files.at(std::string("levels/") + std::to_string(number) + ".dat"), raw, &lv, err)) return false;
@@ -1926,6 +2173,56 @@ bool LiftShadows(std::string& dds, const std::vector<Lift>& lifts) {
 
 namespace levelgen {
 std::string SignReport(const Library& lib) { return lib.Loaded() ? lib.impl_->signReport : std::string(); }
+
+// v12 survey: how the original levels place their hazards and moving pieces (class, offset above the
+// floor below, the b - a run, rotation, path), so the Hard hazard pass copies setups the game uses.
+std::string HazardSurvey(const Library& lib) {
+    if (!lib.Loaded()) return {};
+    const Elements& el = lib.impl_->el;
+    std::string s;
+    char buf[400];
+    for (auto& [n, src] : lib.impl_->sources) {
+        {   // the trailer: u32, u32 time, vec3 spawn, f32 (facing?); and the route's way out of the start
+            uint32_t u0, t;
+            float f[4];
+            memcpy(&u0, src.lv.trailer, 4);
+            memcpy(&t, src.lv.trailer + 4, 4);
+            memcpy(f, src.lv.trailer + 8, 16);
+            const Vec3 sp{f[0], f[1], f[2]};
+            snprintf(buf, sizeof buf, "%d\ttrailer\t%u\ttime %u\tspawn %.1f %.1f %.1f\tlast %.4f (0x%08X)\troute dir %d\n", n, u0, t, f[0], f[1], f[2], f[3],
+                     *reinterpret_cast<const uint32_t*>(&f[3]), RouteDirection(Vec3{sp.x, sp.y - 4.f, sp.z}, src.bounds, src.recDist));
+            s += buf;
+        }
+        for (size_t i = 0; i < src.lv.records.size(); ++i) {
+            const Record& r = src.lv.records[i];
+            if (r.kind != 1) continue;
+            const ElementInfo& e = el.Get(r.element);
+            if (e.cls != "SelfRotating" && e.cls != "SelfMoving" && e.cls != "Mover" && e.cls != "EnemyElevator" && e.cls != "EnemyShooting" &&
+                e.cls != "Jumper" && e.cls != "Platform" && e.cls != "Exit")
+                continue;
+            // The top of the highest standable piece under it (not itself), within 12 m.
+            float top = -1e9f, width = 0;
+            for (size_t o = 0; o < src.lv.records.size(); ++o) {
+                if (o == i || src.bounds[o].y0 > src.bounds[o].y1) continue;
+                const Record& q = src.lv.records[o];
+                const ElementInfo& qe = el.Get(q.element);
+                if (q.kind != 1 || qe.kind != kFloor || qe.Moves()) continue;
+                const Rect& b = src.bounds[o];
+                if (r.a.x < b.x0 || r.a.x > b.x1 || r.a.z < b.z0 || r.a.z > b.z1 || b.y1 > r.a.y + 0.5f || b.y1 < r.a.y - 12.f) continue;
+                if (b.y1 > top) { top = b.y1; width = std::min(b.x1 - b.x0, b.z1 - b.z0); }
+            }
+            std::vector<Rect> rects;
+            levelwalk::BoxesAt(e, r, r.a, false, rects);
+            float bx = 0, bz = 0, by0 = 0, by1 = 0;
+            if (!rects.empty()) { bx = rects[0].x1 - rects[0].x0; bz = rects[0].z1 - rects[0].z0; by0 = rects[0].y0 - r.a.y; by1 = rects[0].y1 - r.a.y; }
+            snprintf(buf, sizeof buf, "%d\t%s\t%s\tlit %zu\trot %d\tpath %d\tabove %.2f\tfloorw %.1f\trun %.1f %.1f %.1f\tbox %.1fx%.1f y %.1f..%.1f\trouteDist %.0f\n", n,
+                     e.name.c_str(), e.cls.c_str(), src.light[i].size(), r.rotation, r.path, top > -1e8f ? r.a.y - top : 99.f, width, r.b.x - r.a.x, r.b.y - r.a.y,
+                     r.b.z - r.a.z, bx, bz, by0, by1, src.recDist[i]);
+            s += buf;
+        }
+    }
+    return s;
+}
 }  // namespace levelgen
 
 // ---- Harder levels ---------------------------------------------------------------------------------
@@ -2000,9 +2297,11 @@ bool Over(const Rect& box, Vec3 p) { return p.x > box.x0 && p.x < box.x1 && p.z 
 namespace {
 // The work of BuildHard on any level read as a Source (an original, or a Hard chapter level after
 // Build). thin: every other checkpoint goes (Hard chapters). newIndex: source record -> record in the
-// result (-1 = out); records after the kept ones are added creatures.
-bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, bool thin, HardLevel& out,
+// result (-1 = out); records after the kept ones are added creatures. chapter: 1-5 for a Hard chapter
+// level (thinned checkpoints and the v12 obstacles, more of them in later chapters), 0 for BuildHard.
+bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, int chapter, HardLevel& out,
             std::vector<int>* newIndexOut, std::string& err) {
+    const bool thin = chapter > 0;   // Hard chapters (v10): fewer checkpoints; v12: obstacles (HardenObstacles)
     const int number = s.number;
     out = {};
     HardReport& rep = out.rep;
@@ -2351,6 +2650,303 @@ bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, u
         }
     }
 
+    // ---- v12 obstacles (Hard chapters): pieces of the game's own kinds, the more the later the chapter ----
+    // Swaps keep a record's place in the file (rolled rotations stay in step: no rolled piece is swapped
+    // either way); new creatures go after the kept records with the others. Every change that can cut the
+    // route is checked and taken back if the level no longer walks.
+    std::vector<char> unlit(st.recs.size(), 0);   // swapped to a kind that is lit live (traps, movers)
+    if (chapter > 0) {
+        std::unordered_map<std::string, uint32_t> idOf;
+        for (auto& [id, e] : el.info) idOf[e.name] = id;
+        auto find = [&](const char* nm) { auto it = idOf.find(nm); return it == idOf.end() ? 0u : it->second; };
+        auto rolled = [&](uint32_t id) { return el.Get(id).randomRotation; };
+        auto boxOf = [&](size_t i) {
+            std::vector<Rect> rects;
+            levelwalk::BoxesAt(el.Get(st.recs[i].element), st.recs[i], st.recs[i].a, true, rects);
+            Rect u = rects.empty() ? Rect{0, 0, 0, 0, 1, -1} : rects[0];
+            for (const Rect& r : rects)
+                u = {std::min(u.x0, r.x0), std::max(u.x1, r.x1), std::min(u.z0, r.z0), std::max(u.z1, r.z1), std::min(u.y0, r.y0), std::max(u.y1, r.y1)};
+            return u;
+        };
+        // What is in the way of a box (kept solid pieces, `skip` aside).
+        auto blocked = [&](const Rect& box, const std::set<int>& skip) {
+            bool hit = false;
+            cells(box, 1.f, [&](int o) {
+                if (hit || skip.count(o) || !st.keep[o] || st.bounds[o].y0 > st.bounds[o].y1) return;
+                const Kind k = el.Of(st.recs[o].element);
+                if (k != kFloor && k != kSolid && k != kDeco && k != kExit) return;
+                if (Hits(box, st.bounds[o], 0.05f)) hit = true;
+            });
+            return hit;
+        };
+        // Facing for creatures (rotation quarter turns, from the originals' patrols): +x 3, -x 1, -z 0, +z 2.
+        auto facing = [](float dx, float dz) { return fabsf(dx) >= fabsf(dz) ? (dx > 0 ? uint8_t(3) : uint8_t(1)) : (dz > 0 ? uint8_t(2) : uint8_t(0)); };
+        const int c = std::clamp(chapter, 1, 5);
+        const int wantTraps = 1 + c / 2, wantMovers = c >= 2 ? 1 + c / 4 : 1, wantIce = 1 + c, wantPatrols = 1 + c / 2,
+                  wantSnipers = c >= 2 ? std::min(3, 1 + c / 2) : 1;
+        const float fasterShare = 0.25f + 0.1f * float(c);
+
+        // Free-standing single-piece platforms still standing (the removal / move steps above are done).
+        std::vector<Platform*> singles;
+        for (Platform& p : platforms)
+            if (p.floors.size() == 1 && p.riders.empty() && st.keep[p.floors[0]] && !rolled(st.recs[p.floors[0]].element)) singles.push_back(&p);
+
+        // 1. Flip traps: a small platform becomes a trap that tips over now and then (the game's Trap_*).
+        const uint32_t traps[] = {find("Trap_A_left"), find("Trap_A_right"), find("Trap_B_left"), find("Trap_B_right")};
+        std::set<int> converted;
+        for (Platform* p : singles) {
+            if (rep.traps >= wantTraps) break;
+            const int f = p->floors[0];
+            const Rect b = st.bounds[f];
+            if (b.x1 - b.x0 > 3.4f || b.z1 - b.z0 > 3.4f) continue;   // the trap is 2.9 m square
+            const uint32_t t = traps[rng.Int(4)];
+            if (!t || rolled(t)) continue;
+            const Record keepRec = st.recs[f];
+            const Rect keepBox = st.bounds[f];
+            st.recs[f].element = t;
+            st.recs[f].rotation = 0;
+            st.recs[f].a = st.recs[f].b = {(b.x0 + b.x1) * 0.5f, b.y1 - 0.4f, (b.z0 + b.z1) * 0.5f};
+            st.bounds[f] = boxOf(size_t(f));
+            if (!blocked(st.bounds[f], {f}) && st.Check().ok) { ++rep.traps; unlit[f] = 1; converted.insert(f); continue; }
+            st.recs[f] = keepRec;
+            st.bounds[f] = keepBox;
+        }
+
+        // 2. Moving platforms: a platform becomes a lift that shuttles between its own place and the floor
+        //    Santa comes from (the original level's Mover, 13-18 m runs; here up to 12 m).
+        const uint32_t mover = find("Mover"), moverLarge = find("Mover_Large");
+        for (Platform* p : singles) {
+            if (rep.movers >= wantMovers) break;
+            const int f = p->floors[0];
+            if (converted.count(f)) continue;
+            const Rect pb = st.bounds[f];
+            float best = 1e9f;
+            int from = -1;
+            cells(pb, 14.f, [&](int o) {
+                if (o == f || !st.keep[o] || s.recDist[o] < 0 || s.recDist[o] >= s.recDist[f]) return;
+                if (!el.Get(st.recs[o].element).Standable() || el.Get(st.recs[o].element).Moves()) return;
+                const float d = levelwalk::GapXZ(st.bounds[o], pb);
+                if (d > 2.f && d < best && fabsf(st.bounds[o].y1 - pb.y1) < 1.5f) { best = d; from = o; }
+            });
+            if (from < 0 || best < 4.f) continue;   // a gap worth a ride
+            const bool large = pb.x1 - pb.x0 > 3.4f || pb.z1 - pb.z0 > 3.4f;
+            const uint32_t m = large ? moverLarge : mover;
+            if (!m || rolled(m)) continue;
+            const Rect fb = st.bounds[from];
+            const float vx = (fb.x0 + fb.x1 - pb.x0 - pb.x1) * 0.5f, vz = (fb.z0 + fb.z1 - pb.z0 - pb.z1) * 0.5f;
+            const Vec3 dir = fabsf(vx) >= fabsf(vz) ? Vec3{vx > 0 ? 1.f : -1.f, 0, 0} : Vec3{0, 0, vz > 0 ? 1.f : -1.f};
+            const float run = std::clamp(best - 1.0f, 3.f, 12.f);
+            const Record keepRec = st.recs[f];
+            const Rect keepBox = st.bounds[f];
+            Record& r = st.recs[f];
+            r.element = m;
+            r.rotation = fabsf(dir.x) > 0 ? 1 : 0;   // long side along the ride
+            r.a = {(pb.x0 + pb.x1) * 0.5f, pb.y1, (pb.z0 + pb.z1) * 0.5f};
+            r.b = Add(r.a, Vec3{dir.x * run, 0, dir.z * run});
+            st.bounds[f] = boxOf(size_t(f));
+            // The whole ride must be clear.
+            bool clear = true;
+            for (float t = 0; t <= run + 0.01f && clear; t += 1.5f) clear = !blocked(Shifted(st.bounds[f], Vec3{dir.x * t, 0, dir.z * t}), {f, from});
+            if (clear && st.Check().ok) { ++rep.movers; unlit[f] = 1; converted.insert(f); continue; }
+            st.recs[f] = keepRec;
+            st.bounds[f] = keepBox;
+        }
+
+        // 3. Ice: route platforms swapped for their ice twins (same collision, slippery).
+        {
+            std::unordered_map<uint32_t, uint32_t> twin;
+            for (auto& [id, e] : el.info) {
+                if (e.kind != kFloor || e.randomRotation || e.name.find("Snow") == std::string::npos || e.boxes.empty()) continue;
+                std::string icy = e.name;
+                icy.replace(icy.find("Snow"), 4, "Ice");
+                const uint32_t t = find(icy.c_str());
+                if (!t || rolled(t)) continue;
+                const ElementInfo& ie = el.Get(t);
+                bool same = ie.boxes.size() == e.boxes.size();
+                for (size_t k = 0; same && k < e.boxes.size(); ++k) {
+                    const levelwalk::Box &a = e.boxes[k], &b = ie.boxes[k];
+                    same = fabsf(a.hx - b.hx) < 0.05f && fabsf(a.hz - b.hz) < 0.05f && fabsf(a.y1 - b.y1) < 0.05f && fabsf(a.ox - b.ox) < 0.05f &&
+                           fabsf(a.oz - b.oz) < 0.05f;
+                }
+                if (same) twin[id] = t;
+            }
+            std::vector<int> cands;
+            for (Platform& p : platforms)
+                for (int f : p.floors)
+                    if (st.keep[f] && !converted.count(f) && twin.count(st.recs[f].element)) { cands.push_back(f); break; }
+            for (size_t i = cands.size(); i > 1; --i) std::swap(cands[i - 1], cands[rng.Int(int(i))]);
+            for (int f0 : cands) {
+                if (rep.ice >= wantIce) break;
+                for (Platform& p : platforms) {   // the whole platform turns to ice
+                    if (std::find(p.floors.begin(), p.floors.end(), f0) == p.floors.end()) continue;
+                    for (int f : p.floors) if (st.keep[f] && twin.count(st.recs[f].element)) { st.recs[f].element = twin[st.recs[f].element]; converted.insert(f); }
+                }
+                ++rep.ice;
+            }
+        }
+
+        // 4. Patrols: a creature walking up and down a long, wide stretch of the route (the originals'
+        //    *_Elevator creatures, runs of 5-26 m).
+        {
+            const uint32_t kinds[] = {find("Wintertroll_Elevator"), find("Snowman_Standing_Elevator")};
+            std::vector<int> order(routeNodes.begin(), routeNodes.end());
+            for (size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[rng.Int(int(i))]);
+            std::vector<Vec3> creatures;
+            for (size_t i = 0; i < st.recs.size(); ++i) if (st.keep[i] && el.Of(st.recs[i].element) == kEnemy) creatures.push_back(st.recs[i].a);
+            for (const Record& r : added) creatures.push_back(r.a);
+            // How far the ground runs flat from p along one axis (the walk graph's floors at the same height,
+            // 3 m wide), each way, up to 9 m.
+            auto flatRun = [&](Vec3 p, bool alongX, float& lo, float& hi) {
+                auto ok = [&](float t) {
+                    for (float side : {-1.5f, 0.f, 1.5f}) {
+                        const Vec3 q = alongX ? Vec3{p.x + t, p.y + 0.5f, p.z + side} : Vec3{p.x + side, p.y + 0.5f, p.z + t};
+                        const int u = walk.g.Under(q, 1.0f, 0.f);
+                        if (u < 0 || fabsf(nodes[u].r.y1 - p.y) > 0.3f || el.Get(walk.lv.records[nodes[u].record].element).Moves()) return false;
+                    }
+                    return true;
+                };
+                lo = 0; hi = 0;
+                while (hi < 9.f && ok(hi + 1.f)) hi += 1.f;
+                while (lo > -9.f && ok(lo - 1.f)) lo -= 1.f;
+            };
+            for (int n : order) {
+                if (rep.patrols >= wantPatrols) break;
+                const Rect& r = nodes[n].r;
+                const ElementInfo& e = el.Get(walk.lv.records[nodes[n].record].element);
+                if (e.Moves() || e.kind != kFloor || e.cls == "Jumper") continue;
+                const Vec3 c0{(r.x0 + r.x1) * 0.5f, r.y1, (r.z0 + r.z1) * 0.5f};
+                float xl, xh, zl, zh;
+                flatRun(c0, true, xl, xh);
+                flatRun(c0, false, zl, zh);
+                const bool alongX = xh - xl >= zh - zl;
+                const float lo = alongX ? xl : zl, hi = alongX ? xh : zh;
+                if (hi - lo < 9.f) continue;
+                const float run = std::min(hi - lo - 2.f, 14.f), centre = (lo + hi) * 0.5f;
+                const Vec3 mid = alongX ? Vec3{c0.x + centre, c0.y, c0.z} : Vec3{c0.x, c0.y, c0.z + centre};
+                if (nearFixed(Rect{mid.x, mid.x, mid.z, mid.z, mid.y, mid.y}, 12.f)) continue;
+                bool crowded = false;
+                for (const Vec3& q : creatures) crowded |= Dist(q, mid) < 8.f;
+                if (crowded) continue;
+                const Vec3 a = alongX ? Vec3{mid.x - run * 0.5f, mid.y, mid.z} : Vec3{mid.x, mid.y, mid.z - run * 0.5f};
+                const Vec3 b = alongX ? Vec3{mid.x + run * 0.5f, mid.y, mid.z} : Vec3{mid.x, mid.y, mid.z + run * 0.5f};
+                bool free = true;
+                for (float t = 0; t <= 1.001f && free; t += 0.25f) free = spaceFree(Lerp(a, b, t), 0.8f, 2.f);
+                if (!free) continue;
+                const uint32_t k = kinds[rng.Int(2)];
+                if (!k) continue;
+                Record cr;
+                cr.kind = 1;
+                cr.element = k;
+                cr.index = -1;
+                cr.a = a;
+                cr.b = b;
+                cr.rotation = alongX ? 3 : 2;   // facing its way out (+x / +z)
+                added.push_back(cr);
+                creatures.push_back(mid);
+                ++rep.patrols;
+            }
+
+            // 4b. Ice spike slaloms: three of the game's ice spikes staggered across a wide, flat stretch of the
+            //     route, always leaving a lane about 3 m wide (they hurt on touch; the walk graph ignores them).
+            const uint32_t spikeKinds[] = {find("Ice_Prick_A"), find("Ice_Prick_B")};
+            const int wantSpikes = c >= 2 ? 1 + c / 2 : 1;
+            for (int n : order) {
+                if (rep.spikes >= wantSpikes) break;
+                const Rect& r = nodes[n].r;
+                const ElementInfo& e = el.Get(walk.lv.records[nodes[n].record].element);
+                if (e.Moves() || e.kind != kFloor || e.cls == "Jumper") continue;
+                const Vec3 c0{(r.x0 + r.x1) * 0.5f, r.y1, (r.z0 + r.z1) * 0.5f};
+                float xl, xh, zl, zh;
+                flatRun(c0, true, xl, xh);
+                flatRun(c0, false, zl, zh);
+                const bool alongX = xh - xl >= zh - zl;
+                const float lo = alongX ? xl : zl, hi = alongX ? xh : zh;
+                const float wlo = alongX ? zl : xl, whi = alongX ? zh : xh;
+                if (hi - lo < 8.f || wlo > -2.f || whi < 2.f) continue;
+                const float centre = (lo + hi) * 0.5f, side = (wlo + whi) * 0.5f;
+                const Vec3 mid = alongX ? Vec3{c0.x + centre, c0.y, c0.z + side} : Vec3{c0.x + side, c0.y, c0.z + centre};
+                if (nearFixed(Rect{mid.x, mid.x, mid.z, mid.z, mid.y, mid.y}, 10.f)) continue;
+                bool crowded = false;
+                for (const Vec3& q : creatures) crowded |= Dist(q, mid) < 6.f;
+                if (crowded || presentNear(mid, -1)) continue;
+                std::vector<Record> three;
+                for (int k = -1; k <= 1; ++k) {
+                    const float along = 3.f * float(k), across = (k == 0 ? -1.2f : 1.2f);
+                    Record sp;
+                    sp.kind = 1;
+                    sp.element = spikeKinds[rng.Int(2)];
+                    sp.index = -1;
+                    sp.a = sp.b = alongX ? Vec3{mid.x + along, mid.y, mid.z + across} : Vec3{mid.x + across, mid.y, mid.z + along};
+                    if (!sp.element || !spaceFree(sp.a, 0.8f, 1.5f) || presentNear(sp.a, -1)) { three.clear(); break; }
+                    three.push_back(sp);
+                }
+                if (three.size() != 3) continue;
+                for (const Record& sp : three) { added.push_back(sp); creatures.push_back(sp.a); }
+                ++rep.spikes;
+            }
+
+            // 5. Snipers: a snowball thrower on a ledge above the route, within its throw (Range 10).
+            const uint32_t yetis[] = {find("Yeti"), find("Yeti_Short"), find("Snowman_Standing")};
+            std::vector<size_t> sp(spots.size());
+            for (size_t i = 0; i < sp.size(); ++i) sp[i] = i;
+            for (size_t i = sp.size(); i > 1; --i) std::swap(sp[i - 1], sp[size_t(rng.Int(int(i)))]);
+            for (size_t k : sp) {
+                if (rep.snipers >= wantSnipers) break;
+                const Spot& spot = spots[k];
+                if (spot.above < 2.5f || spot.off < 2.f || spot.off > 9.f) continue;
+                if (nearFixed(Rect{spot.p.x, spot.p.x, spot.p.z, spot.p.z, spot.p.y, spot.p.y}, 10.f)) continue;
+                bool crowded = false;
+                for (const Vec3& q : creatures) crowded |= Dist(q, spot.p) < 6.f;
+                if (crowded || presentNear(spot.p, -1) || !spaceFree(spot.p, 0.8f, 2.2f)) continue;
+                // Face the nearest piece of the route.
+                float bestD = 1e9f;
+                Vec3 to{};
+                for (int n : routeNodes) {
+                    const Rect& r = nodes[n].r;
+                    const Vec3 c2{(r.x0 + r.x1) * 0.5f, r.y1, (r.z0 + r.z1) * 0.5f};
+                    const float d = DistXZ(c2, spot.p);
+                    if (d < bestD) { bestD = d; to = c2; }
+                }
+                const uint32_t y = yetis[rng.Int(3)];
+                if (!y) continue;
+                Record cr;
+                cr.kind = 1;
+                cr.element = y;
+                cr.index = -1;
+                cr.a = cr.b = spot.p;
+                cr.rotation = facing(to.x - spot.p.x, to.z - spot.p.z);
+                added.push_back(cr);
+                creatures.push_back(spot.p);
+                ++rep.snipers;
+            }
+        }
+
+        // 6. Faster creatures: walkers swapped for their quicker kinds (same model, same class).
+        {
+            std::unordered_map<uint32_t, std::vector<uint32_t>> faster;
+            auto pair = [&](const char* from, std::initializer_list<const char*> to) {
+                const uint32_t f = find(from);
+                if (!f) return;
+                for (const char* t : to) if (const uint32_t id = find(t)) faster[f].push_back(id);
+            };
+            pair("Snowman", {"Snowman_Quick", "Snowman_Turbo"});
+            pair("Snowman_Quick", {"Snowman_Turbo"});
+            pair("PolarBear", {"PolarBear_Quick", "PolarBear_Turbo"});
+            pair("PolarBear_Quick", {"PolarBear_Turbo"});
+            auto swapOne = [&](Record& r) {
+                auto it = faster.find(r.element);
+                if (it == faster.end() || it->second.empty() || rolled(r.element) || rng.Unit() > fasterShare) return;
+                const uint32_t to = it->second[size_t(rng.Int(int(it->second.size())))];
+                if (rolled(to)) return;
+                r.element = to;
+                ++rep.faster;
+            };
+            for (size_t i = 0; i < st.recs.size(); ++i) if (st.keep[i]) swapOne(st.recs[i]);
+            for (Record& r : added) swapOne(r);
+        }
+        if (!st.Check().ok) { err = "route check failed after the obstacles"; return false; }
+    }
+
     // ---- the level file: kept records in their order (the rolls stay as they were), then the new ones ----
     Level lv;
     lv.version = s.lv.version;
@@ -2364,6 +2960,7 @@ bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, u
         if (!st.keep[i]) continue;
         newIndex[i] = int(lv.records.size());
         lv.records.push_back(st.recs[i]);
+        if (unlit[i]) continue;   // v12: now a trap / lift, lit live like the game's own
         for (int e : s.light[i]) { LightEntry le = s.lm.entries[e]; le.record = uint32_t(newIndex[i]); lm.entries.push_back(le); }
     }
     for (const Record& r : added) lv.records.push_back(r);
@@ -2430,7 +3027,7 @@ bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err)
     if (!lib.Loaded()) { err = "source levels not loaded"; return false; }
     auto it = lib.impl_->sources.find(number);
     if (it == lib.impl_->sources.end()) { err = "level " + std::to_string(number) + " is not a chapter level"; return false; }
-    return Harden(it->second, lib.impl_->el, lib.impl_->lim, 0x4A5D0000u + uint32_t(number) * 7919u, false, out, nullptr, err);
+    return Harden(it->second, lib.impl_->el, lib.impl_->lim, 0x4A5D0000u + uint32_t(number) * 7919u, 0, out, nullptr, err);
 }
 
 std::string DescribeHard(const HardReport& r) {
@@ -2439,6 +3036,12 @@ std::string DescribeHard(const HardReport& r) {
              "%d creatures added, %d pieces' baked shadows lifted%s",
              r.number, r.removed, r.platforms, r.moved, r.presentsMoved, r.creaturesAdded, r.lifted, r.routeOk ? "" : " - ROUTE FAILS");
     if (r.checkpointsRemoved) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), ", %d checkpoints taken out", r.checkpointsRemoved);
-    return buf;
+    std::string s = buf;
+    if (r.traps + r.movers + r.ice + r.patrols + r.snipers + r.faster + r.spikes) {
+        snprintf(buf, sizeof buf, "; obstacles: %d flip traps, %d lifts, %d ice platforms, %d patrols, %d spike slaloms, %d snipers, %d faster creatures",
+                 r.traps, r.movers, r.ice, r.patrols, r.spikes, r.snipers, r.faster);
+        s += buf;
+    }
+    return s;
 }
 }  // namespace levelgen

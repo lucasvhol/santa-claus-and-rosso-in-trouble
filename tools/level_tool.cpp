@@ -3,6 +3,7 @@
 //   scit_level_tool sections  <game dir>                  every section on its own: entry -> exit walkable?
 //   scit_level_tool genmany   <game dir> <count>          many chapters: route / overlap / lightmap-id checks
 //   scit_level_tool gen       <game dir> <seed> <outDir>  one chapter's files
+//   scit_level_tool hazards   <game dir>                  v12: how the originals place hazards / movers, trailers
 //   scit_level_tool bakegate  <game dir> <NNN|all> [dist rays step falloff turnsense]
 //                                                         bake each original level's occlusion from its own
 //                                                         layout and compare with the shipped lightmaps
@@ -844,6 +845,15 @@ int main(int argc, char** argv) {
         return BakePiece(dir, atoi(argv[3]), atoi(argv[4]), float(atof(argv[5])), atoi(argv[6]), float(atof(argv[7])),
                          float(atof(argv[8])), W(argv[9]));
     if (cmd == "partmap") return PartMap(dir);
+    if (cmd == "hazards") {   // v12: how the originals place hazards and moving pieces
+        GameData g;
+        if (!OpenGame(dir, g)) return 1;
+        levelgen::Library lib;
+        std::string err;
+        if (!lib.Load(Reader(g), err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        fputs(levelgen::HazardSurvey(lib).c_str(), stdout);
+        return 0;
+    }
     if (cmd == "lmaudit" && argc > 4) return LmAudit(dir, W(argv[3]), atoi(argv[4]));   // <bin_win32 or -> <NNN>
     if (cmd == "viewpair" && argc > 6)   // <old dir> <relit dir> <NNN> <out prefix> [px per m] [windows]
         return ViewPair(dir, W(argv[3]), W(argv[4]), atoi(argv[5]), W(argv[6]), argc > 7 ? float(atof(argv[7])) : 10.f, argc > 8 ? atoi(argv[8]) : 6);

@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — v12: Hard chapters of their own, a new Mod Options window
+
+- **Each Hard chapter has its own look**: 1 Moonlit Night, 2 Blizzard (white fog close in, thick snow),
+  3 Northern Lights, 4 Frozen Dusk, 5 Ember Night. The level settings set the light, fog, sky and snow on top of
+  the game's environment. The look goes in when the chapter starts, so `scit-hard-themes.ini` next to the game
+  can change it without rebuilding (`[1]`..`[5]`, `name=`, `blurb=`, any environment key such as
+  `FogColor=0.5 0.5 0.6`).
+- **New obstacles**, all of the game's own kinds, more in later chapters:
+  - free-standing platforms turned into flip traps or into lifts that shuttle across the gap;
+  - snow platforms turned to ice;
+  - creatures patrolling long stretches of the route;
+  - ice-spike slaloms that always leave a lane;
+  - snowball-throwing yetis on ledges above the route;
+  - faster snowmen and polar bears.
+
+  Every change is route-checked.
+- **Bigger remix**: most levels also get a shorter stretch from a neighbouring chapter, and one level of
+  chapter 1 is played backwards: the whole level moves so the old exit is the start, and the exit stands where
+  Santa used to begin. A level is only reversed when every checkpoint and the exit can be reached backwards
+  without the slides and drops it was built around. In the other chapters no level passes that check.
+- The Hard chapters rebuild once in the background (design version 2).
+- **Mod Options** opens on a list of seven groups styled like the chapter select (Play style, Moves, Helpers,
+  Extra moves, Camera & controls, Screen & HUD, Sound). Picking one opens its page in a frame, and a help
+  text under the list explains the row in focus. B / Esc / Back goes back to the list; LB / RB still pages
+  through everything. Every setting is on exactly one page, and the info rows are now help text.
+- The Hard list looks like the chapter select: one big button per chapter ("Chapter 2: Blizzard"), the
+  chapter select hidden behind it, the chapter's description under the list.
+- v12.1 polish: the focus arrows show on every page (the desktop keeps its own copy of the focus at +0x70,
+  which is the one the arrows follow); each frame fits its rows, with the help line centred right under it;
+  the button hints use the row labels' font.
+- Co-op is set aside for now: nothing of it runs and its page is gone (the code stays, `kCoopEnabled`).
+
 ## Unreleased — v11: online co-op, first batch
 
 - **Play together** (Mod Options → Co-op): the page lists your Steam friends who are playing the game right now.

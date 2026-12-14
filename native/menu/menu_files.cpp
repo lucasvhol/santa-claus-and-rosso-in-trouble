@@ -229,20 +229,47 @@ std::string Element(uint8_t layer, uint32_t flags, uint32_t style, uint8_t kind,
     return r;
 }
 
-// "ModOptions": the game's Options layout (template 10) with our own element names, so the mod knows
-// every element's index: Title, Label0..8, Value0..8, Note, Back (see native_menu.cpp).
+// A frame box (the chapter select's Frame: layer 1, style 2, no text, no command).
+std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    std::string r = Element(1, 0x00, 2, 0, 3, name, x, y, w, h, 0xFFFFFFFF, 0, 0xFFFFFFFF, 0);
+    // The field after the text id is -1 in the game's frames (0 for text elements).
+    const size_t at = 17 + 4 + name.size() + 2 + 8 + 4;
+    for (int i = 0; i < 4; ++i) r[at + size_t(i)] = '\xFF';
+    return r;
+}
+
+// "ModOptions" (v12): the hub and the pages in one window, built from the game's own widgets so the mod
+// knows every element's index by name: FrameHub1..7, FramePage1..8, Title, Label0..7, Value0..7, Hub0..6,
+// HelpHub1..7, HelpPage1..8, Note, Back (see native_menu.cpp). Layout in the game's 1024 x 700 menu space, inside the parchment of
+// FrameTemplateDefault (64..960 x 66..638).
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     std::string els;
-    els += Element(2, 0x00, 5, 1, 3, "Title", 192, 94, 640, 44, textId, 0, 0xFFFFFFFF, 0);
+    int count = 0;
+    auto add = [&](const std::string& e) { els += e; ++count; };
+    // v12.1: a frame (and a help line right under it) for every row count, so the frame fits its rows.
+    for (int n = 1; n <= kHubRows; ++n)
+        add(FrameElement("FrameHub" + std::to_string(n), 184, 136, 656, uint16_t(16 + 48 * n)));   // like the chapter list
+    for (int n = 1; n <= kNativeRows; ++n)
+        add(FrameElement("FramePage" + std::to_string(n), 84, 136, 856, uint16_t(16 + 44 * n)));
+    add(Element(2, 0x00, 5, 1, 3, "Title", 192, 88, 640, 44, textId, 0, 0xFFFFFFFF, 0));
     for (int i = 0; i < kNativeRows; ++i)
-        els += Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 102, uint16_t(146 + 46 * i), 360, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1));
+        add(Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 110, uint16_t(148 + 44 * i), 366, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1)));
     for (int i = 0; i < kNativeRows; ++i)
-        els += Element(2, 0x10, 9, 3, 3, "Value" + std::to_string(i), 480, uint16_t(140 + 46 * i), 430, 46, textId,
-                       uint32_t(kCmdRow + 2 * i), 1, uint32_t(i));
-    els += Element(2, 0x11, 11, 1, 0, "Note", 84, 572, 310, 42, textId, 0, 0xFFFFFFFF, 1);
-    els += Element(2, 0x10, 1, 3, 3, "Back", 400, 567, 224, 44, 0x35, kCmdBack, 1, 0);   // the game's "Confirm" text
+        add(Element(2, 0x10, 9, 3, 3, "Value" + std::to_string(i), 490, uint16_t(144 + 44 * i), 430, 44, textId, uint32_t(kCmdRow + 2 * i), 1,
+                    uint32_t(i)));
+    for (int i = 0; i < kHubRows; ++i)   // the chapter select's Episode buttons: 640 wide, 48 apart
+        add(Element(2, 0x10, 9, 3, 3, "Hub" + std::to_string(i), 192, uint16_t(144 + 48 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
+                    uint32_t(i)));
+    // The Help screen's text, centred under the frame.
+    for (int n = 1; n <= kHubRows; ++n)
+        add(Element(2, 0x01, 10, 1, 3, "HelpHub" + std::to_string(n), 104, uint16_t(160 + 48 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
+    for (int n = 1; n <= kNativeRows; ++n)
+        add(Element(2, 0x01, 10, 1, 3, "HelpPage" + std::to_string(n), 104, uint16_t(160 + 44 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
+    // Button hints in the row labels' font, small, left of OK.
+    add(Element(2, 0x11, 8, 1, 0, "Note", 96, 580, 290, 28, textId, 0, 0xFFFFFFFF, 1));
+    add(Element(2, 0x10, 1, 3, 3, "Back", 400, 567, 224, 44, 0x35, kCmdBack, 1, 0));   // the game's "Confirm" text
     const std::string name = "ModOptions";
-    return Le32(tmpl) + Le32(uint32_t(name.size())) + name + Le32(1 + 2 * kNativeRows + 2) + els + Le32(0);
+    return Le32(tmpl) + Le32(uint32_t(name.size())) + name + Le32(uint32_t(count)) + els + Le32(0);
 }
 
 uint32_t BE32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }

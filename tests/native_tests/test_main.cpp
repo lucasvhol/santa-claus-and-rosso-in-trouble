@@ -1,3 +1,4 @@
+#include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
@@ -240,6 +241,12 @@ int TestMenuFiles() {
     CHECK(r.string_id > 0);
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
+    // v12: hub + pages in one window: frames, hub buttons, the help text.
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "Hub0", "Hub6", "Value7", "HelpHub5", "HelpPage8", "Note" }) {
+        const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
+        CHECK(cuiOut.find(want) != std::string::npos);
+    }
+    CHECK(cuiOut.find(std::string("\x06\0\0\0Value8", 10)) == std::string::npos);
     // v9: the chapter select's sixth row; v10: its name in string id 11 is "Hard".
     CHECK(r.random_row);
     CHECK(cuiOut.find(std::string("\x0D\0\0\0RandomChapter", 17)) != std::string::npos);
@@ -715,6 +722,26 @@ int TestRandomV9() {
     return 0;
 }
 
+// v12: a Hard chapter's look merged into a level's settings: theme keys replace the level's (all lines of
+// the key), the level's own height keys stay, indexed ambient lines are told apart.
+int TestHardThemesV12() {
+    const auto t = scit::random::Theme(2);
+    CHECK(t.name == L"Blizzard");
+    CHECK(!t.blurb.empty());
+    const std::string level = "LevelDeadZoneHeightStart -15.9\r\nFogHeightRanges\t-19.0  14.0\r\nFogColor 1 1 1\r\nFogColor 2 2 2\r\n"
+                              "AmbientLightColor 0 1 1 1 1\r\nAmbientLightColor 3 9 9 9 9\r\n";
+    const std::string out = scit::random::ApplyTheme(level, t);
+    CHECK(out.find("LevelDeadZoneHeightStart -15.9") != std::string::npos);
+    CHECK(out.find("FogHeightRanges\t-19.0  14.0") != std::string::npos);
+    CHECK(out.find("FogColor 1 1 1") == std::string::npos && out.find("FogColor 2 2 2") == std::string::npos);
+    CHECK(out.find("FogColor\t0.50 0.55 0.62") != std::string::npos);
+    CHECK(out.find("AmbientLightColor 0 1 1 1 1") == std::string::npos);
+    CHECK(out.find("AmbientLightColor 3 9 9 9 9") != std::string::npos);   // not in the theme: kept
+    CHECK(out.find("SnowFieldSampleDims") != std::string::npos);
+    for (int c = 1; c <= 5; ++c) CHECK(!scit::random::Theme(c).name.empty() && !scit::random::Theme(c).lines.empty());
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -730,6 +757,7 @@ int main() {
     if (TestStylesV7() != 0) return 1;
     if (TestModesV8() != 0) return 1;
     if (TestRandomV9() != 0) return 1;
+    if (TestHardThemesV12() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

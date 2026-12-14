@@ -20,10 +20,14 @@ constexpr int kCmdRandomChapter   = 0x42;
 constexpr uint32_t kRandomNameId  = 11;
 
 // The native settings window: one more .cui template ("ModOptions") after the game's 0..20.
-// Row i: a label and a left/right value button that sends kCmdRow + 2i (left) / +1 (right).
+// v12: two views in one template. The hub: up to kHubRows category buttons (the chapter select's look) that
+// send kCmdHub + i. A page: kNativeRows rows of a label and a left/right value button that sends
+// kCmdRow + 2i (left) / +1 (right). Both: a framed list, a help text under it, a hint line and Back.
 constexpr int kNativeTemplate = 21;
-constexpr int kNativeRows     = 9;
+constexpr int kNativeRows     = 8;
+constexpr int kHubRows        = 7;
 constexpr int kCmdRow         = 0x50;
+constexpr int kCmdHub         = 0x70;
 
 struct MenuFilesResult {
     bool ok = false;

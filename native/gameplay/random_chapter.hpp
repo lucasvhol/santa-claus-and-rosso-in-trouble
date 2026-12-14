@@ -31,6 +31,8 @@ bool Start();
 bool RandomEnabled();             // false in this build: the chapter select's sixth row is "Hard"
 bool StartHard(int c);            // the chapter in place (true), or a notice why not
 std::wstring HardStatus(int c);   // "Ready", "Preparing 40 s", "Waiting", ...
+std::wstring HardThemeName(int c);    // v12: "Moonlit Night" (scit-hard-themes.ini may rename it)
+std::wstring HardThemeBlurb(int c);   // v12: one sentence about the chapter's look
 int CurrentHard();                // the Hard chapter in the slot (0: none)
 
 bool InRandomLevel(int* level = nullptr);   // 1..4 (episode 6: a Hard or Random chapter)

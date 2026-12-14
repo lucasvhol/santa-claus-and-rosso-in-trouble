@@ -45,6 +45,7 @@ add_library(scit_random STATIC
     native/random/bake.cpp
     native/random/relight.cpp
     native/random/tiles.cpp
+    native/random/hard_themes.cpp
 )
 target_include_directories(scit_random PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/native)
 

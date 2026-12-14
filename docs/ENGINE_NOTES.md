@@ -12,6 +12,8 @@ Everything is only used when version detection reports this exact build, and gam
 | Menu name lists (focus order) | main menu `push 0x78C6D0 / push 7` at 0x44255F; pause menu `push 0x78C5BC / push 9` at 0x42C6EF |
 | Window building | see `native/menu/native_menu.cpp` (CWindow ctor 0x47DEC0, template loader 0x482AD0, SetText 0x480810, …) |
 | Loose files | the file layer checks `GetFileAttributesA(<path on disk>)` before the pak lookup (0x467220 / 0x467190 → 0x468C40) |
+| Focus (v12) | a menu window keeps the focused element's position (x, y words) at window +0x70; `FocusFirst` 0x481240 returns the top-left element's +0x14/+0x16. Writing an element's position there moves the focus |
+| Widget styles (v12) | 1 big button, 2 frame / image (kind 0 frame box, kind 2 picture), 5 title, 8 row label, 9 value / chapter button, 10 Help-screen text (wraps), 11 small note |
 
 ## Session (`[[desk+0x26C]+0x20]`)
 +0x08 classic mode, +0x14 u16 episode / u16 level (from 1), +0x1C lives at start, +0x50 lives now.
@@ -126,6 +128,23 @@ the record origins are mapped through, then the relighter lights it. A level mus
 estimate (`EstimatePages`, rectangle area at about 90 % packing) keeps detours under 25. Level 204 alone needs
 27 (as in the game). Fixed seed per level (`HardSeed`); `kHardVersion` (random/hard_version.hpp) tells the mod
 to rebuild. The mod copies a chapter from `bin_win32\hard\<c>` into the episode-6 slot with a fresh page tag.
+
+## Environment keys in level files (v12)
+`xmas_world_environment.cpp` (parser 0x454640) reads `settings/environment_01.txt` and then the level's
+`levels/NNN.txt` into the same fields (the originals' level files set `SkyPositionOffset`,
+`SnowFieldLowerYLimit`, and the menu level sets the light and fog). Every key writes fixed fields, so a later
+line replaces an earlier one: `DirectionalLightColor` is ONE light (environment_01.txt's second line, 0.42 0.42
+0.10 x0.92, is the one in effect), `AmbientLightColor <i>` is indexed. Keys: AmbientLightColor,
+DirectionalLightColor, DirectionalLightAngles, EnvironmentCubeMap, FogColor, FogDepthRanges, FogHeightRanges,
+SkyColors, SkyPositionOffset, SkySunColors, SkySunAngles, SkySunExponents, SnowFieldEffect,
+SnowFieldMinMaxOffsets, SnowFieldLowerYLimit, SnowFieldSampleDims. Hard chapter looks: random/hard_themes.cpp.
+
+## Level trailer and the exit (v12)
+Trailer: u32 (theme?), u32 time, vec3 spawn (every original: x = z = 0), f32 start facing in degrees (+z 0,
++x 90, -z 180, -x 270). `Platform_Exit` (107) is a 4.2 m pillar platform with the `Large_Snow_Platform` body
+(as `Platform_Snow_Large`, 102) and one lightmap entry. Traps, movers, propellers, pushers and creatures have
+no lightmap entries (lit live); snow / ice platforms have one. `SantaLevelTool hazards` lists how the originals
+place every hazard and moving piece.
 
 ## Moving boards (v9.2)
 Swings (`CCTBehaviour RideOn`, kinematic pendulums), movers and rotating trunks are dynamic actors (concrete

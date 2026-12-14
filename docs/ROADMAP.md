@@ -41,3 +41,9 @@ In: the five chapters made longer (a sibling level's stretch put in; 14 of 20 le
 off the route, more creatures) and with fewer checkpoints, the same for everyone, built once. Open: feedback
 on difficulty from real play (the levels have fixed seeds per level in `HardSeed`, so a level can be swapped
 for another seed without touching the others); a detour for the 6 levels where none fits.
+
+v12: a look per chapter, obstacles (flip traps, lifts, ice, patrols, spike slaloms, snipers, faster
+creatures), a second stretch from a neighbouring chapter, and a level played backwards where one walks back
+(chapter 1 only so far). Open: tune the looks from play (`scit-hard-themes.ini`); whether the game draws
+`SnowFieldSampleDims` as denser snow; levels of chapters 2, 3 and 5 have no free-standing platforms, so no
+traps or lifts there yet.

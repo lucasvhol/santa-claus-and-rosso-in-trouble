@@ -372,8 +372,13 @@ bool g_available = false;
 
 } // namespace
 
+// v12: co-op is set aside for now (the user's call); the code stays. Nothing of it runs (no Steam
+// networking, no rich presence) and the Mod Options window has no Co-op page.
+constexpr bool kCoopEnabled = false;
+
 void Frame(const core::ModConfig& c, double now) {
     g_now = now;
+    if (!kCoopEnabled) return;
     if (!game::CallsReady()) return;
     // Loopback (developer test): on / off with the setting.
     g_loopback = c.coop_loopback;

@@ -99,6 +99,8 @@ bool ExitStand(const Library& lib, const std::string& dat, float out[3]);
 std::string CheckSections(const Library& lib, int* bad = nullptr);
 // How the arrow signs' rotations were learned from the original levels (SantaLevelTool sections).
 std::string SignReport(const Library& lib);
+// v12: every hazard / moving piece of the originals and how it is placed (SantaLevelTool hazards).
+std::string HazardSurvey(const Library& lib);
 // Source facts: turning sense of quarter turns, backdrop-size pieces, pieces cut off at section edges.
 std::string AuditSources(const Library& lib);
 
@@ -111,6 +113,14 @@ struct HardReport {
     int presentsMoved = 0, creaturesAdded = 0;
     int checkpointsRemoved = 0;                  // Hard chapters: every other checkpoint
     int lifted = 0;                              // lit pieces under removed ones whose baked shadows are lifted
+    // v12 Hard chapter obstacles
+    int traps = 0;          // free-standing platforms turned into flip traps
+    int movers = 0;         // free-standing platforms turned into moving platforms
+    int ice = 0;            // route platforms swapped for their ice twins
+    int patrols = 0;        // creatures walking up and down a long stretch of the route
+    int snipers = 0;        // snowball throwers on ledges above the route
+    int faster = 0;         // creatures swapped for their faster kind
+    int spikes = 0;         // ice spike slaloms (three spikes staggered across a wide stretch of the route)
     bool routeOk = false;
 };
 struct HardLevel {

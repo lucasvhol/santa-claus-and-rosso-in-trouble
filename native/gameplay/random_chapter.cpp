@@ -6,6 +6,7 @@
 #include "game/game_api.hpp"
 #include "gameplay/modes.hpp"
 #include "menu/native_menu.hpp"
+#include "random/hard_themes.hpp"
 #include "random/hard_version.hpp"
 
 #include <Windows.h>
@@ -326,6 +327,26 @@ bool InstallStaged() {
     return levels >= 12;
 }
 
+// v12: the chapter's own look, merged into the four level .txt files in the slot (from the cache's copies,
+// so a theme edit in scit-hard-themes.ini shows the next time the chapter starts).
+void ApplyHardTheme(int c) {
+    const scit::random::HardTheme t = scit::random::Theme(c, GameDir());
+    int n = 0;
+    for (int l = 1; l <= 4; ++l) {
+        const std::wstring name = L"\\60" + std::to_wstring(l) + L".txt";
+        std::ifstream in(HardDir(c) + L"\\levels" + name, std::ios::binary);
+        std::stringstream ss;
+        if (in) ss << in.rdbuf();
+        std::ofstream out(LevelsDir() + name, std::ios::binary | std::ios::trunc);
+        if (!out) continue;
+        out << scit::random::ApplyTheme(ss.str(), t);
+        ++n;
+    }
+    char nm[96] = "";
+    WideCharToMultiByte(CP_UTF8, 0, t.name.c_str(), -1, nm, sizeof nm, nullptr, nullptr);
+    Log("Hard chapter %d look: %s (%d level files)", c, nm, n);
+}
+
 // v10: Hard chapter c from its cache (bin_win32\hard\<c>) into the episode-6 slot, by copy (the cache
 // stays for next time), pages under a fresh tag.
 bool InstallHard(int c) {
@@ -358,6 +379,7 @@ bool InstallHard(int c) {
     if (!info.tag.empty()) std::ofstream(CurrentInfoPath(), std::ios::app) << "tag " << info.tag << "\n";
     g_current = info;
     SetTag(info.tag);
+    ApplyHardTheme(c);
     Log("Hard chapter %d in place: %d level files, %d lightmap pages", c, levels, pages);
     return levels >= 12;
 }
@@ -457,7 +479,7 @@ bool StartHard(int c) {
     if (c < 1 || c > 5) return false;
     if (g_hardReady[c]) {
         // The same chapter again: its files are in place already (same pages, same names).
-        if (g_current.hard == c && Exists(LevelsDir() + L"\\601.dat")) { Log("Hard chapter %d again", c); return true; }
+        if (g_current.hard == c && Exists(LevelsDir() + L"\\601.dat")) { ApplyHardTheme(c); Log("Hard chapter %d again", c); return true; }
         if (InstallHard(c)) return true;
         Notify("Hard chapter " + std::to_string(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
         return false;
@@ -482,6 +504,9 @@ std::wstring HardStatus(int c) {
     if (g_fails >= 3) return L"Failed (see the log)";
     return L"Waiting";
 }
+
+std::wstring HardThemeName(int c) { return scit::random::Theme(c, GameDir()).name; }
+std::wstring HardThemeBlurb(int c) { return scit::random::Theme(c, GameDir()).blurb; }
 
 int CurrentHard() { return g_current.hard; }
 
