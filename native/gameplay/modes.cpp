@@ -1,6 +1,7 @@
 // v8 game modes. See modes.hpp.
 #include "gameplay/modes.hpp"
 #include "gameplay/mode_math.hpp"
+#include "gameplay/random_chapter.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
 #include "diagnostics/logger.hpp"
@@ -40,6 +41,7 @@ int g_ep = -1, g_lvl = -1;
 void* g_levelPtr = nullptr;
 bool g_started = false;          // the first in-level frame (start position read)
 bool g_finished = false;
+bool g_voided = false;           // v9: the level was skipped (Random chapter): no rank, no record
 double g_finishAt = 0.0;
 bool g_windowsLogged = false;
 struct Exit { game::Vec3 pos; float radius; };
@@ -74,8 +76,12 @@ void SaveRecords(const std::map<std::string, std::pair<int, double>>& m) {
     for (const auto& [k, v] : m) out << k << " = " << v.first << " " << v.second << "\n";
 }
 std::string RecordKey(int mode) {
-    char b[48];
-    std::snprintf(b, sizeof b, "level_%d_%d_%d", g_ep, g_lvl, mode);
+    char b[64];
+    // v9: a Random chapter's levels are new every chapter, so their records go by the chapter's seed.
+    if (g_ep == random_chapter::kEpisode && random_chapter::Seed())
+        std::snprintf(b, sizeof b, "random_%08X_%d_%d", random_chapter::Seed(), g_lvl, mode);
+    else
+        std::snprintf(b, sizeof b, "level_%d_%d_%d", g_ep, g_lvl, mode);
     return b;
 }
 
@@ -131,6 +137,7 @@ void Finish(int mode) {
     g_finished = true;
     g_finishAt = GetTickCount64() / 1000.0;
     View& v = g_view;
+    if (g_voided) { v.results = false; Log("level %d-%d skipped: no rank", g_ep, g_lvl); return; }
     const float ps = v.presents_total > 0 ? float(v.presents_found) / float(v.presents_total) : 1.f;
     const float cs = v.creatures_total > 0 ? float(v.creatures_defeated) / float(v.creatures_total) : 1.f;
     switch (mode) {
@@ -199,6 +206,7 @@ void Frame(const core::ModConfig& c, double dt) {
         g_view.mode = mode;
         g_started = false;
         g_finished = false;
+        g_voided = false;
     }
     game::Vec3 feet{};
     const bool havePos = game::GetPos(feet);
@@ -222,6 +230,8 @@ void Frame(const core::ModConfig& c, double dt) {
     }
     g_view.active = mode != 0 && !g_finished;
 }
+
+void VoidRun() { g_voided = true; }
 
 View Get() {
     // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=modehud / results.

@@ -39,6 +39,33 @@ const struct { const char* code; const char16_t* text; } kLabels[] = {
     { "ukr", u"Налаштування мода" },
 };
 
+// v9: name of the Random chapter (string id kRandomNameId, empty in the game).
+const struct { const char* code; const char16_t* text; } kRandomLabels[] = {
+    { "eng", u"Random" },      { "ger", u"Zufall" },      { "fre", u"Aléatoire" },
+    { "ita", u"Casuale" },     { "spa", u"Aleatorio" },   { "por", u"Aleatório" },
+    { "dut", u"Willekeurig" }, { "rus", u"Случайно" },    { "pol", u"Losowo" },
+    { "cze", u"Náhodně" },     { "slo", u"Náhodne" },     { "tur", u"Rastgele" },
+    { "ukr", u"Випадково" },
+};
+
+// One language block, copied with string `id` set to `text` (the entry keeps its place).
+std::string RewriteBlock(const std::string& in, size_t begin, uint32_t per, uint32_t id, const std::u16string& text) {
+    std::string out;
+    size_t q = begin;
+    for (uint32_t e = 0; e < per; ++e) {
+        const uint32_t eid = U32(in, q), n = U32(in, q + 4);
+        const size_t len = 8 + size_t(n) * 2;
+        if (eid == id) {
+            out += Le32(eid) + Le32(uint32_t(text.size()));
+            out.append(reinterpret_cast<const char*>(text.data()), text.size() * 2);
+        } else {
+            out.append(in, q, len);
+        }
+        q += len;
+    }
+    return out;
+}
+
 bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std::string& note) {
     if (in.size() < 16 || U32(in, 0) != 0) { note = "main.ctx: unexpected header"; return false; }
     const uint32_t per = U32(in, 4), maxId = U32(in, 8), count = U32(in, 12);
@@ -92,8 +119,17 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std:
         for (auto& k : kLabels) if (l.code == k.code) label = k.text;
         for (char16_t c : label) if (c != u' ' && !l.glyphs.count(c)) { label.clear(); break; }
         if (label.empty()) label = (l.options.empty() ? std::u16string(u"Options") : l.options) + u" (MOD)";
+        // The Random chapter's name: the language's own word, else the English one, else left empty.
+        std::u16string rnd;
+        for (auto& k : kRandomLabels) if (l.code == k.code) rnd = k.text;
+        auto drawable = [&](const std::u16string& t) {
+            for (char16_t c : t) if (c != u' ' && !l.glyphs.count(c)) return false;
+            return !t.empty();
+        };
+        if (!drawable(rnd)) rnd = u"Random";
+        if (!drawable(rnd)) rnd.clear();
         table += Le32(uint32_t(l.code.size())) + l.code + Le32(uint32_t(data.size()));
-        data.append(in, l.begin, l.end - l.begin);
+        data += RewriteBlock(in, l.begin, per, kRandomNameId, rnd);
         data += Le32(newId) + Le32(uint32_t(label.size()));
         data.append(reinterpret_cast<const char*>(label.data()), label.size() * 2);
     }
@@ -241,6 +277,80 @@ bool WriteWholeFileAtomic(const std::wstring& path, const std::string& data) {
     return true;
 }
 
+// ---- chapter select: a sixth row "Random" (v9) ------------------------------------------------------
+// NewGame (template 4): Episode buttons (cmd 0xC, user 0..4) at y 176 + 52 i inside Frame (168, h 268),
+// EpisodeLock icons 24 above their button, then Frame (452, h 68) around ClassicMode (464), Back at 549.
+// The frame template's bottom border starts at 600, so the six rows go 48 apart instead of 52 and Back
+// stays where it is. The new button is a plain button with its own name (the game builds its Episode
+// class only for cmd 0xC / 0xD), so the game's lock loop (0x448FA0) never touches it; native_menu.cpp
+// adds the name to the window's focus order. (From the earlier santa-patcher project, menupatch.cpp.)
+struct Elem { std::string name; size_t begin = 0, after = 0, end = 0; };
+
+bool WalkWindowElements(const std::string& s, size_t countPos, std::vector<Elem>& out) {
+    const uint32_t count = U32(s, countPos);
+    size_t p = countPos + 4;
+    for (uint32_t i = 0; i < count; ++i) {
+        Elem e;
+        e.begin = p;
+        if (p + 17 > s.size()) return false;
+        const uint16_t sounds = U16(s, p + 15);
+        const size_t np = p + 17 + size_t(sounds) * 6;
+        if (np + 4 > s.size()) return false;
+        const uint32_t n = U32(s, np);
+        if (n > 256 || np + 4 + n > s.size()) return false;
+        e.name.assign(s, np + 4, n);
+        e.after = np + 4 + n;
+        if (!SkipElement(s, p)) return false;
+        e.end = p;
+        out.push_back(e);
+    }
+    return true;
+}
+
+bool PatchChapterSelect(std::string& cui, std::string& note) {
+    const size_t w = FindWindow(cui, "NewGame");
+    std::vector<Elem> els;
+    if (w == std::string::npos || !WalkWindowElements(cui, w, els)) { note = "NewGame window not found"; return false; }
+    const Elem* episode[5] = {};
+    const Elem* lock[5] = {};
+    std::vector<const Elem*> frames;
+    const Elem* classic = nullptr;
+    for (auto& e : els) {
+        const uint32_t user = U32(cui, e.after + 26);
+        if (e.name == "Episode" && user < 5) episode[user] = &e;
+        else if (e.name == "EpisodeLock" && user < 5) lock[user] = &e;
+        else if (e.name == "Frame") frames.push_back(&e);
+        else if (e.name == "ClassicMode") classic = &e;
+        else if (e.name == "RandomChapter") { note = "Random chapter already there"; return false; }
+    }
+    for (int i = 0; i < 5; ++i) if (!episode[i]) { note = "chapter buttons not as expected"; return false; }
+    if (frames.size() != 2 || !classic || U16(cui, frames[0]->after + 4) != 168 || U16(cui, frames[1]->after + 4) != 452 ||
+        U16(cui, episode[4]->after + 4) != 384 || U16(cui, classic->after + 4) != 464) {
+        note = "chapter select layout differs";
+        return false;
+    }
+    Button src;
+    src.begin = episode[4]->begin; src.after = episode[4]->after; src.end = episode[4]->end;
+    if (src.end != src.after + 54 || cui[src.begin] != 2 || U32(cui, src.begin + 1) != 0x10) { note = "chapter button format differs"; return false; }
+
+    auto y = [](int i) { return uint16_t(172 + 48 * i); };
+    for (int i = 0; i < 5; ++i) {
+        PutU16(cui, episode[i]->after + 4, y(i));
+        if (lock[i]) PutU16(cui, lock[i]->after + 4, uint16_t(y(i) - 24));
+    }
+    PutU16(cui, frames[0]->after + 4, 164);
+    PutU16(cui, frames[0]->after + 8, 300);   // 164 .. 464, around rows 172 .. 456
+    PutU16(cui, frames[1]->after + 4, 470);
+    PutU16(cui, frames[1]->after + 8, 64);    // 470 .. 534, Back stays at 549
+    PutU16(cui, classic->after + 4, 480);
+
+    std::string btn = CloneButton(cui, src, "RandomChapter", y(5), kRandomNameId, kCmdRandomChapter);
+    PutU32(btn, 17 + 4 + strlen("RandomChapter") + 26, 5);   // user = 5, like a sixth Episode
+    cui.insert(src.end, btn);
+    PutU32(cui, w, U32(cui, w) + 1);
+    return true;
+}
+
 } // namespace
 
 MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out) {
@@ -273,6 +383,8 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     PutU32(cui, pauseW, U32(cui, pauseW) + 1);
     cui.insert(credits.end, mainBtn);
     PutU32(cui, mainW, U32(cui, mainW) + 1);
+    std::string chapterNote;
+    r.random_row = PatchChapterSelect(cui, chapterNote);
 
     uint32_t windows = 0, maxTemplate = 0;
     const size_t countPos = WalkWindows(cui, windows, maxTemplate);
@@ -291,6 +403,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     char buf[96];
     snprintf(buf, sizeof buf, "menu entry + native window added (string id %u)", r.string_id);
     r.note = buf;
+    r.note += r.random_row ? "; Random chapter row added" : "; Random chapter row skipped: " + chapterNote;
     return r;
 }
 

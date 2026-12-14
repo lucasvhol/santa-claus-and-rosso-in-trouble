@@ -28,3 +28,8 @@ shimmy (moving sideways while hanging) and a slide that follows the ground under
 Present Hunt, Creature Slayer, Hunt + Slay and Time Attack are in. Open: tune the Time Attack target factor
 from real runs (the log prints each level's route and target); a sack combo finisher; per-chapter totals of
 ranks in the level select.
+
+## Random chapter (v9)
+In: chapter select row, background builder, relit lightmaps, kit edge tiles, seed / replay / skip. Open:
+feedback on joins from real play; mixing in the bonus levels; a chosen seed typed in; tile kits for the few
+families without an end piece (ice floes are left as they are on purpose).

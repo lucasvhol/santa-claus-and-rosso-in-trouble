@@ -35,6 +35,19 @@ function(scit_embed_binary src var out)
 endfunction()
 scit_embed_binary(${CMAKE_CURRENT_SOURCE_DIR}/third_party/inika/Inika-Bold.ttf kInikaBold ${SCIT_GEN_DIR}/inika_bold.h)
 
+# v9 Random chapter: level files, walk graph, generator, mesh reader, occlusion baker (no game access).
+add_library(scit_random STATIC
+    native/random/level.cpp
+    native/random/levelwalk.cpp
+    native/random/levelgen.cpp
+    native/random/pak_index.cpp
+    native/random/mesh.cpp
+    native/random/bake.cpp
+    native/random/relight.cpp
+    native/random/tiles.cpp
+)
+target_include_directories(scit_random PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/native)
+
 # Core shared library (static) for unit testing and proxy inclusion
 add_library(scit_core STATIC
     native/core/version_detect.cpp
@@ -62,6 +75,7 @@ add_library(scit_core STATIC
     native/gameplay/camera_control.cpp
     native/gameplay/moves.cpp
     native/gameplay/modes.cpp
+    native/gameplay/random_chapter.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp
     native/overlay/overlay_renderer.cpp
@@ -76,6 +90,7 @@ target_include_directories(scit_core PUBLIC
 )
 
 target_link_libraries(scit_core PUBLIC
+    scit_random
     user32
     gdi32
     advapi32
@@ -117,3 +132,12 @@ add_executable(d3d9_harness WIN32
 )
 target_link_libraries(d3d9_harness PRIVATE scit_d3d9_proxy user32 gdi32)
 add_test(NAME d3d9_harness_headless COMMAND d3d9_harness --headless)
+
+# Offline Random chapter tool (never starts the game): generation checks, baker gate, previews.
+add_executable(scit_level_tool tools/level_tool.cpp)
+target_link_libraries(scit_level_tool PRIVATE scit_core)
+
+# v9: builds one Random chapter in its own process (installed next to d3d9.dll as scit-random.exe).
+add_executable(scit_random_builder tools/random_builder.cpp)
+target_link_libraries(scit_random_builder PRIVATE scit_random)
+set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-random")

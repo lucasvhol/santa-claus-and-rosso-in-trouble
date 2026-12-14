@@ -31,6 +31,7 @@
 #include <cstring>
 #include <functional>
 #include "gameplay/modes.hpp"
+#include "gameplay/random_chapter.hpp"
 
 #include "core/presets.hpp"
 #include <string>
@@ -246,6 +247,20 @@ std::vector<Page> BuildPages() {
         Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
         pg.rows.push_back(restart);
+        p.push_back(std::move(pg));
+    }
+
+    // -- Random chapter (v9) --
+    {
+        Page pg{ L"Random chapter", {} };
+        pg.rows.push_back(Choice(L"Random plays", { L"A new chapter", L"The last one again" }, [&c] { return c.random_replay ? 1 : 0; },
+                                 [&c](int i) { c.random_replay = i == 1; }));
+        pg.rows.push_back(Row{ L"This chapter", [] { return gameplay::random_chapter::CurrentText(); }, [](int) {} });
+        pg.rows.push_back(Row{ L"Next chapter", [] { return gameplay::random_chapter::Status(); }, [](int) {} });
+        Row skip{ L"Skip this level", [] { return std::wstring(L"Go to the exit"); }, [](int) { gameplay::random_chapter::RequestSkip(); },
+                  [] { return g_fromPause && gameplay::random_chapter::CanSkip(); } };
+        skip.action = true;
+        pg.rows.push_back(skip);
         p.push_back(std::move(pg));
     }
 
@@ -615,6 +630,12 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         if (g_available) Open(cmd == kCmdModOptionsPause);
         return true;
     }
+    if (cmd == kCmdRandomChapter) {
+        // v9: the chapter's files in place first, then episode 6 exactly like the game's chapter buttons.
+        if (!gameplay::random_chapter::Start()) { PlayMenuSound(4); return true; }
+        Log("Starting the Random chapter (episode 6)");
+        return g_realCmd(desk, edx, a, 0x0C, gameplay::random_chapter::kEpisode - 1);
+    }
     return g_realCmd(desk, edx, a, cmd, param);
 }
 
@@ -623,13 +644,14 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
 // main menu's and the pause menu's arrays before the game builds those windows. Appending keeps every
 // index the game uses.
 void AddButtonToFocusOrder() {
-    struct Site { uint32_t pushNames, pushCount, names; uint8_t count; const char* what; };
+    struct Site { uint32_t pushNames, pushCount, names; uint8_t count; const char* what; const char* button; };
     static const Site sites[] = {
-        { 0x4255F, 0x42564, 0x38C6D0, 7, "main" },    // window ctor of template 1 (MainMenu)
-        { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause" },   // template 2 (IngameMenu)
+        { 0x4255F, 0x42564, 0x38C6D0, 7, "main", "ModOptions" },             // window ctor of template 1 (MainMenu)
+        { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause", "ModOptions" },            // template 2 (IngameMenu)
+        { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", "RandomChapter" },      // template 4 (NewGame), v9
     };
-    static const char* lists[2][16];
-    for (int i = 0; i < 2; ++i) {
+    static const char* lists[3][16];
+    for (int i = 0; i < 3; ++i) {
         const Site& s = sites[i];
         uint8_t* pn = game::Rva<uint8_t>(s.pushNames);
         uint8_t* pc = game::Rva<uint8_t>(s.pushCount);
@@ -637,11 +659,11 @@ void AddButtonToFocusOrder() {
         uint32_t imm;
         memcpy(&imm, pn + 1, 4);
         if (pn[0] != 0x68 || imm != uint32_t(reinterpret_cast<uintptr_t>(orig)) || pc[0] != 0x6A || pc[1] != s.count) {
-            Log("The %s menu's name list differs: Mod Options is mouse-only there", s.what);
+            Log("The %s menu's name list differs: %s is mouse-only there", s.what, s.button);
             continue;
         }
         for (int k = 0; k < s.count; ++k) lists[i][k] = orig[k];
-        lists[i][s.count] = "ModOptions";
+        lists[i][s.count] = s.button;
         const uint32_t mine = uint32_t(reinterpret_cast<uintptr_t>(&lists[i][0]));
         DWORD old;
         if (!VirtualProtect(pn, 8, PAGE_EXECUTE_READWRITE, &old)) continue;
@@ -706,6 +728,11 @@ bool Available() { return g_available; }
 bool IsOpen() { return g_open; }
 void FeedPad(WORD raw_buttons) { g_pad = raw_buttons; }
 bool SwallowBack() { return g_open || g_hold.load(); }
+
+bool ContinueGame() {
+    if (!game::WindowVisible(game::kDeskPauseMenu)) return false;
+    return GameCommand(kCmdContinue, 0);
+}
 
 bool RequestRestartLevel() {
     if (!game::InLevel()) return false;

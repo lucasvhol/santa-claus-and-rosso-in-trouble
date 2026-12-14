@@ -31,5 +31,7 @@ struct View {
 
 void Frame(const core::ModConfig& c, double dt);
 View Get();
+// v9: this level's run gets no rank or record (it was skipped).
+void VoidRun();
 
 } // namespace scit::gameplay::modes

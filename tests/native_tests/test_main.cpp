@@ -5,6 +5,11 @@
 #include "anim/anim_data.hpp"
 #include "core/presets.hpp"
 #include "gameplay/mode_math.hpp"
+#include "random/bake.hpp"
+#include "random/level.hpp"
+#include "random/mesh.hpp"
+#include "random/pak_index.hpp"
+#include "random/tiles.hpp"
 #include <string>
 #include <windows.h>
 #include <cmath>
@@ -18,6 +23,7 @@
 #include "performance/frame_limiter.hpp"
 #include "rendering/render_manager.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -229,6 +235,10 @@ int TestMenuFiles() {
     CHECK(r.string_id > 0);
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
+    // v9: the chapter select's sixth row, and the Random chapter's name in string id 11.
+    CHECK(r.random_row);
+    CHECK(cuiOut.find(std::string("\x0D\0\0\0RandomChapter", 17)) != std::string::npos);
+    CHECK(ctxOut.find(std::string("\x0B\0\0\0\x06\0\0\0R\0a\0n\0d\0o\0m\0", 20)) != std::string::npos);
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -520,6 +530,84 @@ int TestModesV8() {
     return 0;
 }
 
+// v9 Random chapter: tile masks, the page codec, the occlusion baker on a made-up scene, the mesh reader
+// and the level codec on the game's own files (skipped without the game's paks).
+int TestRandomV9() {
+    // Tile sides: one quarter turn takes +z to +x, so local +x faces world -z.
+    CHECK(tiles::ToWorld(0x1, 1) == 0x8 && tiles::ToWorld(0x2, 1) == 0x1 && tiles::ToWorld(0x5, 2) == 0x5);
+    for (int m = 0; m < 16; ++m)
+        for (int k = 0; k < 4; ++k) CHECK(tiles::ToLocal(tiles::ToWorld(uint8_t(m), k), k) == m);
+    namespace bk = scit::random::bake;
+    using scit::random::V3;
+    // Page codec: a green gradient survives DXT1 within a few steps.
+    bk::Page p;
+    p.w = 64; p.h = 32;
+    for (int y = 0; y < p.h; ++y)
+        for (int x = 0; x < p.w; ++x) p.g.push_back(uint8_t(x * 4 + (y & 3)));
+    bk::Page q;
+    CHECK(bk::DecodePage(bk::EncodePage(p), q) && q.w == 64 && q.h == 32);
+    int worst = 0;
+    for (size_t i = 0; i < p.g.size(); ++i) worst = std::max(worst, std::abs(int(p.g[i]) - int(q.g[i])));
+    CHECK(worst <= 8);
+    // Caster rule (measured with scit_level_tool bakegate): moving pieces and creatures don't occlude,
+    // static scenery does, a creature-class piece marked SetStatic does.
+    bk::LightFlags f;
+    CHECK(bk::Casts("Rectform", &f) && !bk::Casts("SelfRotating", &f) && !bk::Casts("Mover", &f) && !bk::Casts("Enemy", &f));
+    f.setStatic = true;
+    CHECK(bk::Casts("Enemy", &f));
+    f.castsAo = false;
+    CHECK(!bk::Casts("Rectform", &f));
+    CHECK(scit::random::MeshPartForLightmapPart("house04.crf", 0) == 1 && scit::random::MeshPartForLightmapPart("snow_full_a.crf", 1) == 1);
+    // Occlusion: a 2 m slab 0.3 m over a 40 m ground darkens the ground under it, not 10 m away.
+    scit::random::Mesh ground, slab;
+    {
+        scit::random::MeshPart g;
+        g.pos = { { -20, 0, -20 }, { 20, 0, -20 }, { 20, 0, 20 }, { -20, 0, 20 } };
+        g.index = { 0, 2, 1, 0, 3, 2 };
+        ground.parts.push_back(g);
+        scit::random::MeshPart s;
+        for (int c = 0; c < 8; ++c) s.pos.push_back({ c & 1 ? 1.f : -1.f, c & 2 ? 1.3f : 0.3f, c & 4 ? 1.f : -1.f });
+        s.index = { 0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3 };
+        slab.parts.push_back(s);
+    }
+    bk::Scene scene;
+    bk::Placement at;
+    scene.Add(ground, at);
+    scene.Add(slab, at);
+    scene.Build();
+    const float under = scene.Ao({ 0, 0, 0 }, { 0, 1, 0 }, 12.f, 64, 7, false);
+    const float away = scene.Ao({ 10, 0, 0 }, { 0, 1, 0 }, 12.f, 64, 7, false);
+    CHECK(under < 0.4f && away > 0.95f);
+    CHECK(std::fabs(scene.AoTurned({ 0, 0, 0 }, { 0, 1, 0 }, 1, 12.f, 64, 7) - under) < 0.15f);
+
+    // The game's own files.
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    scit::random::GameData g;
+    std::string err;
+    if (!g.Open(dir, err)) { std::printf("  (random: game paks not found, skipped)\n"); return 0; }
+    std::string crf, dat, raw;
+    scit::random::Mesh m;
+    CHECK(g.Read("assets/snow_full_a.crf", crf) && scit::random::ParseMesh(crf, m, err) && !m.parts.empty());
+    bool uvOk = !m.parts[0].lu.empty();
+    for (const auto& part : m.parts)
+        for (size_t i = 0; i < part.lu.size(); ++i) uvOk &= part.lu[i] >= -0.001f && part.lu[i] <= 1.001f && part.lv[i] >= -0.001f && part.lv[i] <= 1.001f;
+    CHECK(uvOk);
+    level::Level lv;
+    // Written back and read again, a level's body is byte-identical (the packing itself may differ).
+    std::string raw2;
+    level::Level again;
+    CHECK(g.Read("levels/101.dat", dat) && level::Unpack(dat, raw, &lv, err) && level::Unpack(level::Pack(lv), raw2, &again, err) &&
+          raw2 == raw && again.records.size() == lv.records.size());
+    scit::core::ModConfig c;
+    c.random_replay = true;
+    CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.random_replay);
+    std::printf("  random: tile masks, DXT1, baker, mesh reader and level codec ok\n");
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -534,6 +622,7 @@ int main() {
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;
     if (TestModesV8() != 0) return 1;
+    if (TestRandomV9() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

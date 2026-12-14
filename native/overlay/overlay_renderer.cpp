@@ -12,6 +12,7 @@
 #include "gameplay/moves.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/modes.hpp"
+#include "gameplay/random_chapter.hpp"
 #include "gameplay/mode_math.hpp"
 #include "hooks/hook_manager.hpp"
 #include "input/input_manager.hpp"
@@ -1282,6 +1283,11 @@ bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open)
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
     {
+        const auto mv = gameplay::modes::Get();   // v8 mode HUD and rank card (v9 fix: drew only alongside other items)
+        if (mv.active || mv.results) return true;
+    }
+    if (!gameplay::random_chapter::Notice(GetTickCount64() / 1000.0).empty()) return true;   // v9
+    {
         const auto& tv = gameplay::travel::Get();
         if (tv.prompt || tv.open || tv.fade > 0.001f) return true;
     }
@@ -1550,6 +1556,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
     if (!overlay_open && skin_tex_) {
         DrawModeHud(W, H);
         DrawModeResults(W, H);
+        DrawRandomNotice(W, H);
     }
 }
 
@@ -1590,6 +1597,19 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
                                     : std::string("D - keep going!");
         GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, t)), y, t, r == 0 ? kTagGold : kFill, kLine);
     }
+}
+
+// v9: a short notice about the Random chapter (not ready yet, replaying the last one), on parchment at
+// the bottom centre in the game's font, like the rank card.
+void OverlayRenderer::DrawRandomNotice(float W, float H) {
+    const std::string text = gameplay::random_chapter::Notice(GetTickCount64() / 1000.0);
+    if (text.empty()) return;
+    const float kGT = S(20), b = S(18), pad = S(10);
+    const float w = GameMeasure(kGT, text) + 2 * (b + pad);
+    const float h = GameH(kGT) + 2 * b;
+    const float x = std::round((W - w) * 0.5f), y = std::round(H - h - S(28));
+    Parchment(x, y, w, h, b);
+    GameText(kGT, x + b + pad, y + (h - GameH(kGT)) * 0.5f, text, kGameRed);
 }
 
 // The rank card: a parchment strip at the bottom centre, under the game's own results.

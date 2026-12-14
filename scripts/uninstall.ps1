@@ -20,7 +20,7 @@ if (-not (Test-Path $manifestPath)) {
     throw "Manifest not found: $manifestPath"
 }
 
-$allowedOwned = @("d3d9.dll", "scit-enhanced.log", "scit-enhanced-diag.txt", "scit-enhanced-manifest.txt")
+$allowedOwned = @("d3d9.dll", "scit-random.exe", "scit-enhanced.log", "scit-enhanced-diag.txt", "scit-enhanced-manifest.txt")
 if ($RemoveConfig) { $allowedOwned += "scit-enhanced.toml" }
 
 $entries = Get-Content $manifestPath
@@ -54,6 +54,32 @@ foreach ($rel in @("bin_win32\ui\interface.cui", "bin_win32\ui\main.ctx")) {
         }
     }
 }
+# v9 Random chapter: the generated levels 601-604, their own lightmap pages, the chapter info files and
+# the next chapter waiting in bin_win32\random_next. The game's own levels are inside its paks and stay.
+$randomFiles = @()
+$levelsDir = Join-Path $GameDir "bin_win32\levels"
+$texDir = Join-Path $GameDir "bin_win32\textures"
+if (Test-Path $levelsDir) {
+    $randomFiles += Get-ChildItem $levelsDir -File -Filter "60?.*" | Where-Object { $_.Name -match '^60[1-4]\.(dat|lmd|txt)$' }
+    $randomFiles += Get-ChildItem $levelsDir -File | Where-Object { $_.Name -in @("random_chapter.txt", "random_recent.txt") }
+}
+if (Test-Path $texDir) {
+    $randomFiles += Get-ChildItem $texDir -File -Filter "lmaps_60?_*.dds" | Where-Object { $_.Name -match '^lmaps_60[1-4]_\d\d\.dds$' }
+}
+foreach ($f in $randomFiles) {
+    if ($DryRun) { Write-Host "[DRY-RUN] Would remove $($f.FullName)" } else { Remove-Item $f.FullName -Force; Write-Host "Removed $($f.FullName)" }
+}
+$staging = Join-Path $GameDir "bin_win32\random_next"
+if (Test-Path $staging) {
+    if ($DryRun) { Write-Host "[DRY-RUN] Would remove $staging" } else { Remove-Item $staging -Recurse -Force; Write-Host "Removed $staging" }
+}
+foreach ($rel in @("bin_win32\levels", "bin_win32\textures")) {
+    $dir = Join-Path $GameDir $rel
+    if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force | Select-Object -First 1) -and -not $DryRun) {
+        Remove-Item $dir -Force
+    }
+}
+
 foreach ($rel in @("bin_win32\ui", "bin_win32")) {
     $dir = Join-Path $GameDir $rel
     if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force | Select-Object -First 1) -and -not $DryRun) {

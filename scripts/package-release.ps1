@@ -18,6 +18,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item $proxyDll (Join-Path $stage "d3d9.dll")
+Copy-Item (Join-Path $BuildDir "scit-random.exe") (Join-Path $stage "scit-random.exe")
 Copy-Item "$PSScriptRoot\..\config\scit-enhanced.toml" (Join-Path $stage "scit-enhanced.toml")
 Copy-Item "$PSScriptRoot\..\LICENSE" (Join-Path $stage "LICENSE")
 Copy-Item "$PSScriptRoot\..\README.md" (Join-Path $stage "README.md")

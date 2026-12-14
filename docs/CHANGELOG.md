@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased — v9: Random chapter
+
+- **Random** is a sixth row on the chapter select. It plays a new four-level chapter put together from
+  sections of the game's 20 chapter levels (cut at their checkpoints, turned in quarter turns, joined without
+  overlaps). Every level is checked to be walkable from start to exit before it is used. After level 4 the
+  game plays its normal chapter ending.
+- **Lighting that fits the new layout.** The game's baked shadows are ambient occlusion stored in lightmaps.
+  Pieces that kept their neighbours keep their original lightmap texels exactly. Pieces whose surroundings
+  changed are relit by the mod's own occlusion baker, calibrated against the game's bake: this removes
+  shadows left by pieces that aren't there anymore and adds contact shadows for new neighbours. Each level
+  gets its own lightmap pages.
+- **Clean ground edges.** Floor tiles that lost a neighbour at a cut are swapped for the same kit's edge,
+  corner or end tile (snow, grass, pavement, ice ...), turned to fit, and lit for their new place.
+- Chapters are built in the background by `scit-random.exe` (about a minute, below normal priority) while
+  you play, so the next one is ready when you pick Random. The last two chapters' sections are held back
+  for variety.
+- **Mod Options > Random chapter**: play a new chapter or the last one again, the current seed, the state
+  of the next chapter, and "Skip this level" (from the pause menu: Santa goes to the exit; that level gets no
+  rank).
+- Game modes and ranks work in Random levels; their records are kept per chapter seed.
+- The generator is ported from the author's earlier santa-patcher project. Nothing in the game's paks
+  changes; the levels are loose files in `bin_win32`, and the uninstaller removes them.
+
 ## Unreleased — v8: game modes with ranks, sack attack
 
 - **Game mode** (Quick setup), on the game's own levels, ranked S / A / B / C / D at the exit:

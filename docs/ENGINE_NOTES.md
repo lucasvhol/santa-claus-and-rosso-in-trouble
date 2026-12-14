@@ -75,6 +75,27 @@ SelfRotating 20, SelfMoving 21. Creatures = 9 / 13 / 16 / 18 with type flag bit 
 bit 0 = consumed (picked up / defeated, restored by a respawn), bit 1 = inactive. The results screen is the
 `LevelComplete` window of ui/interface.cui; the mod logs which desk window slots are visible after the exit.
 
+## Levels, meshes and lightmaps (v9)
+- `levels/NNN.dat` holds a compressed body of element records (element id, position, quarter-turn
+  rotation, parameters). A level loads loose from `bin_win32\levels` before the paks, so episode 6 (601-604)
+  can be added without touching them. `NNN.lmd` lists, per lit piece and mesh part, a rectangle on one of
+  the level's lightmap pages `textures/lmaps_NNN_PP.dds` (DXT1, 2048 x 2048, no mipmaps).
+- The game loads a level's pages by its own level number (`lmaps_%s_%.2d`, 0x43F255 -> 0x4B03B0 -> renderer
+  vtable +0x50), ignoring page names in the `.lmd`, and builds them fresh on every load (no name cache), so a
+  new Random chapter never shows the previous one's lightmaps.
+- The lightmaps are **baked ambient occlusion** in the green channel; sun shadows are real-time. Measured
+  over all 20 chapter levels: green = 0.08 + 0.84 x (open share of the hemisphere within ~12 m); fully open
+  texels sit at 0.92-0.94.
+- What casts occlusion: static scenery. Not: pickups and creatures (Bonus, Extralife, Savepoint, Bullet,
+  Enemy*), except creature-class pieces marked `SetStatic` (the fireplace); moving classes (SelfRotating,
+  SelfMoving, Mover, Dynamic); elements with `IgnoreAOCasting`.
+- `.crf` static meshes (326 of 342): "fknc", part count at 0x18, then per part vertex and triangle counts, u16
+  indices, 32-byte vertices (position, packed normal, ...) and a separate stream of lightmap UVs (0..1 inside
+  the piece's `.lmd` rectangle). `.lmd` part k is mesh part k except for five meshes: house04 and
+  mushroom_ice {1,0}; grass_to_snow_full_t_a {0,2,1}, _t_b {2,1,0}, grass_to_snow_length {2,0,1}.
+- Floor tiles are 3 m kits; per tile type, each side is either always or never continued by ground (the
+  learned open-side mask), which is how the generator picks edge tiles.
+
 ## Scene rays and animation (v7)
 Rays: `PxController::getScene()` = Santa's controller vtable slot 19; `PxScene::raycast` = scene vtable slot 86
 (87 is sweep, called by the controller at 0x572EA0). Both lie in PhysX_32.dll. The hit buffer uses the game's

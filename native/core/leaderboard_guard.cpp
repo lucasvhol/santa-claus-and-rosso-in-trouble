@@ -28,6 +28,8 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
          cfg.infinite_lives || cfg.AnyExperimental()) ||
         cfg.game_mode == 1 || cfg.game_mode == 2;   // v8: the Slayer modes bring bounce kills and the sack attack
                                                     // (Time Attack only times the run; its style counts on its own)
+    // v9: Random chapter levels are episode 6 (601-604), which the game's own records and boards don't have;
+    // their mod records are kept apart by seed (modes.cpp RecordKey), so they need no switch here.
 
     std::vector<FeatureDescriptor> features = {
         {"borderless", "Borderless Fullscreen", FeatureCategory::Compatibility, cfg.window_mode == WindowMode::Borderless},

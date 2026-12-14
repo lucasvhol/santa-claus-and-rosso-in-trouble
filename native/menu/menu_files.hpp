@@ -15,6 +15,9 @@ namespace scit::menu {
 constexpr int kCmdModOptionsMain  = 0x40;
 constexpr int kCmdModOptionsPause = 0x41;
 constexpr int kCmdBack            = 0x12;   // the game's own Options "Confirm" / back command
+// v9: the chapter select's sixth row, "Random" (string id 11, empty in every language of the game).
+constexpr int kCmdRandomChapter   = 0x42;
+constexpr uint32_t kRandomNameId  = 11;
 
 // The native settings window: one more .cui template ("ModOptions") after the game's 0..20.
 // Row i: a label and a left/right value button that sends kCmdRow + 2i (left) / +1 (right).
@@ -25,6 +28,7 @@ constexpr int kCmdRow         = 0x50;
 struct MenuFilesResult {
     bool ok = false;
     bool native_window = false;
+    bool random_row = false;     // v9: "Random" added to the chapter select
     uint32_t string_id = 0;
     std::string note;
 };

@@ -11,7 +11,7 @@ Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** 
    ```powershell
    .\install.ps1 -DryRun
    ```
-3. Install `d3d9.dll` and `scit-enhanced.toml` into the game directory:
+3. Install `d3d9.dll`, `scit-random.exe` (builds Random chapters) and `scit-enhanced.toml` into the game directory:
    ```powershell
    .\install.ps1
    ```
@@ -19,6 +19,8 @@ Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** 
    applies right away (screen mode and vsync included) and is saved when you leave the window.
    The mod writes edited copies of the game's menu files to `bin_win32\ui\` at startup; the game's
    paks are never changed. (`F10` opens the old settings overlay only if the native menu could not be set up.)
+   The chapter select has a **Random** row: a new four-level chapter made from the game's own levels, built
+   in the background by `scit-random.exe` and written to `bin_win32\levels` and `bin_win32\textures`.
 5. To revert cleanly without touching saves or original archives:
    ```powershell
    .\uninstall.ps1 -GameDir "<path-to-game>"
