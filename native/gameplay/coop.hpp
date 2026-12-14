@@ -1,0 +1,51 @@
+#pragma once
+// v11 online co-op, first batch (docs/COOP.md steps 2-3): two Steam friends play the same level, each with
+// their own Santa, and see each other; presents and checkpoints are shared.
+//
+//  - Session: Mod Options -> Co-op lists the Steam friends playing the game. "Invite" sets our rich presence
+//    to "invite:<their id>" and sends Hellos; on their side the row says "Join". Joining sends a Hello back;
+//    both check the game build and the Hard levels' version. The inviter leads.
+//  - Level sync: when the leader is in a level and the partner is in the game's menus, the partner's game
+//    starts the same level (desk command 0xE; a Hard chapter is put in the episode-6 slot first).
+//  - Presence (20 Hz, unreliable): the partner drawn at their place through the world camera.
+//  - Shared progress (reliable): a present one picks up is collected and counted for both (the game's own
+//    counter and HUD); a checkpoint one reaches is reached for both, and moves the other's respawn point
+//    there if it is further along the level.
+//  - Story mode only while connected (no ranks or records).
+//
+// coop_loopback = true (scit-enhanced.toml) plays with yourself: what you send comes back a second later,
+// 2 m to the side, as a partner (tests everything but Steam). Game thread only (the frame).
+#include <cstdint>
+#include <string>
+
+namespace scit::core { struct ModConfig; }
+
+namespace scit::gameplay::coop {
+
+void Frame(const core::ModConfig& c, double now);
+
+bool Available();        // Steam co-op works here (or loopback)
+bool Active();           // playing with someone now
+
+// The Co-op page.
+std::wstring StatusText();
+int FriendCount();
+std::wstring FriendName(int i);
+std::wstring FriendAction(int i);   // "Invite", "Join", "Invited", ...
+void PickFriend(int i);
+bool CanLeave();
+void Leave();
+bool CanGoToPartner();   // in the same level
+void GoToPartner();
+
+// For the overlay: the partner, where to draw them.
+struct View {
+    bool show = false;
+    float x = 0, y = 0, z = 0;
+    std::string name;
+    float distance = 0;
+};
+View Get();
+std::string Notice(double now);   // a short notice ("Bob joined", ...), empty when none
+
+} // namespace scit::gameplay::coop

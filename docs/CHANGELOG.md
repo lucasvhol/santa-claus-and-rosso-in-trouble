@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — v11: online co-op, first batch
+
+- **Play together** (Mod Options → Co-op): the page lists your Steam friends who are playing the game right now.
+  Invite one; on their side the row says "Join". Both games check they are the same game build and make the
+  same Hard levels. The inviter leads: when they start a level, the partner's game starts the same one from
+  its menus (a Hard chapter is put in place first).
+- You see your partner as the game's arrow with their name over them, smoothed; at the screen's edge with the
+  distance when they are out of view. "Go to your partner" travels next to them.
+- **Shared presents**: a present one picks up is gone for both and counts for both, in the game's own counter.
+- **Shared checkpoints**: a checkpoint one reaches is reached for both; if it is further along the level, the
+  other's respawn point moves there too.
+- Playing together is Story mode only (no ranks or records) and is marked in the leaderboard guard.
+- Steam's own networking (relay, no ports to open) through the game's `steam_api.dll`; no extra files.
+- Not shared yet: creatures (each game has its own), the level end, and a real Santa model for the partner.
+- `coop_loopback = true` in `scit-enhanced.toml` plays with your own echo (a developer test).
+
 ## Unreleased — v10.1: steady ghost marker
 
 - The ghost marker came and went. v10 guessed the camera from the game's shader uploads by where Santa showed

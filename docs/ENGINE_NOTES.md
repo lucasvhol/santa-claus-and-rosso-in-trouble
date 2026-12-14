@@ -109,6 +109,14 @@ taken from the level file: records of class `Exit` in settings/elements.txt (`Pl
 - Floor tiles are 3 m kits; per tile type, each side is either always or never continued by ground (the
   learned open-side mask), which is how the generator picks edge tiles.
 
+## Co-op (v11)
+Present pickup (in the element loop at 0x426E20, behaviour 6 at 0x4270AD): sound `Present_Collected` (variant =
+type +0x120), flags |= 1, `Session::AddPresent(variant)` 0x44DED0 on `[world+0x20]` (found per variant +0x3C,
+total +0x30, all +0x54), then the HUD's present event 0x4457D0 on `[[world+0x1C]+0x24]` (variant, found, total).
+Checkpoint (behaviour 10 at 0x426F7D): flags |= 1, sound `Waypoint_Reached`, respawn = Santa's position + 4 m
+(0x6951C4) at player +0x155C, yaw at +0x1568. Extra life (11): `Player_Extralife`, 0x44DEF0. Desk command 0xE
+starts level (episode << 8 | level), both from 1, through the same session start as 0xC (0x44DE60).
+
 ## Hard chapters (v10)
 `levelgen::BuildHardChapter`: per level, its own sections in order with one middle section of a sibling level
 (same chapter) put in between two of them (`StitchSequence`: the first of each section's joins whose route

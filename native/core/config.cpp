@@ -279,6 +279,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else if (key == "random_replay") res.config.random_replay = ParseBool(val, &ok);
             else if (key == "ta_ghost") res.config.ta_ghost = ParseBool(val, &ok);
+            else if (key == "coop_loopback") res.config.coop_loopback = ParseBool(val, &ok);
             else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
             else if (key == "quick_restart_enabled") res.config.quick_restart_enabled = ParseBool(val, &ok);
             else if (key == "quick_restart_key") res.config.quick_restart_key = uval;
@@ -419,6 +420,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "ta_target_factor = " << cfg.ta_target_factor << "\n";
     out << "random_replay = " << (cfg.random_replay ? "true" : "false") << "\n";
     out << "ta_ghost = " << (cfg.ta_ghost ? "true" : "false") << "\n";
+    if (cfg.coop_loopback) out << "coop_loopback = true\n";
     out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
     out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";
     out << "quick_restart_key = \"" << cfg.quick_restart_key << "\"\n";

@@ -77,6 +77,8 @@ add_library(scit_core STATIC
     native/gameplay/modes.cpp
     native/gameplay/random_chapter.cpp
     native/gameplay/ghost.cpp
+    native/gameplay/coop.cpp
+    native/net/steam_link.cpp
     native/rendering/world_camera.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp

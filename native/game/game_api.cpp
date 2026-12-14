@@ -25,6 +25,8 @@ const Sig kSigs[] = {
     { kRvaSpawnTypeFx, 10, { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x57, 0x8B, 0xF9, 0x8B, 0x87 } },
     { kRvaSetMoveTarget, 10, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20, 0x89, 0x4D, 0xFC, 0x8B } },
     { kRvaSpawnFxById, 10, { 0x55, 0x8B, 0xEC, 0x56, 0x57, 0x6A, 0x00, 0xFF, 0x75, 0x08 } },
+    { kRvaAddPresent,  10, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0xFF, 0x44, 0x81, 0x3C } },
+    { kRvaHudEvent,    10, { 0x55, 0x8B, 0xEC, 0x8B, 0x41, 0x08, 0x83, 0x78, 0x08, 0x00 } },
 };
 
 bool Init(uintptr_t module_base, bool known_build) {
@@ -317,6 +319,39 @@ bool CallSpawnFxById(void* fxMgr, uint32_t id, const float* xform) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 } // namespace
+
+using AddPresentFn = void(__fastcall*)(void* session, void* edx, int variant);
+using HudEventFn = void(__fastcall*)(void* hud, void* edx, int variant, int found, int total);
+static bool CallAddPresent(void* session, void* hud, int variant) {
+    __try {
+        reinterpret_cast<AddPresentFn>(g_base + kRvaAddPresent)(session, nullptr, variant);
+        if (hud) {
+            const auto* s = static_cast<const int32_t*>(session);
+            reinterpret_cast<HudEventFn>(g_base + kRvaHudEvent)(hud, nullptr, variant, s[(0x3C >> 2) + variant], s[(0x30 >> 2) + variant]);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool CollectPresentForPartner(uint8_t* elem) {
+    auto* world = static_cast<uint8_t*>(World());
+    void *type = nullptr, *session = nullptr, *hudOwner = nullptr, *hud = nullptr;
+    uint32_t flags = 0, beh = 0;
+    float misc = 0.f;
+    if (!g_callsReady || !world || !elem || !ReadPtr(elem + kElemType, type) || !type ||
+        !ReadU32(static_cast<uint8_t*>(type) + kTypeBehaviour, beh) || beh != kBehaviourPresent || !ReadU32(elem + kElemFlags, flags) ||
+        (flags & 3) || !ReadPtr(world + 0x20, session) || !session)
+        return false;
+    if (session != Session()) return false;   // [world+0x20] is the session the game counts presents in
+    if (ReadPtr(world + 0x1C, hudOwner) && hudOwner) ReadPtr(static_cast<uint8_t*>(hudOwner) + 0x24, hud);
+    const int variant = ReadF(static_cast<uint8_t*>(type) + kTypeMisc, misc) && misc >= 0.f && misc < 3.f ? int(misc) : 0;
+    if (!WriteU32(elem + kElemFlags, flags | 1u)) return false;
+    return CallAddPresent(session, hud, variant);
+}
+bool SetRespawn(const Vec3& feet, float yaw) {
+    uint8_t* pl = Player();
+    return pl && WriteF(pl + kPlayerRespawn, feet.x) && WriteF(pl + kPlayerRespawn + 4, feet.y + 4.0f) &&
+           WriteF(pl + kPlayerRespawn + 8, feet.z) && WriteF(pl + kPlayerRespawnYaw, yaw);
+}
 
 bool Teleport(const Vec3& feet) {
     uint8_t* pl = Player();

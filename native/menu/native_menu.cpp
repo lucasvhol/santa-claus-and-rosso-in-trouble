@@ -31,6 +31,7 @@
 #include <cstring>
 #include <functional>
 #include "gameplay/modes.hpp"
+#include "gameplay/coop.hpp"
 #include "gameplay/random_chapter.hpp"
 
 #include "core/presets.hpp"
@@ -118,8 +119,10 @@ struct Row {
     std::function<bool()> visible;          // empty = always
     bool display = false;                   // needs the device reset (applied shortly after the last change)
     bool action = false;                    // runs something; the window closes
+    std::function<std::wstring()> dynLabel; // v11: a label that changes (a friend's name)
 };
-struct Page { const wchar_t* name; std::vector<Row> rows; bool hardList = false; };
+struct Page { const wchar_t* name; std::vector<Row> rows; bool hardList = false; bool live = false; };
+std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
 
 std::wstring OnOff(bool b) { return b ? L"On" : L"Off"; }
 int Wrap(int i, int n) { return ((i % n) + n) % n; }
@@ -269,6 +272,27 @@ std::vector<Page> BuildPages() {
             pg.rows.push_back(r);
         }
         pg.rows.push_back(Row{ L"Hard levels", [] { return std::wstring(L"Longer, wider gaps, fewer checkpoints"); }, [](int) {} });
+        p.push_back(std::move(pg));
+    }
+
+    // -- Co-op (v11): the Steam friends playing the game right now --
+    {
+        Page pg{ L"Co-op", {}, false, true };
+        pg.rows.push_back(Row{ L"Together", [] { return gameplay::coop::StatusText(); }, [](int) {} });
+        for (int i = 0; i < 5; ++i) {   // the window has 8 rows under the page row
+            Row r{ L"", [i] { return gameplay::coop::FriendAction(i); }, [i](int) { gameplay::coop::PickFriend(i); },
+                   [i] { return i < gameplay::coop::FriendCount(); } };
+            r.dynLabel = [i] { return gameplay::coop::FriendName(i); };
+            pg.rows.push_back(r);
+        }
+        pg.rows.push_back(Row{ L"Friends in game", [] { return std::wstring(L"None right now"); }, [](int) {},
+                               [] { return !gameplay::coop::Active() && gameplay::coop::FriendCount() == 0 && gameplay::coop::Available(); } });
+        Row go{ L"Go to your partner", [] { return std::wstring(L"Travel now"); }, [](int) { gameplay::coop::GoToPartner(); },
+                [] { return gameplay::coop::CanGoToPartner(); } };
+        go.action = true;
+        pg.rows.push_back(go);
+        pg.rows.push_back(Row{ L"Stop playing together", [] { return std::wstring(L"Leave"); }, [](int) { gameplay::coop::Leave(); },
+                               [] { return gameplay::coop::CanLeave(); } });
         p.push_back(std::move(pg));
     }
 
@@ -513,7 +537,7 @@ void Refresh() {
         ShowElem(kLabel0 + r, row != nullptr);
         ShowElem(kValue0 + r, row != nullptr);
         if (!row) continue;
-        SetText(kLabel0 + r, row->label);
+        SetText(kLabel0 + r, LabelOf(*row));
         SetText(kValue0 + r, row->value());
     }
     ShowElem(kNote, true);
@@ -646,7 +670,7 @@ bool RowCommand(int cmd) {
         if (row->display) { g_displayDirty = true; g_displayChangedAt = Now(); }
         audio::AudioMixer::Instance().Apply(Cfg());
         char label[64], value[64];
-        WideCharToMultiByte(CP_UTF8, 0, row->label.c_str(), -1, label, sizeof label, nullptr, nullptr);
+        WideCharToMultiByte(CP_UTF8, 0, LabelOf(*row).c_str(), -1, label, sizeof label, nullptr, nullptr);
         WideCharToMultiByte(CP_UTF8, 0, row->value().c_str(), -1, value, sizeof value, nullptr, nullptr);
         Log("%s -> %s", label, value);
     }
@@ -800,7 +824,16 @@ bool RequestRestartLevel() {
     return true;
 }
 
+bool StartLevel(int episode, int level) {
+    if (!g_realCmd || !game::Desk() || episode < 1 || episode > 255 || level < 1 || level > 255) return false;
+    __try { g_realCmd(game::Desk(), nullptr, 0, 0x0E, (episode << 8) | level); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void OnFrame() {
+    // v11: a live page (Co-op) shows changes as they happen.
+    static double lastLive = 0;
+    if (g_open && Pages()[size_t(g_page)].live && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
     static bool wasBack = false;
     const bool back = BackDown();
     if (g_open && Now() - g_openedAt > 0.15 && back && !wasBack) Close(true);

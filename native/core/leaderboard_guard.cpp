@@ -1,4 +1,5 @@
 #include "core/leaderboard_guard.hpp"
+#include "gameplay/coop.hpp"
 
 #include <cmath>
 
@@ -41,6 +42,8 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
         {"controls", "Input Remapping & Deadzones", FeatureCategory::Accessibility, cfg.controls_enabled},
         {"present_tracker", "Present Tracker HUD", FeatureCategory::Accessibility, cfg.gameplay_enabled && cfg.present_tracker},
         {"gameplay_altering", "Gameplay QoL (Jump Buffer/Coyote/Air/Practice)", FeatureCategory::GameplayAltering, gameplayAlteringActive},
+        // v11: playing together shares presents and checkpoints between two games.
+        {"coop", "Online co-op", FeatureCategory::GameplayAltering, gameplay::coop::Active()},
     };
 
     for (const auto& f : features) {

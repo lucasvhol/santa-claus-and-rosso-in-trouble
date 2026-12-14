@@ -25,6 +25,8 @@ bool SwallowBack();
 // Gameplay: ask the game to restart the current level (quick-restart key, "Restart level" row).
 // Runs on the next OnFrame; false if no level is being played.
 bool RequestRestartLevel();
+// v11 co-op: start a level from the game's menus (desk command 0xE, param episode << 8 | level).
+bool StartLevel(int episode, int level);
 // v9: closes the game's pause menu (its own "Continue"), if it shows. False if it doesn't.
 bool ContinueGame();
 

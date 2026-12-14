@@ -12,6 +12,7 @@
 #include "gameplay/moves.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/modes.hpp"
+#include "gameplay/coop.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
 #include "game/game_api.hpp"
@@ -1558,6 +1559,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
     if (!overlay_open) DrawTravel(W, H);
     if (!overlay_open && skin_tex_) {
         DrawGhost(W, H);
+        DrawPartner(W, H);
         DrawModeHud(W, H);
         DrawModeResults(W, H);
         DrawRandomNotice(W, H);
@@ -1608,14 +1610,30 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
 void OverlayRenderer::DrawGhost(float W, float H) {
     const auto g = gameplay::ghost::Get();
     if (!g.show || !gameplay::modes::Get().active) return;
-    const game::Vec3 head{ g.x, g.y + 2.4f, g.z };
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kAhead = Argb(255, 255, 120, 96), kBehind = Argb(255, 170, 240, 140);
+    const std::string label = g.finished ? std::string("Best run: finished") : Fmt("Best run  %+.1f s", g.lead);
+    DrawMarker(W, H, g.x, g.y, g.z, label, label, g.finished || g.lead > 0.05 ? kAhead : (g.lead < -0.05 ? kBehind : kFill), 0.8f);
+}
+
+// v11 co-op: the partner, as the ghost (the arrow over them, their name; at the edge with the distance).
+void OverlayRenderer::DrawPartner(float W, float H) {
+    const auto p = gameplay::coop::Get();
+    if (!p.show) return;
+    DrawMarker(W, H, p.x, p.y, p.z, p.name, Fmt("%s  %.0f m", p.name.c_str(), double(p.distance)), Argb(255, 150, 215, 255), 1.0f);
+}
+
+// The game's arrow over a place in the world (a person standing there), outlined, with a label above it;
+// off screen it sits at the edge pointing there with labelOff under it.
+void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz, const std::string& labelOn, const std::string& labelOff,
+                                 D3DCOLOR labelColor, float alpha) {
+    const game::Vec3 head{ wx, wy + 2.4f, wz };
     float x = 0, y = 0;
     bool on = false;
     if (!rendering::world_camera::Project(head, W, H, x, y, &on)) return;
-    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kAhead = Argb(255, 255, 120, 96), kBehind = Argb(255, 170, 240, 140);
+    const D3DCOLOR kLine = Argb(235, 74, 14, 6);
     const float kGS = S(16), aw = S(40), ah = S(30), m = S(48);
-    alpha_mul_ = 0.8f;
-    float angle = 1.5707963f;   // pointing down at the ghost
+    alpha_mul_ = alpha;
+    float angle = 1.5707963f;   // pointing down at the place
     if (!on) {
         const float cx = W * 0.5f, cy = H * 0.5f;
         angle = std::atan2(y - cy, x - cx);
@@ -1629,18 +1647,18 @@ void OverlayRenderer::DrawGhost(float W, float H) {
         SkinSpriteRot(skin::kArrow, x + std::cos(t) * o, acy + std::sin(t) * o, aw, ah, angle, kLine);
     }
     SkinSpriteRot(skin::kArrow, x, acy, aw, ah, angle);
-    const std::string label = g.finished ? std::string("Best run: finished") : Fmt("Best run  %+.1f s", g.lead);
+    const std::string& label = on ? labelOn : labelOff;
     const float tw = GameMeasure(kGS, label);
     const float ty = on ? acy - ah * 0.5f - GameH(kGS) - S(2) : acy + ah * 0.5f + S(2);
-    GameTextOutlined(kGS, std::round(std::clamp(x - tw * 0.5f, S(4), W - tw - S(4))), std::round(ty), label,
-                     g.finished || g.lead > 0.05 ? kAhead : (g.lead < -0.05 ? kBehind : kFill), kLine);
+    GameTextOutlined(kGS, std::round(std::clamp(x - tw * 0.5f, S(4), W - tw - S(4))), std::round(ty), label, labelColor, kLine);
     alpha_mul_ = 1.0f;
 }
 
 // v9: a short notice about the Random chapter (not ready yet, replaying the last one), on parchment at
 // the bottom centre in the game's font, like the rank card.
 void OverlayRenderer::DrawRandomNotice(float W, float H) {
-    const std::string text = gameplay::random_chapter::Notice(GetTickCount64() / 1000.0);
+    std::string text = gameplay::random_chapter::Notice(GetTickCount64() / 1000.0);
+    if (text.empty()) text = gameplay::coop::Notice(GetTickCount64() / 1000.0);   // v11 co-op notices
     if (text.empty()) return;
     const float kGT = S(20), b = S(18), pad = S(10);
     const float w = GameMeasure(kGT, text) + 2 * (b + pad);

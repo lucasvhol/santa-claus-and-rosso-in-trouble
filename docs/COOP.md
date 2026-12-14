@@ -1,8 +1,13 @@
 # Online co-op: design
 
 Goal: two players (Steam friends) play the same level together, each with their own Santa, sharing presents and
-checkpoints. Status (v10): step 1 is in as a marker (the Time Attack ghost: a recorded run drawn in the world
-through the captured camera, `gameplay/ghost` + `rendering/world_camera`); networking is not started.
+checkpoints. Status (v11): steps 1-3 are in, untested with two players. Step 1 is the marker (the Time Attack ghost,
+`gameplay/ghost` + `rendering/world_camera`). Steps 2-3 (`net/steam_link`, `gameplay/coop`,
+`gameplay/coop_proto`): friends in the game, invite / join through rich presence ("scit_coop" =
+`invite:<id>`, `joining:<id>`, `with:<id>`), Hellos with the game build and Hard version, the partner
+following the leader's level (desk command 0xE), presence at 20 Hz drawn as a marker, and shared presents
+(counted with the game's own Session::AddPresent + HUD event) and checkpoints (respawn moved when further
+along). No lobbies and no Steam callbacks: everything is polled. Step 4 (creatures, lives, level end) is next.
 
 v10 puppet research: the game has a static Santa decoration (element 356 `DECO_Santa_Claus`,
 `santa_claus_deco_01.crf`, scaling 7.5: a large statue), not a second player model. The player's model is

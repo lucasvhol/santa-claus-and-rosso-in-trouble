@@ -13,6 +13,7 @@
 #include "random/levelgen.hpp"
 #include "gameplay/ghost.hpp"
 #include "rendering/world_camera.hpp"
+#include "gameplay/coop_proto.hpp"
 #include "game/game_api.hpp"
 #include <string>
 #include <windows.h>
@@ -629,6 +630,46 @@ int TestRandomV9() {
         cg.ta_ghost = false;
         CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(cg)).config.ta_ghost);
         CHECK(scit::core::ModConfig{}.ta_ghost);
+    }
+    // v11 co-op messages and rules.
+    {
+        namespace cp = scit::gameplay::coopproto;
+        cp::Message pm;
+        pm.kind = cp::Kind::Presence; pm.sender = 76561198000000001ull; pm.seq = 42; pm.where = { 6, 3, 2 }; pm.inLevel = true;
+        pm.x = 1.5f; pm.y = -2.f; pm.z = 300.25f; pm.yaw = 91.f; pm.airborne = true;
+        cp::Message back;
+        CHECK(cp::Decode(cp::Encode(pm), back));
+        CHECK(back.kind == cp::Kind::Presence && back.sender == pm.sender && back.seq == 42 && back.where == pm.where && back.inLevel &&
+              back.airborne && back.x == 1.5f && back.z == 300.25f && back.yaw == 91.f);
+        cp::Message h; h.kind = cp::Kind::Hello; h.sender = 7; h.gameStamp = 1688678198u; h.hardVersion = 1; h.leader = true;
+        CHECK(cp::Decode(cp::Encode(h), back) && back.kind == cp::Kind::Hello && back.leader && !back.reply && back.gameStamp == h.gameStamp);
+        cp::Message ck; ck.kind = cp::Kind::Checkpoint; ck.sender = 7; ck.where = { 2, 1, 0 }; ck.index = 1234; ck.x = 3; ck.y = 4; ck.z = 5; ck.yaw = 6;
+        CHECK(cp::Decode(cp::Encode(ck), back) && back.index == 1234 && back.yaw == 6.f && back.where == ck.where);
+        std::string bad = cp::Encode(ck);
+        CHECK(!cp::Decode(bad.substr(0, bad.size() - 2), back));   // cut short
+        bad[4] = char(99);
+        CHECK(!cp::Decode(bad, back));                             // another protocol
+        CHECK(!cp::Decode("hello", back));
+        std::string why;
+        cp::Message other = h;
+        CHECK(cp::Compatible(h, other, why));
+        other.hardVersion = 2;
+        CHECK(!cp::Compatible(h, other, why) && why == "different mod version");
+        cp::SeqFilter sf;
+        CHECK(sf.Accept(5) && !sf.Accept(5) && !sf.Accept(3) && sf.Accept(6));
+        cp::SeqFilter w; w.Accept(0xFFFFFFFEu);
+        CHECK(w.Accept(1u));                                       // wraps
+        cp::Trail t;
+        t.Add(1.0, 0, 0, 0); t.Add(1.1, 1, 0, 0); t.Add(1.2, 40, 0, 0);   // a 39 pm jump: a respawn
+        float x = 0, y = 0, z = 0;
+        CHECK(t.At(1.05, x, y, z) && std::fabs(x - 0.5f) < 1e-4f);
+        CHECK(t.At(1.13, x, y, z) && x == 1.f);                    // no sliding through a teleport
+        CHECK(t.At(1.19, x, y, z) && x == 40.f);
+        CHECK(t.At(5.0, x, y, z) && x == 40.f);
+        // Checkpoints in route order from the start; a partner's later one moves my respawn, an earlier one doesn't.
+        const auto order = cp::CheckpointOrder({ 0, 0, 0 }, { { 100, 0, 0 }, { 10, 0, 0 }, { 50, 0, 0 } });
+        CHECK(order.size() == 3 && order[0] == 2 && order[1] == 0 && order[2] == 1);
+        CHECK(cp::MovesRespawn(2, 1) && !cp::MovesRespawn(0, 1) && cp::MovesRespawn(0, -1));
     }
     // v10.1 camera: a view x projection uploaded transposed (as a shader takes it) gives back the projection.
     {

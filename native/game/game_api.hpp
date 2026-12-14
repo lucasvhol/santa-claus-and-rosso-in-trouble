@@ -20,6 +20,8 @@ constexpr uint32_t kRvaStrDtor       = 0x1B120;   // thiscall std::string::~stri
 constexpr uint32_t kRvaHitTestCall   = 0x27272;   // E8 rel32 -> HitTest, in the character's enemy loop
 constexpr uint32_t kRvaHitTest       = 0x38130;   // thiscall ElementType::HitTest(const vec3* santa, const vec3* pos), radius in xmm3, ret 8
 constexpr uint32_t kRvaSetMoveTarget = 0x8DCE0;   // thiscall NX::SetMoveTarget(const vec3* vel, float grip, bool instant) ret 0xC
+constexpr uint32_t kRvaAddPresent    = 0x4DED0;   // v11: thiscall Session::AddPresent(int variant) ret 4 (counts +0x3C+v*4, +0x54, [[s]+0x3C])
+constexpr uint32_t kRvaHudEvent      = 0x457D0;   // v11: thiscall Hud::OnPresent(variant, found, total) ret 0xC, on [[world+0x1C]+0x24]
 constexpr uint32_t kRvaSpawnFxById   = 0x8B6F0;   // thiscall FxMgr::SpawnOneShot(u16 id, const float xform[12], float, int, int, int) ret 0x18 (20 s pool life)
 constexpr uint32_t kRvaGameUpdateSlot = 0x28E6F8; // vtable slot -> Game::Update(float dt, int) 0x4228F0, ret 8
 constexpr uint32_t kRvaGameUpdate    = 0x228F0;
@@ -59,6 +61,7 @@ constexpr uint32_t kGameSoundMgr  = 0x58;
 constexpr uint32_t kPlayerPos     = 0x1518;
 constexpr uint32_t kPlayerYaw     = 0x1544;  // degrees; forward = (sin yaw, cos yaw), turning right raises it
 constexpr uint32_t kPlayerYawVel  = 0x1548;
+constexpr uint32_t kPlayerRespawnYaw = 0x1568;
 constexpr uint32_t kPlayerRespawn = 0x155C;  // vec3: where the game respawns Santa (position + 4 m lift)
 constexpr uint32_t kPlayerDeath   = 0x1554;  // -1 alive
 constexpr uint32_t kPlayerAirTime = 0x1574;  // s since leaving the ground, 0 on the ground
@@ -136,7 +139,12 @@ bool PlaySound(const char* name, const Vec3* pos, float volume);
 bool SpawnPresentSparkle(const Vec3& pos, int variant);   // a present's pickup effect (variant 0/1/2)
 void AllowDoubleJumpAgain();
 bool Teleport(const Vec3& feet);                // like the game's respawn: position, controller, motion cleared
-bool SpawnSteadyGlow(uint8_t* type, const Vec3& pos);   // the type's steady effect (checkpoint glow), lives ~20 s
+bool SpawnSteadyGlow(uint8_t* type, const Vec3& pos);
+// v11 co-op. A present the partner picked up: marked collected and counted like the game's own pickup
+// (0x4270AD: Session::AddPresent on [world+0x20], then the HUD's present event); false if it was taken already.
+bool CollectPresentForPartner(uint8_t* elem);
+// The respawn point as a checkpoint sets it (0x427060): where Santa stood + 4 m, his yaw at +0x1568.
+bool SetRespawn(const Vec3& feet, float yaw);   // the type's steady effect (checkpoint glow), lives ~20 s
 
 // Level elements. Calls fn(elem, type, behaviour, flags, pos) for each; stops when fn returns false.
 struct Element { uint8_t* elem; uint8_t* type; uint32_t behaviour; uint32_t flags; Vec3 pos; };

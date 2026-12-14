@@ -18,6 +18,8 @@ and menu art. Each is optional and off in the Classic preset.
 
 Recommended next batch: **#3 safe-ground respawn**, **#5 rumble**, **#7 present map** (all small, they reuse
 v4/v5 code), then **#2 ghost replay** as the first step towards co-op.
+Online co-op itself is in since v11 (see `docs/COOP.md`): presents and checkpoints shared; creatures, a shared
+level end and a real partner model are next.
 
 ## Experimental moves added in v7
 Ledge grab, belly slide on slopes and wall run were left out of v6 for lack of rays and clips; v7 adds both

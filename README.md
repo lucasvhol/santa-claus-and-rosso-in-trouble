@@ -24,6 +24,8 @@ Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** 
    the same for every player. `scit-levels.exe` builds them once in the background (a few minutes at idle
    priority) into `bin_win32\hard`. In Time Attack, "Race your best run" shows your best run as a ghost
    marker.
+   **Online co-op** (Mod Options → Co-op): invite a Steam friend who is playing the game (both need the
+   mod); you play the same level, see each other, and share presents and checkpoints.
 5. To revert cleanly without touching saves or original archives:
    ```powershell
    .\uninstall.ps1 -GameDir "<path-to-game>"

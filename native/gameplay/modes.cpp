@@ -3,6 +3,7 @@
 #include "gameplay/mode_math.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
+#include "gameplay/coop.hpp"
 #include "rendering/world_camera.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
@@ -218,7 +219,7 @@ void Finish(int mode) {
     g_finished = true;
     g_finishAt = GetTickCount64() / 1000.0;
     View& v = g_view;
-    if (g_voided) { v.results = false; ghost::End(false, false); Log("level %d-%d skipped: no rank", g_ep, g_lvl); return; }
+    if (g_voided) { v.results = false; ghost::End(false, false); Log("level %d-%d %s: no rank", g_ep, g_lvl, coop::Active() ? "played together" : "skipped"); return; }
     const float ps = v.presents_total > 0 ? float(v.presents_found) / float(v.presents_total) : 1.f;
     const float cs = v.creatures_total > 0 ? float(v.creatures_defeated) / float(v.creatures_total) : 1.f;
     switch (mode) {
@@ -266,7 +267,9 @@ void Select(core::ModConfig& c, int mode) {
 }
 
 void Frame(const core::ModConfig& c, double dt) {
-    const int mode = std::clamp(c.game_mode, 0, kModeCount - 1);
+    // v11: playing together is the game's own mode (Story), without ranks or records (presents are shared).
+    const bool together = coop::Active();
+    const int mode = together ? 0 : std::clamp(c.game_mode, 0, kModeCount - 1);
     g_view.mode = mode;
     if (!game::Ready() || !game::InLevel()) {
         g_ep = g_lvl = -1;
@@ -293,6 +296,7 @@ void Frame(const core::ModConfig& c, double dt) {
         g_finished = false;
         g_voided = false;
     }
+    if (together) g_voided = true;
     game::Vec3 feet{};
     const bool havePos = game::GetPos(feet);
     if (!g_started && havePos) {
