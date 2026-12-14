@@ -51,6 +51,7 @@ add_library(scit_core STATIC
     native/audio/audio_config.cpp
     native/audio/music_player.cpp
     native/overlay/game_skin.cpp
+    native/overlay/game_font.cpp
     native/input/input_manager.cpp
     native/input/controller_hooks.cpp
     native/gameplay/gameplay_qol.cpp
@@ -102,6 +103,9 @@ add_executable(scit_native_tests
 )
 target_link_libraries(scit_native_tests PRIVATE scit_core)
 add_test(NAME scit_native_tests COMMAND scit_native_tests)
+
+# Developer check, not in ctest (needs the game's fmod.dll and the player's scit-music folder).
+add_executable(music_probe tests/music_probe/main.cpp)
 
 add_executable(d3d9_harness WIN32
     tests/d3d9_harness/main.cpp

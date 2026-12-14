@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — v5.1: the game's own font, soundtrack fix
+
+- **Game font**: the travel list, its prompt and the gift finder now draw their text with the game's own menu font
+  (`ui/FntInika.jff` and its glyph atlas, read from the paks), with the game's spacing and kerning. The bundled
+  Inika is only a fallback.
+- **Soundtrack fix**: choosing Classic / MIDI / Custom had no effect in levels; the game plays level music straight
+  into its music group, not through the playlist the mod watched. Music is now recognised by the game's music
+  streams, so every source replaces the game's music, live. Logs `music: game stream`, `music: playing`.
+- Developer: `music_probe` opens the `scit-music` files with the game's fmod.dll (all 32 files open).
+
 ## Unreleased — v5: the game's look for travel and the gift finder, soundtrack choice
 
 - **Game-style panels**: checkpoint travel, its prompt and the gift finder now use the game's own menu art, read at

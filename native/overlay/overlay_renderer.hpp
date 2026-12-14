@@ -86,6 +86,12 @@ private:
     float SkinSpriteH(int id, float x, float y, float h, D3DCOLOR tint = 0xFFFFFFFF, bool flipX = false);
     void SkinSpriteRot(int id, float cx, float cy, float w, float h, float rad, D3DCOLOR tint = 0xFFFFFFFF);
     void Parchment(float x, float y, float w, float h, float border);
+    // Text in the game's own menu font (FntInika from the paks); falls back to the bundled Inika.
+    float GameText(float px, float x, float y, std::string_view s, D3DCOLOR c);
+    void GameTextOutlined(float px, float x, float y, std::string_view s, D3DCOLOR c, D3DCOLOR outline);
+    float GameMeasure(float px, std::string_view s) const;
+    float GameH(float px) const;
+    FontId GameFallback(float px) const;
     void DrawGiftFinderSkin(float W);
     void DrawTravelSkin(float W, float H);
     void Rect(float x, float y, float w, float h, D3DCOLOR c);
@@ -120,6 +126,7 @@ private:
 
     IDirect3DTexture9* atlas_ = nullptr;
     IDirect3DTexture9* skin_tex_ = nullptr;   // the game's menu atlas (managed pool)
+    IDirect3DTexture9* font_tex_ = nullptr;   // the game's menu font, repacked (managed pool)
     bool skin_upload_failed_ = false;
     IDirect3DTexture9* cur_tex_ = nullptr;
     std::vector<std::pair<size_t, IDirect3DTexture9*>> segs_;   // texture switches: first vertex, texture

@@ -37,6 +37,12 @@ the sound system's vtable +0x28 → 0x513DF0 → `System::createStream(name, 0x4
 pak file system (`setFileSystem`, 0x513470). The playlist (0x514A90) creates a ChannelGroup "playlist" once
 (callback 0x514D30), stops it, then plays every stream into it paused, sets loop mode, schedules them back to back
 with `setDelay` (from `getLength`) and unpauses. The game ships one file (`playlist01.mp3`), so one track loops.
+In levels the music does not go through that playlist: a stream object plays its Sound itself (0x514170:
+`playSound(system=[obj+24], sound=[obj+2C], group=[[obj+28]+74]+8 = the "music" category group, paused=1, &[obj+30])`,
+then `setPaused` on [obj+30], reusing the channel while it exists). The mod therefore recognises music by the Sound
+(created from `audio/music/` through `createStream`, import 0x642538), not by the group.
+The menu font: `ui/FntInika.jff` (data_win32.pak, "ffdj") + `textures/ui/FntInika_dc_dm_00.dds` (1024², A8R8G8B8,
+glyphs packed into the four byte planes as plain coverage). Layout in `native/overlay/game_font.hpp`.
 FMOD_CREATESOUNDEXINFO is 148 bytes here (fmod.dll 0x100C4496 accepts cbsize 4..0x94), ignoresetfilesystem +128.
 `Studio::System::update` (fmodstudio.dll import) runs once per game frame on the game thread.
 

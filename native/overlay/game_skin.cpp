@@ -1,4 +1,5 @@
 #include "overlay/game_skin.hpp"
+#include "overlay/game_font.hpp"
 
 #include "diagnostics/logger.hpp"
 #include "menu/menu_files.hpp"
@@ -54,6 +55,8 @@ void LoadThread(std::wstring gameDir) {
         dir.resize(sl);
         pak = dir + L"\\data_textures_win32.pak";
     }
+    // The game's menu font first: the renderer takes it together with the atlas once the atlas is ready.
+    gamefont::Load(pak.substr(0, pak.find_last_of(L"\\/")) + L"\\data_win32.pak", pak);
     if (!menu::PakReadFile(pak, "textures/ui/ui_main_dm_01.dds", dds)) {
         log.Log(diagnostics::LogLevel::Warn, "skin", "ui_main_dm_01.dds not found in data_textures_win32.pak; plain style");
         g_state = 3;

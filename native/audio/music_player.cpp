@@ -9,9 +9,11 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <cwctype>
 #include <random>
+#include <unordered_set>
 #include <vector>
 
 namespace scit::audio::music {
@@ -52,7 +54,7 @@ struct ExInfo {
 static_assert(sizeof(ExInfo) == 148);
 constexpr size_t kExIgnoreSetFileSystem = 128;
 
-uintptr_t g_origPlay = 0, g_origStop = 0, g_origUpdate = 0;
+uintptr_t g_origPlay = 0, g_origStop = 0, g_origUpdate = 0, g_origCreateStream = 0;
 PFN_CreateStream g_createStream = nullptr, g_createSound = nullptr;
 PFN_IsPlaying g_isPlaying = nullptr;
 PFN_SetMode g_setMode = nullptr;
@@ -66,6 +68,9 @@ struct Track {
 
 // State, all touched on the game's thread (playSound / stop / update hooks).
 void* g_system = nullptr;
+std::unordered_set<void*> g_musicStreams;   // the game's own music streams (created from audio/music/)
+void* g_group = nullptr;          // the group the game plays its music into (music category or "playlist")
+int g_logPlays = 0;
 void* g_gameSound = nullptr;     // the game's own music stream (last one it played into the playlist)
 void* g_channel = nullptr;       // what plays in the playlist now
 void* g_ourSound = nullptr;      // our stream on g_channel (released when replaced)
@@ -251,12 +256,39 @@ int PlayInto(const Track& t, void* group, int paused, void** outChannel, int sou
     return 0;
 }
 
+bool IsMusicName(const char* name) {
+    if (!name) return false;
+    std::string l(name);
+    for (auto& ch : l) ch = static_cast<char>(ch == '\\' ? '/' : std::tolower(static_cast<unsigned char>(ch)));
+    return l.find("audio/music/") != std::string::npos || l.find("/music/") != std::string::npos;
+}
+
+// The game creates each music stream once (0x513DF0: createStream(name, 0x4288) through its pak file system).
+int __stdcall HookCreateStream(void* system, const char* name, unsigned mode, void* exinfo, void** sound) {
+    const int r = reinterpret_cast<PFN_CreateStream>(g_origCreateStream)(system, name, mode, exinfo, sound);
+    if (r == 0 && sound && *sound && IsMusicName(name)) {
+        g_musicStreams.insert(*sound);
+        g_system = system;
+        diagnostics::Logger::Instance().Log(LogLevel::Info, "music", "game stream %s", name);
+    }
+    return r;
+}
+
 int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, void** channel) {
     void* playlist = AudioMixer::Instance().PlaylistGroup();
-    if (g_inPlayHook || !playlist || group != playlist || !sound) {
-        return reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
-    }
+    // Music: one of the game's music streams (in-level music, 0x514170: played straight into the music category
+    // group), or anything played into the playlist group (0x514A90).
+    const bool music = sound && !g_inPlayHook && sound != g_ourSound &&
+                       (g_musicStreams.count(sound) || (playlist && group == playlist));
+    if (!music) return reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
     g_system = system;
+    g_group = group;
+    if (g_logPlays < 6) {
+        ++g_logPlays;
+        diagnostics::Logger::Instance().Log(LogLevel::Info, "music", "the game plays its music (%s, %s)",
+            SourceName(std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1)),
+            InLevel() ? "level" : "menus");
+    }
     if (sound != g_ourSound) g_gameSound = sound;
     g_gameStopped = false;
     const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
@@ -280,7 +312,9 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
 }
 
 int __stdcall HookStop(void* control) {
-    if (control && control == AudioMixer::Instance().PlaylistGroup()) g_gameStopped = true;
+    if (control && (control == AudioMixer::Instance().PlaylistGroup() || control == g_group || control == g_channel)) {
+        g_gameStopped = true;
+    }
     return reinterpret_cast<PFN_Stop>(g_origStop)(control);
 }
 
@@ -292,7 +326,7 @@ bool TrackFits(int source, bool inLevel) {
 }
 
 void Tick() {
-    void* group = AudioMixer::Instance().PlaylistGroup();
+    void* group = g_group;
     if (!group || !g_system || g_gameStopped || !g_gameSound) return;
     const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
     const bool inLevel = InLevel();
@@ -316,8 +350,23 @@ void Tick() {
     PlayInto(Pick(source, inLevel), group, 0, nullptr, source, inLevel);
 }
 
+// Once: a level has run for 30 s and the game never created or played a music stream the mod recognised.
+void WarnIfNoMusic() {
+    static double since = -1.0;
+    static bool warned = false;
+    if (warned || g_group) return;
+    if (!InLevel()) { since = -1.0; return; }
+    if (since < 0.0) since = Now();
+    if (Now() - since < 30.0) return;
+    warned = true;
+    diagnostics::Logger::Instance().Log(LogLevel::Warn, "music", "no game music recognised after 30 s in a level (%zu streams seen)",
+                                        g_musicStreams.size());
+}
+
 int __stdcall HookUpdate(void* studio) {
     const int r = reinterpret_cast<PFN_Update>(g_origUpdate)(studio);
+    __try { WarnIfNoMusic(); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
     __try { Tick(); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
     return r;
@@ -361,7 +410,7 @@ int TrackCount(int source) {
 }
 
 void InstallEarly() {
-    if (g_installed || !ImportBound(kFmodDll, kPlaySound) || !ImportBound(kFmodDll, kStop) ||
+    if (g_installed || !ImportBound(kFmodDll, kPlaySound) || !ImportBound(kFmodDll, kCreateStream) || !ImportBound(kFmodDll, kStop) ||
         !ImportBound(kStudioDll, kStudioUpdate)) return;
     const HMODULE fmod = GetModuleHandleA(kFmodDll);
     g_createStream = reinterpret_cast<PFN_CreateStream>(GetProcAddress(fmod, kCreateStream));
@@ -372,6 +421,8 @@ void InstallEarly() {
     if (!g_createStream || !g_isPlaying || !g_setMode || !g_release) return;
     auto& hm = hooks::HookManager::Instance();
     const uintptr_t exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (!hm.InstallIatHook("fmod_create_stream", "music", exe, kFmodDll, kCreateStream,
+                           reinterpret_cast<uintptr_t>(&HookCreateStream), &g_origCreateStream)) return;
     if (!hm.InstallIatHook("fmod_stop", "music", exe, kFmodDll, kStop, reinterpret_cast<uintptr_t>(&HookStop), &g_origStop)) return;
     if (!hm.InstallIatHook("fmod_play_sound", "music", exe, kFmodDll, kPlaySound,
                            reinterpret_cast<uintptr_t>(&HookPlaySound), &g_origPlay)) return;

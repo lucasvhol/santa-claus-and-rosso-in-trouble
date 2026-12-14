@@ -1,5 +1,6 @@
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
+#include "overlay/game_font.hpp"
 #include <string>
 #include <windows.h>
 #include <cmath>
@@ -302,6 +303,53 @@ int TestSkinAndConfigV5() {
     return 0;
 }
 
+// The game's menu font (FntInika.jff).
+int TestGameFont() {
+    namespace gf = scit::overlay::gamefont;
+    // Synthetic font: two glyphs ('A' and 'V'), 'A' kerns -2 before 'V'; codepoints 0x41..0x56.
+    std::string d = "ffdj";
+    auto u16 = [&](int v) { d.push_back(char(v & 0xFF)); d.push_back(char((v >> 8) & 0xFF)); };
+    auto u32 = [&](uint32_t v) { u16(int(v & 0xFFFF)); u16(int(v >> 16)); };
+    u32(0); u32(5); u32(1);
+    u16(2); u16(22); u16(22); u16(7); u16(18); u16(6); u16(0); u16(0x41); u16(0x56); u16(2);
+    auto glyph = [&](int x0, int a, int b, int c, uint8_t chanByte, std::vector<std::pair<int, int>> kern) {
+        u16(x0); u16(10); u16(x0 + b); u16(26); u16(a); u16(b); u16(c); u16(16); u16(-16 & 0xFFFF);
+        u16(0); u16(0); u16(0);
+        for (int i = 0; i < 4; ++i) d.push_back(char(i == chanByte ? 0xFF : 0));
+        u16(int(kern.size())); u16(25); u32(0);
+        for (auto& [cp, adj] : kern) { u16(cp); u16(adj & 0xFFFF); }
+    };
+    glyph(100, 0, 17, -1, 2, { { 'V', -2 } });
+    glyph(200, 1, 15, 0, 1, {});
+    for (int cp = 0x41; cp <= 0x56; ++cp) u16(cp == 'A' ? 0 : cp == 'V' ? 1 : 0xFFFF);
+    gf::Font f;
+    CHECK(gf::ParseJff(d, f));
+    CHECK(f.size == 22 && f.ascent == 18 && f.descent == 6 && f.space == 7 && f.glyphs.size() == 2);
+    const gf::Glyph* a = f.Find('A');
+    CHECK(a && a->Advance() == 16 && a->channel == 2 && f.Kern(*a, 'V') == -2 && f.Kern(*a, 'A') == 0);
+    CHECK(f.Find('V') && f.Find('V')->channel == 1 && !f.Find('B') && !f.Find('Z'));
+    CHECK(!gf::ParseJff(std::string("nope"), f));
+
+    // The real font when the tests run inside the game folder.
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir = exe, pak;
+    for (int up = 0; up < 5 && pak.empty(); ++up) {
+        dir = dir.substr(0, dir.find_last_of(L"\\/"));
+        if (GetFileAttributesW((dir + L"\\data_win32.pak").c_str()) != INVALID_FILE_ATTRIBUTES) pak = dir + L"\\data_win32.pak";
+    }
+    if (!pak.empty()) {
+        std::string jff;
+        gf::Font real;
+        CHECK(scit::menu::PakReadFile(pak, "ui/FntInika.jff", jff) && gf::ParseJff(jff, real));
+        CHECK(real.glyphs.size() == 658 && real.size == 22);
+        const gf::Glyph* T = real.Find('T');
+        CHECK(T && real.Find('a') && real.Find('?') && real.Kern(*T, 'o') < 0);
+        std::printf("  font: FntInika.jff parsed (%zu glyphs)\n", real.glyphs.size());
+    }
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -311,6 +359,7 @@ int main() {
     if (TestControllerAndProjection() != 0) return 1;
     if (TestMenuFiles() != 0) return 1;
     if (TestSkinAndConfigV5() != 0) return 1;
+    if (TestGameFont() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }
