@@ -173,6 +173,21 @@ void OnFrameEnd(const core::ModConfig&) {
                 if (diag && pass == 1) continue;   // the dump lists every candidate
                 g_vp = r;
                 g_haveVP = true;
+                // v11.3: the game uploads this matrix only for some effects (the gift finder's sparkles...):
+                // keep its projection part (view^-1 x it), so the camera object's view carries on without it.
+                {
+                    const Mat q = Mul(g_viewInv, r);
+                    const bool sane = std::isfinite(q.m[0] + q.m[5] + q.m[11]) && std::fabs(q.m[0]) > 0.1f && std::fabs(q.m[5]) > 0.1f;
+                    if (sane && !g_calibrated) {
+                        g_proj = q;
+                        g_calibrated = true;
+                        g_calFov = fov;
+                        g_calAspect = g_aspect;
+                        g_framesWithout = 0;
+                        Log("projection taken from the game's camera matrix (test %.0f): x %.3f, y %.3f, w from z %.3f", byCamera ? 1.0 : 2.0,
+                            double(q.m[0]), double(q.m[5]), double(q.m[11]));
+                    }
+                }
                 g_framesNoVP = 0;
                 found = true;
                 if (!g_loggedVP || g_cands[i].reg != g_vpReg || layout != g_vpLayout) {
