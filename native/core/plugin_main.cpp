@@ -8,6 +8,7 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/travel.hpp"
+#include "gameplay/random_chapter.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/native_menu.hpp"
 #include "diagnostics/logger.hpp"
@@ -105,6 +106,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         gameplay::moves::Install();
         anim::Install();
         gameplay::travel::Install();
+        gameplay::random_chapter::Install();
     } else {
         pass_through_ = true;
         log.Log(diagnostics::LogLevel::Warn, "version", "Unknown executable build; engine hooks disabled (safe pass-through).");

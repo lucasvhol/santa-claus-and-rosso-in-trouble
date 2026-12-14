@@ -387,6 +387,28 @@ Hooked g_hooked[2];
 int g_numHooked = 0;
 std::atomic<uint32_t> g_steps{ 0 };
 
+// v9 fix: riding moving boards (swings). PhysX moves a standing controller with the vertical motion of
+// what it stands on, but its horizontal motion only when the game's behaviour callback allows riding
+// (eCCT_CAN_RIDE_ON_OBJECT); on the swings Santa was left behind as soon as he walked. The board's motion
+// in the last step is in the controller state (deltaXP, once per 60 Hz step = once per move here).
+constexpr uint16_t kPxRigidDynamic = 5;   // PxConcreteType::eRIGID_DYNAMIC (dynamic and kinematic actors)
+constexpr float kRideSnap = 0.15f;        // extra downward reach on a moving board (santa-patcher's swing fix)
+constexpr uint32_t kNXMoveVelocity = 0x18;   // the eased move velocity SetMoveTarget keeps (vec3)
+int g_rideLog = 0;                         // diagnostics lines left for this board contact
+bool g_onBoard = false;
+bool g_physxRides = false;                 // this contact: PhysX already carries Santa (measured)
+int g_posCheck = 0;                        // controller getPosition: 0 unchecked, 1 usable, -1 not
+using GetPosFn = const double*(__fastcall*)(const void* self, void* edx);
+bool ControllerPos(void* self, double out[3]) {
+    __try {
+        void** vt = *reinterpret_cast<void***>(self);
+        const double* p = reinterpret_cast<GetPosFn>(vt[4])(self, nullptr);   // PxController::getPosition (PxExtendedVec3)
+        if (!p) return false;
+        out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, const PxVec3* disp, float minDist,
                                     float elapsedTime, const void* filters, const void* obstacles) {
     void** vtbl = *reinterpret_cast<void***>(self);
@@ -398,6 +420,37 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
 
     PxVec3 d = *disp;
     const float dt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
+    // v9 fix: moving boards. What the game asked for beyond Santa's own walking tells whether it already
+    // carries him (it does nothing of the kind on the swings; then the board's step is added here).
+    PxVec3 ride{ 0.f, 0.f, 0.f };
+    bool board = false, boardSnap = false;
+    {
+        PxControllerState st{};
+        h->getState(self, nullptr, &st);
+        uint32_t type = 0;
+        const float bx = st.deltaXP.x, bz = st.deltaXP.z;
+        const float m2 = bx * bx + st.deltaXP.y * st.deltaXP.y + bz * bz;
+        board = (st.collisionFlags & eCOLLISION_DOWN) && st.touchedActor && !st.standOnAnotherCCT &&
+                game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, type) && uint16_t(type) == kPxRigidDynamic && m2 > 1e-8f &&
+                m2 < 1.0f;   // more than 1 m in one step is a teleport or a respawn, not a board
+        if (board) {
+            if (!g_onBoard) { g_rideLog = 6; g_physxRides = false; }
+            float vx = 0.f, vz = 0.f;
+            if (uint8_t* nx = game::NX()) { game::ReadF(nx + kNXMoveVelocity, vx); game::ReadF(nx + kNXMoveVelocity + 8, vz); }
+            const float rx = disp->x - vx * dt, rz = disp->z - vz * dt;
+            const bool gameCarries = (rx - bx) * (rx - bx) + (rz - bz) * (rz - bz) < 0.25f * (bx * bx + bz * bz);
+            const bool rising = st.isMovingUp || disp->y > 0.f;
+            if (!gameCarries && !rising && !g_physxRides) ride = { bx, 0.f, bz };
+            boardSnap = !rising;
+            if (g_rideLog > 0) {
+                --g_rideLog;
+                Log(LogLevel::Info, "board: step (%.3f %.3f %.3f), game move (%.3f %.3f %.3f), walk (%.3f %.3f)%s", double(bx),
+                    double(st.deltaXP.y), double(bz), double(disp->x), double(disp->y), double(disp->z), double(vx * dt), double(vz * dt),
+                    gameCarries ? " - the game carries" : (rising ? " - jumping" : " - carried by the mod"));
+            }
+        }
+        g_onBoard = board;
+    }
     const auto& c = Cfg();
     const bool on = c.gameplay_enabled && c.dash_enabled;
     float fx = 0.f, fz = 0.f;
@@ -621,7 +674,31 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         }
     }
 
+    if (board) {
+        d.x += ride.x;
+        d.z += ride.z;
+        if (boardSnap && d.y <= 0.f) d.y -= kRideSnap;   // keeps contact: the sweep stops at the board's top
+    }
+    double boardP0[3] = {};
+    const bool measure = board && (ride.x != 0.f || ride.z != 0.f) && g_posCheck >= 0 && ControllerPos(self, boardP0);
     CollisionFlags* r = h->orig(self, edx, ret, &d, minDist, elapsedTime, filters, obstacles);
+    if (measure && r && !(r->bits & eCOLLISION_SIDES)) {
+        double p1[3];
+        if (ControllerPos(self, p1)) {
+            if (g_posCheck == 0) {
+                game::Vec3 pp{};
+                const bool ok = std::isfinite(p1[1]) && game::GetPos(pp) && std::fabs(p1[0] - pp.x) < 3.0 && std::fabs(p1[2] - pp.z) < 3.0;
+                g_posCheck = ok ? 1 : -1;
+                Log(LogLevel::Info, "board: controller position %s", ok ? "readable" : "unreadable (no ride check)");
+            }
+            // Moved by what was asked plus the board's step again: PhysX rides here itself. Stop adding.
+            const double ex = (p1[0] - boardP0[0]) - d.x, ez = (p1[2] - boardP0[2]) - d.z;
+            if (g_posCheck == 1 && (ex - ride.x) * (ex - ride.x) + (ez - ride.z) * (ez - ride.z) < 0.25 * (ride.x * ride.x + ride.z * ride.z)) {
+                g_physxRides = true;
+                Log(LogLevel::Info, "board: PhysX carries Santa on this one already - the mod leaves it alone");
+            }
+        }
+    }
     const uint8_t bits = r ? r->bits : 0;
 
     if (g_dash != DashState::None) {

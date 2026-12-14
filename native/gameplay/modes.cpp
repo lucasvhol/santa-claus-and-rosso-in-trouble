@@ -119,6 +119,21 @@ void StartLevel(const core::ModConfig& c, const game::Vec3& start) {
         }
         return true;
     });
+    if (g_exits.empty()) {
+        // v9: a Random level's exit as the generator placed it.
+        float x[3];
+        if (g_ep == random_chapter::kEpisode && random_chapter::ExitOf(g_lvl, x)) {
+            g_exits.push_back({ game::Vec3{ x[0], x[1], x[2] }, 2.0f });
+            exits.push_back({ x[0], x[1], x[2] });
+        } else {
+            // Diagnostics: which behaviours the level's elements have (the Exit one is expected to be 8).
+            std::map<uint32_t, int> seen;
+            game::ForEachElement([&](const game::Element& e) { ++seen[e.behaviour]; return true; });
+            std::string list;
+            for (auto& [b, n] : seen) list += std::to_string(b) + "x" + std::to_string(n) + " ";
+            Log("level %d-%d: no exit element found; behaviours seen: %s", g_ep, g_lvl, list.c_str());
+        }
+    }
     const float route = mm::RouteLength({ start.x, start.y, start.z }, cps, exits);
     g_view.target = mm::TargetTime(route, std::clamp(c.ta_target_factor, 0.5f, 2.0f));
     Log("level %d-%d: %zu exit(s), %zu checkpoint(s), route %.0f m, Time Attack target %s", g_ep, g_lvl, g_exits.size(),

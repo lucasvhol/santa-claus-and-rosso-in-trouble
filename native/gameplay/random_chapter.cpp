@@ -52,6 +52,7 @@ struct Info {
     std::string sections;
     float exit[5][3] = {};
     bool exitKnown[5] = {};
+    std::string tag;   // the pages' name suffix (lmaps_601_00_<tag>), empty: plain names
 };
 bool ReadInfo(const std::wstring& path, Info& out) {
     std::ifstream in(path);
@@ -63,6 +64,7 @@ bool ReadInfo(const std::wstring& path, Info& out) {
         ss >> key;
         if (key == "seed") ss >> std::hex >> out.seed;
         else if (key == "sections") ss >> out.sections;
+        else if (key == "tag") ss >> out.tag;
         else if (key == "exit") {
             int n = 0;
             float x = 0, y = 0, z = 0;
@@ -89,6 +91,63 @@ bool g_skipPending = false;
 void Notify(const std::string& text, double seconds) {
     g_notice = text;
     g_noticeUntil = g_lastNow + seconds;
+}
+
+// ---- the lightmap page names ----------------------------------------------------------------------
+// Renderer vtable 0x64EBEC, slot +0x50 (0x51E560): create a texture by name (thiscall, 8 arguments, the
+// first a std::string). The name is the bare page name the level loader builds ("lmaps_%s_%.2d", 0x691E34).
+constexpr uint32_t kRvaRendererCreateSlot = 0x24EC3C;   // 0x64EC3C - 0x400000
+constexpr uint32_t kRvaRendererCreate = 0x11E560;
+struct MsvcString {                 // std::string, MSVC x86 release layout
+    union { char buf[16]; char* ptr; };
+    uint32_t size, cap;
+    const char* c_str() const { return cap >= 16 ? ptr : buf; }
+};
+using CreateByNameFn = uint32_t(__fastcall*)(void*, void*, MsvcString*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+CreateByNameFn g_realCreate = nullptr;
+char g_tag[4] = {};                 // the installed chapter's page tag (2 characters), read by the hook
+bool g_hooked = false;
+
+bool IsRandomPage(const char* n, uint32_t len) {
+    // lmaps_60N_PP, N 1-4, PP two digits
+    return len == 12 && strncmp(n, "lmaps_60", 8) == 0 && n[8] >= '1' && n[8] <= '4' && n[9] == '_' && n[10] >= '0' && n[10] <= '9' &&
+           n[11] >= '0' && n[11] <= '9';
+}
+
+uint32_t __fastcall CreateByNameHook(void* self, void* edx, MsvcString* name, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,
+                                     uint32_t a6, uint32_t a7, uint32_t a8) {
+    if (name && g_tag[0] && name->size == 12 && IsRandomPage(name->c_str(), name->size)) {
+        MsvcString tagged{};
+        memcpy(tagged.buf, name->c_str(), 12);
+        tagged.buf[12] = '_';
+        tagged.buf[13] = g_tag[0];
+        tagged.buf[14] = g_tag[1];
+        tagged.buf[15] = 0;
+        tagged.size = 15;
+        tagged.cap = 15;
+        return g_realCreate(self, edx, &tagged, a2, a3, a4, a5, a6, a7, a8);
+    }
+    return g_realCreate(self, edx, name, a2, a3, a4, a5, a6, a7, a8);
+}
+
+void SetTag(const std::string& t) {
+    g_tag[0] = t.size() == 2 ? t[0] : 0;
+    g_tag[1] = t.size() == 2 ? t[1] : 0;
+}
+
+// A tag no page of this game session has had: names the renderer may still hold are never reused.
+std::vector<std::string> g_usedTags;
+std::string NewTag(const std::string& avoid) {
+    static uint32_t n = GetTickCount() * 2654435761u;
+    static const char kDigits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    for (;;) {
+        ++n;
+        std::string t{ kDigits[(n >> 8) % 36], kDigits[n % 36] };
+        if (t == avoid) continue;
+        bool used = false;
+        for (auto& u : g_usedTags) used |= u == t;
+        if (!used) { g_usedTags.push_back(t); return t; }
+    }
 }
 
 std::string LastLogLine() {
@@ -171,15 +230,33 @@ void DeleteAll(const std::wstring& dir, const wchar_t* pattern) {
 }
 
 // The staged chapter into bin_win32 (the levels and their own lightmap pages).
-bool Install() {
+bool InstallStaged() {
     Info info;
     if (!ReadInfo(Staging() + L"\\chapter.txt", info)) return false;
     DeleteAll(TexDir(), L"lmaps_60?_*.dds");   // pages of the last chapter (it may have had more)
     const int levels = MoveAll(Staging() + L"\\levels", LevelsDir(), L"60?.*");
+    // Each chapter's pages get their own names (see CreateByNameHook): lmaps_601_00_<tag>.dds.
+    if (g_hooked) info.tag = NewTag(g_current.tag);
+    if (!info.tag.empty()) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((Staging() + L"\\textures\\lmaps_60?_??.dds").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            const std::wstring wt(info.tag.begin(), info.tag.end());
+            do {
+                std::wstring nm = fd.cFileName;   // lmaps_601_00.dds
+                if (nm.size() != 16) continue;
+                MoveFileExW((Staging() + L"\\textures\\" + nm).c_str(),
+                            (Staging() + L"\\textures\\" + nm.substr(0, 12) + L"_" + wt + L".dds").c_str(), MOVEFILE_REPLACE_EXISTING);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        std::ofstream(Staging() + L"\\chapter.txt", std::ios::app) << "tag " << info.tag << "\n";
+    }
     const int pages = MoveAll(Staging() + L"\\textures", TexDir(), L"lmaps_60?_*.dds");
     if (!MoveFileExW((Staging() + L"\\chapter.txt").c_str(), CurrentInfoPath().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) return false;
     g_ready = false;
     g_current = info;
+    SetTag(info.tag);
     // Variety: this chapter's sections join the recent ones (the last two chapters), which the next
     // builds only use again when nothing else fits.
     std::vector<std::string> recent;
@@ -199,11 +276,22 @@ bool Install() {
 
 } // namespace
 
+void Install() {
+    if (!game::CallsReady()) { Log("unknown game build: Random chapter pages keep plain names"); return; }
+    void** slot = game::Rva<void*>(kRvaRendererCreateSlot);
+    if (*slot != game::Rva<void>(kRvaRendererCreate)) { Log("renderer table differs: Random chapter pages keep plain names"); return; }
+    g_realCreate = reinterpret_cast<CreateByNameFn>(*slot);
+    g_hooked = game::PatchPointer(slot, reinterpret_cast<void*>(&CreateByNameHook));
+    Log(g_hooked ? "lightmap page names hooked (renderer +0x50)" : "could not hook the renderer: Random chapter pages keep plain names");
+}
+
 void Frame(double now) {
     g_lastNow = now;
     if (!g_init) {
         g_init = true;
         ReadInfo(CurrentInfoPath(), g_current);
+        SetTag(g_current.tag);
+        if (!g_current.tag.empty()) g_usedTags.push_back(g_current.tag);
         Info staged;
         g_ready = ReadInfo(Staging() + L"\\chapter.txt", staged);
         if (g_current.seed) Log("chapter on disk: %08X; next chapter %s", g_current.seed, g_ready ? "ready" : "to be built");
@@ -231,7 +319,7 @@ bool Start() {
         Log("replaying chapter %08X", g_current.seed);
         return true;
     }
-    if (g_ready && Install()) {
+    if (g_ready && InstallStaged()) {
         if (!g_proc) { g_fails = 0; Launch(g_lastNow); }   // the one after, while this one plays
         return true;
     }
@@ -254,6 +342,12 @@ bool InRandomLevel(int* level) {
 }
 
 uint32_t Seed() { return g_current.seed; }
+
+bool ExitOf(int level, float out[3]) {
+    if (level < 1 || level > 4 || !g_current.exitKnown[level]) return false;
+    for (int k = 0; k < 3; ++k) out[k] = g_current.exit[level][k];
+    return true;
+}
 
 std::wstring Status() {
     wchar_t b[96];

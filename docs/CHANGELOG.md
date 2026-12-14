@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — v9.1: Random chapter fixes
+
+- **Black parts on Random levels** (tree crowns, mushroom caps, snow patches, parts of floor tiles), fixed. The
+  game keeps textures by name for the whole session, so a second Random chapter drew its pieces on the first
+  chapter's lightmap pages. Each chapter's pages now get their own names (`lmaps_601_00_<tag>.dds`); the mod
+  adds the tag when the game asks for the page.
+- **Swings carry Santa while he walks.** In the original game Santa was left behind on a swinging board as
+  soon as he moved. The mod now adds the board's motion when neither the game nor PhysX does, and keeps him in
+  contact with the board (the earlier santa-patcher swing fix). A fix: no setting.
+- Ranks in Random levels: the mode code found no exit there (0 exits in the log), so a Random level never
+  finished with a rank. The exit now comes from the chapter's own file. Other levels without an exit element
+  log which element kinds they have.
+
 ## Unreleased — v9: Random chapter
 
 - **Random** is a sixth row on the chapter select. It plays a new four-level chapter put together from

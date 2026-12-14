@@ -680,6 +680,92 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
 
 // Old (copied pages) against relit: the windows where the two pictures differ most, each written as
 // old | relit | difference (grey = same, darker = relit darker, brighter = relit brighter).
+// Every .lmd entry's rectangle measured on its page: mean and darkest green, by element. Entries whose
+// rectangle is mostly black (mean < 40 of 255) are listed one by one.
+int LmAudit(const std::wstring& dir, const std::wstring& levelsDir, int n) {
+    GameData g;
+    if (!OpenGame(dir, g)) return 1;
+    auto readAny = [&](const std::string& path, std::string& data) {
+        if (!levelsDir.empty()) {
+            std::wstring f = levelsDir + L"\\" + W(path.c_str());
+            std::replace(f.begin(), f.end(), L'/', L'\\');
+            std::ifstream in(f, std::ios::binary);
+            if (in) { data.assign(std::istreambuf_iterator<char>(in), {}); return true; }
+        }
+        return g.Read(path, data);
+    };
+    std::string et, pt;
+    g.Read("settings/elements.txt", et);
+    g.Read("settings/physics.txt", pt);
+    const auto el = levelwalk::LoadElements(et, pt);
+    char base[32];
+    snprintf(base, sizeof base, "levels/%03d", n);
+    std::string dat, lmdFile, raw, err;
+    Level lv; Lightmap lm;
+    if (!readAny(std::string(base) + ".dat", dat) || !readAny(std::string(base) + ".lmd", lmdFile) || !Unpack(dat, raw, &lv, err) ||
+        !ParseLightmap(lmdFile, lm, err)) { fprintf(stderr, "level %d unreadable\n", n); return 1; }
+    std::vector<bk::Page> pages(lm.pages.size());
+    for (size_t p = 0; p < lm.pages.size(); ++p) {
+        std::string dds;
+        if (!readAny("textures/" + lm.pages[p] + ".dds", dds) || !bk::DecodePage(dds, pages[p])) fprintf(stderr, "page %s missing\n", lm.pages[p].c_str());
+    }
+    std::unordered_map<int32_t, size_t> recOf;
+    for (size_t i = 0; i < lv.records.size(); ++i) if (lv.records[i].kind == 1 && lv.records[i].index >= 0) recOf[lv.records[i].index] = i;
+    struct Agg { int entries = 0, dark = 0; double mean = 0; };
+    std::map<std::string, Agg> by;
+    int dark = 0, unknown = 0;
+    for (const LightEntry& e : lm.entries) {
+        auto it = recOf.find(int32_t(e.record));
+        std::string name = "?";
+        if (it == recOf.end()) ++unknown;
+        else name = el.Get(lv.records[it->second].element).name;
+        double sum = 0; int cnt = 0, lo = 255;
+        if (e.page < pages.size() && pages[e.page].w) {
+            const bk::Page& pg = pages[e.page];
+            const int x0 = int(e.x * pg.w), y0 = int(e.y * pg.h), x1 = int((e.x + e.w) * pg.w), y1 = int((e.y + e.h) * pg.h);
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) { const int v = pg.At(x, y); sum += v; ++cnt; lo = std::min(lo, v); }
+        }
+        const double mean = cnt ? sum / cnt : -1;
+        Agg& a = by[name];
+        ++a.entries; a.mean += mean;
+        if (mean < 40) {
+            ++a.dark; ++dark;
+            printf("dark  rec %6u part %u page %u rect %.4f %.4f %.4f %.4f  mean %.0f min %d  %s\n", e.record, e.part, e.page, e.x, e.y, e.w, e.h,
+                   mean, lo, name.c_str());
+        }
+    }
+    // Pieces whose entries don't cover every part of their mesh (the game draws those parts black?).
+    {
+        Kit kit;
+        kit.el = el;
+        std::map<std::string, std::pair<int, int>> missing;   // element -> (pieces short, pieces with entries)
+        std::unordered_map<int32_t, std::set<uint32_t>> parts;
+        for (const LightEntry& e : lm.entries) parts[int32_t(e.record)].insert(e.part);
+        for (size_t i = 0; i < lv.records.size(); ++i) {
+            const Record& r = lv.records[i];
+            if (r.kind != 1) continue;
+            const auto& info = el.Get(r.element);
+            const Mesh* m = kit.MeshOf(g, info.resource);
+            if (!m || m->skinned) continue;
+            auto it = parts.find(r.index);
+            const int have = it == parts.end() ? 0 : int(it->second.size());
+            auto& mc = missing[info.name];
+            if (have) ++mc.second;
+            if (have != int(m->parts.size())) {
+                ++mc.first;
+                if (getenv("SCIT_AUDIT_ALL")) printf("parts rec %6d %-32s has %d of %zu\n", r.index, info.name.c_str(), have, m->parts.size());
+            }
+        }
+        printf("\n%-40s %10s %10s\n", "element (parts not all lit)", "short", "with lmd");
+        for (auto& [k, v] : missing) if (v.first) printf("%-40s %10d %10d\n", k.c_str(), v.first, v.second);
+    }
+    printf("\n%-40s %8s %6s %6s\n", "element", "entries", "dark", "mean");
+    for (auto& [k, a] : by) printf("%-40s %8d %6d %6.0f\n", k.c_str(), a.entries, a.dark, a.mean / a.entries);
+    printf("%d entries, %d dark, %d without a record\n", int(lm.entries.size()), dark, unknown);
+    return 0;
+}
+
 int ViewPair(const std::wstring& dir, const std::wstring& a, const std::wstring& b, int n, const std::wstring& out, float px, int count) {
     Img A, B;
     if (View(dir, a, n, L"", px, &A) || View(dir, b, n, L"", px, &B) || A.w != B.w || A.h != B.h) { fprintf(stderr, "render failed\n"); return 1; }
@@ -745,6 +831,7 @@ int main(int argc, char** argv) {
         return BakePiece(dir, atoi(argv[3]), atoi(argv[4]), float(atof(argv[5])), atoi(argv[6]), float(atof(argv[7])),
                          float(atof(argv[8])), W(argv[9]));
     if (cmd == "partmap") return PartMap(dir);
+    if (cmd == "lmaudit" && argc > 4) return LmAudit(dir, W(argv[3]), atoi(argv[4]));   // <bin_win32 or -> <NNN>
     if (cmd == "viewpair" && argc > 6)   // <old dir> <relit dir> <NNN> <out prefix> [px per m] [windows]
         return ViewPair(dir, W(argv[3]), W(argv[4]), atoi(argv[5]), W(argv[6]), argc > 7 ? float(atof(argv[7])) : 10.f, argc > 8 ? atoi(argv[8]) : 6);
     if (cmd == "view" && argc > 5)   // <levelsDir or -> <NNN> <out.bmp> [px per m]

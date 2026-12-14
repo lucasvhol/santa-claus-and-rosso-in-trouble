@@ -64,7 +64,7 @@ if (Test-Path $levelsDir) {
     $randomFiles += Get-ChildItem $levelsDir -File | Where-Object { $_.Name -in @("random_chapter.txt", "random_recent.txt") }
 }
 if (Test-Path $texDir) {
-    $randomFiles += Get-ChildItem $texDir -File -Filter "lmaps_60?_*.dds" | Where-Object { $_.Name -match '^lmaps_60[1-4]_\d\d\.dds$' }
+    $randomFiles += Get-ChildItem $texDir -File -Filter "lmaps_60?_*.dds" | Where-Object { $_.Name -match '^lmaps_60[1-4]_\d\d(_[0-9a-z]{2})?\.dds$' }
 }
 foreach ($f in $randomFiles) {
     if ($DryRun) { Write-Host "[DRY-RUN] Would remove $($f.FullName)" } else { Remove-Item $f.FullName -Force; Write-Host "Removed $($f.FullName)" }

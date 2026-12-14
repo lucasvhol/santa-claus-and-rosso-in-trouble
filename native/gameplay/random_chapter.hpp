@@ -17,12 +17,19 @@ namespace scit::gameplay::random_chapter {
 
 constexpr int kEpisode = 6;
 
+// Once at startup (exact build only): the renderer hook that gives each chapter's lightmap pages their own
+// names. The game keeps textures by name (renderer 0x51E560 -> lookup 0x51ED70, count at entry +0x3C);
+// a page still held from the last chapter would be drawn on this chapter's pieces otherwise.
+void Install();
+
 void Frame(double now);   // every frame: starts / watches the builder
 // "Random" picked: puts the chapter in place. False (with a notice shown) if none is ready yet.
 bool Start();
 
 bool InRandomLevel(int* level = nullptr);   // 1..4
-uint32_t Seed();                            // the chapter on disk; 0 = none
+uint32_t Seed();
+// The exit of Random level 1-4 as the generator placed it (false if unknown).
+bool ExitOf(int level, float out[3]);                            // the chapter on disk; 0 = none
 std::wstring Status();                      // next chapter: "Ready", "Preparing 35 s", ...
 std::wstring CurrentText();                 // "Seed 1234ABCD" or "None yet"
 
