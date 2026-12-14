@@ -100,14 +100,17 @@ bit 0 = consumed (picked up / defeated, restored by a respawn), bit 1 = inactive
 - Floor tiles are 3 m kits; per tile type, each side is either always or never continued by ground (the
   learned open-side mask), which is how the generator picks edge tiles.
 
-## Moving boards (v9.1)
-PhysX's controller follows the vertical motion of what it stands on, the horizontal motion only when the
-game's behaviour callback allows riding (`eCCT_CAN_RIDE_ON_OBJECT`). On the swings Santa was left behind
-while walking. The move hook (moves.cpp) adds the board's step (`PxControllerState::deltaXP`, dynamic actors,
-concrete type 5) unless the game's own move already contains it (game move minus the eased move velocity at
-NX+0x18 times dt) or PhysX is measured to add it itself (controller getPosition, slot 4, before and after),
-plus 0.15 m of downward reach (santa-patcher's swing fix). Log lines `board: ...` for the first steps of each
-board contact.
+## Moving boards (v9.2)
+Swings (`CCTBehaviour RideOn`, kinematic pendulums), movers and rotating trunks are dynamic actors (concrete
+type 5). PhysX's ride (Controller::move 0x56AE90 calls 0x56A8D0) carries a standing controller by the motion
+of a contact point it stores in the controller (+0x118.., refreshed only when the touched object is found
+again, once per scene timestamp), so a walking Santa was left behind. `PxControllerState::deltaXP` is that
+stored offset, not the step's motion: v9.1 added it and over-carried.
+v9.2 (moves.cpp) keeps Santa's place in the touched shape's frame: the shape's world pose comes from the same
+call PhysX uses (cdecl 0x56DED0: out PxTransform, shape, actor). Each step the move gets (place now) − (Santa
+now) − (what PhysX carried last step); after the move the place becomes his new position minus nothing but
+his own walking. Blocked sideways or more than 0.3 m off: the place resets to where he is. Plus 0.15 m of
+downward reach to keep contact. Log lines `board: ...` for the first steps of each board contact.
 
 ## Scene rays and animation (v7)
 Rays: `PxController::getScene()` = Santa's controller vtable slot 19; `PxScene::raycast` = scene vtable slot 86

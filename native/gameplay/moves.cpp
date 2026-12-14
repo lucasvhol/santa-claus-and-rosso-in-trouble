@@ -387,16 +387,45 @@ Hooked g_hooked[2];
 int g_numHooked = 0;
 std::atomic<uint32_t> g_steps{ 0 };
 
-// v9 fix: riding moving boards (swings). PhysX moves a standing controller with the vertical motion of
-// what it stands on, but its horizontal motion only when the game's behaviour callback allows riding
-// (eCCT_CAN_RIDE_ON_OBJECT); on the swings Santa was left behind as soon as he walked. The board's motion
-// in the last step is in the controller state (deltaXP, once per 60 Hz step = once per move here).
-constexpr uint16_t kPxRigidDynamic = 5;   // PxConcreteType::eRIGID_DYNAMIC (dynamic and kinematic actors)
-constexpr float kRideSnap = 0.15f;        // extra downward reach on a moving board (santa-patcher's swing fix)
-constexpr uint32_t kNXMoveVelocity = 0x18;   // the eased move velocity SetMoveTarget keeps (vec3)
-int g_rideLog = 0;                         // diagnostics lines left for this board contact
-bool g_onBoard = false;
-bool g_physxRides = false;                 // this contact: PhysX already carries Santa (measured)
+// v9.2 fix: riding moving boards (swings, movers, rotating trunks). PhysX carries a standing controller
+// with the board (Controller::move 0x56AE90 -> ride 0x56A8D0), but measured from a contact point it only
+// stores when it finds a new touched object, once per scene step; walking on a swing left Santa behind.
+// The mod holds Santa's place on the board itself: his position in the board's frame (the touched shape's
+// world pose, the same call PhysX uses: 0x56DED0), moved by his own walking, and each step he is put where
+// that point is now. What PhysX carried in the last step (measured) is taken off, so it is never doubled.
+constexpr uint32_t kRvaShapeGlobalPose = 0x16DED0;   // cdecl PxTransform* (PxTransform* out, PxShape*, PxRigidActor*)
+constexpr uint16_t kPxRigidDynamic = 5;               // PxConcreteType::eRIGID_DYNAMIC (dynamic and kinematic actors)
+constexpr float kRideSnap = 0.15f;                    // extra downward reach on a moving board (santa-patcher's swing fix)
+struct PxTransform { float qx, qy, qz, qw, px, py, pz; };
+using ShapePoseFn = PxTransform*(__cdecl*)(PxTransform*, void*, void*);
+bool ShapePose(void* shape, void* actor, PxTransform& out) {
+    __try {
+        reinterpret_cast<ShapePoseFn>(game::Base() + kRvaShapeGlobalPose)(&out, shape, actor);
+        return std::isfinite(out.px) && std::isfinite(out.qw);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// q * v * q^-1 and its inverse.
+void Rotate(const PxTransform& t, const double v[3], double o[3], bool inverse) {
+    const double qx = inverse ? -t.qx : t.qx, qy = inverse ? -t.qy : t.qy, qz = inverse ? -t.qz : t.qz, qw = t.qw;
+    const double tx = 2 * (qy * v[2] - qz * v[1]), ty = 2 * (qz * v[0] - qx * v[2]), tz = 2 * (qx * v[1] - qy * v[0]);
+    o[0] = v[0] + qw * tx + (qy * tz - qz * ty);
+    o[1] = v[1] + qw * ty + (qz * tx - qx * tz);
+    o[2] = v[2] + qw * tz + (qx * ty - qy * tx);
+}
+void ToWorld(const PxTransform& t, const double l[3], double w[3]) {
+    Rotate(t, l, w, false);
+    w[0] += t.px; w[1] += t.py; w[2] += t.pz;
+}
+void ToLocal(const PxTransform& t, const double w[3], double l[3]) {
+    const double d[3] = { w[0] - t.px, w[1] - t.py, w[2] - t.pz };
+    Rotate(t, d, l, true);
+}
+struct Board {
+    void* shape = nullptr;
+    double local[3] = {};     // where Santa should be, in the board's frame
+    double physx[2] = {};     // what PhysX carried in the last step (x, z)
+    int logLeft = 0;
+} g_board;
 int g_posCheck = 0;                        // controller getPosition: 0 unchecked, 1 usable, -1 not
 using GetPosFn = const double*(__fastcall*)(const void* self, void* edx);
 bool ControllerPos(void* self, double out[3]) {
@@ -420,36 +449,25 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
 
     PxVec3 d = *disp;
     const float dt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
-    // v9 fix: moving boards. What the game asked for beyond Santa's own walking tells whether it already
-    // carries him (it does nothing of the kind on the swings; then the board's step is added here).
-    PxVec3 ride{ 0.f, 0.f, 0.f };
+    // v9.2 fix: moving boards (see Board).
+    PxTransform boardPose{};
     bool board = false, boardSnap = false;
+    double boardP0[3] = {};
     {
         PxControllerState st{};
         h->getState(self, nullptr, &st);
         uint32_t type = 0;
-        const float bx = st.deltaXP.x, bz = st.deltaXP.z;
-        const float m2 = bx * bx + st.deltaXP.y * st.deltaXP.y + bz * bz;
-        board = (st.collisionFlags & eCOLLISION_DOWN) && st.touchedActor && !st.standOnAnotherCCT &&
-                game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, type) && uint16_t(type) == kPxRigidDynamic && m2 > 1e-8f &&
-                m2 < 1.0f;   // more than 1 m in one step is a teleport or a respawn, not a board
-        if (board) {
-            if (!g_onBoard) { g_rideLog = 6; g_physxRides = false; }
-            float vx = 0.f, vz = 0.f;
-            if (uint8_t* nx = game::NX()) { game::ReadF(nx + kNXMoveVelocity, vx); game::ReadF(nx + kNXMoveVelocity + 8, vz); }
-            const float rx = disp->x - vx * dt, rz = disp->z - vz * dt;
-            const bool gameCarries = (rx - bx) * (rx - bx) + (rz - bz) * (rz - bz) < 0.25f * (bx * bx + bz * bz);
-            const bool rising = st.isMovingUp || disp->y > 0.f;
-            if (!gameCarries && !rising && !g_physxRides) ride = { bx, 0.f, bz };
-            boardSnap = !rising;
-            if (g_rideLog > 0) {
-                --g_rideLog;
-                Log(LogLevel::Info, "board: step (%.3f %.3f %.3f), game move (%.3f %.3f %.3f), walk (%.3f %.3f)%s", double(bx),
-                    double(st.deltaXP.y), double(bz), double(disp->x), double(disp->y), double(disp->z), double(vx * dt), double(vz * dt),
-                    gameCarries ? " - the game carries" : (rising ? " - jumping" : " - carried by the mod"));
-            }
+        board = (st.collisionFlags & eCOLLISION_DOWN) && st.touchedShape && st.touchedActor && !st.standOnAnotherCCT &&
+                game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, type) && uint16_t(type) == kPxRigidDynamic &&
+                g_posCheck >= 0 && ShapePose(st.touchedShape, st.touchedActor, boardPose) && ControllerPos(self, boardP0);
+        if (board && st.touchedShape != g_board.shape) {
+            g_board = Board{};
+            g_board.shape = st.touchedShape;
+            ToLocal(boardPose, boardP0, g_board.local);
+            g_board.logLeft = 4;
         }
-        g_onBoard = board;
+        if (!board) g_board.shape = nullptr;
+        boardSnap = board && !(st.isMovingUp || disp->y > 0.f);
     }
     const auto& c = Cfg();
     const bool on = c.gameplay_enabled && c.dash_enabled;
@@ -674,28 +692,44 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         }
     }
 
+    double walk[2] = { d.x, d.z }, boardCarry[2] = { 0, 0 };
     if (board) {
-        d.x += ride.x;
-        d.z += ride.z;
+        double want[3];
+        ToWorld(boardPose, g_board.local, want);
+        boardCarry[0] = (want[0] - boardP0[0]) - g_board.physx[0];
+        boardCarry[1] = (want[2] - boardP0[2]) - g_board.physx[1];
+        const double c2 = boardCarry[0] * boardCarry[0] + boardCarry[1] * boardCarry[1];
+        if (c2 > 0.6 * 0.6) boardCarry[0] = boardCarry[1] = 0;   // too far: a respawn or a push, start again below
+        d.x += float(boardCarry[0]);
+        d.z += float(boardCarry[1]);
         if (boardSnap && d.y <= 0.f) d.y -= kRideSnap;   // keeps contact: the sweep stops at the board's top
     }
-    double boardP0[3] = {};
-    const bool measure = board && (ride.x != 0.f || ride.z != 0.f) && g_posCheck >= 0 && ControllerPos(self, boardP0);
     CollisionFlags* r = h->orig(self, edx, ret, &d, minDist, elapsedTime, filters, obstacles);
-    if (measure && r && !(r->bits & eCOLLISION_SIDES)) {
+    if (board && r) {
         double p1[3];
         if (ControllerPos(self, p1)) {
             if (g_posCheck == 0) {
                 game::Vec3 pp{};
                 const bool ok = std::isfinite(p1[1]) && game::GetPos(pp) && std::fabs(p1[0] - pp.x) < 3.0 && std::fabs(p1[2] - pp.z) < 3.0;
                 g_posCheck = ok ? 1 : -1;
-                Log(LogLevel::Info, "board: controller position %s", ok ? "readable" : "unreadable (no ride check)");
+                Log(LogLevel::Info, "board: controller position %s", ok ? "readable" : "unreadable (boards left to the game)");
             }
-            // Moved by what was asked plus the board's step again: PhysX rides here itself. Stop adding.
-            const double ex = (p1[0] - boardP0[0]) - d.x, ez = (p1[2] - boardP0[2]) - d.z;
-            if (g_posCheck == 1 && (ex - ride.x) * (ex - ride.x) + (ez - ride.z) * (ez - ride.z) < 0.25 * (ride.x * ride.x + ride.z * ride.z)) {
-                g_physxRides = true;
-                Log(LogLevel::Info, "board: PhysX carries Santa on this one already - the mod leaves it alone");
+            // PhysX's own carry this step: the move beyond what was asked.
+            g_board.physx[0] = (p1[0] - boardP0[0]) - double(d.x);
+            g_board.physx[1] = (p1[2] - boardP0[2]) - double(d.z);
+            double want[3];
+            ToWorld(boardPose, g_board.local, want);
+            const double target[3] = { want[0] + walk[0], p1[1], want[2] + walk[1] };
+            const double ex = p1[0] - target[0], ez = p1[2] - target[2];
+            // Blocked (a wall, the board's edge) or pushed: Santa's place on the board is where he is now.
+            const bool resync = (r->bits & eCOLLISION_SIDES) || ex * ex + ez * ez > 0.3 * 0.3 ||
+                                g_board.physx[0] * g_board.physx[0] + g_board.physx[1] * g_board.physx[1] > 0.6 * 0.6;
+            if (resync) g_board.physx[0] = g_board.physx[1] = 0;
+            ToLocal(boardPose, resync ? p1 : target, g_board.local);
+            if (g_board.logLeft > 0) {
+                --g_board.logLeft;
+                Log(LogLevel::Info, "board: carry (%.3f %.3f), PhysX carried (%.3f %.3f), walk (%.3f %.3f)%s", boardCarry[0], boardCarry[1],
+                    g_board.physx[0], g_board.physx[1], walk[0], walk[1], resync ? ", place reset" : "");
             }
         }
     }

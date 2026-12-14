@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — v9.2: quick Random chapters, swings fixed
+
+- **Random chapters build in about half a minute at idle priority** instead of over a minute at full load. The
+  relighting uses fewer rays (20) and a coarser grid on large pieces (every 8 texels, every 4 on small ones),
+  4 threads at most, idle CPU priority and background disk priority; the look is the same in side-by-side
+  renders. The next chapter is still built ahead while the current one plays.
+- **Swings really carry Santa now.** v9.1 added the wrong motion (PhysX's stored contact offset, not the
+  board's step). The mod now keeps Santa's place on the board from the board's own position each step, so he
+  rides along while standing or walking, and leaves it alone where PhysX already carries him.
+
 ## Unreleased — v9.1: Random chapter fixes
 
 - **Black parts on Random levels** (tree crowns, mushroom caps, snow patches, parts of floor tiles), fixed. The
@@ -26,7 +36,7 @@
   gets its own lightmap pages.
 - **Clean ground edges.** Floor tiles that lost a neighbour at a cut are swapped for the same kit's edge,
   corner or end tile (snow, grass, pavement, ice ...), turned to fit, and lit for their new place.
-- Chapters are built in the background by `scit-random.exe` (about a minute, below normal priority) while
+- Chapters are built in the background by `scit-random.exe` (about a minute at first, half a minute since v9.2) while
   you play, so the next one is ready when you pick Random. The last two chapters' sections are held back
   for variety.
 - **Mod Options > Random chapter**: play a new chapter or the last one again, the current seed, the state

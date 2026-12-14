@@ -26,7 +26,8 @@ using level::Lightmap;
 using level::Record;
 
 constexpr int kPageBlocks = 512;   // 2048 texels: the game's page size
-constexpr int kMaxPages = 27;      // the most any original level uses (204)
+constexpr int kMaxPages = 27;
+constexpr int kCoarseMin = 160;     // texels: rectangles at least this big are sampled at the full step      // the most any original level uses (204)
 constexpr float kCell = 8.f;       // neighbour grid
 
 struct Box { V3 lo, hi; };
@@ -403,6 +404,9 @@ bool Relighter::Apply(levelgen::Chapter& ch, std::vector<RelightReport>& reports
                 const auto& ps = pageSize[srcPage[e.page]];
                 const float W = float(ps.first * 4), H = float(ps.second * 4);
                 const float x0 = e.x * W, y0 = e.y * H, w = e.w * W, h = e.h * H;
+                // Sample spacing: `step` texels on large rectangles (floors, walls: most of the work); half that on
+                // small ones (tree crowns, mushrooms), whose narrow lightmap islands a coarse grid would miss.
+                const int step = std::min(w, h) >= float(kCoarseMin) ? this->step : std::max(2, this->step / 2);
                 before.clear();
                 after.clear();
                 bk::SampleRect(mesh->parts[size_t(mp)], I.PlacementOf(rs, s->placed.rot[size_t(mv[i].r)]), x0, y0, w, h, step, before);

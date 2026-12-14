@@ -174,7 +174,7 @@ void Launch(double now) {
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(Builder().c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr,
+    if (!CreateProcessW(Builder().c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS, nullptr,
                         GameDir().c_str(), &si, &pi)) {
         ++g_fails;
         g_retryAt = now + 30.0 * g_fails;
@@ -329,7 +329,7 @@ bool Start() {
         return true;
     }
     if (g_noBuilder) Notify("Random chapter: scit-random.exe is missing (reinstall the mod)", 6.0);
-    else if (g_proc) Notify("Preparing the Random chapter... about a minute, then pick Random again", 6.0);
+    else if (g_proc) Notify("Preparing the Random chapter... about half a minute, then pick Random again", 6.0);
     else Notify("The Random chapter could not be built (see scit-enhanced.log)", 6.0);
     return false;
 }
@@ -377,7 +377,7 @@ std::string Notice(double now) {
         char buf[32]{};
         return GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf) && strstr(buf, "randomnotice");
     }();
-    if (preview) return "Preparing the Random chapter... about a minute, then pick Random again";
+    if (preview) return "Preparing the Random chapter... about half a minute, then pick Random again";
     return now < g_noticeUntil ? g_notice : std::string();
 }
 

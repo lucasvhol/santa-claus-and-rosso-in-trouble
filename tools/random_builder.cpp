@@ -58,8 +58,9 @@ int wmain(int argc, wchar_t** argv) {
         fprintf(stderr, "usage: scit-random <game dir> <seed hex> <staging dir> [recent file]\n");
         return 2;
     }
-    // Background work: below the game in every way.
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    // Background work: below the game in every way (idle CPU priority, low disk and memory priority).
+    SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN);
+    SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
     const std::wstring gameDir = argv[1], staging = argv[3];
     const uint32_t seed0 = uint32_t(wcstoul(argv[2], nullptr, 16));
     CreateDirectoryW(staging.c_str(), nullptr);
@@ -104,7 +105,8 @@ int wmain(int argc, wchar_t** argv) {
     Log("%s", buf);
 
     scit::random::Relighter relight;
-    relight.threads = int(std::max(1u, std::thread::hardware_concurrency() > 4 ? std::thread::hardware_concurrency() - 2 : 2u));
+    // A few threads only: the game keeps its cores; a chapter takes about half a minute this way.
+    relight.threads = int(std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u));
     std::vector<scit::random::RelightReport> rr;
     if (!relight.Load(read, err) || !relight.Apply(ch, rr, err)) { Log("relight: %s", err); return 1; }
     snprintf(buf, sizeof buf, "relit in %.0f ms", ms());

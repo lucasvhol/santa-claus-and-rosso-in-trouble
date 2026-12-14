@@ -30,8 +30,8 @@ public:
 
     // Bake settings (calibrated with scit_level_tool bakegate on the 20 chapter levels).
     float distance = 12.f;
-    int rays = 48;
-    int step = 4;
+    int rays = 20;     // v9.2: 48 -> 20 and step 4 -> 8 (half on small pieces): about 6 times less work,
+    int step = 8;      // the same look (scit_level_tool viewpair against the old settings)
     int threads = 0;   // 0: all hardware threads (up to 8)
 
     struct Impl;

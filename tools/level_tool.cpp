@@ -138,6 +138,8 @@ int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bo
     if (!levelgen::BuildChapter(Reader(g), seed, ch, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
     const auto t1 = std::chrono::steady_clock::now();
     scit::random::Relighter relight;
+    // Experiments: SCIT_RELIGHT="rays step distance threads".
+    if (const char* e = getenv("SCIT_RELIGHT")) sscanf(e, "%d %d %f %d", &relight.rays, &relight.step, &relight.distance, &relight.threads);
     std::vector<scit::random::RelightReport> rr;
     if (relit && (!relight.Load(Reader(g), err) || !relight.Apply(ch, rr, err))) { fprintf(stderr, "relight: %s\n", err.c_str()); return 1; }
     if (!relit)   // the old way, for comparison: source pages copied under the level's names (no lifts)
