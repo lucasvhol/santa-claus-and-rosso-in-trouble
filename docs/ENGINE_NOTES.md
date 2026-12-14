@@ -27,9 +27,12 @@ Level elements: `[[world+0x1B8]+0x1CC3BC]+4`, next +0x6C, type +0x4 (behaviour +
 ## Rendering
 Lost-device recovery at 0x4D8B54: Present → D3DERR_DEVICELOST → TestCooperativeLevel → D3DERR_DEVICENOTRESET
 → 0x4D9F00 (release, Reset, recreate). The mod uses it for live display changes.
-The game draws with vertex shaders and never sends a fixed-function view or projection. v10 finds the camera
-(view x projection) among each frame's `SetVertexShaderConstantF` blocks (`rendering/world_camera`, from
-santa-patcher): the block that puts Santa ahead at the camera distance and keeps doing so after he moved 5 m.
+The game draws with vertex shaders and never sends a fixed-function view or projection. Camera::Update
+(0x4241A0, ecx = camera) ends with the look-at 0x4765E0 on the sub-object at cam+0x20 (args: wanted eye,
+target): target at cam+0x34, yaw +0x40, pitch +0x44, distance +0x48 (capped by +0x4C), eye at cam+0x28;
+cam+0x24 is the FOV in radians. `rendering/world_camera` (v10.1) builds the view from eye / target and
+measures the projection as (view)^-1 x an uploaded matrix that comes out projection-shaped (v10 guessed the
+whole camera from uploads and was unsteady).
 
 ## Audio
 Sound categories (config `volume` table 0x6734D8): Interface 0, FX 1, Ambient 2, Music 3, Voices 4.

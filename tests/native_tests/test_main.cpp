@@ -12,6 +12,7 @@
 #include "random/tiles.hpp"
 #include "random/levelgen.hpp"
 #include "gameplay/ghost.hpp"
+#include "rendering/world_camera.hpp"
 #include "game/game_api.hpp"
 #include <string>
 #include <windows.h>
@@ -628,6 +629,28 @@ int TestRandomV9() {
         cg.ta_ghost = false;
         CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(cg)).config.ta_ghost);
         CHECK(scit::core::ModConfig{}.ta_ghost);
+    }
+    // v10.1 camera: a view x projection uploaded transposed (as a shader takes it) gives back the projection.
+    {
+        const float eye[3] = { 3.f, 5.f, -8.f }, tgt[3] = { 1.f, 2.f, 4.f };
+        // D3DXMatrixLookAtLH and D3DXMatrixPerspectiveFovLH (fov y 1.1, aspect 16:9, near 0.5, far 900), row-vector.
+        float zx = tgt[0] - eye[0], zy = tgt[1] - eye[1], zz = tgt[2] - eye[2];
+        const float zl = std::sqrt(zx * zx + zy * zy + zz * zz); zx /= zl; zy /= zl; zz /= zl;
+        float xx = zz, xz = -zx; const float xl = std::sqrt(xx * xx + xz * xz); xx /= xl; xz /= xl;
+        const float xy = 0.f, yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+        const float V[16] = { xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * eye[0] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+                              -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1 };
+        const float ys = 1.f / std::tan(0.55f), xs = ys / (16.f / 9.f), zf = 900.f / (900.f - 0.5f);
+        const float P[16] = { xs, 0, 0, 0, 0, ys, 0, 0, 0, 0, zf, 1, 0, 0, -0.5f * zf, 0 };
+        float VP[16], up[16], got[16];
+        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) { float t = 0; for (int k = 0; k < 4; ++k) t += V[i * 4 + k] * P[k * 4 + j]; VP[i * 4 + j] = t; }
+        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) up[i * 4 + j] = VP[j * 4 + i];
+        CHECK(scit::rendering::world_camera::MeasureProjection(eye, tgt, up, got));
+        bool same = true;
+        for (int i = 0; i < 16; ++i) same &= std::fabs(got[i] - P[i]) < 1e-3f;
+        CHECK(same);
+        const float other[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1 };   // an object's world matrix: refused
+        CHECK(!scit::rendering::world_camera::MeasureProjection(eye, tgt, other, got));
     }
     // v10 Hard chapters: the same files every time, every level walkable, longer than its original,
     // fewer checkpoints, one origin per record.

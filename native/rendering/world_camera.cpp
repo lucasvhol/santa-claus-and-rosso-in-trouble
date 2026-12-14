@@ -10,60 +10,26 @@
 namespace scit::rendering::world_camera {
 namespace {
 
-struct Mat { float m[16]; };
-struct Cand { Mat mat; int reg; int count; };
-constexpr int kMaxCands = 48;
+struct Mat { float m[16]; };   // row-vector convention: clip = p * M
+struct Cand { Mat mat; int reg; };
+constexpr int kMaxCands = 64;
 Cand g_cands[kMaxCands];
 int g_numCands = 0;
 
-Mat g_view{}, g_proj{};             // fixed-function camera, if the game ever uses it
-bool g_haveView = false, g_haveProj = false;
-
-Mat g_vp{};
-bool g_vpRows = true;               // true: clip_j = sum_i p_i * m[i*4+j] (registers are rows)
-bool g_ready = false;
-int g_lockReg = -1;
-bool g_lockRows = true;
-int g_lockStreak = 0;
-bool g_logged = false, g_confirmed = false;
-int g_misses = 0;
-game::Vec3 g_lockPos{};
-float g_camDist = 1.f, g_camHeight = 1.f;
 bool g_wanted = false;
+bool g_haveView = false;
+Mat g_view{}, g_viewInv{};
+float g_fov = 0.f;               // radians, from the camera
+float g_aspect = 0.f;            // of the last Project call
 
-bool ClipOf(const Mat& M, bool rows, const game::Vec3& p, float c[4]) {
-    const float v[4] = { p.x, p.y, p.z, 1.f };
-    for (int j = 0; j < 4; ++j) {
-        float s = 0.f;
-        for (int i = 0; i < 4; ++i) s += v[i] * (rows ? M.m[i * 4 + j] : M.m[j * 4 + i]);
-        c[j] = s;
-    }
-    return std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[3]);
-}
+bool g_calibrated = false;
+Mat g_proj{};                    // measured projection
+float g_calFov = 0.f, g_calAspect = 0.f;
+int g_framesWithout = 0;
+bool g_loggedCal = false, g_loggedFallback = false, g_loggedCam = false;
 
-// Santa (feet + 1 m) ahead, near the middle, at about the camera's distance (offset 0 / 3 / -7, times
-// the mod's camera options); 2 m above him higher on screen.
-bool LooksLikeCamera(const Mat& M, bool rows, const game::Vec3& santa) {
-    float a[4], b[4];
-    game::Vec3 mid = santa; mid.y += 1.f;
-    game::Vec3 up = santa;  up.y += 3.f;
-    if (!ClipOf(M, rows, mid, a) || !ClipOf(M, rows, up, b)) return false;
-    const float h = 3.f * g_camHeight, d = 7.f * g_camDist;
-    const float expected = std::sqrt(h * h + d * d);
-    if (a[3] < expected * 0.45f || a[3] > expected * 1.8f + 2.f || b[3] < 0.5f) return false;
-    const float ax = a[0] / a[3], ay = a[1] / a[3], by = b[1] / b[3];
-    if (std::fabs(ax) > 0.6f || ay < -0.95f || ay > 0.6f) return false;
-    return by > ay + 0.02f;
-}
-
-void Record(int reg, const float* f) {
-    for (int i = 0; i < g_numCands; ++i)
-        if (g_cands[i].reg == reg && !memcmp(g_cands[i].mat.m, f, sizeof(Mat))) { ++g_cands[i].count; return; }
-    if (g_numCands >= kMaxCands) return;
-    Cand& c = g_cands[g_numCands++];
-    memcpy(c.mat.m, f, sizeof(Mat));
-    c.reg = reg;
-    c.count = 1;
+void Log(const char* fmt, double a = 0, double b = 0, double c = 0, double d = 0) {
+    diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "camera", fmt, a, b, c, d);
 }
 
 Mat Mul(const Mat& a, const Mat& b) {
@@ -76,86 +42,142 @@ Mat Mul(const Mat& a, const Mat& b) {
         }
     return r;
 }
+Mat Transposed(const Mat& a) {
+    Mat r{};
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) r.m[i * 4 + j] = a.m[j * 4 + i];
+    return r;
+}
+
+// The look-at view (left-handed, y up) and its inverse.
+bool BuildView(const game::Vec3& eye, const game::Vec3& at) {
+    float zx = at.x - eye.x, zy = at.y - eye.y, zz = at.z - eye.z;
+    const float zl = std::sqrt(zx * zx + zy * zy + zz * zz);
+    if (!(zl > 0.05f) || !std::isfinite(zl)) return false;
+    zx /= zl; zy /= zl; zz /= zl;
+    float xx = zz, xy = 0.f, xz = -zx;   // up x z, up = (0, 1, 0)
+    const float xl = std::sqrt(xx * xx + xz * xz);
+    if (xl < 1e-4f) return false;        // looking straight up or down
+    xx /= xl; xz /= xl;
+    const float yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;   // z x x
+    const float ex = eye.x, ey = eye.y, ez = eye.z;
+    g_view = Mat{ { xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * ex + xy * ey + xz * ez), -(yx * ex + yy * ey + yz * ez),
+                    -(zx * ex + zy * ey + zz * ez), 1 } };
+    g_viewInv = Mat{ { xx, xy, xz, 0, yx, yy, yz, 0, zx, zy, zz, 0, ex, ey, ez, 1 } };
+    return true;
+}
+
+// A projection's shape: x and y scaled on their own, w from z alone (perspective).
+bool LooksLikeProjection(const Mat& q) {
+    auto nearZero = [](float v) { return std::fabs(v) < 0.02f; };
+    const float* m = q.m;
+    return nearZero(m[1]) && nearZero(m[3]) && nearZero(m[4]) && nearZero(m[7]) && nearZero(m[12]) && nearZero(m[13]) && std::fabs(m[15]) < 0.02f &&
+           std::fabs(std::fabs(m[11]) - 1.f) < 0.02f && std::fabs(m[0]) > 0.2f && std::fabs(m[0]) < 5.f && std::fabs(m[5]) > 0.2f &&
+           std::fabs(m[5]) < 5.f && nearZero(m[8] * 0.1f) && nearZero(m[9] * 0.1f);
+}
+
+Mat FallbackProjection() {
+    // The camera's field of view, taken as horizontal (CameraFOV 100: as vertical it would be far wider
+    // than the game looks).
+    const float aspect = g_aspect > 0.1f ? g_aspect : 16.f / 9.f;
+    const float sx = 1.f / std::tan(std::fmax(0.2f, g_fov) * 0.5f);
+    return Mat{ { sx, 0, 0, 0, 0, sx * aspect, 0, 0, 0, 0, 1, 1, 0, 0, -0.1f, 0 } };
+}
 
 } // namespace
 
-// Several per draw call, thousands per frame: once the camera's register is known, only an upload that
-// covers it is looked at.
 void SetWanted(bool wanted) { g_wanted = wanted; }
 
 void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count) {
-    if (!data || !g_wanted) return;
-    if (g_ready && g_lockReg >= 0) {
-        const UINT reg = UINT(g_lockReg);
-        if (reg >= start && reg + 4 <= start + count && (reg - start) % 4 == 0) {
-            __try { Record(g_lockReg, data + (reg - start) * 4); }
-            __except (EXCEPTION_EXECUTE_HANDLER) {}
-        }
-        return;
+    if (!data || !g_wanted || g_calibrated || count < 4 || start >= 64) return;
+    for (UINT k = 0; k + 4 <= count && k < 16; k += 4) {
+        if (g_numCands >= kMaxCands) return;
+        __try {
+            bool dup = false;
+            for (int i = 0; i < g_numCands && !dup; ++i)
+                dup = g_cands[i].reg == int(start + k) && !memcmp(g_cands[i].mat.m, data + k * 4, sizeof(Mat));
+            if (!dup) { memcpy(g_cands[g_numCands].mat.m, data + k * 4, sizeof(Mat)); g_cands[g_numCands].reg = int(start + k); ++g_numCands; }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
     }
-    if (count >= 4 && start < 64)
-        for (UINT k = 0; k + 4 <= count && k < 16; k += 4) {
-            __try { Record(int(start + k), data + k * 4); }
-            __except (EXCEPTION_EXECUTE_HANDLER) { break; }
-        }
 }
 
-void OnSetTransform(D3DTRANSFORMSTATETYPE t, const D3DMATRIX* m) {
-    if (!m) return;
-    if (t == D3DTS_VIEW) { memcpy(g_view.m, m, sizeof(Mat)); g_haveView = true; }
-    else if (t == D3DTS_PROJECTION) { memcpy(g_proj.m, m, sizeof(Mat)); g_haveProj = true; }
-}
+void OnSetTransform(D3DTRANSFORMSTATETYPE, const D3DMATRIX*) {}
 
-void OnFrameEnd(const core::ModConfig& cfg) {
-    if (!g_wanted) { g_ready = false; g_numCands = 0; g_lockStreak = 0; return; }
-    g_camDist = cfg.camera_enabled ? cfg.camera_distance : 1.f;
-    g_camHeight = cfg.camera_enabled ? cfg.camera_height : 1.f;
-    game::Vec3 santa{};
-    const bool haveSanta = game::InLevel() && game::GetPos(santa);
-    int best = -1;
-    bool bestRows = true;
-    if (haveSanta) {
-        for (int i = 0; i < g_numCands; ++i)
-            for (int r = 0; r < 2; ++r) {
-                const bool rows = r == 0;
-                if (!LooksLikeCamera(g_cands[i].mat, rows, santa)) continue;
-                const bool locked = g_cands[i].reg == g_lockReg && rows == g_lockRows;
-                const bool bestLocked = best >= 0 && g_cands[best].reg == g_lockReg && bestRows == g_lockRows;
-                if (best < 0 || locked || (g_cands[i].count > g_cands[best].count && !bestLocked)) { best = i; bestRows = rows; }
-            }
-        if (best < 0 && g_haveView && g_haveProj) {
-            const Mat vp = Mul(g_view, g_proj);
-            if (LooksLikeCamera(vp, true, santa)) { g_vp = vp; g_vpRows = true; g_ready = true; g_misses = 0; }
-        }
-    }
-    if (best >= 0) {
-        g_vp = g_cands[best].mat;
-        g_vpRows = bestRows;
-        if (g_cands[best].reg == g_lockReg && bestRows == g_lockRows) ++g_lockStreak;
-        else { g_lockReg = g_cands[best].reg; g_lockRows = bestRows; g_lockStreak = 1; g_lockPos = santa; g_confirmed = false; }
-        // Confirmed once it still fits after Santa moved 5 m: the camera follows him, a stray matrix does not.
-        const float mx = santa.x - g_lockPos.x, my = santa.y - g_lockPos.y, mz = santa.z - g_lockPos.z;
-        if (!g_confirmed && mx * mx + my * my + mz * mz > 25.f) g_confirmed = true;
-        g_ready = g_lockStreak >= 30 && g_confirmed;
-        g_misses = 0;
-        if (g_ready && !g_logged) {
-            g_logged = true;
-            diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "camera",
-                                                "view-projection found at c%d (%s layout, %d draws)", g_lockReg, g_lockRows ? "row" : "column",
-                                                g_cands[best].count);
-        }
-    } else if (++g_misses > 20) {
-        g_ready = false;   // menus, loading: no trustworthy camera
-    }
+void OnFrameEnd(const core::ModConfig&) {
+    const int cands = g_numCands;
     g_numCands = 0;
+    g_haveView = false;
+    if (!g_wanted || !game::InLevel()) return;
+    auto* world = static_cast<uint8_t*>(game::World());
+    void* camV = nullptr;
+    if (!world || !game::ReadPtr(world + game::kWorldCamera, camV) || !camV) return;
+    auto* cam = static_cast<uint8_t*>(camV);
+    game::Vec3 eye{}, at{};
+    float fov = 0.f;
+    if (!game::ReadF(cam + 0x28, eye.x) || !game::ReadF(cam + 0x2C, eye.y) || !game::ReadF(cam + 0x30, eye.z) || !game::ReadF(cam + 0x34, at.x) ||
+        !game::ReadF(cam + 0x38, at.y) || !game::ReadF(cam + 0x3C, at.z) || !game::ReadF(cam + 0x24, fov) || !std::isfinite(eye.x + eye.y + eye.z + at.x + at.y + at.z))
+        return;
+    if (!BuildView(eye, at)) return;
+    g_haveView = true;
+    g_fov = fov;
+    if (!g_loggedCam) {
+        g_loggedCam = true;
+        Log("camera object: eye %.1f %.1f %.1f, %.1f m to its target", eye.x, eye.y, eye.z,
+            std::sqrt((at.x - eye.x) * (at.x - eye.x) + (at.y - eye.y) * (at.y - eye.y) + (at.z - eye.z) * (at.z - eye.z)));
+    }
+    // The field of view or the screen changed: measure again.
+    if (g_calibrated && (std::fabs(fov - g_calFov) > 1e-4f || std::fabs(g_aspect - g_calAspect) > 1e-3f)) g_calibrated = false;
+    if (g_calibrated) return;
+    for (int i = 0; i < cands && !g_calibrated; ++i)
+        for (int layout = 0; layout < 2 && !g_calibrated; ++layout) {
+            const Mat r = layout ? Transposed(g_cands[i].mat) : g_cands[i].mat;
+            const Mat q = Mul(g_viewInv, r);
+            if (!LooksLikeProjection(q)) continue;
+            g_proj = q;
+            g_calibrated = true;
+            g_calFov = fov;
+            g_calAspect = g_aspect;
+            g_framesWithout = 0;
+            if (!g_loggedCal) {
+                g_loggedCal = true;
+                Log("projection measured at c%.0f: x scale %.3f, y scale %.3f (camera FOV %.1f deg)", g_cands[i].reg, q.m[0], q.m[5],
+                    double(fov) * 57.29578);
+            }
+        }
+    if (!g_calibrated && ++g_framesWithout == 180 && !g_loggedFallback) {
+        g_loggedFallback = true;
+        Log("projection not found among %.0f shader matrices: using the camera's field of view", cands);
+    }
 }
 
-bool Ready() { return g_ready; }
+bool MeasureProjection(const float eye[3], const float target[3], const float uploaded[16], float projOut[16]) {
+    const Mat sv = g_view, si = g_viewInv;
+    bool ok = false;
+    if (BuildView({ eye[0], eye[1], eye[2] }, { target[0], target[1], target[2] })) {
+        Mat m{};
+        memcpy(m.m, uploaded, sizeof m.m);
+        for (int layout = 0; layout < 2 && !ok; ++layout) {
+            const Mat q = Mul(g_viewInv, layout ? Transposed(m) : m);
+            if (LooksLikeProjection(q)) { memcpy(projOut, q.m, sizeof q.m); ok = true; }
+        }
+    }
+    g_view = sv;
+    g_viewInv = si;
+    return ok;
+}
+
+bool Ready() { return g_haveView && (g_calibrated || g_framesWithout >= 180); }
 
 bool Project(const game::Vec3& p, float W, float H, float& x, float& y, bool* onScreen) {
-    if (!g_ready) return false;
+    if (H > 0.f) g_aspect = W / H;
+    if (!Ready()) return false;
+    const Mat vp = Mul(g_view, g_calibrated ? g_proj : FallbackProjection());
+    const float v[4] = { p.x, p.y, p.z, 1.f };
     float c[4];
-    if (!ClipOf(g_vp, g_vpRows, p, c) || c[3] < 0.05f) return false;
+    for (int j = 0; j < 4; ++j) {
+        c[j] = 0.f;
+        for (int i = 0; i < 4; ++i) c[j] += v[i] * vp.m[i * 4 + j];
+    }
+    if (!std::isfinite(c[0] + c[1] + c[3]) || c[3] < 0.05f) return false;
     const float nx = c[0] / c[3], ny = c[1] / c[3];
     x = (nx * 0.5f + 0.5f) * W;
     y = (1.f - (ny * 0.5f + 0.5f)) * H;

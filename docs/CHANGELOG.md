@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v10.1: steady ghost marker
+
+- The ghost marker came and went. v10 guessed the camera from the game's shader uploads by where Santa showed
+  on screen, which failed whenever the camera lagged behind him (most of a run) and once locked on to one
+  object's matrix. The camera now comes from the game's own camera object every frame (its eye and target),
+  and the screen projection is measured once from the uploads, so the marker stays put.
+
 ## Unreleased — v10: Hard chapters, ghost runs
 
 - **Hard** is the chapter select's sixth row (Random is set aside for now; its code stays, switched off). It
