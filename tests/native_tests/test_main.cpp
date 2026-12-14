@@ -15,6 +15,7 @@
 #include "gameplay/ghost.hpp"
 #include "rendering/world_camera.hpp"
 #include "net/scit_coop.h"
+#include "anim/santa_skin.hpp"
 #include "game/game_api.hpp"
 #include <string>
 #include <windows.h>
@@ -638,9 +639,94 @@ int TestRandomV9() {
         CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(cg)).config.ta_ghost);
         CHECK(scit::core::ModConfig{}.ta_ghost);
     }
+    // v14 partner Santa: the skinned mesh, rigid moves, the network pose, register layouts, the suit.
+    {
+        namespace sk = scit::anim::skin;
+        std::string scrf;
+        std::vector<sk::SkinPart> parts;
+        CHECK(g.Read("assets/santa_claus_01.crf", scrf) && sk::ParseSkinnedCrf(scrf, parts, err));
+        CHECK(parts.size() == 2 && parts[0].vertices == 202 && parts[0].triangles == 360 && parts[1].vertices == 8426 &&
+              parts[1].triangles == 14796);
+        bool weightsOk = true, bonesOk = true;
+        for (const auto& part : parts)
+            for (size_t i = 0; i < part.vertices; ++i) {
+                const int sum = part.weight[i][0] + part.weight[i][1] + part.weight[i][2] + part.weight[i][3];
+                weightsOk &= sum >= 253 && sum <= 257;
+                for (int k = 0; k < 4; ++k) bonesOk &= part.weight[i][k] == 0 || part.bone[i][k] < 48;
+            }
+        CHECK(weightsOk && bonesOk);
+        std::vector<std::array<float, 16>> bind;
+        CHECK(sk::ReadBindMatrices(scrf, bind, err) && bind.size() == 48);
+        bool ortho = true;
+        for (const auto& bm : bind)
+            for (int r = 0; r < 3; ++r) ortho &= std::fabs(bm[r * 4] * bm[r * 4] + bm[r * 4 + 1] * bm[r * 4 + 1] + bm[r * 4 + 2] * bm[r * 4 + 2] - 1.f) < 0.02f;
+        CHECK(ortho);
+
+        // Facing: forward (sin a, cos a) turns into (sin b, cos b); the feet go where they should.
+        const float from[3] = { 10, 2, -5 }, to[3] = { -3, 4, 7 };
+        const sk::Rigid mv = sk::YawMove(from, 30.f, to, 120.f);
+        float fp[3] = {}, fw[3] = {}, ahead[3] = { from[0] + std::sin(30.f * 0.0174533f), from[1], from[2] + std::cos(30.f * 0.0174533f) };
+        sk::ApplyPoint(mv, from, fp);
+        sk::ApplyPoint(mv, ahead, fw);
+        CHECK(std::fabs(fp[0] - to[0]) < 1e-4f && std::fabs(fp[1] - to[1]) < 1e-4f && std::fabs(fp[2] - to[2]) < 1e-4f);
+        CHECK(std::fabs(fw[0] - to[0] - std::sin(120.f * 0.0174533f)) < 1e-4f && std::fabs(fw[2] - to[2] - std::cos(120.f * 0.0174533f)) < 1e-4f);
+        const sk::Rigid back = sk::Compose(sk::Inverse(mv), mv);
+        CHECK(std::fabs(back.R[0][0] - 1.f) < 1e-5f && std::fabs(back.t[0]) < 1e-4f && std::fabs(back.t[2]) < 1e-4f);
+
+        // A pose through the network: within a millimetre and a tenth of a degree or so.
+        std::vector<sk::Bone34> pose(48);
+        for (int i = 0; i < 48; ++i) {
+            const float p0[3] = { 0, 0, 0 }, p1[3] = { 0.02f * i, 0.03f * i - 0.5f, -0.01f * i };
+            const sk::Rigid r = sk::YawMove(p0, 0.f, p1, float(i * 37 % 360));
+            for (int a = 0; a < 3; ++a) {
+                for (int b2 = 0; b2 < 3; ++b2) pose[size_t(i)].r[a][b2] = r.R[a][b2] * 1.25f;   // Santa's scale
+                pose[size_t(i)].r[a][3] = r.t[a];
+            }
+        }
+        const std::string blob = sk::EncodePose(pose);
+        std::vector<sk::Bone34> got, mid;
+        CHECK(blob.size() == 2 + 48 * 16 && sk::DecodePose(blob, got) && got.size() == 48);
+        float pworst = 0.f;
+        for (int i = 0; i < 48; ++i)
+            for (int a = 0; a < 3; ++a)
+                for (int b2 = 0; b2 < 4; ++b2) pworst = std::max(pworst, std::fabs(got[size_t(i)].r[a][b2] - pose[size_t(i)].r[a][b2]));
+        CHECK(pworst < 2e-3f);
+        CHECK(!sk::DecodePose(blob.substr(0, blob.size() - 1), got) && !sk::DecodePose("", got));
+        CHECK(sk::BlendPoses(pose, pose, 0.5f, mid) && std::fabs(mid[7].r[0][3] - pose[7].r[0][3]) < 1e-4f);
+        CHECK(sk::DecodePose(blob, got) && sk::BlendPoses(got, pose, 0.f, mid) && std::fabs(mid[3].r[1][1] - got[3].r[1][1]) < 1e-4f);
+
+        // Register layouts: what is read is what is written back.
+        for (sk::Layout l : { sk::Layout::R34, sk::Layout::R44T, sk::Layout::R44 }) {
+            const int per = sk::RegsPerBone(l);
+            std::vector<float> regs(size_t(48 * per * 4), 0.f);
+            for (int i = 0; i < 48; ++i) sk::WriteBone(l, pose[size_t(i)], regs.data() + size_t(i) * per * 4);
+            CHECK(sk::DetectLayout(regs.data(), uint32_t(48 * per)) == l);
+            sk::Bone34 rb{};
+            CHECK(sk::ReadBone(l, regs.data() + size_t(5) * per * 4, rb) && std::fabs(rb.r[2][3] - pose[5].r[2][3]) < 1e-6f &&
+                  std::fabs(rb.r[0][2] - pose[5].r[0][2]) < 1e-6f);
+        }
+        CHECK(sk::DetectLayout(nullptr, 144) == sk::Layout::None);
+
+        // The suit: a big red area turns green, a small red spot (a cheek) and skin stay.
+        const uint32_t W = 200, H = 200;
+        std::vector<uint8_t> img(size_t(W) * H * 4, 0);
+        auto px = [&](uint32_t x, uint32_t y) { return img.data() + (size_t(y) * W + x) * 4; };
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                uint8_t* pq = px(x, y);
+                const bool suit = x < 120, cheek = x >= 150 && x < 156 && y >= 20 && y < 26;
+                pq[0] = suit || cheek ? 170 : 230; pq[1] = suit || cheek ? 30 : 170; pq[2] = suit || cheek ? 25 : 140; pq[3] = 255;
+            }
+        CHECK(sk::RecolourSuit(img, W, H, 120.f) > 0);
+        CHECK(px(50, 50)[1] > px(50, 50)[0]);                       // green now
+        CHECK(px(152, 22)[0] == 170 && px(152, 22)[1] == 30);       // the cheek kept its red
+        CHECK(px(180, 150)[0] == 230 && px(180, 150)[1] == 170);    // skin untouched
+        std::printf("  partner santa: mesh %u + %u vertices, 48 bones, pose %zu bytes (pworst %.4f)\n", parts[0].vertices, parts[1].vertices,
+                    blob.size(), double(pworst));
+    }
     // v13 co-op: the Rust core as linked into the proxy (32-bit, static CRT); its rules are tested in Rust.
     {
-        CHECK(scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus)) == 1);
+        CHECK(scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner)) == 1);
         ScCoop* core = scit_coop_new();
         CHECK(core != nullptr && !scit_coop_poisoned(core));
         const ScWhere here{ 1, 2, 0 };

@@ -25,16 +25,44 @@ impl SeqFilter {
 const TELEPORT_SQ: f32 = 15.0 * 15.0;
 
 #[derive(Clone, Debug, Default)]
+pub struct Sample {
+    pub t: f64,
+    pub pos: [f32; 3],
+    /// Degrees (forward = (sin yaw, cos yaw)).
+    pub yaw: f32,
+    /// The packed bone pose (empty: none).
+    pub pose: Vec<u8>,
+}
+
+/// The partner at a moment: place and facing mixed between two samples, and both poses with the mix.
+#[derive(Clone, Debug, PartialEq)]
+pub struct At<'a> {
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub pose_a: &'a [u8],
+    pub pose_b: &'a [u8],
+    pub f: f32,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Trail {
-    pts: VecDeque<(f64, [f32; 3])>,
+    pts: VecDeque<Sample>,
+}
+
+fn one(s: &Sample) -> At<'_> { At { pos: s.pos, yaw: s.yaw, pose_a: &s.pose, pose_b: &s.pose, f: 0.0 } }
+
+fn mix_yaw(a: f32, b: f32, f: f32) -> f32 {
+    let d = (b - a + 540.0).rem_euclid(360.0) - 180.0; // the short way round
+    a + d * f
 }
 
 impl Trail {
-    pub fn add(&mut self, t: f64, p: [f32; 3]) {
-        if matches!(self.pts.back(), Some(&(bt, _)) if t <= bt) {
+    pub fn add(&mut self, t: f64, p: [f32; 3]) { self.add_sample(Sample { t, pos: p, yaw: 0.0, pose: Vec::new() }); }
+    pub fn add_sample(&mut self, s: Sample) {
+        if matches!(self.pts.back(), Some(b) if s.t <= b.t) {
             return;
         }
-        self.pts.push_back((t, p));
+        self.pts.push_back(s);
         while self.pts.len() > 64 {
             self.pts.pop_front();
         }
@@ -42,25 +70,33 @@ impl Trail {
     pub fn clear(&mut self) { self.pts.clear(); }
     pub fn is_empty(&self) -> bool { self.pts.is_empty() }
 
-    pub fn at(&self, t: f64) -> Option<[f32; 3]> {
+    pub fn at(&self, t: f64) -> Option<[f32; 3]> { self.sample(t).map(|s| s.pos) }
+
+    pub fn sample(&self, t: f64) -> Option<At<'_>> {
         let first = self.pts.front()?;
-        if t <= first.0 {
-            return Some(first.1);
+        if t <= first.t {
+            return Some(one(first));
         }
         for w in 1..self.pts.len() {
-            let (bt, b) = self.pts[w];
-            if t > bt {
+            let b = &self.pts[w];
+            if t > b.t {
                 continue;
             }
-            let (at, a) = self.pts[w - 1];
-            let f = ((t - at) / (bt - at).max(1e-6)) as f32;
-            let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let a = &self.pts[w - 1];
+            let f = ((t - a.t) / (b.t - a.t).max(1e-6)) as f32;
+            let d = [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]];
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > TELEPORT_SQ {
-                return Some(if f < 0.5 { a } else { b });
+                return Some(one(if f < 0.5 { a } else { b }));
             }
-            return Some([a[0] + d[0] * f, a[1] + d[1] * f, a[2] + d[2] * f]);
+            return Some(At {
+                pos: [a.pos[0] + d[0] * f, a.pos[1] + d[1] * f, a.pos[2] + d[2] * f],
+                yaw: mix_yaw(a.yaw, b.yaw, f),
+                pose_a: &a.pose,
+                pose_b: &b.pose,
+                f,
+            });
         }
-        self.pts.back().map(|p| p.1)
+        self.pts.back().map(one)
     }
 }
 
@@ -90,5 +126,17 @@ mod tests {
         assert_eq!(t.at(5.0).unwrap()[0], 40.0);
         assert_eq!(t.at(0.0).unwrap()[0], 0.0);
         assert!(Trail::default().at(1.0).is_none());
+    }
+
+    #[test]
+    fn trail_mixes_yaw_the_short_way_and_hands_both_poses() {
+        let mut t = Trail::default();
+        t.add_sample(Sample { t: 0.0, pos: [0.0; 3], yaw: 350.0, pose: vec![1] });
+        t.add_sample(Sample { t: 1.0, pos: [1.0, 0.0, 0.0], yaw: 10.0, pose: vec![2] });
+        let s = t.sample(0.25).unwrap();
+        assert!((s.yaw - 355.0).abs() < 1e-3, "{}", s.yaw);
+        assert_eq!((s.pose_a, s.pose_b), (&[1u8][..], &[2u8][..]));
+        assert!((s.f - 0.25).abs() < 1e-6);
+        assert_eq!(t.sample(5.0).unwrap().pose_a, &[2u8][..]);
     }
 }

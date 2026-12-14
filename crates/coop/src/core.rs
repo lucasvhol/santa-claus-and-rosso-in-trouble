@@ -11,7 +11,7 @@
 
 use std::collections::VecDeque;
 
-use crate::interp::{SeqFilter, Trail};
+use crate::interp::{At, Sample, SeqFilter, Trail};
 use crate::progress::{moves_respawn, Level};
 use crate::proto::{self, Body, ElemKind, Message, Where};
 
@@ -48,6 +48,8 @@ pub struct FrameIn {
     pub hard_version: u32,
     /// Developer test: play with a delayed echo of yourself.
     pub loopback: bool,
+    /// Santa's bone pose this frame, packed (native/anim/santa_skin); empty when he isn't drawn.
+    pub pose: Vec<u8>,
 }
 
 /// What the proxy must do.
@@ -199,12 +201,15 @@ impl Core {
     }
 
     /// Where to draw the partner now: same level, in it, with a trail.
-    pub fn view(&self) -> Option<[f32; 3]> {
+    pub fn view(&self) -> Option<[f32; 3]> { self.partner_at().map(|a| a.pos) }
+
+    /// The partner now (drawn DRAW_DELAY in the past): place, facing and pose.
+    pub fn partner_at(&self) -> Option<At<'_>> {
         let p = self.partner_last.as_ref()?;
         if !self.active() || !self.inp.in_level || !p.in_level || p.at != self.inp.at {
             return None;
         }
-        self.trail.at(self.inp.now - DRAW_DELAY)
+        self.trail.sample(self.inp.now - DRAW_DELAY)
     }
 
     // ---- the Co-op page ----
@@ -341,6 +346,7 @@ impl Core {
                 pos: if inp.in_level { inp.feet } else { [0.0; 3] },
                 yaw: inp.yaw,
                 airborne: inp.airborne,
+                pose: if inp.in_level { inp.pose.clone() } else { Vec::new() },
             };
             self.send(body);
         }
@@ -451,7 +457,7 @@ impl Core {
         let here = self.inp.at;
         let in_level = self.inp.in_level;
         match m.body {
-            Body::Presence { seq, at, in_level: their_in, pos, yaw, airborne } => {
+            Body::Presence { seq, at, in_level: their_in, pos, yaw, airborne, pose } => {
                 if !self.seq_in.accept(seq) {
                     return;
                 }
@@ -465,7 +471,7 @@ impl Core {
                 }
                 self.partner_last = Some(PartnerPresence { at, in_level: their_in, pos, yaw, airborne });
                 if their_in {
-                    self.trail.add(now, pos);
+                    self.trail.add_sample(Sample { t: now, pos, yaw, pose });
                 }
             }
             Body::Element { kind, at, index, pos, yaw } => {

@@ -89,6 +89,7 @@ add_library(scit_core STATIC
     native/core/presets.cpp
     native/anim/anim_data.cpp
     native/anim/anim_player.cpp
+    native/anim/santa_skin.cpp
     native/game/scene_ray.cpp
     native/input/input_manager.cpp
     native/input/controller_hooks.cpp
@@ -101,6 +102,7 @@ add_library(scit_core STATIC
     native/gameplay/coop.cpp
     native/net/steam_link.cpp
     native/rendering/world_camera.cpp
+    native/rendering/partner_santa.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp
     native/overlay/overlay_renderer.cpp

@@ -1,4 +1,5 @@
 #include "rendering/world_camera.hpp"
+#include "rendering/partner_santa.hpp"
 #include "proxy/d3d9_wrappers.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -253,6 +254,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         auto& cfg = plugin.GetConfig();
         const bool open = input::InputManager::Instance().IsOverlayOpen();
         rendering::world_camera::OnFrameEnd(cfg);   // v10: the camera of the frame just drawn (ghost marker)
+        rendering::partner_santa::OnFrameEnd(cfg);  // v14: my pose of this frame, for co-op
         auto& overlayR = overlay::OverlayRenderer::Instance();
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
@@ -381,7 +383,11 @@ BOOL STDMETHODCALLTYPE WrappedD3D9Device::GetSoftwareVertexProcessing() { return
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetNPatchMode(float nSegments) { return real_->SetNPatchMode(nSegments); }
 float STDMETHODCALLTYPE WrappedD3D9Device::GetNPatchMode() { return real_->GetNPatchMode(); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) { return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) { return real_->DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) {
+    const HRESULT hr = real_->DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+    if (SUCCEEDED(hr)) rendering::partner_santa::AfterDraw(real_, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);   // v14
+    return hr;
+}
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) { return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) { return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::ProcessVertices(UINT SrcStartIndex, UINT DestStartIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags) { return real_->ProcessVertices(SrcStartIndex, DestStartIndex, VertexCount, pDestBuffer, pVertexDecl, Flags); }
@@ -395,6 +401,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShader(IDirect3DVertexShad
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShader(IDirect3DVertexShader9** ppShader) { return real_->GetVertexShader(ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) {
     rendering::world_camera::OnSetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+    rendering::partner_santa::OnSetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);   // v14
     return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
 }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount) { return real_->GetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount); }

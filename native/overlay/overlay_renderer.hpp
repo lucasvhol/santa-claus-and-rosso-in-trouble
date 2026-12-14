@@ -102,7 +102,7 @@ private:
     void DrawGhost(float W, float H);
     void DrawPartner(float W, float H);
     void DrawMarker(float W, float H, float wx, float wy, float wz, const std::string& labelOn, const std::string& labelOff,
-                    D3DCOLOR labelColor, float alpha);         // v10: the Time Attack ghost marker
+                    D3DCOLOR labelColor, float alpha, bool arrowOnScreen = true);         // v10: the Time Attack ghost marker
     void Rect(float x, float y, float w, float h, D3DCOLOR c);
     void RectV(float x, float y, float w, float h, D3DCOLOR top, D3DCOLOR bottom);
     void RoundRect(float x, float y, float w, float h, float r, D3DCOLOR top, D3DCOLOR bottom);

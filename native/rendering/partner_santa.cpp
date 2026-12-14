@@ -1,0 +1,296 @@
+// See partner_santa.hpp.
+#include "rendering/partner_santa.hpp"
+
+#include "core/config.hpp"
+#include "diagnostics/logger.hpp"
+#include "game/game_api.hpp"
+#include "menu/menu_files.hpp"
+#include "overlay/game_skin.hpp"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <thread>
+
+namespace scit::rendering::partner_santa {
+namespace {
+
+namespace sk = anim::skin;
+using diagnostics::LogLevel;
+
+void Log(const char* fmt, ...) {
+    char b[400];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "partner", "%s", b);
+}
+
+constexpr UINT kRegs = 256;
+float g_vs[kRegs * 4] = {};
+struct Upload { UINT start = 0, count = 0; uint64_t frame = ~0ull; };
+Upload g_big;            // the last large upload (the bone block)
+uint64_t g_frame = 0;
+
+bool IsSanta(UINT numVertices, UINT primCount) {
+    return (numVertices == 8426 && primCount == 14796) || (numVertices == 202 && primCount == 360);
+}
+
+// ---- my Santa ----
+bool g_haveMe = false;
+float g_feet[3] = {}, g_yaw = 0.f;
+bool g_captured = false;
+std::string g_myPose, g_myPoseNext;
+
+// ---- the partner ----
+bool g_show = false;
+float g_ppos[3] = {}, g_pyaw = 0.f;
+std::vector<sk::Bone34> g_plocal;
+bool g_drew = false, g_drewNext = false;
+
+// ---- the green suit ----
+struct Tex {
+    std::atomic<int> state{ 0 };   // 0 not started, 1 loading, 2 decoded, 3 uploaded, -1 failed
+    overlay::skin::Image img;
+    uint32_t w = 0, h = 0;
+    float hue = 120.f;
+};
+Tex g_tex;
+IDirect3DTexture9* g_green = nullptr;
+
+std::wstring GameDir() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring d = exe;
+    return d.substr(0, d.find_last_of(L"\\/"));
+}
+
+void LoadThread(float hue) {
+    std::string dds;
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    if (!menu::PakReadFile(GameDir() + L"\\data_textures_win32.pak", "textures/santa_claus_01_c.dds", dds) ||
+        !overlay::skin::DecodeDds(dds, rgba, w, h)) {
+        Log("santa_claus_01_c.dds unreadable: the partner keeps the red suit");
+        g_tex.state = -1;
+        return;
+    }
+    const size_t n = sk::RecolourSuit(rgba, w, h, hue);
+    g_tex.img = overlay::skin::BuildMips(rgba, w, h);
+    g_tex.w = w;
+    g_tex.h = h;
+    Log("partner suit ready: %ux%u, %zu pixels turned by %.0f degrees", w, h, n, double(hue));
+    g_tex.state = 2;
+}
+
+void UploadTexture(IDirect3DDevice9* dev) {
+    if (g_tex.state != 2 || g_green) return;
+    const auto& img = g_tex.img;
+    if (FAILED(dev->CreateTexture(img.w, img.h, UINT(img.levels.size()), 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_green, nullptr))) {
+        Log("couldn't create the partner's texture");
+        g_tex.state = -1;
+        return;
+    }
+    for (UINT l = 0; l < img.levels.size(); ++l) {
+        D3DLOCKED_RECT lr{};
+        if (FAILED(g_green->LockRect(l, &lr, nullptr, 0))) continue;
+        const UINT lw = std::max(1u, img.w >> l), lh = std::max(1u, img.h >> l);
+        for (UINT y = 0; y < lh; ++y)
+            std::memcpy(static_cast<uint8_t*>(lr.pBits) + size_t(y) * lr.Pitch, img.levels[l].data() + size_t(y) * lw * 4, size_t(lw) * 4);
+        g_green->UnlockRect(l);
+    }
+    g_tex.img = {};
+    g_tex.state = 3;
+}
+
+// ---- once-only notes ----
+bool g_loggedStages = false, g_loggedNoBlock = false, g_loggedLayout = false, g_loggedSpace = false, g_loggedNoWorld = false;
+
+// The stage holding Santa's colour texture in this draw (2048 x 2048; the shadow pass may have none): -1 = none.
+int SuitStage(IDirect3DDevice9* dev) {
+    int found = -1;
+    char list[256] = "";
+    for (DWORD s = 0; s < 8; ++s) {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(dev->GetTexture(s, &t)) || !t) continue;
+        IDirect3DTexture9* t2 = nullptr;
+        if (SUCCEEDED(t->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&t2))) && t2) {
+            D3DSURFACE_DESC d{};
+            t2->GetLevelDesc(0, &d);
+            t2->Release();
+            if (found < 0 && d.Width == 2048 && d.Height == 2048) found = int(s);
+            if (!g_loggedStages) {
+                char e[48];
+                std::snprintf(e, sizeof e, "%s%lu:%ux%u/%d", list[0] ? " " : "", s, d.Width, d.Height, int(d.Format));
+                strncat_s(list, e, _TRUNCATE);
+            }
+        }
+        t->Release();
+    }
+    if (!g_loggedStages) {
+        g_loggedStages = true;
+        Log("Santa's draw: textures %s -> the suit at stage %d", list[0] ? list : "(none)", found);
+    }
+    return found;
+}
+
+// A world matrix for model-space bones: three or four registers outside the bone block whose translation is
+// Santa's feet (within 1.5 m). Register index and layout, or -1.
+struct WorldReg { int reg = -1; sk::Layout layout = sk::Layout::None; };
+WorldReg FindWorld(UINT blockStart, UINT blockCount) {
+    WorldReg best;
+    float bestD = 1.5f;
+    for (UINT r = 0; r + 4 <= kRegs; ++r) {
+        if (r + 4 > blockStart && r < blockStart + blockCount) continue;
+        const float* v = g_vs + size_t(r) * 4;
+        for (sk::Layout l : { sk::Layout::R34, sk::Layout::R44 }) {
+            sk::Bone34 b{};
+            sk::ReadBone(l, v, b);
+            float n0 = 0, n1 = 0;
+            for (int i = 0; i < 3; ++i) { n0 += b.r[i][0] * b.r[i][0]; n1 += b.r[i][1] * b.r[i][1]; }
+            if (n0 < 0.25f || n0 > 16.f || std::fabs(n0 - n1) > 0.05f * n0) continue;   // not a rotation x scale
+            if (l == sk::Layout::R44 && std::fabs(v[15] - 1.f) > 1e-3f) continue;
+            const float d = std::sqrt((b.r[0][3] - g_feet[0]) * (b.r[0][3] - g_feet[0]) + (b.r[1][3] - g_feet[1]) * (b.r[1][3] - g_feet[1]) +
+                                      (b.r[2][3] - g_feet[2]) * (b.r[2][3] - g_feet[2]));
+            if (d < bestD) { bestD = d; best = { int(r), l }; }
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count) {
+    if (!data || start >= kRegs) return;
+    const UINT n = std::min(count, kRegs - start);
+    __try { std::memcpy(g_vs + size_t(start) * 4, data, size_t(n) * 16); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    if (n >= 120) g_big = { start, n, g_frame };
+}
+
+void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT numVertices, UINT startIndex, UINT primCount) {
+    if (!dev || !IsSanta(numVertices, primCount)) return;
+    if (g_big.frame != g_frame) {
+        if (!g_loggedNoBlock) { g_loggedNoBlock = true; Log("Santa drawn without a bone upload this frame (skinned on the CPU?): no partner model"); }
+        return;
+    }
+    const float* block = g_vs + size_t(g_big.start) * 4;
+    const sk::Layout layout = sk::DetectLayout(block, g_big.count);
+    const int per = sk::RegsPerBone(layout);
+    if (layout == sk::Layout::None || per == 0) {
+        if (!g_loggedLayout) { g_loggedLayout = true; Log("bone block c%u x %u: layout not recognised", g_big.start, g_big.count); }
+        return;
+    }
+    const UINT nb = g_big.count / UINT(per);
+    if (!g_loggedLayout) { g_loggedLayout = true; Log("bone block c%u x %u: %u bones, %s", g_big.start, g_big.count, nb, sk::LayoutName(layout)); }
+
+    if (!g_haveMe) {
+        game::Vec3 f{};
+        g_haveMe = game::GetPos(f);
+        g_feet[0] = f.x; g_feet[1] = f.y; g_feet[2] = f.z;
+        if (uint8_t* pl = game::Player()) game::ReadF(pl + game::kPlayerYaw, g_yaw);
+    }
+    if (!g_haveMe) return;
+    std::vector<sk::Bone34> bones(nb);
+    float c[3] = {};
+    for (UINT i = 0; i < nb; ++i) {
+        sk::ReadBone(layout, block + size_t(i) * per * 4, bones[i]);
+        for (int k = 0; k < 3; ++k) c[k] += bones[i].r[k][3] / float(nb);
+    }
+    const float dFeet = std::sqrt((c[0] - g_feet[0]) * (c[0] - g_feet[0]) + (c[1] - g_feet[1]) * (c[1] - g_feet[1]) + (c[2] - g_feet[2]) * (c[2] - g_feet[2]));
+    const float dOrigin = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    const bool worldSpace = dFeet < 3.f;
+    const bool modelSpace = !worldSpace && dOrigin < 2.5f;
+    WorldReg wr;
+    if (modelSpace) wr = FindWorld(g_big.start, g_big.count);
+    if (!g_loggedSpace) {
+        g_loggedSpace = true;
+        Log("bones in %s (centre %.2f m from the feet, %.2f m from the origin)%s", worldSpace ? "world space" : modelSpace ? "model space" : "an unknown space",
+            double(dFeet), double(dOrigin), modelSpace ? (wr.reg >= 0 ? ", world matrix found" : ", no world matrix found") : "");
+        if (modelSpace && wr.reg >= 0) Log("world matrix at c%d (%s)", wr.reg, sk::LayoutName(wr.layout));
+    }
+    if (!worldSpace && !(modelSpace && wr.reg >= 0)) {
+        if (modelSpace && !g_loggedNoWorld) { g_loggedNoWorld = true; Log("no partner model: model-space bones without a world matrix"); }
+        return;
+    }
+
+    // My pose, relative to my feet and facing (from the first full block of the frame).
+    const float origin[3] = { 0, 0, 0 };
+    if (!g_captured && nb >= 47) {
+        g_captured = true;
+        std::vector<sk::Bone34> local(nb);
+        if (worldSpace) {
+            const sk::Rigid toLocal = sk::Inverse(sk::YawMove(origin, 0.f, g_feet, g_yaw));
+            for (UINT i = 0; i < nb; ++i) local[i] = sk::Apply(toLocal, bones[i]);
+        } else {
+            local = bones;
+        }
+        g_myPoseNext = sk::EncodePose(local);
+    }
+
+    if (!g_show || g_plocal.size() < nb) return;
+    UploadTexture(dev);
+    const int stage = SuitStage(dev);
+    std::vector<float> regs(block, block + size_t(g_big.count) * 4);
+    float worldRegs[16] = {};
+    if (worldSpace) {
+        const sk::Rigid place = sk::YawMove(origin, 0.f, g_ppos, g_pyaw);
+        for (UINT i = 0; i < nb; ++i) sk::WriteBone(layout, sk::Apply(place, g_plocal[i]), regs.data() + size_t(i) * per * 4);
+    } else {
+        for (UINT i = 0; i < nb; ++i) sk::WriteBone(layout, g_plocal[i], regs.data() + size_t(i) * per * 4);
+        sk::Bone34 w{};
+        const float* wv = g_vs + size_t(wr.reg) * 4;
+        std::memcpy(worldRegs, wv, sizeof worldRegs);
+        sk::ReadBone(wr.layout, wv, w);
+        sk::WriteBone(wr.layout, sk::Apply(sk::YawMove(g_feet, g_yaw, g_ppos, g_pyaw), w), worldRegs);
+    }
+    const UINT worldCount = wr.layout == sk::Layout::R34 ? 3u : 4u;
+    IDirect3DBaseTexture9* old = nullptr;
+    const bool swap = g_green && stage >= 0 && SUCCEEDED(dev->GetTexture(DWORD(stage), &old));
+    dev->SetVertexShaderConstantF(g_big.start, regs.data(), g_big.count);
+    if (!worldSpace) dev->SetVertexShaderConstantF(UINT(wr.reg), worldRegs, worldCount);
+    if (swap) dev->SetTexture(DWORD(stage), g_green);
+    dev->DrawIndexedPrimitive(type, base, minIndex, numVertices, startIndex, primCount);
+    // Back as the game left it.
+    if (swap) {
+        dev->SetTexture(DWORD(stage), old);
+        if (old) old->Release();
+    }
+    dev->SetVertexShaderConstantF(g_big.start, block, g_big.count);
+    if (!worldSpace) dev->SetVertexShaderConstantF(UINT(wr.reg), g_vs + size_t(wr.reg) * 4, worldCount);
+    g_drewNext = true;
+}
+
+void OnFrameEnd(const core::ModConfig& cfg) {
+    if (g_tex.state == 0) {
+        g_tex.state = 1;
+        g_tex.hue = cfg.coop_partner_hue;
+        std::thread(LoadThread, cfg.coop_partner_hue).detach();
+    }
+    g_myPose = g_captured ? g_myPoseNext : std::string();
+    g_drew = g_drewNext;
+    g_drewNext = false;
+    g_captured = false;
+    g_haveMe = false;
+    ++g_frame;
+}
+
+const std::string& MyPose() { return g_myPose; }
+
+void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim::skin::Bone34>& local) {
+    g_show = show && !local.empty();
+    if (!g_show) return;
+    std::memcpy(g_ppos, pos, sizeof g_ppos);
+    g_pyaw = yaw;
+    g_plocal = local;
+}
+
+bool DrewPartner() { return g_drew; }
+
+} // namespace scit::rendering::partner_santa

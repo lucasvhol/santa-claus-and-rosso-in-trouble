@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — v14: the partner is a Santa
+
+- **Your co-op partner is now a second Santa** (and so is the echo with `coop_loopback = true`), in a green
+  suit. Each time the game draws its own Santa, the mod draws him once more: the same model, shaders, lighting
+  and shadow pass, with the partner's bones and a recoloured copy of `santa_claus_01_c.dds`. The suit colour
+  is `coop_partner_hue` in the toml (degrees from red: 120 green, 240 blue). Over the model only the name
+  shows; the arrow comes back when the partner is off screen.
+- **The pose goes over the network**: 48 bones packed into 770 bytes (scale, rotation, offset from the
+  feet), 20 times a second. Between two packets the bones are blended. That way blended clips and the
+  mod's own moves (dash, wall run, ...) look the same on the other side. Protocol 3: v13 can't play with v14.
+- The first run logs what the game's shader does (`partner` lines in `scit-enhanced.log`): the bone
+  register block and its layout, whether the bones are in world or model space, and the texture stages.
+- `scit_level_tool cat` writes bytes as they are (it used to turn 0A into 0D 0A). `scit_level_tool
+  santatex <out.bmp> [hue]` shows the suit before and after the recolour.
+
 ## Unreleased — v13: co-op back, with its rules in Rust
 
 - **Co-op is back** in Mod Options, as an eighth group ("Co-op") on the hub. The hub's rows are now as far

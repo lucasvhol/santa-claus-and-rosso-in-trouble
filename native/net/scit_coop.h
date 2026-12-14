@@ -19,6 +19,8 @@ struct ScFrameIn {
     int32_t lives;          // -1: unknown
     ScVec3 exit_pos;
     uint32_t game_stamp, hard_version;
+    const uint8_t* pose;    // v14: my Santa's packed pose (null: none)
+    uint32_t pose_len;
 };
 
 enum : uint8_t { kScPresent = 1, kScCheckpoint = 2, kScCreature = 3, kScExtraLife = 4 };
@@ -50,8 +52,19 @@ struct ScStatus {
     char name[32];
 };
 
+// v14: the partner now (drawn a little in the past): place, facing (degrees), the two poses to blend
+// (pose_a -> pose_b by f). Pointers valid until the next scit_coop_frame / scit_coop_partner call.
+struct ScPartner {
+    ScVec3 pos;
+    float yaw, f;
+    const uint8_t* pose_a;
+    uint32_t pose_a_len;
+    const uint8_t* pose_b;
+    uint32_t pose_b_len;
+};
+
 struct ScCoop;
-int32_t scit_coop_abi(uint32_t frame, uint32_t elem, uint32_t cmd, uint32_t status);
+int32_t scit_coop_abi(uint32_t frame, uint32_t elem, uint32_t cmd, uint32_t status, uint32_t partner);
 ScCoop* scit_coop_new();
 void scit_coop_free(ScCoop*);
 int32_t scit_coop_poisoned(ScCoop*);
@@ -65,5 +78,6 @@ void scit_coop_frame(ScCoop*, const ScFrameIn* in, const uint8_t* flags, uint32_
 int32_t scit_coop_next(ScCoop*, ScCmd* out);
 void scit_coop_status(ScCoop*, ScStatus* out);
 int32_t scit_coop_view(ScCoop*, ScVec3* out);
+int32_t scit_coop_partner(ScCoop*, ScPartner* out);
 
 } // extern "C"

@@ -179,3 +179,13 @@ The camera keeps the FOV in radians at cam+0x24. Camera::Update's only call is t
 ## Character settings (speed)
 `[[player+0xC]+0x38]`: floats at (id+16)*4, vectors at (id*3+7)*4. MoveSpeed +0x28, RotateSpeed +0x34..0x3C,
 JumpGroundContactReleaseTime +0x58, JumpMoveForce +0x80, AirMovementForce +0x94, SoundFootstepCooldownTime +0xB4.
+
+## Santa's skinned mesh (v14)
+`assets/santa_claus_01.crf`: 2 parts, both vertex format 03 (skinned): part 0 = 202 vertices / 360 triangles,
+part 1 (the body) = 8426 / 14796. Per part: the 32-byte vertices as in static meshes, the lightmap UV stream
+(`00 00 08 00 08 00 00 00` + 8 bytes per vertex, zeros here), then the skin stream `0c 00 00 00 08 00 00 00`
++ 8 bytes per vertex: u8 weight[4] (sum 255) and u8 bone[4], then bounds and material. Chunks: 1b4f7cc7
+(meshes), bd9d53a3 (bone palette per part: identity, 48 and 47 entries), b8fa7643 (skeleton: version 1,
+48 records of 64 bytes = a row-major 4x4 matrix with the parent index in [0][3], then the bone names).
+Textures: `textures/santa_claus_01_c.dds` (colour, 2048 x 2048), `textures/santa_claus_01_x.dds`,
+`textures/santa_claus_02_c.dds` (not used by the levels).

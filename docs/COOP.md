@@ -45,8 +45,15 @@ The original game stays the engine. The co-op rules are a "sans-IO" Rust library
 - Not yet seen in game: whether writing lives at session +0x50 updates the HUD, whether a creature marked with
   bit 0 really stops, and level end in vanilla levels with no exit element (`modes` reads exits from the
   level file there).
-- The partner is drawn as an arrow marker. A second animated Santa still needs the game's character
-  construction (below).
+- v14: the partner is drawn as a second Santa (`rendering/partner_santa`), not built through the game's
+  character code. Every Santa draw (`DrawIndexedPrimitive` of 8426 vertices / 14796 triangles or 202 / 360,
+  in every pass) is issued once more with the partner's bones over the bone register block (the frame's last
+  upload of 120 or more registers; layout from `santa_skin::DetectLayout`) and the green suit at the stage
+  holding the 2048 x 2048 colour texture. Afterwards the registers and the texture are put back from a mirror
+  of the vertex shader constants. World-space bones are placed by a rigid move (feet + yaw). For
+  model-space bones, the world matrix beside them is moved instead. Presence carries the pose
+  (`santa_skin::EncodePose`, 770 bytes); the core's trail keeps it with yaw, and the two samples around
+  the draw time are blended.
 
 v10 puppet research: the game has a static Santa decoration (element 356 `DECO_Santa_Claus`,
 `santa_claus_deco_01.crf`, scaling 7.5: a large statue), not a second player model. The player's model is

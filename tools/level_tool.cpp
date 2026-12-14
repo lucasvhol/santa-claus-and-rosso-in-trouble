@@ -14,6 +14,10 @@
 #include "random/levelwalk.hpp"
 #include "random/mesh.hpp"
 #include "random/relight.hpp"
+#include "anim/santa_skin.hpp"
+#include "overlay/game_skin.hpp"
+#include <fcntl.h>
+#include <io.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -867,7 +871,34 @@ int main(int argc, char** argv) {
         GameData g;
         std::string data;
         if (!OpenGame(dir, g) || !g.Read(argv[3], data)) return 1;
+        _setmode(_fileno(stdout), _O_BINARY);   // v14: bytes as they are (text mode turned 0A into 0D 0A)
         fwrite(data.data(), 1, data.size(), stdout);
+        return 0;
+    }
+    if (cmd == "santatex" && argc > 3) {   // <out.bmp> [hue shift]: Santa's suit before | after the partner's recolour
+        GameData g;
+        std::string dds;
+        if (!OpenGame(dir, g) || !g.Read("textures/santa_claus_01_c.dds", dds)) return 1;
+        std::vector<uint8_t> rgba;
+        uint32_t w = 0, h = 0;
+        if (!scit::overlay::skin::DecodeDds(dds, rgba, w, h)) { std::printf("can't decode\n"); return 1; }
+        std::vector<uint8_t> green = rgba;
+        const size_t n = scit::anim::skin::RecolourSuit(green, w, h, argc > 4 ? float(atof(argv[4])) : 120.f);
+        std::printf("%ux%u, %zu of %zu pixels recoloured (%.1f%%)\n", w, h, n, size_t(w) * h, 100.0 * double(n) / double(size_t(w) * h));
+        const int side = 512;
+        Img im;
+        im.w = side * 2;
+        im.h = side;
+        im.rgb.assign(size_t(im.w) * im.h * 3, 0);
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side * 2; ++x) {
+                const auto& src = x < side ? rgba : green;
+                const size_t sx = size_t((x % side) * int(w) / side), sy = size_t((side - 1 - y) * int(h) / side);
+                const uint8_t* p = src.data() + (sy * w + sx) * 4;
+                uint8_t* o = im.rgb.data() + (size_t(y) * im.w + x) * 3;
+                o[0] = p[2]; o[1] = p[1]; o[2] = p[0];
+            }
+        WriteBmp(W(argv[3]), im);
         return 0;
     }
     if (cmd == "genhard" && argc > 4)   // <chapter 1-5> <out dir> [seed to try]

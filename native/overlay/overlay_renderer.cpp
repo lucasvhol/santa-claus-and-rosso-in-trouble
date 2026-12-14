@@ -1619,13 +1619,13 @@ void OverlayRenderer::DrawGhost(float W, float H) {
 void OverlayRenderer::DrawPartner(float W, float H) {
     const auto p = gameplay::coop::Get();
     if (!p.show) return;
-    DrawMarker(W, H, p.x, p.y, p.z, p.name, Fmt("%s  %.0f m", p.name.c_str(), double(p.distance)), Argb(255, 150, 215, 255), 1.0f);
+    DrawMarker(W, H, p.x, p.y, p.z, p.name, Fmt("%s  %.0f m", p.name.c_str(), double(p.distance)), Argb(255, 150, 215, 255), 1.0f, !p.model);
 }
 
 // The game's arrow over a place in the world (a person standing there), outlined, with a label above it;
 // off screen it sits at the edge pointing there with labelOff under it.
 void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz, const std::string& labelOn, const std::string& labelOff,
-                                 D3DCOLOR labelColor, float alpha) {
+                                 D3DCOLOR labelColor, float alpha, bool arrowOnScreen) {
     const game::Vec3 head{ wx, wy + 2.4f, wz };
     float x = 0, y = 0;
     bool on = false;
@@ -1642,11 +1642,13 @@ void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz,
     }
     const float acy = on ? y - ah * 0.5f : y;
     const float o = std::max(1.5f, S(2.f));
-    for (int i = 0; i < 8; ++i) {
-        const float t = float(i) * 0.785398f;
-        SkinSpriteRot(skin::kArrow, x + std::cos(t) * o, acy + std::sin(t) * o, aw, ah, angle, kLine);
+    if (!on || arrowOnScreen) {   // v14: over a drawn partner Santa only the name shows
+        for (int i = 0; i < 8; ++i) {
+            const float t = float(i) * 0.785398f;
+            SkinSpriteRot(skin::kArrow, x + std::cos(t) * o, acy + std::sin(t) * o, aw, ah, angle, kLine);
+        }
+        SkinSpriteRot(skin::kArrow, x, acy, aw, ah, angle);
     }
-    SkinSpriteRot(skin::kArrow, x, acy, aw, ah, angle);
     const std::string& label = on ? labelOn : labelOff;
     const float tw = GameMeasure(kGS, label);
     const float ty = on ? acy - ah * 0.5f - GameH(kGS) - S(2) : acy + ah * 0.5f + S(2);

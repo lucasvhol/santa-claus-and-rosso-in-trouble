@@ -11,6 +11,7 @@
 #include "net/scit_coop.h"
 #include "net/steam_link.hpp"
 #include "random/hard_version.hpp"
+#include "rendering/partner_santa.hpp"
 #include "rendering/world_camera.hpp"
 
 #include <windows.h>
@@ -52,7 +53,7 @@ double g_noticeUntil = 0;
 bool Core() {
     if (!g_coreTried) {
         g_coreTried = true;
-        if (!scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus))) {
+        if (!scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner))) {
             Log("the co-op library doesn't match this build (struct sizes): co-op off");
             return false;
         }
@@ -194,6 +195,31 @@ void Execute(const ScCmd& c) {
     }
 }
 
+// v14: the partner's pose for the renderer (the two received poses blended; decoded once each).
+struct PoseCache { std::string blob; std::vector<anim::skin::Bone34> bones; bool ok = false; };
+PoseCache g_poseA, g_poseB;
+const PoseCache& Decoded(PoseCache& c, const uint8_t* data, uint32_t len) {
+    const std::string blob(reinterpret_cast<const char*>(data), len);
+    if (blob != c.blob) {
+        c.blob = blob;
+        c.ok = !blob.empty() && anim::skin::DecodePose(blob, c.bones);
+    }
+    return c;
+}
+void UpdatePartnerModel() {
+    ScPartner p{};
+    if (!g_core || !scit_coop_partner(g_core, &p)) return;
+    const PoseCache& a = Decoded(g_poseA, p.pose_a, p.pose_a_len);
+    const PoseCache& b = Decoded(g_poseB, p.pose_b, p.pose_b_len);
+    static std::vector<anim::skin::Bone34> mixed;
+    if (a.ok && b.ok && anim::skin::BlendPoses(a.bones, b.bones, p.f, mixed)) {}
+    else if (a.ok) mixed = a.bones;
+    else if (b.ok) mixed = b.bones;
+    else return;
+    const float pos[3] = { p.pos.x, p.pos.y, p.pos.z };
+    rendering::partner_santa::SetPartner(true, pos, p.yaw, mixed);
+}
+
 void Drain() {
     ScCmd c{};
     while (scit_coop_next(g_core, &c)) Execute(c);
@@ -204,6 +230,8 @@ void Drain() {
 
 void Frame(const core::ModConfig& c, double now) {
     g_now = now;
+    static const std::vector<anim::skin::Bone34> kNone;
+    rendering::partner_santa::SetPartner(false, nullptr, 0.f, kNone);   // drawn again below while there is a partner
     if (!game::CallsReady() || !Core()) return;
     g_loopback = c.coop_loopback;
     if (!g_loopback && !g_available) {
@@ -259,8 +287,12 @@ void Frame(const core::ModConfig& c, double now) {
     in.game_stamp = core::kKnownTimestamp_20230706;
     in.hard_version = uint32_t(scit::random::kHardVersion);
     in.loopback = uint8_t(g_loopback);
+    const std::string& pose = rendering::partner_santa::MyPose();
+    in.pose = pose.empty() ? nullptr : reinterpret_cast<const uint8_t*>(pose.data());
+    in.pose_len = uint32_t(pose.size());
     scit_coop_frame(g_core, &in, g_flags.data(), uint32_t(g_flags.size()));
     Drain();
+    UpdatePartnerModel();
     if (Get().show) rendering::world_camera::SetWanted(true);
 }
 
@@ -339,6 +371,7 @@ View Get() {
     ScVec3 p{};
     if (!Active() || !scit_coop_view(g_core, &p)) return v;
     v.show = true;
+    v.model = rendering::partner_santa::DrewPartner();
     v.x = p.x; v.y = p.y; v.z = p.z;
     v.name = g_status.name;
     game::Vec3 me{};

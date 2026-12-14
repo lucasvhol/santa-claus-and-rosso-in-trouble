@@ -213,3 +213,23 @@ fn presence_stays_smooth_over_a_bad_network() {
     let lag = s.p[0].feet[0] - last_x;
     assert!(lag > 0.0 && lag < 2.5, "lags {lag} m behind");
 }
+
+#[test]
+fn the_pose_travels_with_presence() {
+    let mut s = Sim::together(NetCfg { latency: 0.07, jitter: 0.02, loss: 0.1, ..NetCfg::default() });
+    s.p[0].yaw = 90.0;
+    for k in 0..120u8 {
+        s.p[0].pose = vec![1, 48, k]; // a stand-in: what matters is that it arrives in order
+        s.p[0].feet[0] += 0.05;
+        s.step();
+    }
+    let a = s.p[1].core.partner_at().expect("partner visible");
+    assert!(a.pose_a.len() == 3 && a.pose_b.len() == 3);
+    assert!(a.pose_a[2] <= a.pose_b[2], "older first");
+    assert!(a.pose_b[2] > 100, "recent: {}", a.pose_b[2]);
+    assert!((a.yaw - 90.0).abs() < 1e-3);
+    // Out of the level: no pose sent.
+    s.p[0].quit_to_menu();
+    s.run(1.0);
+    assert!(s.p[1].core.partner_at().is_none());
+}

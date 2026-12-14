@@ -40,6 +40,9 @@ pub struct ScFrameIn {
     pub exit_pos: ScVec3,
     pub game_stamp: u32,
     pub hard_version: u32,
+    /// v14: my Santa's packed pose this frame (null / 0: none).
+    pub pose: *const u8,
+    pub pose_len: u32,
 }
 
 #[repr(C)]
@@ -95,9 +98,23 @@ pub struct ScStatus {
     pub name: [c_char; 32],
 }
 
+/// v14: the partner now: place, facing and the two poses to blend (valid until the next frame call).
+#[repr(C)]
+pub struct ScPartner {
+    pub pos: ScVec3,
+    pub yaw: f32,
+    pub f: f32,
+    pub pose_a: *const u8,
+    pub pose_a_len: u32,
+    pub pose_b: *const u8,
+    pub pose_b_len: u32,
+}
+
 pub struct Handle {
     core: Core,
     data: Vec<u8>,
+    pose_a: Vec<u8>,
+    pose_b: Vec<u8>,
     poisoned: bool,
 }
 
@@ -135,9 +152,10 @@ unsafe fn text(p: *const c_char) -> String {
 
 /// 1 when the proxy's structs are the ones this library was built with.
 #[no_mangle]
-pub extern "C" fn scit_coop_abi(frame: u32, elem: u32, cmd: u32, status: u32) -> i32 {
+pub extern "C" fn scit_coop_abi(frame: u32, elem: u32, cmd: u32, status: u32, partner: u32) -> i32 {
     use std::mem::size_of;
-    (frame as usize == size_of::<ScFrameIn>()
+    (partner as usize == size_of::<ScPartner>()
+        && frame as usize == size_of::<ScFrameIn>()
         && elem as usize == size_of::<ScElem>()
         && cmd as usize == size_of::<ScCmd>()
         && status as usize == size_of::<ScStatus>()) as i32
@@ -145,7 +163,7 @@ pub extern "C" fn scit_coop_abi(frame: u32, elem: u32, cmd: u32, status: u32) ->
 
 #[no_mangle]
 pub extern "C" fn scit_coop_new() -> *mut Handle {
-    catch_unwind(|| Box::into_raw(Box::new(Handle { core: Core::new(), data: Vec::new(), poisoned: false })))
+    catch_unwind(|| Box::into_raw(Box::new(Handle { core: Core::new(), data: Vec::new(), pose_a: Vec::new(), pose_b: Vec::new(), poisoned: false })))
         .unwrap_or(std::ptr::null_mut())
 }
 
@@ -243,6 +261,11 @@ pub unsafe extern "C" fn scit_coop_frame(h: *mut Handle, inp: *const ScFrameIn, 
         game_stamp: i.game_stamp,
         hard_version: i.hard_version,
         loopback: i.loopback != 0,
+        pose: if i.pose.is_null() || i.pose_len == 0 || i.pose_len as usize > crate::proto::MAX_POSE {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(i.pose, i.pose_len as usize).to_vec()
+        },
     };
     let fl: &[u8] = if flags.is_null() || n == 0 { &[] } else { std::slice::from_raw_parts(flags, n as usize) };
     with(h, (), |h| h.core.frame(&fin, fl));
@@ -394,6 +417,40 @@ pub unsafe extern "C" fn scit_coop_view(h: *mut Handle, out: *mut ScVec3) -> i32
     match with(h, None, |h| h.core.view()) {
         Some(p) => {
             *out = sv(p);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// The partner now, drawn a little in the past: 1 and `out`, or 0 (not in my level, nothing heard yet).
+///
+/// # Safety
+/// `out` valid.
+#[no_mangle]
+pub unsafe extern "C" fn scit_coop_partner(h: *mut Handle, out: *mut ScPartner) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    let got = with(h, None, |h| {
+        let a = h.core.partner_at()?;
+        let (pos, yaw, f) = (a.pos, a.yaw, a.f);
+        let (pa, pb) = (a.pose_a.to_vec(), a.pose_b.to_vec());
+        h.pose_a = pa;
+        h.pose_b = pb;
+        Some(ScPartner {
+            pos: sv(pos),
+            yaw,
+            f,
+            pose_a: h.pose_a.as_ptr(),
+            pose_a_len: h.pose_a.len() as u32,
+            pose_b: h.pose_b.as_ptr(),
+            pose_b_len: h.pose_b.len() as u32,
+        })
+    });
+    match got {
+        Some(p) => {
+            *out = p;
             1
         }
         None => 0,

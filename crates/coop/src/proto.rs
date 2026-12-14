@@ -1,9 +1,10 @@
-//! Wire format, protocol 2. Little-endian, packed by hand:
+//! Wire format, protocol 3 (v14: Presence carries Santa's pose). Little-endian, packed by hand:
 //!
 //! ```text
 //! header      "SCCO" u8 protocol u8 kind u64 sender
 //! Hello       u32 game stamp, u32 hard version, u32 rules version, u8 leader, u8 reply
-//! Presence    u32 seq, where, u8 in level, f32 x y z yaw, u8 airborne
+//! Presence    u32 seq, where, u8 in level, f32 x y z yaw, u8 airborne, u16 n, u8 pose[n]
+//!             (pose: native/anim/santa_skin EncodePose, empty when not drawn)
 //! Element     u8 kind, where, u32 element index, f32 x y z yaw
 //!             (present / creature / extra life: the element's place; checkpoint: where the sender stood)
 //! LifeDelta   i8 delta                (partner -> leader: my lives changed by this much)
@@ -13,7 +14,9 @@
 //! where       = i16 episode, i16 level, u8 hard chapter
 //! ```
 
-pub const PROTOCOL: u8 = 2;
+pub const PROTOCOL: u8 = 3;
+/// Largest pose accepted (48 bones x 16 bytes + 2 fit easily).
+pub const MAX_POSE: usize = 1100;
 /// Bumped whenever the co-op rules change in a way both sides must agree on.
 pub const RULES_VERSION: u32 = 1;
 const MAGIC: &[u8; 4] = b"SCCO";
@@ -52,7 +55,7 @@ impl ElemKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
     Hello { game_stamp: u32, hard_version: u32, rules_version: u32, leader: bool, reply: bool },
-    Presence { seq: u32, at: Where, in_level: bool, pos: [f32; 3], yaw: f32, airborne: bool },
+    Presence { seq: u32, at: Where, in_level: bool, pos: [f32; 3], yaw: f32, airborne: bool, pose: Vec<u8> },
     Element { kind: ElemKind, at: Where, index: u32, pos: [f32; 3], yaw: f32 },
     LifeDelta { delta: i8 },
     LifeCount { count: i16 },
@@ -135,13 +138,16 @@ pub fn encode(m: &Message) -> Vec<u8> {
             w.flag(*leader);
             w.flag(*reply);
         }
-        Body::Presence { seq, at, in_level, pos, yaw, airborne } => {
+        Body::Presence { seq, at, in_level, pos, yaw, airborne, pose } => {
             w.u32(*seq);
             w.at(*at);
             w.flag(*in_level);
             w.v3(*pos);
             w.f32(*yaw);
             w.flag(*airborne);
+            let n = pose.len().min(MAX_POSE);
+            w.0.extend_from_slice(&(n as u16).to_le_bytes());
+            w.0.extend_from_slice(&pose[..n]);
         }
         Body::Element { kind, at, index, pos, yaw } => {
             w.u8(*kind as u8);
@@ -181,7 +187,16 @@ pub fn decode(s: &[u8]) -> Option<Message> {
             leader: r.flag()?,
             reply: r.flag()?,
         },
-        2 => Body::Presence { seq: r.u32()?, at: r.at()?, in_level: r.flag()?, pos: r.v3()?, yaw: r.f32()?, airborne: r.flag()? },
+        2 => {
+            let (seq, at, in_level, pos, yaw, airborne) = (r.u32()?, r.at()?, r.flag()?, r.v3()?, r.f32()?, r.flag()?);
+            let n = u16::from_le_bytes(r.take()?) as usize;
+            if n > MAX_POSE {
+                return None;
+            }
+            let pose = r.s.get(r.at..r.at + n)?.to_vec();
+            r.at += n;
+            Body::Presence { seq, at, in_level, pos, yaw, airborne, pose }
+        }
         3 => Body::Element { kind: ElemKind::from_u8(r.u8()?)?, at: r.at()?, index: r.u32()?, pos: r.v3()?, yaw: r.f32()? },
         4 => Body::LifeDelta { delta: r.i8()? },
         5 => Body::LifeCount { count: r.i16()? },
@@ -219,7 +234,8 @@ mod tests {
     fn every_kind_round_trips() {
         let at = Where { episode: 6, level: 3, hard: 2 };
         round(Body::Hello { game_stamp: 1688678198, hard_version: 2, rules_version: 1, leader: true, reply: false });
-        round(Body::Presence { seq: 42, at, in_level: true, pos: [1.5, -2.0, 300.25], yaw: 91.0, airborne: true });
+        round(Body::Presence { seq: 42, at, in_level: true, pos: [1.5, -2.0, 300.25], yaw: 91.0, airborne: true, pose: vec![] });
+        round(Body::Presence { seq: 43, at, in_level: true, pos: [0.0; 3], yaw: 0.0, airborne: false, pose: (0..=255).collect() });
         round(Body::Element { kind: ElemKind::Checkpoint, at, index: 1234, pos: [3.0, 4.0, 5.0], yaw: 6.0 });
         round(Body::Element { kind: ElemKind::Creature, at, index: 7, pos: [0.0; 3], yaw: 0.0 });
         round(Body::LifeDelta { delta: -1 });
@@ -239,6 +255,9 @@ mod tests {
         let mut other = good.clone();
         other[4] = 1;
         assert!(decode(&other).is_none(), "protocol 1 (v11)");
+        let mut v13 = good.clone();
+        v13[4] = 2;
+        assert!(decode(&v13).is_none(), "protocol 2 (v13)");
         let mut kind = good.clone();
         kind[14] = 9;
         assert!(decode(&kind).is_none(), "unknown element kind");

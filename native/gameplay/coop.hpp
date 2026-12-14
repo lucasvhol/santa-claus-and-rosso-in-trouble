@@ -41,6 +41,7 @@ void GoToPartner();
 // For the overlay: the partner, where to draw them.
 struct View {
     bool show = false;
+    bool model = false;   // v14: drawn as a Santa (then no arrow over them, only the name)
     float x = 0, y = 0, z = 0;
     std::string name;
     float distance = 0;

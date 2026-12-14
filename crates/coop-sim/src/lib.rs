@@ -137,6 +137,8 @@ pub struct Player {
     pub log: Vec<String>,
     pub presence: String,
     pub started: Vec<Where>,
+    /// The packed pose this player's Santa shows (sent with presence).
+    pub pose: Vec<u8>,
 }
 
 impl Player {
@@ -161,6 +163,7 @@ impl Player {
             log: Vec::new(),
             presence: String::new(),
             started: Vec::new(),
+            pose: Vec::new(),
         }
     }
 
@@ -234,6 +237,7 @@ impl Player {
             game_stamp: self.game_stamp,
             hard_version: self.hard_version,
             loopback: self.loopback,
+            pose: self.pose.clone(),
         }
     }
 
