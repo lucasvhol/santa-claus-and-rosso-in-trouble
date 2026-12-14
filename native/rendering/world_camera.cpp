@@ -177,15 +177,21 @@ void OnFrameEnd(const core::ModConfig&) {
                 // keep its projection part (view^-1 x it), so the camera object's view carries on without it.
                 {
                     const Mat q = Mul(g_viewInv, r);
-                    const bool sane = std::isfinite(q.m[0] + q.m[5] + q.m[11]) && std::fabs(q.m[0]) > 0.1f && std::fabs(q.m[5]) > 0.1f;
-                    if (sane && !g_calibrated) {
+                    // No shape test: whatever fixed difference there is between the camera object and the
+                    // camera the game draws with is kept in q too. Measured again each time it is seen.
+                    bool sane = true;
+                    for (float f : q.m) sane = sane && std::isfinite(f);
+                    if (sane) {
+                        const bool first = !g_loggedCal;
                         g_proj = q;
                         g_calibrated = true;
                         g_calFov = fov;
                         g_calAspect = g_aspect;
                         g_framesWithout = 0;
-                        Log("projection taken from the game's camera matrix (test %.0f): x %.3f, y %.3f, w from z %.3f", byCamera ? 1.0 : 2.0,
-                            double(q.m[0]), double(q.m[5]), double(q.m[11]));
+                        g_loggedCal = true;
+                        if (first)
+                            Log("projection taken from the game's camera matrix (test %.0f): x %.3f, y %.3f, w from z %.3f", byCamera ? 1.0 : 2.0,
+                                double(q.m[0]), double(q.m[5]), double(q.m[11]));
                     }
                 }
                 g_framesNoVP = 0;
@@ -210,6 +216,22 @@ void OnFrameEnd(const core::ModConfig&) {
             std::sqrt((at.x - eye.x) * (at.x - eye.x) + (at.y - eye.y) * (at.y - eye.y) + (at.z - eye.z) * (at.z - eye.z)));
     }
     // The field of view or the screen changed: measure again.
+    // Not measured yet: the game uploads its camera matrix for effects, so show one present sparkle at
+    // Santa's feet (at most 3 a level, 2 s apart) instead of waiting for one.
+    {
+        static void* nudgeLevel = nullptr;
+        static int nudges = 0;
+        static ULONGLONG nudgeAt = 0;
+        void* lvl = game::Level();
+        if (lvl != nudgeLevel) { nudgeLevel = lvl; nudges = 0; nudgeAt = GetTickCount64() + 1500; }
+        game::Vec3 feet{};
+        if (!g_calibrated && !g_haveVP && nudges < 3 && GetTickCount64() >= nudgeAt && game::GetPos(feet)) {
+            ++nudges;
+            nudgeAt = GetTickCount64() + 2000;
+            game::SpawnPresentSparkle({ feet.x, feet.y + 0.5f, feet.z }, 0);
+            Log("camera not measured yet: a sparkle to see it (%.0f of 3)", nudges);
+        }
+    }
     if (g_calibrated && (std::fabs(fov - g_calFov) > 1e-4f || std::fabs(g_aspect - g_calAspect) > 1e-3f)) g_calibrated = false;
     if (g_calibrated) return;
     for (int i = 0; i < cands && !g_calibrated; ++i)
