@@ -5,6 +5,7 @@
 #include "game/game_api.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace scit::rendering::world_camera {
@@ -128,10 +129,18 @@ void OnFrameEnd(const core::ModConfig&) {
     if (!BuildView(eye, at)) return;
     g_haveView = true;
     {   // the game's own matrix, if one of this frame's uploads is it
+        game::Vec3 santa{};
+        const bool haveSanta = game::GetPos(santa);
+        static int diagFrames = 0;
+        const bool diag = ++diagFrames == 240;   // once, 4 s in: every candidate, for the log
+        if (diag) Log("camera candidates this frame: %.0f (dist %.1f)", cands, double(std::sqrt((at.x - eye.x) * (at.x - eye.x) + (at.y - eye.y) * (at.y - eye.y) + (at.z - eye.z) * (at.z - eye.z))));
         const float dist = std::sqrt((at.x - eye.x) * (at.x - eye.x) + (at.y - eye.y) * (at.y - eye.y) + (at.z - eye.z) * (at.z - eye.z));
         bool found = false;
+        // The register used last frame first: one camera, not whichever object fits this frame.
+        for (int pass = (g_vpReg >= 0 && !diag ? 0 : 1); pass < 2 && !found; ++pass)
         for (int i = 0; i < cands && !found; ++i)
             for (int layout = 0; layout < 2 && !found; ++layout) {
+                if (pass == 0 && (g_cands[i].reg != g_vpReg || layout != g_vpLayout)) continue;
                 const Mat r = layout ? Transposed(g_cands[i].mat) : g_cands[i].mat;
                 auto clip = [&](const game::Vec3& p, float c[4]) {
                     const float v[4] = { p.x, p.y, p.z, 1.f };
@@ -141,8 +150,27 @@ void OnFrameEnd(const core::ModConfig&) {
                 clip(at, ct);
                 clip(eye, ce);
                 if (!std::isfinite(ct[0] + ct[1] + ct[3] + ce[3])) continue;
-                if (std::fabs(ct[3] - dist) > 0.15f * dist + 0.3f || std::fabs(ce[3]) > 0.3f + 0.05f * dist) continue;
-                if (std::fabs(ct[0] / ct[3]) > 1.2f || std::fabs(ct[1] / ct[3]) > 1.2f) continue;
+                // (a) the camera object's target on screen at its distance, its eye at depth 0;
+                const bool byCamera = std::fabs(ct[3] - dist) <= 0.15f * dist + 0.3f && std::fabs(ce[3]) <= 0.3f + 0.05f * dist &&
+                                      std::fabs(ct[0] / ct[3]) <= 1.2f && std::fabs(ct[1] / ct[3]) <= 1.2f;
+                // (b) as v10: Santa on screen at about the camera distance, a point above him higher up.
+                bool bySanta = false;
+                if (!byCamera && haveSanta) {
+                    float cm[4], cu[4];
+                    clip({ santa.x, santa.y + 1.f, santa.z }, cm);
+                    clip({ santa.x, santa.y + 3.f, santa.z }, cu);
+                    bySanta = std::isfinite(cm[0] + cm[1] + cm[3] + cu[1] + cu[3]) && cm[3] > 3.f && cm[3] < 25.f && cu[3] > 0.5f &&
+                              std::fabs(cm[0] / cm[3]) < 0.9f && std::fabs(cm[1] / cm[3]) < 0.95f && cu[1] / cu[3] > cm[1] / cm[3] + 0.02f;
+                }
+                if (diag && pass == 1) {
+                    char b[200];
+                    std::snprintf(b, sizeof b, "  c%d %s: target w %.2f ndc %.2f %.2f, eye w %.2f -> %s", g_cands[i].reg, layout ? "cols" : "rows",
+                                  double(ct[3]), double(ct[0] / ct[3]), double(ct[1] / ct[3]), double(ce[3]),
+                                  byCamera ? "camera" : (bySanta ? "santa" : "no"));
+                    diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "camera", "%s", b);
+                }
+                if (!byCamera && !bySanta) continue;
+                if (diag && pass == 1) continue;   // the dump lists every candidate
                 g_vp = r;
                 g_haveVP = true;
                 g_framesNoVP = 0;
@@ -150,7 +178,7 @@ void OnFrameEnd(const core::ModConfig&) {
                 if (!g_loggedVP || g_cands[i].reg != g_vpReg || layout != g_vpLayout) {
                     g_vpReg = g_cands[i].reg;
                     g_vpLayout = layout;
-                    if (!g_loggedVP) Log("using the game's camera matrix (c%.0f, %s layout)", g_vpReg, layout ? 1 : 0);
+                    if (!g_loggedVP) Log("using the game's camera matrix (c%.0f, layout %.0f)", g_vpReg, layout);
                     g_loggedVP = true;
                 }
             }
