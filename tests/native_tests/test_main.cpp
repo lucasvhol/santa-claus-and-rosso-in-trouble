@@ -4,6 +4,7 @@
 #include "gameplay/exp_math.hpp"
 #include "anim/anim_data.hpp"
 #include "core/presets.hpp"
+#include "gameplay/mode_math.hpp"
 #include <string>
 #include <windows.h>
 #include <cmath>
@@ -406,13 +407,14 @@ int TestMoveClips() {
     CHECK(scit::menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", walkB) && santa_anim::Decode(walkB, walk, err));
     CHECK(santa_anim::Encode(idle) == idleB);   // exact round trip
     for (int id : { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
-                    santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand }) {
+                    santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
+                    santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk }) {
         const santa_anim::Clip c = santa_anim::MakeMove(id, idle, bones);
         const bool ok = santa_anim::Validate(c, err);
         if (!ok) std::printf("  clip %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
         CHECK(ok && c.duration > 0.f && c.tracks.size() == idle.tracks.size());
     }
-    std::printf("  anim: 9 move clips built from Santa's rig\n");
+    std::printf("  anim: 12 move clips built from Santa's rig\n");
     // Developer: SCIT_CLIP_DUMP=<file.csv> writes joint positions (clip, phase, joint, parent, x, y, z) for a contact sheet.
     char dump[MAX_PATH] = {};
     if (GetEnvironmentVariableA("SCIT_CLIP_DUMP", dump, MAX_PATH) > 0) {
@@ -472,6 +474,52 @@ int TestStylesV7() {
     return 0;
 }
 
+// v8: game modes (ranks, route targets, records order, config, presets).
+int TestModesV8() {
+    namespace mm = scit::gameplay::modemath;
+    CHECK(mm::RankFromShare(1.f) == mm::kS && mm::RankFromShare(0.95f) == mm::kA && mm::RankFromShare(0.8f) == mm::kB &&
+          mm::RankFromShare(0.5f) == mm::kC && mm::RankFromShare(0.2f) == mm::kD);
+    CHECK(mm::RankFromBoth(1.f, 1.f) == mm::kS && mm::RankFromBoth(1.f, 0.99f) == mm::kA && mm::RankFromBoth(0.5f, 0.5f) == mm::kC);
+    CHECK(mm::RankFromTime(60, 60) == mm::kS && mm::RankFromTime(70, 60) == mm::kA && mm::RankFromTime(85, 60) == mm::kB &&
+          mm::RankFromTime(110, 60) == mm::kC && mm::RankFromTime(200, 60) == mm::kD && mm::RankFromTime(10, 0) == mm::kD);
+    // Route: start -> nearest checkpoint chain -> nearest exit.
+    const float r = mm::RouteLength({ 0, 0, 0 }, { { 20, 0, 0 }, { 10, 0, 0 } }, { { 20, 0, 30 }, { 50, 0, 0 } });
+    CHECK(std::fabs(r - 50.f) < 0.01f);   // 10 + 10 + 30
+    CHECK(std::fabs(mm::RouteLength({ 0, 0, 0 }, {}, {}) ) < 0.001f);
+    CHECK(std::fabs(mm::TargetTime(0.f, 1.f) - mm::kTargetBase) < 1e-6 && mm::TargetTime(100.f, 2.f) > 2 * mm::TargetTime(100.f, 1.f) - 1e-6);
+    CHECK(mm::FormatTime(101.64) == "1:41.6" && mm::FormatTime(5.0) == "0:05.0" && mm::FormatTime(-3) == "0:00.0");
+    CHECK(mm::Better(0, 99, 1, 10) && !mm::Better(2, 5, 1, 99) && mm::Better(1, 50, 1, 60) && mm::Better(4, 1e9, -1, 0));
+    CHECK(std::string(mm::RankLetter(0)) == "S" && std::string(mm::RankLetter(9)) == "-");
+
+    scit::core::ModConfig c;
+    CHECK(c.game_mode == 0 && !c.exp_sack_attack);
+    CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
+    c.game_mode = 1;
+    CHECK(!scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);   // Slayer brings mod moves
+    c.game_mode = 3;
+    CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);    // a timer alone changes nothing
+    c.exp_sack_attack = true; c.ta_target_factor = 1.3f;
+    const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+    CHECK(back.game_mode == 3 && back.exp_sack_attack && std::fabs(back.ta_target_factor - 1.3f) < 0.001f);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 3);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\nta_target_factor = 7\n").config.ta_target_factor == 2.0f);
+    // Classic resets the mode to Present Hunt; other styles keep it; Acrobat brings the sack.
+    namespace ps = scit::core::presets;
+    scit::core::ModConfig m;
+    m.game_mode = 2;
+    ps::Apply(m, 1);
+    CHECK(m.game_mode == 2 && ps::Detect(m) == 1);
+    ps::Apply(m, 0);
+    CHECK(m.game_mode == 0 && ps::Detect(m) == 0);
+    m.game_mode = 1;
+    CHECK(ps::Detect(m) != 0);                                        // a mode is not the original game
+    for (int i = 0; i < ps::Count(); ++i) {
+        ps::Apply(m, i);
+        CHECK(m.exp_sack_attack == (std::wstring(ps::Name(i)) == L"Acrobat"));
+    }
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -485,6 +533,7 @@ int main() {
     if (TestExperimental() != 0) return 1;
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;
+    if (TestModesV8() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

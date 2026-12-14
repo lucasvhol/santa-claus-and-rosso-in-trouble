@@ -23,3 +23,8 @@ v4/v5 code), then **#2 ghost replay** as the first step towards co-op.
 Ledge grab, belly slide on slopes and wall run were left out of v6 for lack of rays and clips; v7 adds both
 (scene rays and generated move clips), so they are now on the Experimental page. Still open: a ledge
 shimmy (moving sideways while hanging) and a slide that follows the ground under ice physics.
+
+## Game modes (v8)
+Present Hunt, Creature Slayer, Hunt + Slay and Time Attack are in. Open: tune the Time Attack target factor
+from real runs (the log prints each level's route and target); a sack combo finisher; per-chapter totals of
+ranks in the level select.

@@ -1,0 +1,248 @@
+// v8 game modes. See modes.hpp.
+#include "gameplay/modes.hpp"
+#include "gameplay/mode_math.hpp"
+#include "core/config.hpp"
+#include "core/presets.hpp"
+#include "diagnostics/logger.hpp"
+#include "game/game_api.hpp"
+#include "menu/native_menu.hpp"
+#include <Windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <vector>
+
+namespace scit::gameplay::modes {
+namespace {
+
+using diagnostics::LogLevel;
+namespace mm = modemath;
+
+const wchar_t* kNames[kModeCount] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack" };
+const wchar_t* kGoals[kModeCount] = { L"Find the presents (the game)", L"Defeat every creature (X/F sack)",
+                                      L"Presents and creatures", L"Reach the exit fast: S-D ranks" };
+
+void Log(const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "mode", "%s", buf);
+}
+
+// ---- level state ----
+View g_view;
+int g_ep = -1, g_lvl = -1;
+void* g_levelPtr = nullptr;
+bool g_started = false;          // the first in-level frame (start position read)
+bool g_finished = false;
+double g_finishAt = 0.0;
+bool g_windowsLogged = false;
+struct Exit { game::Vec3 pos; float radius; };
+std::vector<Exit> g_exits;
+
+// ---- records: <game>\scit-records.ini, "level_<ep>_<lvl>_<mode> = <rank> <time>" ----
+std::wstring RecordsPath() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring d = exe;
+    return d.substr(0, d.find_last_of(L"\\/")) + L"\\scit-records.ini";
+}
+std::map<std::string, std::pair<int, double>> LoadRecords() {
+    std::map<std::string, std::pair<int, double>> m;
+    std::ifstream in(RecordsPath());
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || line[0] == ';' || eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        while (!key.empty() && key.back() == ' ') key.pop_back();
+        int r = -1;
+        double t = 0.0;
+        std::istringstream vs(line.substr(eq + 1));
+        if (vs >> r >> t && r >= 0 && r <= 4) m[key] = { r, t };
+    }
+    return m;
+}
+void SaveRecords(const std::map<std::string, std::pair<int, double>>& m) {
+    std::ofstream out(RecordsPath(), std::ios::trunc);
+    out << "# SCIT HD Enhanced: best rank (0 S .. 4 D) and time (s) per level and game mode\n";
+    for (const auto& [k, v] : m) out << k << " = " << v.first << " " << v.second << "\n";
+}
+std::string RecordKey(int mode) {
+    char b[48];
+    std::snprintf(b, sizeof b, "level_%d_%d_%d", g_ep, g_lvl, mode);
+    return b;
+}
+
+// ---- counting ----
+void Count(int& pTotal, int& pFound, int& cTotal, int& cDone) {
+    pTotal = pFound = cTotal = cDone = 0;
+    game::ForEachElement([&](const game::Element& e) {
+        if (e.flags & 2) return true;   // inactive
+        if (e.behaviour == game::kBehaviourPresent) {
+            ++pTotal;
+            if (e.flags & 1) ++pFound;
+        } else if (game::IsCreatureBehaviour(e.behaviour)) {
+            uint32_t tflags = 0;
+            if (game::ReadU32(e.type + game::kTypeFlags, tflags) && (tflags & (1u << 28))) {
+                ++cTotal;
+                if (e.flags & 1) ++cDone;
+            }
+        }
+        return true;
+    });
+}
+
+// A new level: its exits and (Time Attack) the route target from where Santa starts.
+void StartLevel(const core::ModConfig& c, const game::Vec3& start) {
+    g_exits.clear();
+    std::vector<mm::P> cps, exits;
+    game::ForEachElement([&](const game::Element& e) {
+        if (e.behaviour == game::kBehaviourExit) {
+            float rad = 1.f;
+            game::ReadF(e.type + game::kTypeSphereRadius, rad);
+            g_exits.push_back({ e.pos, std::clamp(rad, 0.5f, 6.f) });
+            exits.push_back({ e.pos.x, e.pos.y, e.pos.z });
+        } else if (e.behaviour == game::kBehaviourSavepoint) {
+            cps.push_back({ e.pos.x, e.pos.y, e.pos.z });
+        }
+        return true;
+    });
+    const float route = mm::RouteLength({ start.x, start.y, start.z }, cps, exits);
+    g_view.target = mm::TargetTime(route, std::clamp(c.ta_target_factor, 0.5f, 2.0f));
+    Log("level %d-%d: %zu exit(s), %zu checkpoint(s), route %.0f m, Time Attack target %s", g_ep, g_lvl, g_exits.size(),
+        cps.size(), double(route), mm::FormatTime(g_view.target).c_str());
+}
+
+bool AtExit(const game::Vec3& feet) {
+    for (const Exit& x : g_exits) {
+        const float dx = feet.x - x.pos.x, dz = feet.z - x.pos.z, dy = feet.y - x.pos.y;
+        if (dx * dx + dz * dz <= (x.radius + 0.6f) * (x.radius + 0.6f) && std::fabs(dy) <= x.radius + 2.5f) return true;
+    }
+    return false;
+}
+
+void Finish(int mode) {
+    g_finished = true;
+    g_finishAt = GetTickCount64() / 1000.0;
+    View& v = g_view;
+    const float ps = v.presents_total > 0 ? float(v.presents_found) / float(v.presents_total) : 1.f;
+    const float cs = v.creatures_total > 0 ? float(v.creatures_defeated) / float(v.creatures_total) : 1.f;
+    switch (mode) {
+    case 1: v.rank = mm::RankFromShare(cs); break;
+    case 2: v.rank = mm::RankFromBoth(ps, cs); break;
+    case 3: v.rank = mm::RankFromTime(v.time, v.target); break;
+    default: v.rank = mm::RankFromShare(ps); break;
+    }
+    v.result_time = v.time;
+    auto rec = LoadRecords();
+    const std::string key = RecordKey(mode);
+    const auto it = rec.find(key);
+    const int oldRank = it == rec.end() ? -1 : it->second.first;
+    const double oldTime = it == rec.end() ? 0.0 : it->second.second;
+    v.new_best = mm::Better(v.rank, v.time, oldRank, oldTime);
+    if (v.new_best) {
+        rec[key] = { v.rank, v.time };
+        SaveRecords(rec);
+        v.best_rank = v.rank;
+        v.best_time = v.time;
+    } else {
+        v.best_rank = oldRank;
+        v.best_time = oldTime;
+    }
+    v.results = true;
+    Log("level %d-%d finished in %ls: rank %s, %s (presents %d/%d, creatures %d/%d)%s", g_ep, g_lvl, kNames[mode],
+        mm::RankLetter(v.rank), mm::FormatTime(v.time).c_str(), v.presents_found, v.presents_total, v.creatures_defeated,
+        v.creatures_total, v.new_best ? ", new best" : "");
+}
+
+} // namespace
+
+const wchar_t* Name(int m) { return m >= 0 && m < kModeCount ? kNames[m] : L"?"; }
+const wchar_t* Goal(int m) { return m >= 0 && m < kModeCount ? kGoals[m] : L""; }
+
+void Select(core::ModConfig& c, int mode) {
+    c.game_mode = std::clamp(mode, 0, kModeCount - 1);
+    if (c.game_mode == 3) {
+        for (int i = 0; i < core::presets::Count(); ++i)
+            if (std::wstring(core::presets::Name(i)) == L"Speedrunner") core::presets::Apply(c, i);
+        c.game_mode = 3;
+    }
+}
+
+void Frame(const core::ModConfig& c, double dt) {
+    const int mode = std::clamp(c.game_mode, 0, kModeCount - 1);
+    g_view.mode = mode;
+    if (!game::Ready() || !game::InLevel()) {
+        g_ep = g_lvl = -1;
+        g_levelPtr = nullptr;
+        // The results stay up a while if the game leaves the level for its own results screen.
+        const bool keep = g_view.results && GetTickCount64() / 1000.0 - g_finishAt < 20.0;
+        if (!keep) g_view = View{};
+        g_view.mode = mode;
+        g_view.active = false;
+        return;
+    }
+    int e = 0, l = 0;
+    void* lvl = game::Level();
+    if (!game::SessionLevel(e, l)) return;
+    if (e != g_ep || l != g_lvl || lvl != g_levelPtr) {   // a new level, or the same one started again
+        g_ep = e;
+        g_lvl = l;
+        g_levelPtr = lvl;
+        g_view = View{};
+        g_view.mode = mode;
+        g_started = false;
+        g_finished = false;
+    }
+    game::Vec3 feet{};
+    const bool havePos = game::GetPos(feet);
+    if (!g_started && havePos) {
+        g_started = true;
+        StartLevel(c, feet);
+    }
+    Count(g_view.presents_total, g_view.presents_found, g_view.creatures_total, g_view.creatures_defeated);
+    const bool paused = game::Paused() || menu::IsOpen();
+    if (!g_finished) {
+        if (!paused && dt > 0.0 && dt < 1.0) g_view.time += dt;
+        if (g_started && havePos && !paused && AtExit(feet)) Finish(mode);
+    }
+    // Once per session: which desk windows the game shows on its results screen (ENGINE_NOTES).
+    if (g_finished && !g_windowsLogged && GetTickCount64() / 1000.0 - g_finishAt > 1.5) {
+        g_windowsLogged = true;
+        std::string shown;
+        for (uint32_t off = 0x2A0; off <= 0x2E0; off += 4)
+            if (game::WindowVisible(off)) { char b[16]; std::snprintf(b, sizeof b, " 0x%X", off); shown += b; }
+        Log("windows shown after the exit:%s", shown.empty() ? " none" : shown.c_str());
+    }
+    g_view.active = mode != 0 && !g_finished;
+}
+
+View Get() {
+    // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=modehud / results.
+    static const int preview = [] {
+        char buf[32]{};
+        if (!GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf)) return 0;
+        return strstr(buf, "modehud") ? 1 : (strstr(buf, "results") ? 2 : 0);
+    }();
+    if (preview) {
+        View v;
+        v.mode = preview == 1 ? 3 : 2;
+        v.active = preview == 1;
+        v.presents_total = 30; v.presents_found = 27;
+        v.creatures_total = 12; v.creatures_defeated = 12;
+        v.time = 74.3; v.target = 68.0;
+        v.results = preview == 2;
+        v.rank = 1; v.result_time = 101.6;
+        v.best_rank = 1; v.best_time = 101.6; v.new_best = true;
+        return v;
+    }
+    return g_view;
+}
+
+} // namespace scit::gameplay::modes

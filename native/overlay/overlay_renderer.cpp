@@ -11,6 +11,8 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/travel.hpp"
+#include "gameplay/modes.hpp"
+#include "gameplay/mode_math.hpp"
 #include "hooks/hook_manager.hpp"
 #include "input/input_manager.hpp"
 #include "performance/frame_limiter.hpp"
@@ -1545,6 +1547,85 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         }
     }
     if (!overlay_open) DrawTravel(W, H);
+    if (!overlay_open && skin_tex_) {
+        DrawModeHud(W, H);
+        DrawModeResults(W, H);
+    }
+}
+
+// v8 game modes, in the style of the game's present counter (outlined game font, the game's art, no panel):
+// under the game's counters at the top right.
+void OverlayRenderer::DrawModeHud(float W, float H) {
+    const auto v = gameplay::modes::Get();
+    if (!v.active) return;
+    namespace mm = gameplay::modemath;
+    const float k = H / 768.f;
+    const float kBig = S(34), kGS = S(16);
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
+    const D3DCOLOR kLate = Argb(255, 255, 120, 96), kDone = Argb(255, 170, 240, 140);
+    const float right = W - 24.f * k;
+    float y = std::round(282.f * k);
+    if (v.mode == 1 || v.mode == 2) {
+        const int left = v.creatures_total - v.creatures_defeated;
+        const std::string n = left <= 0 ? std::string("All!") : Fmt("%d / %d", v.creatures_defeated, v.creatures_total);
+        const float ic = S(40), gap = S(8);
+        const float w = ic + gap + GameMeasure(kBig, n);
+        const float x = std::round(right - w);
+        SkinSpriteOutlined(skin::kDangerSign, x, y, ic, ic, kLine);
+        GameTextOutlined(kBig, x + ic + gap, y + (ic - GameH(kBig)) * 0.5f, n, left <= 0 ? kDone : kFill, kLine);
+        y += ic + S(2);
+        const char* tag = left <= 0 ? "creatures defeated" : (left == 1 ? "1 creature left" : nullptr);
+        const std::string t = tag ? std::string(tag) : Fmt("%d creatures left", left);
+        GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, t)), y, t, kFill, kLine);
+    } else if (v.mode == 3) {
+        const bool late = v.time > v.target;
+        const std::string tm = mm::FormatTime(v.time);
+        GameTextOutlined(kBig, std::round(right - GameMeasure(kBig, tm)), y, tm, late ? kLate : kFill, kLine);
+        y += GameH(kBig) + S(2);
+        // The next rank still in reach.
+        static const double kBand[] = { 1.0, 1.2, 1.5, 2.0 };
+        int r = 0;
+        while (r < 4 && v.time > v.target * kBand[r]) ++r;
+        const std::string t = r < 4 ? Fmt("%s under %s", mm::RankLetter(r), mm::FormatTime(v.target * kBand[r]).c_str())
+                                    : std::string("D - keep going!");
+        GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, t)), y, t, r == 0 ? kTagGold : kFill, kLine);
+    }
+}
+
+// The rank card: a parchment strip at the bottom centre, under the game's own results.
+void OverlayRenderer::DrawModeResults(float W, float H) {
+    const auto v = gameplay::modes::Get();
+    if (!v.results || v.rank < 0) return;
+    namespace mm = gameplay::modemath;
+    const float kRank = S(60), kGT = S(24), kGS = S(15);
+    static const D3DCOLOR kRankCol[5] = { Argb(255, 255, 214, 96), Argb(255, 170, 240, 140), Argb(255, 140, 200, 255),
+                                          Argb(255, 255, 246, 230), Argb(255, 220, 200, 190) };
+    const D3DCOLOR kLine = Argb(235, 74, 14, 6);
+    const std::string title = Fmt("%ls  -  rank", gameplay::modes::Name(v.mode));
+    std::string info;
+    if (v.mode == 0 || v.mode == 2) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
+    if (v.mode == 1 || v.mode == 2) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
+    info += "Time " + mm::FormatTime(v.result_time);
+    if (v.mode == 3) info += "  (S: " + mm::FormatTime(v.target) + ")";
+    const std::string best = v.new_best ? std::string("New best!")
+                                        : Fmt("Best: %s  %s", mm::RankLetter(v.best_rank), mm::FormatTime(v.best_time).c_str());
+    const float b = S(22), pad = S(12);
+    const float rankW = GameMeasure(kRank, "S") + S(10);
+    const float textW = std::max({ GameMeasure(kGT, title), GameMeasure(kGS, info), GameMeasure(kGS, best) });
+    const float w = 2 * (b + pad) + rankW + S(24) + textW;
+    const float h = std::max(S(100), GameH(kRank) + 2 * b);
+    // Under the game's Continue button (its results screen ends at 605/768 of the height).
+    const float x = std::round((W - w) * 0.5f), y = std::round(std::max(H * (615.f / 768.f), H - h - S(8)));
+    Parchment(x, y, w, h, b);
+    const float rx = x + b + pad;
+    GameTextOutlined(kRank, rx, y + (h - GameH(kRank)) * 0.5f, mm::RankLetter(v.rank), kRankCol[std::clamp(v.rank, 0, 4)], kLine);
+    const float tx = rx + rankW + S(24);
+    float ty = y + (h - (GameH(kGT) + GameH(kGS) * 2 + S(10))) * 0.5f;
+    GameText(kGT, tx, ty, title, kGameRed);
+    ty += GameH(kGT) + S(4);
+    GameText(kGS, tx, ty, info, kGameGrey);
+    ty += GameH(kGS) + S(6);
+    GameText(kGS, tx, ty, best, v.new_best ? kGameGreen : kGameGrey);
 }
 
 // ============================================================================

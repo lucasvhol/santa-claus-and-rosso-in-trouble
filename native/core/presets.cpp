@@ -15,25 +15,25 @@ struct Style {
     // moves
     bool dash, stomp; int finder; bool travel;   // finder: 0 off, 1 hidden first, 2 nearest
     // experimental
-    int hop; bool wall, pound, superBounce, glide; int lowGravity; bool ledge, slide, wallRun;
+    int hop; bool wall, pound, superBounce, glide; int lowGravity; bool ledge, slide, wallRun, sack;
 };
 
-//                     speed  buf  coy  air   lives  fov   dist  hgt  smooth dash  stomp fnd trav  hop wall  pound super glide lowg ledge slide wrun
+//                     speed  buf  coy  air   lives  fov   dist  hgt  smooth dash  stomp fnd trav  hop wall  pound super glide lowg ledge slide wrun sack
 const Style kStyles[] = {
     { L"Classic", L"The original game, 1:1",
-                       1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, false, false, 0, false, 0, false, false, false, false, 0, false, false, false },
+                       1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, false, false, 0, false, 0, false, false, false, false, 0, false, false, false, false },
     { L"Recommended", L"Forgiving jumps, dash, finder",
-                       1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  1, true,  0, false, false, false, false, 0, false, false, false },
+                       1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  1, true,  0, false, false, false, false, 0, false, false, false, false },
     { L"Turbo", L"Recommended, faster, wider view",
-                       1.30f, 160, 200, 1.25f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  1, true,  0, false, false, false, false, 0, false, false, false },
+                       1.30f, 160, 200, 1.25f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  1, true,  0, false, false, false, false, 0, false, false, false, false },
     { L"Explorer", L"Relaxed: lives, glide, ledges",
-                       1.00f, 200, 250, 1.50f, true,  100.f, 1.0f, 1.f, 0.66f, false, false, 1, true,  0, false, false, false, true,  0, true,  false, false },
-    { L"Acrobat", L"Wall jumps, ledges, pound, slides",
-                       1.00f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, false, true,  0, false, 0, true,  true,  true,  false, 0, true,  true,  false },
+                       1.00f, 200, 250, 1.50f, true,  100.f, 1.0f, 1.f, 0.66f, false, false, 1, true,  0, false, false, false, true,  0, true,  false, false, false },
+    { L"Acrobat", L"Wall jumps, ledges, pound, sack",
+                       1.00f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, false, true,  0, false, 0, true,  true,  true,  false, 0, true,  true,  false, true  },
     { L"Speedrunner", L"Hops, wall runs, slides, dash",
-                       1.30f, 160, 200, 1.50f, false, 110.f, 1.1f, 1.f, 0.33f, true,  false, 0, true,  2, true,  false, false, false, 0, false, true,  true },
+                       1.30f, 160, 200, 1.50f, false, 110.f, 1.1f, 1.f, 0.33f, true,  false, 0, true,  2, true,  false, false, false, 0, false, true,  true, false },
     { L"Moon", L"Low gravity, glide, super bounce",
-                       1.00f, 120, 150, 1.50f, true,  100.f, 1.0f, 1.f, 0.33f, false, true,  1, false, 0, false, false, true,  true,  1, false, false, false },
+                       1.00f, 120, 150, 1.50f, true,  100.f, 1.0f, 1.f, 0.33f, false, true,  1, false, 0, false, false, true,  true,  1, false, false, false, false },
 };
 constexpr int kCount = int(sizeof kStyles / sizeof kStyles[0]);
 
@@ -73,11 +73,13 @@ void Apply(ModConfig& c, int i) {
     c.exp_ledge_grab = s.ledge;
     c.exp_slide = s.slide;
     c.exp_wall_run = s.wallRun;
-    c.experimental = s.hop || s.wall || s.pound || s.superBounce || s.glide || s.lowGravity || s.ledge || s.slide || s.wallRun;
+    c.exp_sack_attack = s.sack;
+    c.experimental = s.hop || s.wall || s.pound || s.superBounce || s.glide || s.lowGravity || s.ledge || s.slide || s.wallRun || s.sack;
     // Classic is the original game in every way: tank controls, the game's soundtrack.
     if (i == 0) {
         c.free_move = false;
         c.music_source = 0;
+        c.game_mode = 0;   // Present Hunt: the game's own goal
     }
 }
 
@@ -95,7 +97,8 @@ int Detect(const ModConfig& c) {
             (exp ? c.exp_bunny_hop : 0) == s.hop && (exp && c.exp_wall_jump) == s.wall && (exp && c.exp_ground_pound) == s.pound &&
             (exp && c.exp_super_bounce) == s.superBounce && (exp && c.exp_glide) == s.glide &&
             (exp ? c.exp_low_gravity : 0) == s.lowGravity && (exp && c.exp_ledge_grab) == s.ledge && (exp && c.exp_slide) == s.slide &&
-            (exp && c.exp_wall_run) == s.wallRun && (i != 0 || !c.free_move);
+            (exp && c.exp_wall_run) == s.wallRun && (exp && c.exp_sack_attack) == s.sack &&
+            (i != 0 || (!c.free_move && c.game_mode == 0));
         if (match) return i;
     }
     return -1;

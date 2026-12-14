@@ -61,6 +61,7 @@ add_library(scit_core STATIC
     native/gameplay/gameplay_qol.cpp
     native/gameplay/camera_control.cpp
     native/gameplay/moves.cpp
+    native/gameplay/modes.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp
     native/overlay/overlay_renderer.cpp

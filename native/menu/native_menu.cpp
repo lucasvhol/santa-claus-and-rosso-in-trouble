@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include "gameplay/modes.hpp"
 
 #include "core/presets.hpp"
 #include <string>
@@ -232,6 +233,10 @@ std::vector<Page> BuildPages() {
         for (int i = 0; i < core::presets::Count(); ++i) names.push_back(core::presets::Name(i));
         pg.rows.push_back(Choice(L"Preset", names, [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); }));
         pg.rows.push_back(Row{ L"Style", [&c] { return std::wstring(core::presets::Blurb(DetectPreset(c))); }, [](int) {} });
+        std::vector<std::wstring> modes;
+        for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
+        pg.rows.push_back(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }));
+        pg.rows.push_back(Row{ L"Goal", [&c] { return std::wstring(gameplay::modes::Goal(c.game_mode)); }, [](int) {} });
         pg.rows.push_back(MovementRow(c));
         pg.rows.push_back(SpeedRow(c));
         pg.rows.push_back(Toggle(L"Dash (RB/Shift)", c.dash_enabled));
@@ -296,6 +301,7 @@ std::vector<Page> BuildPages() {
         add(Toggle(L"Ledge grab + climb", c.exp_ledge_grab), on);
         add(Toggle(L"Belly slide (B/Ctrl)", c.exp_slide), on);
         add(Toggle(L"Wall run", c.exp_wall_run), on);
+        add(Toggle(L"Sack attack (X/F)", c.exp_sack_attack), on);
         add(Toggle(L"Move animations", c.move_anims), on);
         p.push_back(std::move(pg));
     }

@@ -99,9 +99,13 @@ struct ModConfig {
     bool exp_slide = false;        // B / Left Ctrl on the ground: belly slide, faster down slopes, long jump
     bool exp_wall_run = false;     // run along a wall in the air for a moment
     bool move_anims = true;        // the moves play their own clips (Off: Santa's stock clips)
+    bool exp_sack_attack = false;  // X / F: sack swipes on the ground, a spin in the air (defeat creatures)
+    // Game mode (Quick setup): 0 Present Hunt (the game), 1 Creature Slayer, 2 Hunt + Slay, 3 Time Attack.
+    int game_mode = 0;
+    float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     bool AnyExperimental() const {
         return experimental && (exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide ||
-                                exp_low_gravity || exp_ledge_grab || exp_slide || exp_wall_run);
+                                exp_low_gravity || exp_ledge_grab || exp_slide || exp_wall_run || exp_sack_attack);
     }
     bool present_tracker = false;
     bool quick_restart_enabled = false;

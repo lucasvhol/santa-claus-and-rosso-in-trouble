@@ -274,6 +274,9 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "exp_slide") res.config.exp_slide = ParseBool(val, &ok);
             else if (key == "exp_wall_run") res.config.exp_wall_run = ParseBool(val, &ok);
             else if (key == "move_anims") res.config.move_anims = ParseBool(val, &ok);
+            else if (key == "exp_sack_attack") res.config.exp_sack_attack = ParseBool(val, &ok);
+            else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
             else if (key == "quick_restart_enabled") res.config.quick_restart_enabled = ParseBool(val, &ok);
             else if (key == "quick_restart_key") res.config.quick_restart_key = uval;
@@ -409,6 +412,9 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "exp_slide = " << (cfg.exp_slide ? "true" : "false") << "\n";
     out << "exp_wall_run = " << (cfg.exp_wall_run ? "true" : "false") << "\n";
     out << "move_anims = " << (cfg.move_anims ? "true" : "false") << "\n";
+    out << "exp_sack_attack = " << (cfg.exp_sack_attack ? "true" : "false") << "\n";
+    out << "game_mode = " << cfg.game_mode << "\n";
+    out << "ta_target_factor = " << cfg.ta_target_factor << "\n";
     out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
     out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";
     out << "quick_restart_key = \"" << cfg.quick_restart_key << "\"\n";

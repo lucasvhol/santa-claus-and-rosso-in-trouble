@@ -263,7 +263,8 @@ void Update() {
     const auto& c = Cfg();
     g_view.prompt = false;
     g_promptShown = false;
-    if (!g_realUpdate || !c.gameplay_enabled || !c.checkpoint_travel || !game::InLevel()) {
+    // v8: off in Time Attack (it would skip the route).
+    if (!g_realUpdate || !c.gameplay_enabled || !c.checkpoint_travel || c.game_mode == 3 || !game::InLevel()) {
         if (!game::InLevel()) g_levelKey = nullptr;
         return;
     }

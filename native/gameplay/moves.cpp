@@ -173,6 +173,18 @@ void SetExp(Exp e) {
 }
 
 bool ExpOn() { const auto& c = Cfg(); return c.gameplay_enabled && c.experimental; }
+// v8: Creature Slayer / Hunt + Slay make the sack attack and bounce kills rules of the mode.
+bool SlayerMode() { const int m = Cfg().game_mode; return m == 1 || m == 2; }
+bool SackOn() { return SlayerMode() || (ExpOn() && Cfg().exp_sack_attack); }
+bool StompOn() { const auto& c = Cfg(); return SlayerMode() || (c.gameplay_enabled && c.stomp_kills); }
+
+// ---- v8 sack attack: X / F. Ground: swipe (a second one chains), air: a spin. ----
+int g_atk = 0;                 // 0 none, 1 swipe, 2 second swipe, 3 spin
+double g_atkAt = -1.0;
+float g_atkLen = 0.35f;
+bool g_atkQueued = false, g_atkHeldPrev = false, g_spinUsed = false;
+uint32_t g_atkLogs = 0;
+constexpr float kSwipeLen = 0.35f, kSpinLen = 0.45f;
 bool Pounding() { return g_exp == Exp::PoundHover || g_exp == Exp::PoundSlam; }
 bool OnLedge() { return g_exp == Exp::Hang || g_exp == Exp::Climb; }
 
@@ -197,6 +209,8 @@ void ResetExp() {
     g_hopChain = 0;
     g_landAt = -1.0;
     g_poundLandAt = -1.0;
+    g_atk = 0;
+    g_atkQueued = false;
 }
 
 void ResetMoves() {
@@ -768,7 +782,7 @@ extern "C" void* g_scitOrigHitTest = nullptr;
 // After a real hit: 1 turns it into a stomp (no damage), 0 lets the game hurt Santa.
 extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     const auto& c = Cfg();
-    if (!c.gameplay_enabled || !c.stomp_kills || !Playing()) return 0;
+    if (!StompOn() || !Playing()) return 0;
     uint32_t tflags = 0;
     if (!game::ReadU32(type + game::kTypeFlags, tflags) || !(tflags & (1u << 28))) return 0;   // hazards still hurt
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
@@ -886,6 +900,76 @@ void Install() {
         Log(LogLevel::Warn, "Enemy hit test call differs: bounce kills unavailable");
 }
 
+namespace {
+void StartAttack(int kind) {
+    g_atk = kind;
+    g_atkAt = Now();
+    g_atkLen = kind == 3 ? kSpinLen : kSwipeLen;
+    g_atkQueued = false;
+    if (kind == 3) g_spinUsed = true;
+    game::Vec3 feet{};
+    if (game::GetPos(feet)) game::PlaySound("Player_Jump_2nd", &feet, 0.45f);
+    if (++g_atkLogs <= 20) diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "sack %s", kind == 3 ? "spin" : (kind == 2 ? "swipe 2" : "swipe"));
+}
+
+// The swing's hit window: creatures in reach are defeated (the same "consumed" bit the stomp sets, so the
+// game brings them back with a respawn as it does presents).
+void AttackHits() {
+    const double t = Now() - g_atkAt;
+    const bool spin = g_atk == 3;
+    if (t < (spin ? 0.08 : 0.10) || t > (spin ? 0.40 : 0.25)) return;
+    game::Vec3 feet{};
+    float fx = 0.f, fz = 1.f;
+    if (!game::GetPos(feet)) return;
+    const bool haveFacing = Facing(fx, fz);
+    game::ForEachElement([&](const game::Element& e) {
+        if (!game::IsCreatureBehaviour(e.behaviour) || (e.flags & 3)) return true;
+        uint32_t tflags = 0;
+        if (!game::ReadU32(e.type + game::kTypeFlags, tflags) || !(tflags & (1u << 28))) return true;
+        float yoff = 0.f, rad = 0.5f;
+        game::ReadF(e.type + game::kTypeSphereYOff, yoff);
+        game::ReadF(e.type + game::kTypeSphereRadius, rad);
+        const float dx = e.pos.x - feet.x, dz = e.pos.z - feet.z;
+        const float hd = std::sqrt(dx * dx + dz * dz);
+        if (hd > 1.8f + std::clamp(rad, 0.f, 1.5f) * 0.5f) return true;
+        if (std::fabs(e.pos.y + yoff - (feet.y + 0.8f)) > 1.5f) return true;
+        if (!spin && haveFacing && hd > 0.5f && (dx * fx + dz * fz) / hd < 0.5f) return true;   // 120 degrees in front
+        if (!game::WriteU32(e.elem + game::kElemFlags, e.flags | 1u)) return true;
+        g_graceElem = e.elem;
+        g_graceUntil = Now() + kStompGrace;
+        const game::Vec3 at{ e.pos.x, e.pos.y + yoff, e.pos.z };
+        game::SpawnPresentSparkle(at, 0);
+        game::PlaySound("Jumper_Action", &at, 1.0f);
+        if (g_atkLogs < 40) { ++g_atkLogs; diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "sack hit a creature (%.1f m)", double(hd)); }
+        return true;
+    });
+}
+
+// Every input frame while playing.
+void AttackFrame(bool held, bool airborne) {
+    const bool press = held && !g_atkHeldPrev;
+    g_atkHeldPrev = held;
+    if (!airborne) g_spinUsed = false;
+    if (!SackOn()) { g_atk = 0; return; }
+    const bool blocked = OnLedge() || Pounding() || g_dash != DashState::None || g_exp == Exp::Slide || g_exp == Exp::WallRun;
+    if (g_atk != 0) {
+        if (blocked) { g_atk = 0; return; }
+        const double t = Now() - g_atkAt;
+        if (press && g_atk == 1 && t > 0.35 * g_atkLen) g_atkQueued = true;
+        AttackHits();
+        if (t >= g_atkLen) {
+            const bool next = g_atkQueued && !airborne;
+            g_atk = 0;
+            if (next) StartAttack(2);
+        }
+        return;
+    }
+    if (!press || blocked) return;
+    if (!airborne) StartAttack(1);
+    else if (!g_spinUsed) StartAttack(3);
+}
+} // namespace
+
 void OnPad(const XINPUT_GAMEPAD& raw) { g_pad = raw.wButtons; g_padState = raw; }
 XINPUT_GAMEPAD PadRaw() { return g_padState; }
 
@@ -900,6 +984,7 @@ void OnSchemeInput(uint32_t* out) {
     if (g_jumpHeld && !g_jumpHeldPrev) g_jumpPressAt = Now();
     g_jumpHeldPrev = g_jumpHeld;
     const bool poundHeld = (pad & XINPUT_GAMEPAD_B) || (focused && KeyDown(VK_LCONTROL));
+    const bool attackHeld = (pad & XINPUT_GAMEPAD_X) || (focused && KeyDown('F'));
     // 3D analog movement rewrites the game's tank input first (dash and dash-jump then read its "forward").
     analog::Frame();
     analog::FixOutput(out);
@@ -916,6 +1001,7 @@ void OnSchemeInput(uint32_t* out) {
         g_poundHeldPrev = poundHeld;
         g_dashHeldPrev = dashHeld;
         g_finderHeldPrev = finderHeld;
+        g_atkHeldPrev = attackHeld;
         FinderUpdate();
         return;
     }
@@ -973,6 +1059,7 @@ void OnSchemeInput(uint32_t* out) {
         }
     }
     g_slideHeld = poundHeld;
+    AttackFrame(attackHeld, airborne);
     if (g_exp == Exp::Climb) out[0] &= ~(2u | 4u);
     g_poundHeldPrev = poundHeld;
     if (on && dashHeld && !g_dashHeldPrev && g_dash == DashState::None && g_cooldown <= 0.f && !Pounding() && !OnLedge()) {
@@ -1035,7 +1122,7 @@ bool OnJumpPress() {
 }
 
 AnimRequest GetAnimRequest() {
-    if (!ExpOn() || !Playing()) return {};
+    if (!Playing()) return {};
     const double now = Now();
     auto make = [](int clip, double since, float length, bool held) {
         AnimRequest r;
@@ -1047,6 +1134,11 @@ AnimRequest GetAnimRequest() {
         r.length = length;
         return r;
     };
+    if (g_atk != 0 && SackOn()) {
+        const int clip = g_atk == 3 ? santa_anim::kMvSpinAtk : (g_atk == 2 ? santa_anim::kMvSwipe2 : santa_anim::kMvSwipe1);
+        return make(clip, g_atkAt, g_atkLen, false);
+    }
+    if (!ExpOn()) return {};
     switch (g_exp) {
     case Exp::Hang: return make(santa_anim::kMvHang, g_stateAt, 0.15f, true);
     case Exp::Climb: return make(santa_anim::kMvClimb, g_stateAt, g_climbUp + g_climbFwd, true);

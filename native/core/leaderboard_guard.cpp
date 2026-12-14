@@ -25,7 +25,9 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
          std::fabs(cfg.santa_speed - 1.0f) > 0.01f ||
          cfg.dash_enabled || cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move ||
          cfg.practice_mode ||
-         cfg.infinite_lives || cfg.AnyExperimental());
+         cfg.infinite_lives || cfg.AnyExperimental()) ||
+        cfg.game_mode == 1 || cfg.game_mode == 2;   // v8: the Slayer modes bring bounce kills and the sack attack
+                                                    // (Time Attack only times the run; its style counts on its own)
 
     std::vector<FeatureDescriptor> features = {
         {"borderless", "Borderless Fullscreen", FeatureCategory::Compatibility, cfg.window_mode == WindowMode::Borderless},

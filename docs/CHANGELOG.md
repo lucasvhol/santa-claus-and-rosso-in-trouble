@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — v8: game modes with ranks, sack attack
+
+- **Game mode** (Quick setup), on the game's own levels, ranked S / A / B / C / D at the exit:
+  - Present Hunt: the game as it is; the rank is by presents found (S = all).
+  - Creature Slayer: defeat every creature. Bounce kills and the sack attack are rules of the mode. A
+    creature counter sits under the game's present counter.
+  - Hunt + Slay: both. S needs every present and every creature.
+  - Time Attack: start to exit against a target time worked out from each level's layout (start, checkpoints,
+    exit). Choosing it applies the Speedrunner style once. A timer shows the next rank still in reach.
+    Checkpoint travel is off in this mode.
+- A results card (the game's parchment) appears under the game's results screen, with the best rank and time
+  per level and mode, kept in `scit-records.ini` beside the game.
+- **Sack attack** (Experimental, X / F): a swipe on the ground (press again for a second swipe), a spin in
+  the air. It defeats creatures in reach and has its own generated animations. The Acrobat style now
+  includes it.
+- The Classic preset also sets Present Hunt. Creature Slayer and Hunt + Slay count as gameplay changes for
+  the leaderboard guard.
+
 ## Unreleased — v7: ledge grab, belly slide, wall run, move animations, gameplay styles
 
 - **Scene rays**: the mod now asks PhysX for rays against the level (wall and ground normals, ledge tops). It

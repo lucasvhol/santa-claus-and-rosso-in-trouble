@@ -85,7 +85,8 @@ bool LiveChannelsMatch(void* object) {
 
 // The clips the moves use (see moves::AnimRequest).
 const int kUsed[] = { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
-                      santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand };
+                      santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
+                      santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk };
 
 bool EnsureClips(void* object) {
     if (g_tried) return g_loaded;

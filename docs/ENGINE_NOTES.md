@@ -67,6 +67,14 @@ Jump2ndForceFactor +0x7C, JumpMoveForce +0x80, Jump2ndMoveForceFactor +0x84, Jum
 Jump2ndMinDelay +0x8C, VelocityDampingFactor +0x90, AirMovementForce +0x94. Gravity -9.2 (global.txt).
 The vertical velocity at NX+0x38 is integrated by the game each step: writing it changes the next displacement.
 
+## Element behaviours (v8)
+The exe's behaviour table (name[0x80] + id, at file offset 0x2892F0): Decoration 1, Platform 2, Rectform 3,
+Mover 5, Bonus (present) 6, Jumper 7, Exit 8, Enemy 9, Savepoint 10, Extralife 11, EnemyElevator 12,
+EnemyWaylist 13, Wall 14, Pillar 15, EnemyShooting 16, Bullet 17, EnemyRollOver 18, Dynamic 19,
+SelfRotating 20, SelfMoving 21. Creatures = 9 / 13 / 16 / 18 with type flag bit 28 (animated). Element flag
+bit 0 = consumed (picked up / defeated, restored by a respawn), bit 1 = inactive. The results screen is the
+`LevelComplete` window of ui/interface.cui; the mod logs which desk window slots are visible after the exit.
+
 ## Scene rays and animation (v7)
 Rays: `PxController::getScene()` = Santa's controller vtable slot 19; `PxScene::raycast` = scene vtable slot 86
 (87 is sweep, called by the controller at 0x572EA0). Both lie in PhysX_32.dll. The hit buffer uses the game's

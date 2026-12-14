@@ -84,6 +84,9 @@ constexpr uint32_t kElemNext      = 0x6C;
 constexpr uint32_t kTypeBehaviour = 0x54;    // 6 present, 8 exit, 10 savepoint, 11 extra life
 constexpr uint32_t kBehaviourPresent = 6;
 constexpr uint32_t kBehaviourSavepoint = 10;
+constexpr uint32_t kBehaviourExit = 8;
+// Creatures (the exe's behaviour table at 0x2892F0): Enemy 9, EnemyWaylist 13, EnemyShooting 16, EnemyRollOver 18.
+inline bool IsCreatureBehaviour(uint32_t b) { return b == 9 || b == 13 || b == 16 || b == 18; }
 
 bool Init(uintptr_t module_base, bool known_build);
 bool Ready();
