@@ -12,7 +12,7 @@ namespace {
 
 struct Mat { float m[16]; };   // row-vector convention: clip = p * M
 struct Cand { Mat mat; int reg; };
-constexpr int kMaxCands = 64;
+constexpr int kMaxCands = 256;
 Cand g_cands[kMaxCands];
 int g_numCands = 0;
 
@@ -21,6 +21,15 @@ bool g_haveView = false;
 Mat g_view{}, g_viewInv{};
 float g_fov = 0.f;               // radians, from the camera
 float g_aspect = 0.f;            // of the last Project call
+
+// v11.1: the game's own view x projection of this frame, recognised by what it does to the camera's eye
+// and target (the target lands on screen at the camera's distance, the eye at depth 0), whatever its form.
+bool g_haveVP = false;
+Mat g_vp{};
+int g_vpReg = -1, g_vpLayout = -1;
+double g_vpFrames = 0;
+bool g_loggedVP = false, g_loggedNoVP = false;
+int g_framesNoVP = 0;
 
 bool g_calibrated = false;
 Mat g_proj{};                    // measured projection
@@ -88,7 +97,7 @@ Mat FallbackProjection() {
 void SetWanted(bool wanted) { g_wanted = wanted; }
 
 void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count) {
-    if (!data || !g_wanted || g_calibrated || count < 4 || start >= 64) return;
+    if (!data || !g_wanted || count < 4 || start >= 64) return;
     for (UINT k = 0; k + 4 <= count && k < 16; k += 4) {
         if (g_numCands >= kMaxCands) return;
         __try {
@@ -118,6 +127,39 @@ void OnFrameEnd(const core::ModConfig&) {
         return;
     if (!BuildView(eye, at)) return;
     g_haveView = true;
+    {   // the game's own matrix, if one of this frame's uploads is it
+        const float dist = std::sqrt((at.x - eye.x) * (at.x - eye.x) + (at.y - eye.y) * (at.y - eye.y) + (at.z - eye.z) * (at.z - eye.z));
+        bool found = false;
+        for (int i = 0; i < cands && !found; ++i)
+            for (int layout = 0; layout < 2 && !found; ++layout) {
+                const Mat r = layout ? Transposed(g_cands[i].mat) : g_cands[i].mat;
+                auto clip = [&](const game::Vec3& p, float c[4]) {
+                    const float v[4] = { p.x, p.y, p.z, 1.f };
+                    for (int j = 0; j < 4; ++j) { c[j] = 0.f; for (int k = 0; k < 4; ++k) c[j] += v[k] * r.m[k * 4 + j]; }
+                };
+                float ct[4], ce[4];
+                clip(at, ct);
+                clip(eye, ce);
+                if (!std::isfinite(ct[0] + ct[1] + ct[3] + ce[3])) continue;
+                if (std::fabs(ct[3] - dist) > 0.15f * dist + 0.3f || std::fabs(ce[3]) > 0.3f + 0.05f * dist) continue;
+                if (std::fabs(ct[0] / ct[3]) > 1.2f || std::fabs(ct[1] / ct[3]) > 1.2f) continue;
+                g_vp = r;
+                g_haveVP = true;
+                g_framesNoVP = 0;
+                found = true;
+                if (!g_loggedVP || g_cands[i].reg != g_vpReg || layout != g_vpLayout) {
+                    g_vpReg = g_cands[i].reg;
+                    g_vpLayout = layout;
+                    if (!g_loggedVP) Log("using the game's camera matrix (c%.0f, %s layout)", g_vpReg, layout ? 1 : 0);
+                    g_loggedVP = true;
+                }
+            }
+        if (!found && ++g_framesNoVP > 30) g_haveVP = false;   // a moment without it keeps the last one
+        if (!found && g_framesNoVP == 300 && !g_loggedNoVP) {
+            g_loggedNoVP = true;
+            Log("no upload looks like the game's camera matrix (%.0f this frame): using the camera object", cands);
+        }
+    }
     g_fov = fov;
     if (!g_loggedCam) {
         g_loggedCam = true;
@@ -165,12 +207,12 @@ bool MeasureProjection(const float eye[3], const float target[3], const float up
     return ok;
 }
 
-bool Ready() { return g_haveView && (g_calibrated || g_framesWithout >= 180); }
+bool Ready() { return g_haveVP || (g_haveView && (g_calibrated || g_framesWithout >= 180)); }
 
 bool Project(const game::Vec3& p, float W, float H, float& x, float& y, bool* onScreen) {
     if (H > 0.f) g_aspect = W / H;
     if (!Ready()) return false;
-    const Mat vp = Mul(g_view, g_calibrated ? g_proj : FallbackProjection());
+    const Mat vp = g_haveVP ? g_vp : Mul(g_view, g_calibrated ? g_proj : FallbackProjection());
     const float v[4] = { p.x, p.y, p.z, 1.f };
     float c[4];
     for (int j = 0; j < 4; ++j) {
