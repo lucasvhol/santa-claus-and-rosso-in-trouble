@@ -1,0 +1,438 @@
+#include "core/config.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+namespace scit::core {
+
+namespace {
+
+std::string Trim(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) --end;
+    return s.substr(start, end - start);
+}
+
+std::string StripInlineComment(const std::string& s) {
+    bool inQuotes = false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '"' && (i == 0 || s[i - 1] != '\\')) {
+            inQuotes = !inQuotes;
+        } else if (s[i] == '#' && !inQuotes) {
+            return Trim(s.substr(0, i));
+        }
+    }
+    return Trim(s);
+}
+
+std::string Unquote(const std::string& s) {
+    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+        return s.substr(1, s.size() - 2);
+    }
+    return s;
+}
+
+bool ParseBool(const std::string& s, bool* ok) {
+    if (s == "true") { *ok = true; return true; }
+    if (s == "false") { *ok = true; return false; }
+    *ok = false;
+    return false;
+}
+
+int ParseInt(const std::string& s, bool* ok) {
+    try {
+        size_t idx = 0;
+        int v = std::stoi(s, &idx, 10);
+        *ok = (idx == s.size());
+        return v;
+    } catch (...) {
+        *ok = false;
+        return 0;
+    }
+}
+
+float ParseFloat(const std::string& s, bool* ok) {
+    try {
+        size_t idx = 0;
+        float v = std::stof(s, &idx);
+        *ok = (idx == s.size());
+        return v;
+    } catch (...) {
+        *ok = false;
+        return 0.0f;
+    }
+}
+
+std::vector<std::pair<int, int>> ParseIntPairs(const std::string& s) {
+    std::vector<std::pair<int, int>> out;
+    std::istringstream iss(s);
+    std::string item;
+    while (std::getline(iss, item, ',')) {
+        item = Trim(item);
+        auto colon = item.find(':');
+        if (colon == std::string::npos) continue;
+        bool ok1 = false, ok2 = false;
+        int a = ParseInt(Trim(item.substr(0, colon)), &ok1);
+        int b = ParseInt(Trim(item.substr(colon + 1)), &ok2);
+        if (ok1 && ok2) out.emplace_back(a, b);
+    }
+    return out;
+}
+
+std::vector<std::pair<uint16_t, uint16_t>> ParseU16Pairs(const std::string& s) {
+    std::vector<std::pair<uint16_t, uint16_t>> out;
+    for (const auto& [a, b] : ParseIntPairs(s)) {
+        if (a > 0 && b > 0) {
+            out.emplace_back(static_cast<uint16_t>(a), static_cast<uint16_t>(b));
+        }
+    }
+    return out;
+}
+
+std::string SerializeIntPairs(const std::vector<std::pair<int, int>>& pairs) {
+    std::ostringstream oss;
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << pairs[i].first << ":" << pairs[i].second;
+    }
+    return oss.str();
+}
+
+std::string SerializeU16Pairs(const std::vector<std::pair<uint16_t, uint16_t>>& pairs) {
+    std::ostringstream oss;
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << pairs[i].first << ":" << pairs[i].second;
+    }
+    return oss.str();
+}
+
+} // namespace
+
+const char* WindowModeToString(WindowMode m) {
+    switch (m) {
+    case WindowMode::Vanilla: return "vanilla";
+    case WindowMode::Exclusive: return "exclusive";
+    case WindowMode::Windowed: return "windowed";
+    case WindowMode::Borderless: return "borderless";
+    }
+    return "vanilla";
+}
+
+WindowMode ParseWindowMode(const std::string& s, bool* ok) {
+    if (ok) *ok = true;
+    if (s == "vanilla") return WindowMode::Vanilla;
+    if (s == "exclusive") return WindowMode::Exclusive;
+    if (s == "windowed") return WindowMode::Windowed;
+    if (s == "borderless") return WindowMode::Borderless;
+    if (ok) *ok = false;
+    return WindowMode::Vanilla;
+}
+
+const char* VSyncModeToString(VSyncMode v) {
+    switch (v) {
+    case VSyncMode::Vanilla: return "vanilla";
+    case VSyncMode::On: return "on";
+    case VSyncMode::Off: return "off";
+    }
+    return "vanilla";
+}
+
+VSyncMode ParseVSyncMode(const std::string& s, bool* ok) {
+    if (ok) *ok = true;
+    if (s == "vanilla") return VSyncMode::Vanilla;
+    if (s == "on") return VSyncMode::On;
+    if (s == "off") return VSyncMode::Off;
+    if (ok) *ok = false;
+    return VSyncMode::Vanilla;
+}
+
+const char* FramePacingToString(FramePacingMode p) {
+    switch (p) {
+    case FramePacingMode::Hybrid: return "hybrid";
+    case FramePacingMode::Sleep: return "sleep";
+    case FramePacingMode::None: return "none";
+    }
+    return "hybrid";
+}
+
+FramePacingMode ParseFramePacing(const std::string& s, bool* ok) {
+    if (ok) *ok = true;
+    if (s == "hybrid") return FramePacingMode::Hybrid;
+    if (s == "sleep") return FramePacingMode::Sleep;
+    if (s == "none") return FramePacingMode::None;
+    if (ok) *ok = false;
+    return FramePacingMode::Hybrid;
+}
+
+ConfigLoadResult ParseConfigToml(const std::string& text) {
+    ConfigLoadResult res;
+    std::istringstream iss(text);
+    std::string line;
+    std::string section;
+    int lineNo = 0;
+
+    while (std::getline(iss, line)) {
+        ++lineNo;
+        std::string clean = StripInlineComment(line);
+        if (clean.empty()) continue;
+
+        if (clean.front() == '[' && clean.back() == ']') {
+            section = Trim(clean.substr(1, clean.size() - 2));
+            continue;
+        }
+
+        auto eq = clean.find('=');
+        if (eq == std::string::npos) {
+            res.had_parse_errors = true;
+            res.warnings.push_back("Malformed line " + std::to_string(lineNo) + ": missing '='");
+            continue;
+        }
+
+        std::string key = Trim(clean.substr(0, eq));
+        std::string val = Trim(clean.substr(eq + 1));
+        std::string uval = Unquote(val);
+        bool ok = true;
+
+        if (section == "General") {
+            if (key == "schema_version") res.config.schema_version = ParseInt(val, &ok);
+            else if (key == "enabled") res.config.enabled = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [General]." + key);
+        } else if (section == "Display") {
+            if (key == "window_mode") res.config.window_mode = ParseWindowMode(uval, &ok);
+            else if (key == "monitor_index") res.config.monitor_index = std::max(0, ParseInt(val, &ok));
+            else if (key == "width") res.config.width = std::max(0, ParseInt(val, &ok));
+            else if (key == "height") res.config.height = std::max(0, ParseInt(val, &ok));
+            else if (key == "refresh_rate") res.config.refresh_rate = std::max(0, ParseInt(val, &ok));
+            else if (key == "vsync") res.config.vsync = ParseVSyncMode(uval, &ok);
+            else if (key == "high_dpi_aware") res.config.high_dpi_aware = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Display]." + key);
+        } else if (section == "Graphics") {
+            if (key == "msaa_samples") res.config.msaa_samples = std::clamp(ParseInt(val, &ok), -1, 16);
+            else if (key == "anisotropy") res.config.anisotropy = std::clamp(ParseInt(val, &ok), -1, 16);
+            else res.warnings.push_back("Unknown key [Graphics]." + key);
+        } else if (section == "Performance") {
+            if (key == "fps_limit") {
+                int fps = ParseInt(val, &ok);
+                if (ok) res.config.fps_limit = (fps == 0) ? 0 : std::clamp(fps, 30, 150);
+            } else if (key == "frame_pacing") res.config.frame_pacing = ParseFramePacing(uval, &ok);
+            else if (key == "show_fps_counter") res.config.show_fps_counter = ParseBool(val, &ok);
+            else if (key == "hud_corner") res.config.hud_corner = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "show_frametime_graph") res.config.show_frametime_graph = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Performance]." + key);
+        } else if (section == "Camera") {
+            if (key == "enabled") res.config.camera_enabled = ParseBool(val, &ok);
+            else if (key == "fov_degrees") res.config.fov_degrees = std::clamp(ParseFloat(val, &ok), 60.0f, 140.0f);
+            else if (key == "ultrawide_aspect_fix") res.config.ultrawide_aspect_fix = ParseBool(val, &ok);
+            else if (key == "camera_recenter_enabled") res.config.camera_recenter_enabled = ParseBool(val, &ok);
+            else if (key == "camera_recenter_key") res.config.camera_recenter_key = uval;
+            else if (key == "camera_smoothing") res.config.camera_smoothing = std::clamp(ParseFloat(val, &ok), 0.0f, 1.0f);
+            else if (key == "camera_distance") res.config.camera_distance = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
+            else if (key == "camera_height") res.config.camera_height = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
+            else res.warnings.push_back("Unknown key [Camera]." + key);
+        } else if (section == "Controls") {
+            if (key == "enabled") res.config.controls_enabled = ParseBool(val, &ok);
+            else if (key == "mouse_sensitivity") res.config.mouse_sensitivity = std::clamp(ParseFloat(val, &ok), 0.1f, 5.0f);
+            else if (key == "left_stick_deadzone") res.config.left_stick_deadzone = std::clamp(ParseFloat(val, &ok), 0.0f, 0.5f);
+            else if (key == "right_stick_deadzone") res.config.right_stick_deadzone = std::clamp(ParseFloat(val, &ok), 0.0f, 0.5f);
+            else if (key == "right_stick_sensitivity") res.config.right_stick_sensitivity = std::clamp(ParseFloat(val, &ok), 0.2f, 4.0f);
+            else if (key == "invert_camera_x") res.config.invert_camera_x = ParseBool(val, &ok);
+            else if (key == "invert_camera_y") res.config.invert_camera_y = ParseBool(val, &ok);
+            else if (key == "rumble_scale") res.config.rumble_scale = std::clamp(ParseFloat(val, &ok), 0.0f, 1.0f);
+            else if (key == "key_remaps") res.config.key_remaps = ParseIntPairs(uval);
+            else if (key == "gamepad_button_remaps") res.config.gamepad_button_remaps = ParseU16Pairs(uval);
+            else res.warnings.push_back("Unknown key [Controls]." + key);
+        } else if (section == "Gameplay") {
+            if (key == "enabled") res.config.gameplay_enabled = ParseBool(val, &ok);
+            else if (key == "jump_buffering") res.config.jump_buffering = ParseBool(val, &ok);
+            else if (key == "jump_buffer_ms") res.config.jump_buffer_ms = std::clamp(ParseInt(val, &ok), 0, 300);
+            else if (key == "coyote_time_override") res.config.coyote_time_override = ParseBool(val, &ok);
+            else if (key == "coyote_time_ms") res.config.coyote_time_ms = std::clamp(ParseInt(val, &ok), 0, 400);
+            else if (key == "air_control_scale") res.config.air_control_scale = std::clamp(ParseFloat(val, &ok), 0.5f, 2.5f);
+            else if (key == "santa_speed") res.config.santa_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 2.0f);
+            else if (key == "dash_enabled") res.config.dash_enabled = ParseBool(val, &ok);
+            else if (key == "stomp_kills") res.config.stomp_kills = ParseBool(val, &ok);
+            else if (key == "gift_finder") res.config.gift_finder = ParseBool(val, &ok);
+            else if (key == "gift_finder_mode") res.config.gift_finder_mode = std::clamp(ParseInt(val, &ok), 0, 1);
+            else if (key == "checkpoint_travel") res.config.checkpoint_travel = ParseBool(val, &ok);
+            else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
+            else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
+            else if (key == "quick_restart_enabled") res.config.quick_restart_enabled = ParseBool(val, &ok);
+            else if (key == "quick_restart_key") res.config.quick_restart_key = uval;
+            else if (key == "practice_mode") res.config.practice_mode = ParseBool(val, &ok);
+            else if (key == "infinite_lives") res.config.infinite_lives = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Gameplay]." + key);
+        } else if (section == "Audio") {
+            if (key == "fx_volume") res.config.fx_volume = ParseFloat(val, &ok);
+            else if (key == "music_volume") res.config.music_volume = ParseFloat(val, &ok);
+            else if (key == "interface_volume") res.config.interface_volume = ParseFloat(val, &ok);
+            else if (key == "ambient_volume") res.config.ambient_volume = ParseFloat(val, &ok);
+            else if (key == "voices_volume") res.config.voices_volume = ParseFloat(val, &ok);
+            else res.warnings.push_back("Unknown key [Audio]." + key);
+        } else if (section == "Interface") {
+            if (key == "overlay_hotkey") res.config.overlay_hotkey = uval;
+            else if (key == "overlay_start_open") res.config.overlay_start_open = ParseBool(val, &ok);
+            else if (key == "show_f10_hint") res.config.show_f10_hint = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Interface]." + key);
+        } else if (section == "Compatibility") {
+            if (key == "dxvk_chain_dll") res.config.dxvk_chain_dll = uval;
+            else if (key == "pause_on_focus_loss") res.config.pause_on_focus_loss = ParseBool(val, &ok);
+            else if (key == "confine_cursor") res.config.confine_cursor = ParseBool(val, &ok);
+            else if (key == "block_background_cpu_spin") res.config.block_background_cpu_spin = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Compatibility]." + key);
+        } else if (section == "Diagnostics") {
+            if (key == "log_level") res.config.log_level = uval;
+            else if (key == "max_log_bytes") res.config.max_log_bytes = static_cast<uint32_t>(std::max(4096, ParseInt(val, &ok)));
+            else if (key == "crash_diagnostics") res.config.crash_diagnostics = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Diagnostics]." + key);
+        } else if (section == "Experimental") {
+            if (key == "allow_unverified_fps") res.config.allow_unverified_fps = ParseBool(val, &ok);
+            else res.warnings.push_back("Unknown key [Experimental]." + key);
+        } else {
+            res.warnings.push_back("Unknown section [" + section + "]");
+        }
+
+        if (!ok) {
+            res.had_parse_errors = true;
+            res.warnings.push_back("Invalid value for [" + section + "]." + key + " at line " + std::to_string(lineNo));
+        }
+    }
+
+    return res;
+}
+
+ConfigLoadResult LoadConfigFile(const std::wstring& path) {
+    std::ifstream in(path, std::ios::in);
+    if (!in.is_open()) {
+        ConfigLoadResult res;
+        res.loaded_from_file = false;
+        return res;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    auto res = ParseConfigToml(ss.str());
+    res.loaded_from_file = true;
+    return res;
+}
+
+std::string SerializeConfigToml(const ModConfig& cfg) {
+    std::ostringstream out;
+    out << "# SCIT HD Enhanced Configuration\n\n";
+    out << "[General]\n";
+    out << "schema_version = " << cfg.schema_version << "\n";
+    out << "enabled = " << (cfg.enabled ? "true" : "false") << "\n\n";
+
+    out << "[Display]\n";
+    out << "window_mode = \"" << WindowModeToString(cfg.window_mode) << "\"\n";
+    out << "monitor_index = " << cfg.monitor_index << "\n";
+    out << "width = " << cfg.width << "\n";
+    out << "height = " << cfg.height << "\n";
+    out << "refresh_rate = " << cfg.refresh_rate << "\n";
+    out << "vsync = \"" << VSyncModeToString(cfg.vsync) << "\"\n";
+    out << "high_dpi_aware = " << (cfg.high_dpi_aware ? "true" : "false") << "\n\n";
+
+    out << "[Graphics]\n";
+    out << "msaa_samples = " << cfg.msaa_samples << "\n";
+    out << "anisotropy = " << cfg.anisotropy << "\n\n";
+
+    out << "[Performance]\n";
+    out << "fps_limit = " << cfg.fps_limit << "\n";
+    out << "frame_pacing = \"" << FramePacingToString(cfg.frame_pacing) << "\"\n";
+    out << "show_fps_counter = " << (cfg.show_fps_counter ? "true" : "false") << "\n";
+    out << "hud_corner = " << cfg.hud_corner << "\n";
+    out << "show_frametime_graph = " << (cfg.show_frametime_graph ? "true" : "false") << "\n\n";
+
+    out << "[Camera]\n";
+    out << "enabled = " << (cfg.camera_enabled ? "true" : "false") << "\n";
+    out << "fov_degrees = " << cfg.fov_degrees << "\n";
+    out << "ultrawide_aspect_fix = " << (cfg.ultrawide_aspect_fix ? "true" : "false") << "\n";
+    out << "camera_recenter_enabled = " << (cfg.camera_recenter_enabled ? "true" : "false") << "\n";
+    out << "camera_recenter_key = \"" << cfg.camera_recenter_key << "\"\n";
+    out << "camera_smoothing = " << cfg.camera_smoothing << "\n";
+    out << "camera_distance = " << cfg.camera_distance << "\n";
+    out << "camera_height = " << cfg.camera_height << "\n\n";
+
+    out << "[Controls]\n";
+    out << "enabled = " << (cfg.controls_enabled ? "true" : "false") << "\n";
+    out << "mouse_sensitivity = " << cfg.mouse_sensitivity << "\n";
+    out << "left_stick_deadzone = " << cfg.left_stick_deadzone << "\n";
+    out << "right_stick_deadzone = " << cfg.right_stick_deadzone << "\n";
+    out << "right_stick_sensitivity = " << cfg.right_stick_sensitivity << "\n";
+    out << "invert_camera_x = " << (cfg.invert_camera_x ? "true" : "false") << "\n";
+    out << "invert_camera_y = " << (cfg.invert_camera_y ? "true" : "false") << "\n";
+    out << "rumble_scale = " << cfg.rumble_scale << "\n";
+    out << "key_remaps = \"" << SerializeIntPairs(cfg.key_remaps) << "\"\n";
+    out << "gamepad_button_remaps = \"" << SerializeU16Pairs(cfg.gamepad_button_remaps) << "\"\n\n";
+
+    out << "[Gameplay]\n";
+    out << "enabled = " << (cfg.gameplay_enabled ? "true" : "false") << "\n";
+    out << "jump_buffering = " << (cfg.jump_buffering ? "true" : "false") << "\n";
+    out << "jump_buffer_ms = " << cfg.jump_buffer_ms << "\n";
+    out << "coyote_time_override = " << (cfg.coyote_time_override ? "true" : "false") << "\n";
+    out << "coyote_time_ms = " << cfg.coyote_time_ms << "\n";
+    out << "air_control_scale = " << cfg.air_control_scale << "\n";
+    out << "santa_speed = " << cfg.santa_speed << "\n";
+    out << "dash_enabled = " << (cfg.dash_enabled ? "true" : "false") << "\n";
+    out << "stomp_kills = " << (cfg.stomp_kills ? "true" : "false") << "\n";
+    out << "gift_finder = " << (cfg.gift_finder ? "true" : "false") << "\n";
+    out << "gift_finder_mode = " << cfg.gift_finder_mode << "\n";
+    out << "checkpoint_travel = " << (cfg.checkpoint_travel ? "true" : "false") << "\n";
+    out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
+    out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
+    out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";
+    out << "quick_restart_key = \"" << cfg.quick_restart_key << "\"\n";
+    out << "practice_mode = " << (cfg.practice_mode ? "true" : "false") << "\n";
+    out << "infinite_lives = " << (cfg.infinite_lives ? "true" : "false") << "\n\n";
+
+    out << "[Audio]\n";
+    out << "fx_volume = " << cfg.fx_volume << "\n";
+    out << "music_volume = " << cfg.music_volume << "\n";
+    out << "interface_volume = " << cfg.interface_volume << "\n";
+    out << "ambient_volume = " << cfg.ambient_volume << "\n";
+    out << "voices_volume = " << cfg.voices_volume << "\n\n";
+
+    out << "[Interface]\n";
+    out << "overlay_hotkey = \"" << cfg.overlay_hotkey << "\"\n";
+    out << "overlay_start_open = " << (cfg.overlay_start_open ? "true" : "false") << "\n";
+    out << "show_f10_hint = " << (cfg.show_f10_hint ? "true" : "false") << "\n\n";
+
+    out << "[Compatibility]\n";
+    out << "dxvk_chain_dll = \"" << cfg.dxvk_chain_dll << "\"\n";
+    out << "pause_on_focus_loss = " << (cfg.pause_on_focus_loss ? "true" : "false") << "\n";
+    out << "confine_cursor = " << (cfg.confine_cursor ? "true" : "false") << "\n";
+    out << "block_background_cpu_spin = " << (cfg.block_background_cpu_spin ? "true" : "false") << "\n\n";
+
+    out << "[Diagnostics]\n";
+    out << "log_level = \"" << cfg.log_level << "\"\n";
+    out << "max_log_bytes = " << cfg.max_log_bytes << "\n";
+    out << "crash_diagnostics = " << (cfg.crash_diagnostics ? "true" : "false") << "\n\n";
+
+    out << "[Experimental]\n";
+    out << "allow_unverified_fps = " << (cfg.allow_unverified_fps ? "true" : "false") << "\n";
+    return out.str();
+}
+
+bool SaveConfigFileAtomic(const std::wstring& path, const ModConfig& cfg) {
+    const std::wstring tmpPath = path + L".tmp";
+    {
+        std::ofstream out(tmpPath, std::ios::out | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out << SerializeConfigToml(cfg);
+        out.flush();
+        if (!out.good()) return false;
+    }
+    if (!MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmpPath.c_str());
+        return false;
+    }
+    return true;
+}
+
+} // namespace scit::core

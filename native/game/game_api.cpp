@@ -1,0 +1,345 @@
+#include "game/game_api.hpp"
+
+#include <windows.h>
+
+#include <cstring>
+
+namespace scit::game {
+namespace {
+uintptr_t g_base = 0;
+bool g_ready = false;
+void* volatile g_desk = nullptr;
+void* volatile g_world = nullptr;
+} // namespace
+
+bool g_callsReady = false;
+
+struct Sig { uint32_t rva; uint8_t len; uint8_t bytes[10]; };
+// First bytes of every function the mod calls (bytes the loader relocates are left out via len).
+const Sig kSigs[] = {
+    { kRvaSetVelocity, 10, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10, 0x89, 0x4D, 0xFC, 0x8B } },
+    { kRvaPlaySound,   10, { 0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8, 0x83, 0xEC, 0x14, 0xA1 } },
+    { kRvaStrCtor,     10, { 0x55, 0x8B, 0xEC, 0x8B, 0x55, 0x08, 0x8B, 0xC2, 0x56, 0x8B } },
+    { kRvaStrDtor,      6, { 0x55, 0x8B, 0xEC, 0x6A, 0xFF, 0x68 } },
+    { kRvaHitTest,     10, { 0x55, 0x8B, 0xEC, 0x8B, 0x55, 0x08, 0x33, 0xC0, 0x56, 0x8B } },
+    { kRvaSpawnTypeFx, 10, { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x57, 0x8B, 0xF9, 0x8B, 0x87 } },
+    { kRvaSetMoveTarget, 10, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20, 0x89, 0x4D, 0xFC, 0x8B } },
+    { kRvaSpawnFxById, 10, { 0x55, 0x8B, 0xEC, 0x56, 0x57, 0x6A, 0x00, 0xFF, 0x75, 0x08 } },
+};
+
+bool Init(uintptr_t module_base, bool known_build) {
+    g_base = module_base;
+    g_ready = known_build && module_base != 0;
+    g_callsReady = g_ready;
+    if (g_ready) {
+        for (const Sig& s : kSigs) {
+            if (memcmp(reinterpret_cast<const void*>(g_base + s.rva), s.bytes, s.len) != 0) { g_callsReady = false; break; }
+        }
+    }
+    return g_ready;
+}
+bool CallsReady() { return g_callsReady; }
+bool Ready() { return g_ready; }
+uintptr_t Base() { return g_base; }
+
+bool ReadPtr(const void* p, void*& out) {
+    __try { out = *static_cast<void* const*>(p); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { out = nullptr; return false; }
+}
+bool ReadF(const void* p, float& out) {
+    __try { out = *static_cast<const float*>(p); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool ReadU32(const void* p, uint32_t& out) {
+    __try { out = *static_cast<const uint32_t*>(p); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool ReadI32(const void* p, int32_t& out) {
+    __try { out = *static_cast<const int32_t*>(p); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool WriteF(void* p, float v) {
+    __try { *static_cast<float*>(p) = v; return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool WriteU32(void* p, uint32_t v) {
+    __try { *static_cast<uint32_t*>(p) = v; return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool WriteI32(void* p, int32_t v) {
+    __try { *static_cast<int32_t*>(p) = v; return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool PatchPointer(void** slot, void* value) {
+    DWORD old = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return false;
+    *slot = value;
+    VirtualProtect(slot, sizeof(void*), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), slot, sizeof(void*));
+    return true;
+}
+
+void SetDesk(void* desk) { g_desk = desk; }
+void* Desk() { return g_desk; }
+void SetWorld(void* world) { g_world = world; }
+void* World() { return g_world; }
+
+uint8_t* Session() {
+    auto* desk = static_cast<uint8_t*>(Desk());
+    void *app = nullptr, *sess = nullptr;
+    if (!g_ready || !desk) return nullptr;
+    if (!ReadPtr(desk + kDeskApp, app) || !app) return nullptr;
+    if (!ReadPtr(static_cast<uint8_t*>(app) + 0x20, sess)) return nullptr;
+    return static_cast<uint8_t*>(sess);
+}
+
+uint8_t* Player() {
+    auto* w = static_cast<uint8_t*>(World());
+    void* p = nullptr;
+    if (!g_ready || !w) return nullptr;
+    ReadPtr(w + kWorldPlayer, p);
+    return static_cast<uint8_t*>(p);
+}
+
+uint8_t* CharSettings() {
+    uint8_t* pl = Player();
+    void *g = nullptr, *s = nullptr;
+    if (pl && ReadPtr(pl + kPlayerGame, g) && g) ReadPtr(static_cast<uint8_t*>(g) + kGameSettings, s);
+    return static_cast<uint8_t*>(s);
+}
+
+void* Level() {
+    auto* w = static_cast<uint8_t*>(World());
+    void* l = nullptr;
+    if (!g_ready || !w) return nullptr;
+    ReadPtr(w + kWorldLevel, l);
+    return l;
+}
+
+bool InLevel() {
+    auto* desk = static_cast<uint8_t*>(Desk());
+    uint32_t mode = 0;
+    return g_ready && desk && ReadU32(desk + kDeskMode, mode) && mode == 2 && Player();
+}
+
+bool WindowVisible(uint32_t desk_offset) {
+    auto* desk = static_cast<uint8_t*>(Desk());
+    void* win = nullptr;
+    uint32_t flags = 0;
+    if (!desk || !ReadPtr(desk + desk_offset, win) || !win) return false;
+    if (!ReadU32(static_cast<uint8_t*>(win) + 4, flags)) return false;
+    return (flags & 1) == 0;   // bit 0 = hidden
+}
+
+bool Paused() { return WindowVisible(kDeskPauseMenu) || WindowVisible(kDeskGameOver); }
+
+bool SessionLevel(int& episode, int& level) {
+    uint8_t* s = Session();
+    uint32_t v = 0;
+    if (!s || !ReadU32(s + kSessLevel, v)) return false;
+    episode = static_cast<int>(v & 0xFFFF);
+    level = static_cast<int>(v >> 16);
+    return episode >= 1 && episode <= 8 && level >= 1 && level <= 8;
+}
+
+bool CountPresents(int& total, int& collected) {
+    total = collected = 0;
+    void* lvl = Level();
+    void *list = nullptr, *el = nullptr;
+    if (!lvl || !ReadPtr(static_cast<uint8_t*>(lvl) + kLevelElements, list) || !list) return false;
+    if (!ReadPtr(static_cast<uint8_t*>(list) + 4, el)) return false;
+    for (int guard = 0; el && guard < 20000; ++guard) {
+        auto* p = static_cast<uint8_t*>(el);
+        void *type = nullptr, *next = nullptr;
+        uint32_t beh = 0, flags = 0;
+        if (!ReadPtr(p + kElemNext, next)) break;
+        if (ReadPtr(p + kElemType, type) && type && ReadU32(static_cast<uint8_t*>(type) + kTypeBehaviour, beh) &&
+            beh == kBehaviourPresent && ReadU32(p + kElemFlags, flags) && !(flags & 2)) {
+            ++total;
+            if (flags & 1) ++collected;
+        }
+        el = next;
+    }
+    return total > 0;
+}
+
+// ---- game calls --------------------------------------------------------------------------------------
+namespace {
+struct alignas(8) GameString { uint8_t storage[32]; };   // MSVC x86 std::string (24 bytes) with room
+using SetVelocityFn = void(__fastcall*)(void* nx, void* edx, const Vec3* v, int flag);
+using PlaySoundFn = void(__fastcall*)(void* mgr, void* edx, GameString* name, const Vec3* pos, int a, float vol);
+using StrCtorFn = void(__fastcall*)(GameString* s, void* edx, const char* text);
+using StrDtorFn = void(__fastcall*)(GameString* s, void* edx);
+using SpawnTypeFxFn = void(__fastcall*)(void* fxList, void* edx, void* fxMgr, int one, const float* xform, float scale);
+
+void* GameObj() {
+    uint8_t* pl = Player();
+    void* g = nullptr;
+    if (pl) ReadPtr(pl + kPlayerGame, g);
+    return g;
+}
+} // namespace
+
+uint8_t* NX() {
+    uint8_t* pl = Player();
+    void* nx = nullptr;
+    if (pl) ReadPtr(pl + kPlayerNX, nx);
+    return static_cast<uint8_t*>(nx);
+}
+void* SantaController() {
+    uint8_t* nx = NX();
+    void* c = nullptr;
+    if (nx) ReadPtr(nx + kNXController, c);
+    return c;
+}
+bool GetPos(Vec3& p) {
+    uint8_t* pl = Player();
+    return pl && ReadF(pl + kPlayerPos, p.x) && ReadF(pl + kPlayerPos + 4, p.y) && ReadF(pl + kPlayerPos + 8, p.z);
+}
+bool GetVelocity(Vec3& v) {
+    uint8_t* nx = NX();
+    return nx && ReadF(nx + kNXVelocity, v.x) && ReadF(nx + kNXVelocity + 4, v.y) && ReadF(nx + kNXVelocity + 8, v.z);
+}
+static bool CallSetVelocity(uint8_t* nx, const Vec3* v) {
+    __try { reinterpret_cast<SetVelocityFn>(g_base + kRvaSetVelocity)(nx, nullptr, v, 0); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool SetVelocity(const Vec3& v) {
+    uint8_t* nx = NX();
+    return g_callsReady && nx && CallSetVelocity(nx, &v);
+}
+float MoveSpeed() {
+    float v = 0.f;
+    uint8_t* s = CharSettings();
+    return s && ReadF(s + kSetMoveSpeed, v) && v > 0.1f && v < 50.f ? v : 6.f;
+}
+float JumpForce() {
+    float v = 0.f;
+    uint8_t* s = CharSettings();
+    return s && ReadF(s + kSetJumpForce, v) && v > 0.1f && v < 50.f ? v : 6.3f;
+}
+
+static bool CallPlaySound(void* mgr, const char* name, const Vec3* pos, float vol) {
+    GameString s{};
+    __try {
+        reinterpret_cast<StrCtorFn>(g_base + kRvaStrCtor)(&s, nullptr, name);
+        reinterpret_cast<PlaySoundFn>(g_base + kRvaPlaySound)(mgr, nullptr, &s, pos, -1, vol);
+        reinterpret_cast<StrDtorFn>(g_base + kRvaStrDtor)(&s, nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool PlaySound(const char* name, const Vec3* pos, float volume) {
+    void* g = GameObj();
+    void* mgr = nullptr;
+    if (!g_callsReady || !name || !*name || !g || !ReadPtr(static_cast<uint8_t*>(g) + kGameSoundMgr, mgr) || !mgr) return false;
+    return CallPlaySound(mgr, name, pos, volume);
+}
+
+bool FirstElement(void*& first) {
+    first = nullptr;
+    void* lvl = Level();
+    void* list = nullptr;
+    return lvl && ReadPtr(static_cast<uint8_t*>(lvl) + kLevelElements, list) && list &&
+           ReadPtr(static_cast<uint8_t*>(list) + 4, first) && first;
+}
+bool ReadElement(void* el, Element& e, void*& next) {
+    auto* p = static_cast<uint8_t*>(el);
+    void* type = nullptr;
+    e = Element{};
+    e.elem = p;
+    if (!ReadPtr(p + kElemNext, next)) return false;
+    if (!ReadPtr(p + kElemType, type) || !type) return true;
+    e.type = static_cast<uint8_t*>(type);
+    if (!ReadU32(e.type + kTypeBehaviour, e.behaviour)) { e.type = nullptr; return true; }
+    ReadU32(p + kElemFlags, e.flags);
+    ReadF(p + kElemPos, e.pos.x); ReadF(p + kElemPos + 4, e.pos.y); ReadF(p + kElemPos + 8, e.pos.z);
+    return true;
+}
+
+static bool CallSpawnTypeFx(uint8_t* type, void* fxMgr, const float* xform) {
+    __try {
+        reinterpret_cast<SpawnTypeFxFn>(g_base + kRvaSpawnTypeFx)(type + kTypeEffects, nullptr, fxMgr, 1, xform, -1.0f);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool SpawnPresentSparkle(const Vec3& pos, int variant) {
+    // The level's own present types carry the pickup burst (cached per level).
+    static void* cachedFirst = nullptr;
+    static uint8_t* types[3] = {};
+    static uint8_t* any = nullptr;
+    void* first = nullptr;
+    if (!g_callsReady || !FirstElement(first)) return false;
+    if (first != cachedFirst) {
+        cachedFirst = first;
+        types[0] = types[1] = types[2] = any = nullptr;
+        ForEachElement([](const Element& e) {
+            if (e.behaviour != kBehaviourPresent) return true;
+            void *b = nullptr, *en = nullptr;
+            if (!ReadPtr(e.type + kTypeEffects + 0x80, b) || !ReadPtr(e.type + kTypeEffects + 0x84, en) || !b || b == en) return true;
+            float misc = -1.f;
+            const int v = ReadF(e.type + kTypeMisc, misc) && misc >= 0.f && misc < 3.f ? int(misc) : -1;
+            if (!any) any = e.type;
+            if (v >= 0 && !types[v]) types[v] = e.type;
+            return true;
+        });
+    }
+    uint8_t* type = variant >= 0 && variant < 3 && types[variant] ? types[variant] : any;
+    void* g = GameObj();
+    void* fxMgr = nullptr;
+    if (!type || !g || !ReadPtr(static_cast<uint8_t*>(g) + kGameEffects, fxMgr) || !fxMgr) return false;
+    const float xform[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, pos.x, pos.y, pos.z };   // the layout the pickup code builds
+    return CallSpawnTypeFx(type, fxMgr, xform);
+}
+
+// The game's respawn (0x426BBE): pos -> player+0x1518, NX->vtbl[2](&pos) (controller position),
+// SetMoveTarget(0, 1, instant); the velocity is cleared too.
+namespace {
+using NxSetPosFn = void(__fastcall*)(void* nx, void* edx, const Vec3* pos);
+using SetMoveTargetFn = void(__fastcall*)(void* nx, void* edx, const Vec3* vel, float grip, int instant);
+using SpawnFxByIdFn = void(__fastcall*)(void* fxMgr, void* edx, uint32_t id, const float* xform, float scale, int a, int one, int b);
+bool CallTeleport(uint8_t* pl, uint8_t* nx, const Vec3& feet) {
+    __try {
+        Vec3* pos = reinterpret_cast<Vec3*>(pl + kPlayerPos);
+        *pos = feet;
+        void** vtbl = *reinterpret_cast<void***>(nx);
+        reinterpret_cast<NxSetPosFn>(vtbl[2])(nx, nullptr, pos);
+        const Vec3 zero{ 0, 0, 0 };
+        reinterpret_cast<SetMoveTargetFn>(g_base + kRvaSetMoveTarget)(nx, nullptr, &zero, 1.0f, 1);
+        reinterpret_cast<SetVelocityFn>(g_base + kRvaSetVelocity)(nx, nullptr, &zero, 0);
+        *reinterpret_cast<float*>(pl + kPlayerYawVel) = 0.f;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool CallSpawnFxById(void* fxMgr, uint32_t id, const float* xform) {
+    __try {
+        reinterpret_cast<SpawnFxByIdFn>(g_base + kRvaSpawnFxById)(fxMgr, nullptr, id, xform, -1.0f, 0, 1, 0);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+} // namespace
+
+bool Teleport(const Vec3& feet) {
+    uint8_t* pl = Player();
+    uint8_t* nx = NX();
+    return g_callsReady && pl && nx && CallTeleport(pl, nx, feet);
+}
+
+bool SpawnSteadyGlow(uint8_t* type, const Vec3& pos) {
+    // TypeEffects (type+0x58): steady list at +0x74/+0x78, 28-byte entries, effect id (u16) at +0x18.
+    void *b = nullptr, *e = nullptr, *g = GameObj(), *fxMgr = nullptr;
+    uint32_t id = 0xFFFF;
+    if (!g_callsReady || !type || !ReadPtr(type + kTypeEffects + 0x74, b) || !ReadPtr(type + kTypeEffects + 0x78, e) || !b || b == e) return false;
+    if (!ReadU32(static_cast<uint8_t*>(b) + 0x18, id)) return false;
+    id &= 0xFFFF;
+    if (id == 0xFFFF || !g || !ReadPtr(static_cast<uint8_t*>(g) + kGameEffects, fxMgr) || !fxMgr) return false;
+    const float xform[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, pos.x, pos.y, pos.z };
+    return CallSpawnFxById(fxMgr, id, xform);
+}
+
+void AllowDoubleJumpAgain() {
+    uint8_t* pl = Player();
+    uint32_t f = 0;
+    if (pl && ReadU32(pl + kPlayerFlags, f)) WriteU32(pl + kPlayerFlags, f & ~4u);
+}
+
+} // namespace scit::game

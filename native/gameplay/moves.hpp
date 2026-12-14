@@ -1,0 +1,44 @@
+#pragma once
+// New moves, all live and switchable:
+//  - Dash (Mega Man X style): RB / Left Shift. A burst at a fixed speed (2.2x the live run speed, so Santa
+//    speed scales it too) along Santa's facing for as long as the button is held (0.12..0.5 s). Jumping or
+//    running off a ledge during a dash keeps the dash speed in the air until landing while forward is held
+//    (dash-jump). One air dash per jump: level, no gravity, 0.32 s. Walls stop it (PhysX sweep).
+//  - Bounce kills: landing on a creature from above defeats it (the game's own "consumed" bit, so it comes
+//    back on respawn like pickups) and bounces Santa with his double jump back.
+//  - Gift finder: LB / Tab. An uncollected present (hidden ones first, or the nearest): HUD arrow + distance.
+//
+// Engine hooks:
+//  - PhysX capsule controller move() (vtable found by shape, as in the old santa-patcher): the dash
+//    displacement, and a count of Santa's physics steps (the camera's smooth follow advances with it).
+//  - The enemy hit test call (E8 at 0x427272): a hit from above on a creature becomes a stomp.
+#include <windows.h>
+#include <Xinput.h>
+
+#include <cstdint>
+
+namespace scit::gameplay::moves {
+
+void Install();                              // startup, known build only
+void OnPad(const XINPUT_GAMEPAD& raw);       // XInput hook, raw state (game thread)
+XINPUT_GAMEPAD PadRaw();
+void OnSchemeInput(uint32_t* out);           // after each of the game's control schemes (game thread)
+uint32_t PhysicsSteps();                     // Santa's controller moves so far (0 if the hook is missing)
+bool StepCounterLive();
+
+struct FinderView {
+    bool visible = false;
+    bool none_left = false;   // the key was pressed with every present found
+    float fade = 0.f;         // 0..1
+    float angle_deg = 0.f;    // target relative to Santa's facing, clockwise (0 = ahead)
+    float distance = 0.f;     // metres, horizontal
+    float height = 0.f;       // metres, + above Santa
+    bool hidden = false;      // the target sits off the present trails
+    int left = 0;             // presents left in the level
+};
+FinderView Finder();
+
+struct DashView { bool dashing = false; bool air_dash_ready = true; };
+DashView Dash();
+
+} // namespace scit::gameplay::moves

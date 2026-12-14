@@ -1,0 +1,44 @@
+# Engine notes (SantaClausInTrouble.exe, Steam HD 2023-07-06, TimeDateStamp 0x64A72F36)
+
+Addresses are VAs with the default base 0x400000 (the code adds the live module base to the RVA).
+Everything is only used when version detection reports this exact build, and game reads are SEH-guarded.
+
+## Menus
+| What | Where |
+|---|---|
+| `CDesktop::OnCommand(u8, cmd, param)` | 0x42DB40, vtable slot 0x690374; jump table 0x42E1B4 for commands 0..0x12 |
+| Desktop fields | +0x26C app (+0x20 session), +0x290 UI manager, +0x29C mode (1 front end, 2 level), +0x2A4 main menu, +0x2A8 pause menu, +0x2AC game over, +0x2E4 open sub-screen (6 none) |
+| Commands | 0 New game … 5 Quit, 6 Continue, 7 Options (pause), 8 Quit (pause), 0xA/0xB game over, 0xC episode (param 0..4), 0xD classic, 0xE level (param episode << 8 \| level), 0x12 back |
+| Menu name lists (focus order) | main menu `push 0x78C6D0 / push 7` at 0x44255F; pause menu `push 0x78C5BC / push 9` at 0x42C6EF |
+| Window building | see `native/menu/native_menu.cpp` (CWindow ctor 0x47DEC0, template loader 0x482AD0, SetText 0x480810, …) |
+| Loose files | the file layer checks `GetFileAttributesA(<path on disk>)` before the pak lookup (0x467220 / 0x467190 → 0x468C40) |
+
+## Session (`[[desk+0x26C]+0x20]`)
++0x08 classic mode, +0x14 u16 episode / u16 level (from 1), +0x1C lives at start, +0x50 lives now.
+0x44DE60 starts a session (resets lives), 0x44DEF0 adds a life, 0x44DF00 takes one (game over at 1).
+
+## Player / world
+World = ctx of the control schemes' GetInput (pad 0x42B740 / keyboard 0x42BA60, vtables 0x69020C / 0x690220,
+slot 1). Player `[world+0x1B0]`: flags +0x8 (bit 2 double jump spent), air time +0x1574 (0 on the ground).
+Character settings `[[player+0xC]+0x38]`: JumpGroundContactReleaseTime +0x58, AirMovementForce +0x94.
+Keyboard key table `[scheme+4]`: jump +0xD4 / +0x58 (== 1 on the press frame).
+Level elements: `[[world+0x1B8]+0x1CC3BC]+4`, next +0x6C, type +0x4 (behaviour +0x54: 6 present), flags +0x54 (bit 0 collected, bit 1 inactive).
+
+## Rendering
+Lost-device recovery at 0x4D8B54: Present → D3DERR_DEVICELOST → TestCooperativeLevel → D3DERR_DEVICENOTRESET
+→ 0x4D9F00 (release, Reset, recreate). The mod uses it for live display changes.
+
+## Audio
+Sound categories (config `volume` table 0x6734D8): Interface 0, FX 1, Ambient 2, Music 3, Voices 4.
+0x4C3DA0 creates one FMOD ChannelGroup per category, named "2D", "001", "ambient", "music", "voices";
+0x513590 sets a category's volume as `ChannelControl::setVolume(group, v*v)`.
+
+## Camera
+Camera `[world+0x1B4]`, settings `[cam+0x1C]` (parsed global.txt, read every frame by Camera::Update 0x4241A0):
+CameraFOV +0xF8 (degrees), CameraTargetHeightOffset +0xFC, CameraPositionOffset +0x9C (vec3, 0 / 3 / -7).
+The camera keeps the FOV in radians at cam+0x24. Camera::Update's only call is the E8 at 0x453B2E
+(thiscall, ecx = camera, dt in XMM1, args player / ? / world, ret 0xC).
+
+## Character settings (speed)
+`[[player+0xC]+0x38]`: floats at (id+16)*4, vectors at (id*3+7)*4. MoveSpeed +0x28, RotateSpeed +0x34..0x3C,
+JumpGroundContactReleaseTime +0x58, JumpMoveForce +0x80, AirMovementForce +0x94, SoundFootstepCooldownTime +0xB4.

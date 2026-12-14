@@ -1,0 +1,58 @@
+#include "core/leaderboard_guard.hpp"
+
+#include <cmath>
+
+namespace scit::core {
+
+const char* FeatureCategoryToString(FeatureCategory c) {
+    switch (c) {
+    case FeatureCategory::VisualOnly: return "Visual-only";
+    case FeatureCategory::Compatibility: return "Compatibility";
+    case FeatureCategory::Accessibility: return "Accessibility";
+    case FeatureCategory::GameplayAltering: return "Gameplay-altering";
+    case FeatureCategory::Experimental: return "Experimental";
+    }
+    return "Unknown";
+}
+
+LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
+    LeaderboardStatus status;
+    const bool gameplayAlteringActive =
+        cfg.gameplay_enabled &&
+        (cfg.jump_buffering ||
+         cfg.coyote_time_override ||
+         std::fabs(cfg.air_control_scale - 1.0f) > 0.01f ||
+         std::fabs(cfg.santa_speed - 1.0f) > 0.01f ||
+         cfg.dash_enabled || cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move ||
+         cfg.practice_mode ||
+         cfg.infinite_lives);
+
+    std::vector<FeatureDescriptor> features = {
+        {"borderless", "Borderless Fullscreen", FeatureCategory::Compatibility, cfg.window_mode == WindowMode::Borderless},
+        {"msaa", "MSAA Override", FeatureCategory::VisualOnly, cfg.msaa_samples >= 0},
+        {"anisotropy", "Anisotropic Filtering", FeatureCategory::VisualOnly, cfg.anisotropy >= 0},
+        {"frame_limiter", "Safe Frame Limiter (<=150 FPS)", FeatureCategory::Compatibility, cfg.fps_limit > 0 && cfg.fps_limit <= 150},
+        {"unverified_fps", "Unverified FPS (>150)", FeatureCategory::Experimental, cfg.allow_unverified_fps},
+        {"fov", "FOV / Camera Aspect", FeatureCategory::VisualOnly, cfg.camera_enabled},
+        {"controls", "Input Remapping & Deadzones", FeatureCategory::Accessibility, cfg.controls_enabled},
+        {"present_tracker", "Present Tracker HUD", FeatureCategory::Accessibility, cfg.gameplay_enabled && cfg.present_tracker},
+        {"gameplay_altering", "Gameplay QoL (Jump Buffer/Coyote/Air/Practice)", FeatureCategory::GameplayAltering, gameplayAlteringActive},
+    };
+
+    for (const auto& f : features) {
+        if (!f.enabled) continue;
+        if (f.category == FeatureCategory::GameplayAltering || f.category == FeatureCategory::Experimental) {
+            status.leaderboard_compatible = false;
+            status.blocking_features.push_back(f.name + " [" + FeatureCategoryToString(f.category) + "]");
+        }
+    }
+
+    if (!status.leaderboard_compatible) {
+        status.summary = "Restricted (Leaderboard Guard Active)";
+    } else {
+        status.summary = "Clean (Visual/Accessibility/Compatibility only)";
+    }
+    return status;
+}
+
+} // namespace scit::core

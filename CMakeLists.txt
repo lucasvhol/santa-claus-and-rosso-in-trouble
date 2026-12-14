@@ -1,0 +1,97 @@
+cmake_minimum_required(VERSION 3.25)
+cmake_policy(SET CMP0141 NEW)
+project(scit_hd_enhanced VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+    message(FATAL_ERROR "scit-hd-enhanced native proxy MUST be built as 32-bit x86 (Win32). Current pointer size: ${CMAKE_SIZEOF_VOID_P}")
+endif()
+
+add_compile_definitions(
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    SCIT_ENHANCED_VERSION="0.1.0-alpha.1"
+)
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /EHsc /utf-8 /MP)
+    # Use static CRT (/MT) so the proxy DLL has zero external MSVC redistributable dependencies
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+# Core shared library (static) for unit testing and proxy inclusion
+add_library(scit_core STATIC
+    native/core/version_detect.cpp
+    native/core/aob_scanner.cpp
+    native/core/config.cpp
+    native/core/leaderboard_guard.cpp
+    native/core/plugin_main.cpp
+    native/hooks/x86_disasm_min.cpp
+    native/hooks/hook_manager.cpp
+    native/diagnostics/logger.cpp
+    native/display/display_manager.cpp
+    native/performance/frame_limiter.cpp
+    native/rendering/render_manager.cpp
+    native/audio/audio_config.cpp
+    native/input/input_manager.cpp
+    native/input/controller_hooks.cpp
+    native/gameplay/gameplay_qol.cpp
+    native/gameplay/camera_control.cpp
+    native/gameplay/moves.cpp
+    native/gameplay/analog_move.cpp
+    native/gameplay/travel.cpp
+    native/overlay/overlay_renderer.cpp
+    native/game/game_api.cpp
+    native/menu/menu_files.cpp
+    native/menu/native_menu.cpp
+)
+
+target_include_directories(scit_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/native
+)
+
+target_link_libraries(scit_core PUBLIC
+    user32
+    gdi32
+    advapi32
+    winmm
+    shell32
+    dxgi
+    bcrypt
+)
+
+# x86 d3d9.dll proxy
+add_library(scit_d3d9_proxy SHARED
+    native/proxy/d3d9_proxy.cpp
+    native/proxy/d3d9_wrappers.cpp
+    native/proxy/d3d9.def
+)
+
+set_target_properties(scit_d3d9_proxy PROPERTIES
+    OUTPUT_NAME "d3d9"
+    PREFIX ""
+    SUFFIX ".dll"
+)
+
+target_link_libraries(scit_d3d9_proxy PRIVATE scit_core)
+
+# Tests & synthetic harness
+enable_testing()
+
+add_executable(scit_native_tests
+    tests/native_tests/test_main.cpp
+)
+target_link_libraries(scit_native_tests PRIVATE scit_core)
+add_test(NAME scit_native_tests COMMAND scit_native_tests)
+
+add_executable(d3d9_harness WIN32
+    tests/d3d9_harness/main.cpp
+)
+target_link_libraries(d3d9_harness PRIVATE scit_d3d9_proxy user32 gdi32)
+add_test(NAME d3d9_harness_headless COMMAND d3d9_harness --headless)

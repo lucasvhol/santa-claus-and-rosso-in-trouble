@@ -1,0 +1,47 @@
+# Build artifacts
+build/
+dist/
+target/
+
+# Proprietary game files and extracted assets
+*.exe
+*.dll
+*.pak
+*.bin
+*.xpk
+*.dds
+*.png
+*.ogg
+*.wav
+*.bank
+*.fsb
+
+# Personal / local Steam / runtime artifacts
+log.txt
+config.txt
+useroptions.bin
+savegame*.bin
+*.dmp
+*.mdmp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Local research (paths, dumps derived from the game's binaries) and the player's own music
+reports/
+research/
+music/
+*.mp3
+*.mid
+*.bak
+*.zip

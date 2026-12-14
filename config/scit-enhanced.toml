@@ -1,0 +1,84 @@
+# SCIT HD Enhanced Configuration
+# Default settings preserve vanilla game behavior.
+
+[General]
+schema_version = 2
+enabled = true
+
+[Display]
+window_mode = "vanilla"
+monitor_index = 0
+width = 0
+height = 0
+refresh_rate = 0
+vsync = "vanilla"
+high_dpi_aware = false
+
+[Graphics]
+msaa_samples = -1
+anisotropy = -1
+
+[Performance]
+fps_limit = 0
+frame_pacing = "hybrid"
+show_fps_counter = false
+show_frametime_graph = false
+
+[Camera]
+enabled = false
+fov_degrees = 100.0
+ultrawide_aspect_fix = false
+camera_recenter_enabled = false
+camera_recenter_key = "R"
+camera_smoothing = 0.0
+
+[Controls]
+enabled = false
+mouse_sensitivity = 1.0
+left_stick_deadzone = 0.15
+right_stick_deadzone = 0.15
+right_stick_sensitivity = 1.0
+invert_camera_x = false
+invert_camera_y = false
+rumble_scale = 1.0
+key_remaps = ""
+gamepad_button_remaps = ""
+
+[Gameplay]
+enabled = false
+jump_buffering = false
+jump_buffer_ms = 120
+coyote_time_override = false
+coyote_time_ms = 100
+air_control_scale = 1.0
+present_tracker = false
+quick_restart_enabled = false
+quick_restart_key = "F5"
+practice_mode = false
+infinite_lives = false
+
+[Audio]
+fx_volume = -1.0
+music_volume = -1.0
+interface_volume = -1.0
+ambient_volume = -1.0
+voices_volume = -1.0
+
+[Interface]
+overlay_hotkey = "F10"
+overlay_start_open = false
+show_f10_hint = true
+
+[Compatibility]
+dxvk_chain_dll = ""
+pause_on_focus_loss = false
+confine_cursor = false
+block_background_cpu_spin = false
+
+[Diagnostics]
+log_level = "info"
+max_log_bytes = 1048576
+crash_diagnostics = true
+
+[Experimental]
+allow_unverified_fps = false

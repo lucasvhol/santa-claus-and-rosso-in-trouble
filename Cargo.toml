@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pak",
+    "crates/config",
+    "crates/installer",
+]

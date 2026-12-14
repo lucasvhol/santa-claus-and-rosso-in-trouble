@@ -1,0 +1,146 @@
+#pragma once
+
+#include "core/config.hpp"
+
+#include <d3d9.h>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace scit::overlay {
+
+enum class OverlayTab {
+    Overview = 0,
+    Display,
+    Graphics,
+    Performance,
+    Camera,
+    Controls,
+    Gameplay,
+    Audio,
+    Diagnostics,
+    Count,
+};
+
+enum class FontId { Title = 0, Heading, Body, Small, Count };
+
+struct Glyph {
+    float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
+    float w = 0, h = 0;   // quad size in pixels
+    float xoff = 0;       // left bearing
+    float advance = 0;
+    bool valid = false;
+};
+
+struct AtlasRegion {
+    float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
+    float w = 0, h = 0;
+};
+
+struct FontData {
+    int height = 0;
+    int ascent = 0;
+    Glyph ascii[96]{};                            // 32..127
+    std::vector<std::pair<uint32_t, Glyph>> extra; // a few symbols (arrows, bullets...)
+    const Glyph* Find(uint32_t cp) const;
+};
+
+struct UiRow; // defined in the .cpp
+
+class OverlayRenderer {
+public:
+    static OverlayRenderer& Instance();
+
+    void Initialize(IDirect3DDevice9* device);
+    void OnDeviceLost();
+    void OnDeviceReset(IDirect3DDevice9* device);
+    void Shutdown();
+
+    // Whether anything (menu or HUD) needs drawing this frame.
+    bool WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const;
+    // Draws onto the device's back buffer. Saves and restores all device state.
+    void Render(IDirect3DDevice9* device, core::ModConfig& cfg, bool overlay_open);
+
+private:
+    OverlayRenderer() = default;
+
+    // --- resources
+    bool BuildAtlas(IDirect3DDevice9* device, float scale);
+    void ReleaseAtlas();
+
+    // --- batching primitives
+    void Quad(float x0, float y0, float x1, float y1,
+              float u0, float v0, float u1, float v1,
+              D3DCOLOR top, D3DCOLOR bottom);
+    void Rect(float x, float y, float w, float h, D3DCOLOR c);
+    void RectV(float x, float y, float w, float h, D3DCOLOR top, D3DCOLOR bottom);
+    void RoundRect(float x, float y, float w, float h, float r, D3DCOLOR top, D3DCOLOR bottom);
+    void RoundRect(float x, float y, float w, float h, float r, D3DCOLOR c) { RoundRect(x, y, w, h, r, c, c); }
+    void NineSlice(const AtlasRegion& reg, float x, float y, float w, float h, float r, D3DCOLOR top, D3DCOLOR bottom);
+    void Shadow(float x, float y, float w, float h, float r, float blur, uint8_t alpha);
+    void Circle(float cx, float cy, float radius, D3DCOLOR c);
+    void Tri(float x0, float y0, float x1, float y1, float x2, float y2, D3DCOLOR c);
+    void DrawGiftFinder(float W);
+    void DrawTravel(float W, float H);
+    void CandyRing(float cx, float cy, float r0, float r1, int segments, float phase);
+    void GiftIcon(float x, float y, float size, D3DCOLOR box, D3DCOLOR ribbon);
+    void Flush(IDirect3DDevice9* device);
+
+    // --- text
+    float Text(FontId f, float x, float y, std::string_view s, D3DCOLOR c);
+    float Measure(FontId f, std::string_view s) const;
+    std::string Fit(FontId f, std::string_view s, float max_w) const;
+    int TextWrapped(FontId f, float x, float y, float max_w, std::string_view s, D3DCOLOR c, int max_lines);
+    float FontH(FontId f) const { return static_cast<float>(fonts_[static_cast<int>(f)].height); }
+
+    // --- UI
+    float S(float units) const;
+    void DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open);
+    void DrawMenu(core::ModConfig& cfg, float W, float H);
+    void BuildRows(core::ModConfig& cfg, std::vector<UiRow>& rows);
+    void SetStatus(std::string text, bool good);
+    void MarkChanged(const core::ModConfig& cfg);
+    double Now() const;
+
+    IDirect3DTexture9* atlas_ = nullptr;
+    IDirect3DStateBlock9* state_block_ = nullptr;
+    int atlas_size_ = 0;
+    float atlas_scale_ = 0.0f;
+    float scale_ = 1.0f;
+    FontData fonts_[static_cast<int>(FontId::Count)]{};
+    AtlasRegion white_{};
+    AtlasRegion disc_{};
+    AtlasRegion soft_{};
+    AtlasRegion cursor_{};
+    float cursor_hot_x_ = 0.0f;
+    float cursor_hot_y_ = 0.0f;
+
+    struct Vertex {
+        float x, y, z, rhw;
+        D3DCOLOR color;
+        float u, v;
+    };
+    std::vector<Vertex> verts_;
+    float alpha_mul_ = 1.0f;
+
+    // Menu state
+    OverlayTab active_tab_ = OverlayTab::Overview;
+    int selected_[static_cast<int>(OverlayTab::Count)]{};
+    int first_row_[static_cast<int>(OverlayTab::Count)]{};
+    bool was_open_ = false;
+    double open_time_ = 0.0;
+    bool used_gamepad_ = false;
+    bool dirty_ = false;
+    bool snapshot_taken_ = false;
+    std::string saved_snapshot_;
+    std::string status_text_;
+    bool status_good_ = true;
+    double status_time_ = -100.0;
+    double first_frame_time_ = -1.0;
+    bool menu_ever_opened_ = false;
+    float mouse_x_ = -1.0f;
+    float mouse_y_ = -1.0f;
+};
+
+} // namespace scit::overlay

@@ -1,0 +1,42 @@
+name: CI (Windows x86)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC x86 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64_x86
+
+      - name: Configure (CMake + Ninja x86)
+        run: cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -S . -B build/win32-relwithdebinfo
+
+      - name: Build x86 Native Proxy & Harness
+        run: cmake --build build/win32-relwithdebinfo
+
+      - name: Run CTest (Native Unit Tests + Synthetic D3D9 Harness)
+        run: ctest --test-dir build/win32-relwithdebinfo --output-on-failure
+
+      - name: Run Rust Workspace Tests
+        run: cargo test --workspace --offline
+
+      - name: Run Python Tool Tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Package Portable Release Artifact
+        shell: pwsh
+        run: ./scripts/package-release.ps1 -Version "v0.1.0-alpha.1"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scit-hd-enhanced-win32
+          path: dist/

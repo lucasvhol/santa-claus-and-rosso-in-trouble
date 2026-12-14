@@ -1,0 +1,99 @@
+# Changelog
+
+## Unreleased — v4: checkpoint travel, 3D analog movement, festive gift finder
+
+- **Checkpoint travel** (Y / E at a glowing point): the level start and every checkpoint touched glow (the
+  checkpoint's own steady effect, re-lit every 4 s); standing at one opens a list (the game pauses via the
+  Game::Update slot 0x28E6F8) of those points with the presents still hidden nearest to each, plus how many lie
+  near checkpoints not reached yet. Travel fades out, moves Santa like the game's respawn, fades in. The game's own
+  respawn point is untouched; only touched points are listed. Keys of the list never leak into the game.
+- **3D analog movement** (Movement: Classic / 3D analog): camera-relative stick / WASD / arrows, right stick or
+  mouse turn the camera, which swings back behind a running Santa; R3 / middle mouse recentre; partial tilt walks.
+  The game still runs Santa (it is told "forward"), so Santa speed, dash, bounce kills, smooth follow and travel all
+  work with it. Yaw convention from the exe: turning right raises the yaw (0x427D47).
+- **Gift finder**: Hidden first (default) prefers presents with no other present within 6 m (off the trails) and the
+  rarer kinds; Nearest is the old behaviour. Christmas look: candy-cane badge, gold arrow, red pill with a present
+  icon, HIDDEN GIFT tag and presents left. Camera-relative in 3D analog.
+- **HUD position**: the mod's pills (presents left, timer, FPS) default to the bottom left, clear of the game's
+  lives and timer (top left) and present counter (top right); any corner can be chosen on the HUD page.
+- Quick setup: Preset, Movement, Santa speed, Dash, Bounce kills, Gift finder, Checkpoint travel, Restart level.
+
+## Unreleased — v3: dash, bounce kills, gift finder, steadier camera
+
+- **Dash (Mega Man X style)**, RB / Left Shift: 2.2x the live run speed along Santa's facing for as long as the
+  button is held (0.12-0.5 s); jumping or running off a ledge mid-dash keeps the dash speed in the air while
+  forward is held (dash-jump); one level air dash per jump (0.32 s, no gravity). Walls stop it. Through a hook on
+  the PhysX capsule controller's move() (vtable found by shape, ported from santa-patcher).
+- **Bounce kills**: landing on a creature from above defeats it (the game's consumed bit, back on respawn), with a
+  present sparkle and the Jumper sound; Santa bounces (higher with jump held) and gets his double jump and air dash
+  back. Spikes, fire and snowballs still hurt. Hook on the enemy hit-test call (0x427272).
+- **Gift finder**, LB / Tab: a gold badge at the top of the screen points to the nearest uncollected present
+  relative to Santa's facing, with distance and ABOVE / BELOW; it follows to the next present once one is taken.
+  The left/right sense is learned from the first seconds of turning (log: `turning right raises/lowers the yaw`).
+- **Smooth follow no longer shakes Santa**: the game moves Santa in fixed 60 Hz physics steps while the camera
+  updated every drawn frame (144 fps), so the smoothed camera glided between his steps. It now advances only with
+  his physics steps.
+- New *Moves* page; Quick setup gets Dash, Bounce kills and Gift finder. Recommended and Turbo presets turn all three
+  on; Classic turns them off.
+
+## Unreleased — Mod Options v2: working camera, Santa speed, friendlier menu
+
+- **Field of view works now.** The game draws with shaders and never used the projection matrix the mod was
+  changing. The mod now writes the camera's own live settings (CameraFOV, plus the camera's radians copy).
+- **New camera options**: Distance, Height (scale the camera offset) and Smooth follow (Off / Light / Medium /
+  Strong): the camera trails Santa's position and turns a little behind him, and no longer pitches during long jumps.
+  It snaps back on respawns and teleports.
+- **Santa speed (turbo)**: Original / Brisk 1.15x / Fast 1.30x / Turbo 1.50x. Scales run speed, jump momentum
+  and air force, and turning by the square root; jump height is unchanged. The menu shows the resulting run speed
+  in m/s (the original is read from the game: logged as `Santa speed … run … m/s`).
+- **Friendlier Mod Options**:
+  - A *Quick setup* page first: Preset (Classic / Recommended / Turbo), Santa speed, Field of view, Infinite lives,
+    Presents left. Presets reset every gameplay and camera setting; Classic is the original game.
+  - Pages are Quick setup, Gameplay, Camera, Display, HUD, Controls, Audio. LB / RB on a controller or
+    Q / E / Page Up / Page Down on the keyboard switch pages. The title shows the page name, and a hint line shows the keys.
+  - Shorter labels, "Original" instead of "Game setting", and a wider value column.
+- Removed the "Ultrawide fix" row (it adjusted the same unused projection matrix).
+
+## Unreleased — Native "Mod Options" menu, live gameplay features
+
+- **Mod Options in the game's own menus.** A new button in the main menu and the pause menu opens a real
+  game window (the game's frame, font, buttons, sounds and keyboard / controller focus) with five pages:
+  Display, Camera and HUD, Gameplay, Controls, Audio. Left / right on a row changes it; Back, B or Esc
+  closes it and saves. It replaces the `F10` overlay, which now only opens if the native window can't be set up.
+  The button and window come from edited copies of `ui/interface.cui` and `ui/main.ctx` that the DLL writes to
+  `bin_win32\ui\` (the game reads loose files before its paks); `uninstall.ps1` removes them.
+- **No restarts.** Window mode, window size, monitor and vsync apply live: the mod has the game run its own
+  lost-device recovery once (Present reports a lost device), and the Reset wrapper applies the new settings.
+  Frame-rate limit, texture filtering, FOV, controls and audio were already read every frame.
+- **Gameplay features now work** (they only stored settings before):
+  - Jump buffer: a jump pressed in the air after the double jump is spent is replayed on landing (keyboard and pad).
+  - Ledge jump time (coyote time) and air control: written into the live character settings, restored when off.
+  - Infinite lives: the life counter is kept at its starting value, so a death never ends the run.
+  - Restart level: a key (F5–F8 / Backspace) or the "Restart level" row in the pause menu's Mod Options
+    restarts the current level through the game's own level-select command.
+  - Presents left: a HUD counter of the presents still to find in the level.
+  - Level timer: runs while you play, pauses in menus, resets on a new level or a restart.
+- **Audio volumes work**: Effects, Music, Ambience, Voices and Menu sounds scale the game's own FMOD channel
+  groups live, on top of the game's own volume settings.
+- Removed from the menu: MSAA (the game renders through its own multisampled targets; use the game's
+  `multisampling` setting), camera recenter and camera smoothing (the game's camera is fixed behind Santa).
+
+## Unreleased — Overlay redesign
+
+- Rebuilt the `F10` menu: centred window scaled to the back buffer (720p to 4K, ultrawide), sidebar pages, toggle switches and `‹ value ›` steppers, a help line for each setting, "Restart" / "Not active yet" tags, an unsaved-changes indicator and a Save button.
+- Fixed rendering bugs: half-pixel offset (blurry, shimmering text), font-atlas bleeding, untextured quads relying on undefined texture sampling, game render state leaking into the overlay (texture transforms, sRGB, blend op, fill mode, mip bias), and the game's viewport not being restored after the overlay drew.
+- Text now uses anti-aliased Segoe UI rendered at the target size (was 8×16 Consolas). All UI goes out in one batched draw call.
+- The overlay draws its own cursor, so the mouse works in exclusive fullscreen. Mouse position is mapped from window to back-buffer coordinates.
+- Keyboard: ↑↓ select, ←→ change, Enter/Space toggle, Tab/Shift+Tab or PgUp/PgDn switch page, Esc close. Presses are counted per frame, so fast input is no longer dropped.
+- Controller: Back+Start opens and closes the menu; D-pad, A, B, LB/RB navigate. Buttons used in the menu are held back from the game until released.
+- The menu hotkey only reacts while the game window is focused.
+- HUD: the practice timer and startup hint now show without the menu open (they used to need it). The hint fades after 12 s. Restyled FPS pill and frame-time graph with 60/30 FPS guide lines. Removed the placeholder "Presents: Tracker Active" label.
+- Harness: `d3d9_harness --shots <dir> --size WxH` captures every menu page to BMP for visual checks.
+
+## v0.1.0-alpha.1 (2026-12-14) — Phase 1 Unvalidated Alpha
+
+- Added x86 `d3d9.dll` proxy with safe `System32\d3d9.dll` loading, optional DXVK chain-loading, and pass-through fallback for unknown executables.
+- Added PE32 + SHA-256 build verification, ASLR-aware AoB signature scanner, and transactional x86 `HookManager` (detour/IAT/vtable with rollback).
+- Added `scit-enhanced.toml` parser/atomic saver, bounded `Logger`, and leaderboard compatibility classifier.
+- Added borderless fullscreen, multi-monitor & refresh rate selection, QPC hybrid frame limiter, MSAA/AF validation, and `F10` D3D9 overlay.
+- Added `tools/pkbe_tool.py` (strict validation, safe extraction, deterministic repacking), `crates/` (`pak`, `config`, `installer`), PowerShell install/uninstall/package scripts, synthetic D3D9 harness, and GitHub Actions CI workflow.

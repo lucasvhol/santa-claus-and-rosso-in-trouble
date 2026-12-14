@@ -1,0 +1,226 @@
+#include "display/display_manager.hpp"
+#include "diagnostics/logger.hpp"
+
+#include <algorithm>
+#include <set>
+
+namespace scit::display {
+
+namespace {
+
+std::string WideToUtf8(const wchar_t* w) {
+    if (!w || !*w) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) return {};
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), len - 1, nullptr, nullptr);
+    return out;
+}
+
+BOOL CALLBACK EnumMonitorProc(HMONITOR hMon, HDC, LPRECT, LPARAM lParam) {
+    auto* list = reinterpret_cast<std::vector<MonitorInfo>*>(lParam);
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hMon, &mi)) return TRUE;
+
+    MonitorInfo info;
+    info.index = static_cast<int>(list->size());
+    info.device_name = WideToUtf8(mi.szDevice);
+    info.bounds = mi.rcMonitor;
+    info.work_area = mi.rcWork;
+    info.is_primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+
+    DEVMODEW cur{};
+    cur.dmSize = sizeof(cur);
+    if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &cur)) {
+        info.current_width = static_cast<int>(cur.dmPelsWidth);
+        info.current_height = static_cast<int>(cur.dmPelsHeight);
+        info.current_refresh_hz = static_cast<int>(cur.dmDisplayFrequency);
+    }
+
+    std::set<int> rates;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    for (DWORD i = 0; EnumDisplaySettingsW(mi.szDevice, i, &dm); ++i) {
+        if (dm.dmDisplayFrequency > 1) {
+            rates.insert(static_cast<int>(dm.dmDisplayFrequency));
+        }
+    }
+    info.supported_refresh_rates.assign(rates.begin(), rates.end());
+    list->push_back(std::move(info));
+    return TRUE;
+}
+
+} // namespace
+
+DisplayManager& DisplayManager::Instance() {
+    static DisplayManager inst;
+    return inst;
+}
+
+void DisplayManager::RefreshMonitors() {
+    monitors_.clear();
+    EnumDisplayMonitors(nullptr, nullptr, EnumMonitorProc, reinterpret_cast<LPARAM>(&monitors_));
+}
+
+void DisplayManager::ApplyDpiAwareness(const core::ModConfig& cfg) {
+    if (!cfg.high_dpi_aware) return;
+    using SetDpiCtxFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (!u32) return;
+    auto fn = reinterpret_cast<SetDpiCtxFn>(GetProcAddress(u32, "SetProcessDpiAwarenessContext"));
+    if (fn) {
+        fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+int DisplayManager::SelectCompatibleRefreshRate(int monitor_idx, int /*width*/, int /*height*/, int requested_hz) const {
+    if (monitors_.empty()) return requested_hz > 0 ? requested_hz : 60;
+    const int idx = std::clamp(monitor_idx, 0, static_cast<int>(monitors_.size()) - 1);
+    const auto& mon = monitors_[static_cast<size_t>(idx)];
+    if (requested_hz <= 0) {
+        return mon.current_refresh_hz > 0 ? mon.current_refresh_hz : 60;
+    }
+    if (std::find(mon.supported_refresh_rates.begin(), mon.supported_refresh_rates.end(), requested_hz) !=
+        mon.supported_refresh_rates.end()) {
+        return requested_hz;
+    }
+    return mon.current_refresh_hz > 0 ? mon.current_refresh_hz : 60;
+}
+
+void DisplayManager::ApplyPresentParameters(
+    D3DPRESENT_PARAMETERS* pp,
+    HWND focus_hwnd,
+    IDirect3D9*,
+    UINT,
+    const core::ModConfig& cfg) {
+    if (!pp) return;
+    if (monitors_.empty()) RefreshMonitors();
+
+    if (cfg.vsync == core::VSyncMode::On) {
+        pp->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    } else if (cfg.vsync == core::VSyncMode::Off) {
+        pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    }
+
+    if (cfg.window_mode == core::WindowMode::Vanilla) {
+        // Back to the game's own mode after a live change: undo our window style first.
+        RestoreWindowStyle();
+        return;
+    }
+
+    const int monIdx = monitors_.empty() ? 0 : std::clamp(cfg.monitor_index, 0, static_cast<int>(monitors_.size()) - 1);
+    const RECT monRect = monitors_.empty()
+        ? RECT{0, 0, static_cast<LONG>(pp->BackBufferWidth), static_cast<LONG>(pp->BackBufferHeight)}
+        : monitors_[static_cast<size_t>(monIdx)].bounds;
+    const int monW = monRect.right - monRect.left;
+    const int monH = monRect.bottom - monRect.top;
+
+    if (cfg.window_mode == core::WindowMode::Borderless) {
+        pp->Windowed = TRUE;
+        pp->FullScreen_RefreshRateInHz = 0;
+        pp->BackBufferWidth = cfg.width > 0 ? static_cast<UINT>(cfg.width) : static_cast<UINT>(monW);
+        pp->BackBufferHeight = cfg.height > 0 ? static_cast<UINT>(cfg.height) : static_cast<UINT>(monH);
+    } else if (cfg.window_mode == core::WindowMode::Windowed) {
+        pp->Windowed = TRUE;
+        pp->FullScreen_RefreshRateInHz = 0;
+        if (cfg.width > 0) pp->BackBufferWidth = static_cast<UINT>(cfg.width);
+        if (cfg.height > 0) pp->BackBufferHeight = static_cast<UINT>(cfg.height);
+    } else if (cfg.window_mode == core::WindowMode::Exclusive) {
+        pp->Windowed = FALSE;
+        if (cfg.width > 0) pp->BackBufferWidth = static_cast<UINT>(cfg.width);
+        if (cfg.height > 0) pp->BackBufferHeight = static_cast<UINT>(cfg.height);
+        pp->FullScreen_RefreshRateInHz = static_cast<UINT>(
+            SelectCompatibleRefreshRate(monIdx, static_cast<int>(pp->BackBufferWidth), static_cast<int>(pp->BackBufferHeight), cfg.refresh_rate));
+    }
+
+    HWND target = pp->hDeviceWindow ? pp->hDeviceWindow : focus_hwnd;
+    if (target) {
+        ApplyWindowStyleForMode(target, cfg);
+    }
+}
+
+void DisplayManager::ApplyWindowStyleForMode(HWND hwnd, const core::ModConfig& cfg) {
+    if (!hwnd || cfg.window_mode == core::WindowMode::Vanilla) return;
+    if (monitors_.empty()) RefreshMonitors();
+
+    if (!saved_.valid || saved_.hwnd != hwnd) {
+        saved_.valid = true;
+        saved_.hwnd = hwnd;
+        saved_.style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        saved_.ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        GetWindowRect(hwnd, &saved_.rect);
+    }
+
+    const int monIdx = monitors_.empty() ? 0 : std::clamp(cfg.monitor_index, 0, static_cast<int>(monitors_.size()) - 1);
+    const RECT monRect = monitors_.empty() ? RECT{0, 0, 1920, 1080} : monitors_[static_cast<size_t>(monIdx)].bounds;
+    const int monW = monRect.right - monRect.left;
+    const int monH = monRect.bottom - monRect.top;
+
+    if (cfg.window_mode == core::WindowMode::Borderless) {
+        LONG_PTR style = saved_.style;
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
+        style |= WS_POPUP;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+
+        LONG_PTR ex = saved_.ex_style;
+        ex &= ~(WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+
+        SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            monRect.left,
+            monRect.top,
+            monW,
+            monH,
+            SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    } else if (cfg.window_mode == core::WindowMode::Windowed) {
+        LONG_PTR style = (saved_.style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        const int w = cfg.width > 0 ? cfg.width : 1280;
+        const int h = cfg.height > 0 ? cfg.height : 720;
+        RECT r{0, 0, w, h};
+        AdjustWindowRectEx(&r, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(saved_.ex_style));
+        const int x = monRect.left + (monW - (r.right - r.left)) / 2;
+        const int y = monRect.top + (monH - (r.bottom - r.top)) / 2;
+        SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            x,
+            y,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    }
+}
+
+void DisplayManager::RestoreWindowStyle() {
+    if (!saved_.valid || !IsWindow(saved_.hwnd)) return;
+    SetWindowLongPtrW(saved_.hwnd, GWL_STYLE, saved_.style);
+    SetWindowLongPtrW(saved_.hwnd, GWL_EXSTYLE, saved_.ex_style);
+    SetWindowPos(
+        saved_.hwnd,
+        nullptr,
+        saved_.rect.left,
+        saved_.rect.top,
+        saved_.rect.right - saved_.rect.left,
+        saved_.rect.bottom - saved_.rect.top,
+        SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+    saved_.valid = false;
+}
+
+void DisplayManager::UpdateCursorConfinement(HWND hwnd, bool confine, bool overlay_open) {
+    if (!confine || overlay_open || !hwnd || GetForegroundWindow() != hwnd) {
+        ClipCursor(nullptr);
+        return;
+    }
+    RECT r{};
+    if (GetClientRect(hwnd, &r)) {
+        ClientToScreen(hwnd, reinterpret_cast<POINT*>(&r.left));
+        ClientToScreen(hwnd, reinterpret_cast<POINT*>(&r.right));
+        ClipCursor(&r);
+    }
+}
+
+} // namespace scit::display

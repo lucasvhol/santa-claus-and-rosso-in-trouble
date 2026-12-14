@@ -1,0 +1,32 @@
+#pragma once
+// "Mod Options": the mod's settings as a real game window, opened from the game's main menu and pause
+// menu (buttons added by menu_files.cpp). Built from the game's own widgets, font, sounds and focus
+// handling; every setting applies immediately and is saved when the window closes.
+#include <windows.h>
+#include <cstdint>
+
+namespace scit::menu {
+
+// Startup: hooks CDesktop::OnCommand and adds the button to the menus' keyboard / pad focus order.
+// `native_window` = the ModOptions template is in the loose interface.cui (menu_files.cpp).
+void Install(bool native_window);
+bool Available();          // the button and window exist
+bool IsOpen();
+
+// Game thread, once per frame (Present): close keys, deferred game commands, live display resets.
+void OnFrame();
+
+// Raw pad buttons, before the mod's own filtering (XInput hook).
+void FeedPad(WORD raw_buttons);
+
+// While true the game must not see Esc / B (our window is open, or the key that closed it is still held).
+bool SwallowBack();
+
+// Gameplay: ask the game to restart the current level (quick-restart key, "Restart level" row).
+// Runs on the next OnFrame; false if no level is being played.
+bool RequestRestartLevel();
+
+// The game's own UI sounds: 0 click, 3 focus, 4 error.
+void UiSound(int id);
+
+} // namespace scit::menu

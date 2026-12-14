@@ -1,0 +1,391 @@
+// main.ctx (little-endian):
+//   u32 0, u32 entriesPerLanguage, u32 maxId, u32 languageCount,
+//   languageCount x { u32 codeLen, char code[codeLen], u32 blockOffset }   (offsets from the end of this table)
+//   blocks: entriesPerLanguage x { u32 id, u32 wcharCount, char16 text[wcharCount] }
+// The game looks strings up by id, so a new id only needs one entry per language.
+//
+// interface.cui window: u32 templateIndex, u32 nameLen, name, u32 elementCount, elements, u32 n, n x 36 bytes.
+// Element: u8 layer, u32 flags, u32 style, u32 sub, u8 kind, u8 align, u16 nSounds, nSounds x 6 bytes,
+// u32 nameLen, name, u8, u8, u16 x,y,w,h, u32 textId, table, cmd, a, user, -1, 4 x u32 alt texts,
+// u32 childCount, children. The u32 before the "<default>" window is the number of windows.
+#include "menu/menu_files.hpp"
+#include "diagnostics/logger.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <vector>
+
+namespace scit::menu {
+namespace {
+
+uint32_t U32(const std::string& s, size_t p) { uint32_t v; memcpy(&v, s.data() + p, 4); return v; }
+uint16_t U16(const std::string& s, size_t p) { uint16_t v; memcpy(&v, s.data() + p, 2); return v; }
+void PutU32(std::string& s, size_t p, uint32_t v) { memcpy(&s[p], &v, 4); }
+void PutU16(std::string& s, size_t p, uint16_t v) { memcpy(&s[p], &v, 2); }
+std::string Le32(uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); }
+
+// ---- string table -----------------------------------------------------------------------------------
+struct Lang { std::string code; size_t begin = 0, end = 0; std::u16string options; std::set<char16_t> glyphs; };
+
+const struct { const char* code; const char16_t* text; } kLabels[] = {
+    { "eng", u"Mod Options" },      { "ger", u"Mod-Optionen" },     { "fre", u"Options du mod" },
+    { "ita", u"Opzioni mod" },      { "spa", u"Opciones del mod" }, { "por", u"Opções do mod" },
+    { "dut", u"Mod-opties" },       { "rus", u"Настройки мода" },   { "pol", u"Opcje moda" },
+    { "cze", u"Nastavení módu" },   { "slo", u"Nastavenia módu" },  { "tur", u"Mod Seçenekleri" },
+    { "ukr", u"Налаштування мода" },
+};
+
+bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std::string& note) {
+    if (in.size() < 16 || U32(in, 0) != 0) { note = "main.ctx: unexpected header"; return false; }
+    const uint32_t per = U32(in, 4), maxId = U32(in, 8), count = U32(in, 12);
+    if (!per || per > 4096 || !maxId || maxId > 65535 || !count || count > 64) { note = "main.ctx: unexpected header values"; return false; }
+    std::vector<Lang> langs(count);
+    std::vector<uint32_t> offs(count);
+    size_t p = 16;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (p + 4 > in.size()) { note = "main.ctx: truncated language table"; return false; }
+        const uint32_t n = U32(in, p);
+        if (n == 0 || n > 8 || p + 8 + n > in.size()) { note = "main.ctx: bad language code"; return false; }
+        langs[i].code.assign(in, p + 4, n);
+        offs[i] = U32(in, p + 4 + n);
+        p += 8 + n;
+    }
+    const size_t dataStart = p;
+    std::set<uint32_t> used;
+    for (uint32_t i = 0; i < count; ++i) {
+        Lang& l = langs[i];
+        size_t q = l.begin = dataStart + offs[i];
+        for (uint32_t e = 0; e < per; ++e) {
+            if (q + 8 > in.size()) { note = "main.ctx: truncated block " + l.code; return false; }
+            const uint32_t id = U32(in, q), n = U32(in, q + 4);
+            if (id > maxId || q + 8 + size_t(n) * 2 > in.size()) { note = "main.ctx: bad entry in " + l.code; return false; }
+            std::u16string text(n, u'\0');
+            if (n) memcpy(&text[0], in.data() + q + 8, size_t(n) * 2);
+            for (char16_t c : text) l.glyphs.insert(c);
+            if (id == 2) l.options = text;   // the game's own "Options"
+            used.insert(id);
+            q += 8 + size_t(n) * 2;
+        }
+        l.end = q;
+    }
+    // The blocks must tile the data exactly, or the format isn't what we think it is.
+    std::vector<std::pair<size_t, size_t>> spans;
+    for (auto& l : langs) spans.push_back({ l.begin, l.end });
+    std::sort(spans.begin(), spans.end());
+    size_t at = dataStart;
+    for (auto& s : spans) { if (s.first != at) { note = "main.ctx: blocks don't tile"; return false; } at = s.second; }
+    if (at != in.size()) { note = "main.ctx: data after the last block"; return false; }
+
+    newId = 0;
+    for (uint32_t id = maxId; id-- > 1;) if (!used.count(id)) { newId = id; break; }
+    if (!newId) { note = "main.ctx: no free string id"; return false; }
+
+    std::string header = in.substr(0, 16), table, data;
+    PutU32(header, 4, per + 1);
+    for (auto& l : langs) {
+        // The game's fonts are packed glyph atlases: only use characters the language already shows.
+        std::u16string label;
+        for (auto& k : kLabels) if (l.code == k.code) label = k.text;
+        for (char16_t c : label) if (c != u' ' && !l.glyphs.count(c)) { label.clear(); break; }
+        if (label.empty()) label = (l.options.empty() ? std::u16string(u"Options") : l.options) + u" (MOD)";
+        table += Le32(uint32_t(l.code.size())) + l.code + Le32(uint32_t(data.size()));
+        data.append(in, l.begin, l.end - l.begin);
+        data += Le32(newId) + Le32(uint32_t(label.size()));
+        data.append(reinterpret_cast<const char*>(label.data()), label.size() * 2);
+    }
+    out = header + table + data;
+    return true;
+}
+
+// ---- menu layout ------------------------------------------------------------------------------------
+size_t FindName(const std::string& s, const std::string& name, size_t from) {
+    return s.find(Le32(uint32_t(name.size())) + name, from);   // position of the u32 length
+}
+
+// The element-count position right after the window's name.
+size_t FindWindow(const std::string& s, const char* name) {
+    for (size_t p = FindName(s, name, 0); p != std::string::npos; p = FindName(s, name, p + 1)) {
+        const size_t c = p + 4 + strlen(name);
+        if (c + 5 <= s.size() && U32(s, c) > 0 && U32(s, c) < 64 && s[c + 4] == 2) return c;
+    }
+    return std::string::npos;
+}
+
+struct Button { size_t begin = 0, end = 0, after = 0; };   // after = first byte after the name
+
+bool FindButton(const std::string& s, size_t window, const char* name, Button& b) {
+    const size_t lenPos = FindName(s, name, window);
+    if (lenPos == std::string::npos || lenPos < 17 || lenPos - window > 0x800) return false;
+    b.begin = lenPos - 17;
+    b.after = lenPos + 4 + strlen(name);
+    b.end = b.after + 54;
+    if (b.end > s.size() || s[b.begin] != 2 || U32(s, b.begin + 1) != 0x10 || U32(s, b.begin + 13) != 0x0303 ||
+        U32(s, b.end - 4) != 0 || U32(s, b.after + 26) != 0)
+        return false;
+    for (size_t i = b.end - 24; i < b.end - 4; ++i) if (uint8_t(s[i]) != 0xFF) return false;
+    return true;
+}
+
+std::string CloneButton(const std::string& s, const Button& src, const char* name, uint16_t y, uint32_t textId, uint32_t cmd) {
+    const size_t n = strlen(name);
+    std::string r = s.substr(src.begin, 17) + Le32(uint32_t(n)) + name + s.substr(src.after, src.end - src.after);
+    const size_t a = 17 + 4 + n;
+    PutU16(r, a + 4, y);
+    PutU32(r, a + 10, textId);
+    PutU32(r, a + 18, cmd);
+    return r;
+}
+
+bool SkipElement(const std::string& s, size_t& p, int depth = 0) {
+    if (depth > 4 || p + 17 > s.size()) return false;
+    const uint16_t sounds = U16(s, p + 15);
+    p += 17 + size_t(sounds) * 6;
+    if (p + 4 > s.size()) return false;
+    const uint32_t n = U32(s, p);
+    if (n > 256 || p + 4 + n + 54 > s.size()) return false;
+    p += 4 + n + 50;
+    const uint32_t children = U32(s, p);
+    p += 4;
+    if (children > 256) return false;
+    for (uint32_t i = 0; i < children; ++i) if (!SkipElement(s, p, depth + 1)) return false;
+    return true;
+}
+
+// The position of the window-count u32, or npos if the file doesn't walk cleanly to its end.
+size_t WalkWindows(const std::string& s, uint32_t& windows, uint32_t& maxTemplate) {
+    const std::string first = Le32(0) + Le32(9) + "<default>";
+    const size_t start = s.find(first);
+    if (start == std::string::npos || start < 4) return std::string::npos;
+    windows = U32(s, start - 4);
+    maxTemplate = 0;
+    size_t p = start;
+    for (uint32_t w = 0; w < windows; ++w) {
+        if (p + 8 > s.size()) return std::string::npos;
+        maxTemplate = std::max(maxTemplate, U32(s, p));
+        const uint32_t n = U32(s, p + 4);
+        if (n > 256 || p + 8 + n + 4 > s.size()) return std::string::npos;
+        p += 8 + n;
+        const uint32_t count = U32(s, p);
+        p += 4;
+        if (count > 512) return std::string::npos;
+        for (uint32_t e = 0; e < count; ++e) if (!SkipElement(s, p)) return std::string::npos;
+        if (p + 4 > s.size()) return std::string::npos;
+        const uint32_t extra = U32(s, p);
+        p += 4 + size_t(extra) * 36;   // per-window key records (loader 0x483D00)
+    }
+    return p == s.size() ? start - 4 : std::string::npos;
+}
+
+std::string Element(uint8_t layer, uint32_t flags, uint32_t style, uint8_t kind, uint8_t align, const std::string& name,
+                    uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t textId, uint32_t cmd, uint32_t a, uint32_t user) {
+    std::string r(1, char(layer));
+    r += Le32(flags) + Le32(style) + Le32(0xFFFFFFFF);
+    r += char(kind); r += char(align); r += std::string(2, '\0');
+    r += Le32(uint32_t(name.size())) + name + std::string(2, '\0');
+    for (uint16_t v : { x, y, w, h }) r.append(reinterpret_cast<const char*>(&v), 2);
+    r += Le32(textId) + Le32(0) + Le32(cmd) + Le32(a) + Le32(user) + Le32(0xFFFFFFFF);
+    r += std::string(16, '\xFF') + Le32(0);
+    return r;
+}
+
+// "ModOptions": the game's Options layout (template 10) with our own element names, so the mod knows
+// every element's index: Title, Label0..8, Value0..8, Note, Back (see native_menu.cpp).
+std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
+    std::string els;
+    els += Element(2, 0x00, 5, 1, 3, "Title", 192, 94, 640, 44, textId, 0, 0xFFFFFFFF, 0);
+    for (int i = 0; i < kNativeRows; ++i)
+        els += Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 102, uint16_t(146 + 46 * i), 360, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1));
+    for (int i = 0; i < kNativeRows; ++i)
+        els += Element(2, 0x10, 9, 3, 3, "Value" + std::to_string(i), 480, uint16_t(140 + 46 * i), 430, 46, textId,
+                       uint32_t(kCmdRow + 2 * i), 1, uint32_t(i));
+    els += Element(2, 0x11, 11, 1, 0, "Note", 84, 572, 310, 42, textId, 0, 0xFFFFFFFF, 1);
+    els += Element(2, 0x10, 1, 3, 3, "Back", 400, 567, 224, 44, 0x35, kCmdBack, 1, 0);   // the game's "Confirm" text
+    const std::string name = "ModOptions";
+    return Le32(tmpl) + Le32(uint32_t(name.size())) + name + Le32(1 + 2 * kNativeRows + 2) + els + Le32(0);
+}
+
+uint32_t BE32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
+uint64_t BE64(const uint8_t* p) { return (uint64_t(BE32(p)) << 32) | BE32(p + 4); }
+
+bool ReadWholeFile(const std::wstring& path, std::string& out) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    GetFileSizeEx(h, &sz);
+    bool ok = sz.QuadPart >= 0 && sz.QuadPart < (64 << 20);
+    if (ok) {
+        out.resize(size_t(sz.QuadPart));
+        DWORD got = 0;
+        ok = out.empty() || (ReadFile(h, out.data(), DWORD(out.size()), &got, nullptr) && got == out.size());
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+bool WriteWholeFileAtomic(const std::wstring& path, const std::string& data) {
+    const std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const BOOL ok = WriteFile(h, data.data(), DWORD(data.size()), &wrote, nullptr);
+    CloseHandle(h);
+    if (!ok || wrote != data.size()) { DeleteFileW(tmp.c_str()); return false; }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out) {
+    MenuFilesResult r;
+    if (cui_in.find(std::string("\x0A\0\0\0ModOptions", 14)) != std::string::npos) {
+        r.note = "interface.cui already has a ModOptions entry (patched pak?)";
+        return r;
+    }
+    std::string ctx;
+    if (!PatchStrings(ctx_in, ctx, r.string_id, r.note)) return r;
+
+    std::string cui = cui_in;
+    const size_t mainW = FindWindow(cui, "MainMenu"), pauseW = FindWindow(cui, "IngameMenu");
+    Button credits, help, quit;
+    if (mainW == std::string::npos || pauseW == std::string::npos || pauseW < mainW) { r.note = "interface.cui: menu windows not found"; return r; }
+    if (!FindButton(cui, mainW, "Credits", credits) || !FindButton(cui, pauseW, "Help", help) ||
+        !FindButton(cui, pauseW, "QuitGame", quit) || credits.end > pauseW) {
+        r.note = "interface.cui: menu buttons not found";
+        return r;
+    }
+    // Main menu buttons are 64 apart with a free row at 484 (Credits 420, Quit 540); the pause menu is
+    // 62 apart (Help 383), so ours goes to 507 and Quit moves from 540 to 569.
+    auto y = [&](const Button& b) { return U16(cui, b.after + 4); };
+    const uint16_t pauseY = uint16_t(y(help) + 2 * 62);
+    const std::string mainBtn = CloneButton(cui, credits, "ModOptions", uint16_t(y(credits) + 64), r.string_id, kCmdModOptionsMain);
+    const std::string pauseBtn = CloneButton(cui, help, "ModOptions", pauseY, r.string_id, kCmdModOptionsPause);
+    // Later offsets first, so earlier ones stay valid.
+    if (y(quit) < pauseY + 62) PutU16(cui, quit.after + 4, uint16_t(pauseY + 62));
+    cui.insert(help.end, pauseBtn);
+    PutU32(cui, pauseW, U32(cui, pauseW) + 1);
+    cui.insert(credits.end, mainBtn);
+    PutU32(cui, mainW, U32(cui, mainW) + 1);
+
+    uint32_t windows = 0, maxTemplate = 0;
+    const size_t countPos = WalkWindows(cui, windows, maxTemplate);
+    if (countPos == std::string::npos || maxTemplate + 1 != kNativeTemplate) {
+        r.note = "interface.cui: layout differs, native window not added";
+        return r;
+    }
+    cui += ModOptionsWindow(kNativeTemplate, r.string_id);
+    PutU32(cui, countPos, windows + 1);
+    uint32_t w2 = 0, m2 = 0;
+    if (WalkWindows(cui, w2, m2) != countPos || w2 != windows + 1) { r.note = "interface.cui: own window didn't validate"; return r; }
+
+    ctx_out = std::move(ctx);
+    cui_out = std::move(cui);
+    r.ok = r.native_window = true;
+    char buf[96];
+    snprintf(buf, sizeof buf, "menu entry + native window added (string id %u)", r.string_id);
+    r.note = buf;
+    return r;
+}
+
+bool PakReadFile(const std::wstring& pak, const std::string& name, std::string& out) {
+    HANDLE h = CreateFileW(pak.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    auto readAt = [&](uint64_t off, void* buf, DWORD len) {
+        LARGE_INTEGER li;
+        li.QuadPart = LONGLONG(off);
+        DWORD got = 0;
+        return SetFilePointerEx(h, li, nullptr, FILE_BEGIN) && ReadFile(h, buf, len, &got, nullptr) && got == len;
+    };
+    bool ok = false;
+    uint8_t hdr[0x18];
+    LARGE_INTEGER fsz{};
+    GetFileSizeEx(h, &fsz);
+    if (readAt(0, hdr, sizeof hdr) && !memcmp(hdr, "PKBE", 4)) {
+        const uint32_t dirBytes = BE32(hdr + 0x0C), numDirs = BE32(hdr + 0x10);
+        std::vector<uint8_t> dir(size_t(dirBytes) + 0x18);
+        if (dirBytes < (64u << 20) && readAt(0, dir.data(), DWORD(dir.size()))) {
+            const uint8_t* d = dir.data();
+            const size_t n = dir.size();
+            size_t pos = 0x18;
+            bool done = false;
+            for (uint32_t di = 0; di < numDirs && !done; ++di) {
+                if (pos + 16 > n) break;
+                const uint32_t nameLen = BE32(d + pos + 4), count = BE32(d + pos + 8);
+                pos += 16;
+                if (pos + nameLen > n || !nameLen) break;
+                std::string clean;
+                for (uint32_t i = 0; i + 1 < nameLen; ++i) { const char c = char(d[pos + i]); clean += c == '\\' ? '/' : c; }
+                while (clean.find("//") != std::string::npos) clean.replace(clean.find("//"), 2, "/");
+                if (clean.rfind("/bin_win32/", 0) == 0) clean = clean.substr(11);
+                if (!clean.empty() && clean[0] == '/') clean = clean.substr(1);
+                pos += nameLen;
+                for (uint32_t fi = 0; fi < count; ++fi) {
+                    if (pos + 28 > n) { done = true; break; }
+                    const uint32_t fl = BE32(d + pos);
+                    const uint64_t size = BE64(d + pos + 4), off = BE64(d + pos + 12);
+                    pos += 28;
+                    if (pos + fl > n || !fl) { done = true; break; }
+                    const std::string file(reinterpret_cast<const char*>(d + pos), fl - 1);
+                    pos += fl;
+                    if (clean + file != name) continue;
+                    done = true;
+                    if (off + size > uint64_t(fsz.QuadPart) || size > (64u << 20)) break;
+                    out.resize(size_t(size));
+                    ok = size == 0 || readAt(off, out.data(), DWORD(size));
+                    break;
+                }
+            }
+        }
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir) {
+    auto& log = diagnostics::Logger::Instance();
+    MenuFilesResult r;
+    const std::wstring pak = game_dir + L"\\data_win32.pak";
+    const std::wstring uiDir = game_dir + L"\\bin_win32\\ui";
+    const std::wstring cuiPath = uiDir + L"\\interface.cui", ctxPath = uiDir + L"\\main.ctx";
+    std::string ctxIn, cuiIn;
+    if (!PakReadFile(pak, "ui/main.ctx", ctxIn) || !PakReadFile(pak, "ui/interface.cui", cuiIn)) {
+        r.note = "could not read ui/main.ctx + ui/interface.cui from data_win32.pak";
+        log.Log(diagnostics::LogLevel::Warn, "menu", "%s", r.note.c_str());
+        return r;
+    }
+    std::string ctxOut, cuiOut;
+    r = BuildMenuFiles(ctxIn, cuiIn, ctxOut, cuiOut);
+    if (!r.ok) {
+        // Don't leave stale copies from an older pak behind: the game would show outdated menus.
+        DeleteFileW(cuiPath.c_str());
+        DeleteFileW(ctxPath.c_str());
+        log.Log(diagnostics::LogLevel::Warn, "menu", "Mod Options not added: %s", r.note.c_str());
+        return r;
+    }
+    std::string curCui, curCtx;
+    if (ReadWholeFile(cuiPath, curCui) && ReadWholeFile(ctxPath, curCtx) && curCui == cuiOut && curCtx == ctxOut) {
+        log.Log(diagnostics::LogLevel::Info, "menu", "Menu files up to date (%s)", r.note.c_str());
+        return r;
+    }
+    CreateDirectoryW((game_dir + L"\\bin_win32").c_str(), nullptr);
+    CreateDirectoryW(uiDir.c_str(), nullptr);
+    if (!WriteWholeFileAtomic(ctxPath, ctxOut) || !WriteWholeFileAtomic(cuiPath, cuiOut)) {
+        DeleteFileW(cuiPath.c_str());
+        DeleteFileW(ctxPath.c_str());
+        r.ok = r.native_window = false;
+        r.note = "could not write bin_win32\\ui (folder read-only?)";
+        log.Log(diagnostics::LogLevel::Warn, "menu", "%s", r.note.c_str());
+        return r;
+    }
+    log.Log(diagnostics::LogLevel::Info, "menu", "Menu files written: %s", r.note.c_str());
+    return r;
+}
+
+} // namespace scit::menu

@@ -1,0 +1,242 @@
+#include "menu/menu_files.hpp"
+#include <cmath>
+#include "core/aob_scanner.hpp"
+#include "core/config.hpp"
+#include "core/leaderboard_guard.hpp"
+#include "core/version_detect.hpp"
+#include "hooks/hook_manager.hpp"
+#include "hooks/x86_disasm_min.hpp"
+#include "input/controller_hooks.hpp"
+#include "performance/frame_limiter.hpp"
+#include "rendering/render_manager.hpp"
+
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+int g_test_count = 0;
+
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        ++g_test_count;                                                          \
+        if (!(cond)) {                                                           \
+            std::fprintf(stderr, "FAIL at %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            return 1;                                                            \
+        }                                                                        \
+    } while (0)
+
+volatile int g_dummy_bias = 10;
+
+__declspec(noinline) int DummyTarget(int x) {
+    return x + g_dummy_bias;
+}
+
+using DummyFn = int (*)(int);
+DummyFn g_orig_dummy = nullptr;
+
+int DummyDetour(int x) {
+    return g_orig_dummy(x) + 100;
+}
+
+int TestAobAndAslr() {
+    const uint8_t buf[] = {0x55, 0x8B, 0xEC, 0xF3, 0x0F, 0x10, 0x05, 0x11, 0x22, 0x33, 0x44, 0xC3};
+    auto m1 = scit::core::AobScanner::ScanRange(buf, sizeof(buf), "F3 0F 10 05 ?? ?? ?? ??");
+    CHECK(m1.size() == 1);
+    CHECK(m1[0] == reinterpret_cast<uintptr_t>(buf + 3));
+
+    scit::core::BuildInfo b;
+    b.is_valid_pe32 = true;
+    b.module_base = reinterpret_cast<uintptr_t>(buf);
+    b.sections.push_back({".text", reinterpret_cast<uintptr_t>(buf), sizeof(buf), 0x60000020});
+    scit::core::SignatureSpec spec{"test_sig", ".text", "F3 0F 10 05 ?? ?? ?? ??", 0, {0xF3, 0x0F}};
+    auto res = scit::core::AobScanner::ScanModule(b, spec);
+    CHECK(res.found && res.unique && res.validated);
+    CHECK(res.rva == 3);
+    return 0;
+}
+
+int TestConfigAndLeaderboard() {
+    const char* toml =
+        "[General]\nenabled = true\nunknown_key = 123\n"
+        "[Display]\nwindow_mode = \"borderless\"\nvsync = \"off\"\n"
+        "[Performance]\nfps_limit = 120\n"
+        "[Camera]\nenabled = true\nfov_degrees = 110.0\n"
+        "[Controls]\nenabled = true\nleft_stick_deadzone = 0.2\ninvert_camera_y = true\nkey_remaps = \"57:17\"\n"
+        "[Gameplay]\nenabled = true\npresent_tracker = true\njump_buffering = false\n"
+        "malformed_line_without_equals\n";
+
+    auto parsed = scit::core::ParseConfigToml(toml);
+    CHECK(parsed.had_parse_errors);
+    CHECK(!parsed.warnings.empty());
+    CHECK(parsed.config.window_mode == scit::core::WindowMode::Borderless);
+    CHECK(parsed.config.vsync == scit::core::VSyncMode::Off);
+    CHECK(parsed.config.fps_limit == 120);
+    CHECK(parsed.config.camera_enabled == true);
+    CHECK(parsed.config.controls_enabled == true);
+    CHECK(parsed.config.key_remaps.size() == 1);
+
+    // Camera + Controls + Present Tracker alone are leaderboard-clean
+    auto lb = scit::core::EvaluateLeaderboardCompatibility(parsed.config);
+    CHECK(lb.leaderboard_compatible == true);
+
+    // Enabling jump buffering or practice mode marks leaderboard Restricted
+    parsed.config.jump_buffering = true;
+    auto lb2 = scit::core::EvaluateLeaderboardCompatibility(parsed.config);
+    CHECK(lb2.leaderboard_compatible == false);
+
+    auto ser = scit::core::SerializeConfigToml(parsed.config);
+    CHECK(ser.find("window_mode = \"borderless\"") != std::string::npos);
+    CHECK(ser.find("key_remaps = \"57:17\"") != std::string::npos);
+
+    // New v2 keys survive a save / load, and out-of-range values are clamped.
+    {
+        scit::core::ModConfig c2;
+        c2.santa_speed = 1.3f;
+        c2.camera_distance = 1.2f;
+        c2.camera_height = 0.8f;
+        c2.camera_smoothing = 0.33f;
+        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c2));
+        CHECK(std::fabs(back.config.santa_speed - 1.3f) < 1e-4f);
+        CHECK(std::fabs(back.config.camera_distance - 1.2f) < 1e-4f);
+        CHECK(std::fabs(back.config.camera_height - 0.8f) < 1e-4f);
+        CHECK(std::fabs(back.config.camera_smoothing - 0.33f) < 1e-4f);
+        const auto clamped = scit::core::ParseConfigToml("[Gameplay]\nsanta_speed = 9\n[Camera]\ncamera_distance = 0.1\n");
+        CHECK(std::fabs(clamped.config.santa_speed - 2.0f) < 1e-4f);
+        CHECK(std::fabs(clamped.config.camera_distance - 0.5f) < 1e-4f);
+    }
+    return 0;
+}
+
+int TestFramePacing() {
+    CHECK(scit::performance::FrameLimiter::ComputeTargetIntervalSeconds(0, false) == 0.0);
+    const double i60 = scit::performance::FrameLimiter::ComputeTargetIntervalSeconds(60, false);
+    CHECK(i60 > 0.0166 && i60 < 0.0167);
+    // Clamped to 150 FPS when allow_unverified == false
+    const double i240 = scit::performance::FrameLimiter::ComputeTargetIntervalSeconds(240, false);
+    const double i150 = scit::performance::FrameLimiter::ComputeTargetIntervalSeconds(150, false);
+    CHECK(i240 == i150);
+    return 0;
+}
+
+int TestHookManagerAndDisasm() {
+    const uint8_t code[] = {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10, 0xC3};
+    CHECK(scit::hooks::DecodeX86InstructionLength(code, sizeof(code)) == 1);
+    CHECK(scit::hooks::MeasurePrologueBytes(code, 5) == 6);
+
+    volatile int arg = 5;
+    CHECK(DummyTarget(arg) == 15);
+    auto& hm = scit::hooks::HookManager::Instance();
+    const size_t cp = hm.Checkpoint();
+    const bool ok = hm.InstallDetour(
+        "dummy_test",
+        "tests",
+        reinterpret_cast<uintptr_t>(&DummyTarget),
+        reinterpret_cast<uintptr_t>(&DummyDetour),
+        reinterpret_cast<void**>(&g_orig_dummy));
+    CHECK(ok);
+    CHECK(DummyTarget(arg) == 115);
+    hm.RollbackFrom(cp);
+    CHECK(DummyTarget(arg) == 15);
+    return 0;
+}
+
+int TestPeDetection() {
+    // Minimal invalid buffer
+    const uint8_t bad[] = {0x00, 0x01, 0x02, 0x03};
+    auto res = scit::core::InspectPeBuffer(bad, sizeof(bad), "bad.exe");
+    CHECK(!res.is_valid_pe32);
+    CHECK(!res.is_known_game_build);
+
+    // Current process is 32-bit x86 PE32
+    auto self = scit::core::DetectCurrentProcessBuild();
+    CHECK(self.is_valid_pe32);
+    CHECK(!self.is_known_game_build);
+    return 0;
+}
+
+int TestControllerAndProjection() {
+    scit::core::ModConfig cfg;
+    cfg.controls_enabled = true;
+    cfg.left_stick_deadzone = 0.25f;
+    cfg.right_stick_deadzone = 0.1f;
+    cfg.invert_camera_y = true;
+    cfg.rumble_scale = 0.5f;
+    cfg.key_remaps.emplace_back(57, 17);
+
+    XINPUT_STATE st{};
+    st.Gamepad.sThumbLX = 3000; // inside 0.25 deadzone (~8191)
+    st.Gamepad.sThumbLY = 0;
+    st.Gamepad.sThumbRY = 32767;
+    scit::input::ControllerHooks::ProcessXInputState(st, cfg, false);
+    CHECK(st.Gamepad.sThumbLX == 0);
+    CHECK(st.Gamepad.sThumbRY < 0); // inverted Y
+
+    XINPUT_VIBRATION vib{20000, 10000};
+    scit::input::ControllerHooks::ProcessXInputVibration(vib, cfg);
+    CHECK(vib.wLeftMotorSpeed == 10000);
+    CHECK(vib.wRightMotorSpeed == 5000);
+
+    uint8_t keys[256]{};
+    keys[57] = 0x80;
+    scit::input::ControllerHooks::ProcessKeyboardState(keys, cfg, false);
+    CHECK(keys[17] == 0x80);
+
+    // Overlay open blocks input
+    scit::input::ControllerHooks::ProcessKeyboardState(keys, cfg, true);
+    CHECK(keys[17] == 0);
+
+    // Perspective matrix is adjusted; ortho matrix is untouched
+    cfg.camera_enabled = true;
+    cfg.fov_degrees = 110.0f;
+    D3DMATRIX persp{};
+    persp._11 = 1.0f; persp._22 = 1.0f; persp._34 = 1.0f; persp._44 = 0.0f;
+    CHECK(scit::rendering::RenderManager::AdjustProjectionMatrix(persp, cfg, 16.0f / 9.0f));
+    CHECK(persp._11 < 1.0f);
+
+    D3DMATRIX ortho{};
+    ortho._11 = 1.0f; ortho._22 = 1.0f; ortho._44 = 1.0f;
+    CHECK(!scit::rendering::RenderManager::AdjustProjectionMatrix(ortho, cfg, 16.0f / 9.0f));
+    return 0;
+}
+
+// The menu-file generator against the game's real data (skipped when the game's pak isn't next to the build).
+int TestMenuFiles() {
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));   // build\<preset>\exe -> game folder
+    const std::wstring pak = dir + L"\\data_win32.pak";
+    std::string ctx, cui;
+    if (!scit::menu::PakReadFile(pak, "ui/main.ctx", ctx) || !scit::menu::PakReadFile(pak, "ui/interface.cui", cui)) {
+        std::printf("  (menu files: game pak not found, skipped)\n");
+        return 0;
+    }
+    std::string ctxOut, cuiOut;
+    const auto r = scit::menu::BuildMenuFiles(ctx, cui, ctxOut, cuiOut);
+    std::printf("  menu files: %s\n", r.note.c_str());
+    CHECK(r.ok && r.native_window);
+    CHECK(r.string_id > 0);
+    CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
+    CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
+    // Running it on its own output must refuse (no duplicate buttons).
+    std::string c2, u2;
+    CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
+    return 0;
+}
+
+} // namespace
+
+int main() {
+    if (TestAobAndAslr() != 0) return 1;
+    if (TestConfigAndLeaderboard() != 0) return 1;
+    if (TestFramePacing() != 0) return 1;
+    if (TestHookManagerAndDisasm() != 0) return 1;
+    if (TestPeDetection() != 0) return 1;
+    if (TestControllerAndProjection() != 0) return 1;
+    if (TestMenuFiles() != 0) return 1;
+    std::printf("All %d native checks passed.\n", g_test_count);
+    return 0;
+}

@@ -1,0 +1,1902 @@
+#include "overlay/overlay_renderer.hpp"
+#include "menu/native_menu.hpp"
+#include "audio/audio_config.hpp"
+#include "core/leaderboard_guard.hpp"
+#include "core/plugin_main.hpp"
+#include "diagnostics/logger.hpp"
+#include "display/display_manager.hpp"
+#include "gameplay/gameplay_qol.hpp"
+#include "gameplay/moves.hpp"
+#include "gameplay/travel.hpp"
+#include "hooks/hook_manager.hpp"
+#include "input/input_manager.hpp"
+#include "performance/frame_limiter.hpp"
+#include "rendering/render_manager.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <iterator>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <vector>
+
+namespace scit::overlay {
+
+// ============================================================================
+// Row model
+// ============================================================================
+
+enum class RowKind { Section, Toggle, Choice, Action, Info };
+
+struct UiRow {
+    RowKind kind = RowKind::Info;
+    std::string label;
+    std::string value;          // Choice / Info / Action caption
+    bool on = false;            // Toggle state
+    bool at_min = false;        // Choice: dim the left arrow
+    bool at_max = false;        // Choice: dim the right arrow
+    bool dimmed = false;        // parent feature switched off
+    const char* help = "";
+    const char* tag = nullptr;  // small chip after the label
+    bool tag_inactive = false;  // grey "not active yet" style vs blue "restart" style
+    D3DCOLOR value_color = 0;   // Info rows: custom value colour (0 = default)
+    std::function<void(int)> change; // -1 / +1 step, 0 = activate
+
+    bool Selectable() const { return kind == RowKind::Toggle || kind == RowKind::Choice || kind == RowKind::Action; }
+};
+
+namespace {
+
+constexpr DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+
+// ---- palette -------------------------------------------------------------
+constexpr D3DCOLOR Argb(int a, int r, int g, int b) { return D3DCOLOR_ARGB(a, r, g, b); }
+
+constexpr D3DCOLOR kPanelTop = Argb(255, 24, 31, 46);
+constexpr D3DCOLOR kPanelBot = Argb(255, 15, 20, 31);
+constexpr D3DCOLOR kHeaderTop = Argb(255, 182, 36, 44);
+constexpr D3DCOLOR kHeaderBot = Argb(255, 124, 20, 28);
+constexpr D3DCOLOR kSidebar = Argb(255, 18, 24, 36);
+constexpr D3DCOLOR kGold = Argb(255, 236, 190, 96);
+constexpr D3DCOLOR kText = Argb(255, 241, 244, 249);
+constexpr D3DCOLOR kTextMuted = Argb(255, 152, 165, 186);
+constexpr D3DCOLOR kTextDim = Argb(255, 102, 113, 132);
+constexpr D3DCOLOR kRowSel = Argb(255, 38, 51, 73);
+constexpr D3DCOLOR kRowHover = Argb(255, 29, 39, 57);
+constexpr D3DCOLOR kToggleOn = Argb(255, 66, 176, 112);
+constexpr D3DCOLOR kToggleOff = Argb(255, 62, 72, 90);
+constexpr D3DCOLOR kGreen = Argb(255, 124, 222, 152);
+constexpr D3DCOLOR kAmber = Argb(255, 247, 192, 92);
+constexpr D3DCOLOR kRed = Argb(255, 242, 112, 112);
+constexpr D3DCOLOR kCard = Argb(255, 23, 31, 46);
+constexpr D3DCOLOR kTagRestartBg = Argb(255, 46, 86, 140);
+constexpr D3DCOLOR kTagInactiveBg = Argb(255, 58, 64, 78);
+
+D3DCOLOR WithAlpha(D3DCOLOR c, float mul) {
+    const float a = static_cast<float>((c >> 24) & 0xFF) * std::clamp(mul, 0.0f, 1.0f);
+    return (static_cast<DWORD>(a + 0.5f) << 24) | (c & 0x00FFFFFFu);
+}
+
+D3DCOLOR Lerp(D3DCOLOR a, D3DCOLOR b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    auto ch = [&](int shift) {
+        const float x = static_cast<float>((a >> shift) & 0xFF);
+        const float y = static_cast<float>((b >> shift) & 0xFF);
+        return static_cast<DWORD>(x + (y - x) * t + 0.5f) << shift;
+    };
+    return ch(24) | ch(16) | ch(8) | ch(0);
+}
+
+// ---- utf-8 ---------------------------------------------------------------
+uint32_t NextCodepoint(std::string_view s, size_t& i) {
+    const auto c = static_cast<unsigned char>(s[i++]);
+    if (c < 0x80) return c;
+    int extra = 0;
+    uint32_t cp = 0;
+    if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+    else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+    else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+    else return '?';
+    while (extra-- > 0 && i < s.size()) {
+        cp = (cp << 6) | (static_cast<unsigned char>(s[i++]) & 0x3F);
+    }
+    return cp;
+}
+
+// Symbols used by the UI beyond plain ASCII.
+constexpr uint32_t kExtraCodepoints[] = {
+    0x2190, 0x2191, 0x2192, 0x2193, // arrows
+    0x2022, 0x00B7,                 // bullet, middle dot
+    0x2039, 0x203A,                 // single angle quotes (stepper chevrons)
+    0x00B0, 0x00D7, 0x2026,         // degree, multiply, ellipsis
+    0x2013, 0x2014,                 // dashes
+};
+
+// ---- option stepping helpers --------------------------------------------
+template <class T>
+int NearestIndex(const T* opts, size_t n, T v) {
+    int best = 0;
+    double bestD = 1e30;
+    for (size_t i = 0; i < n; ++i) {
+        const double d = std::fabs(static_cast<double>(opts[i]) - static_cast<double>(v));
+        if (d < bestD) { bestD = d; best = static_cast<int>(i); }
+    }
+    return best;
+}
+
+// dir -1/+1 clamps at the ends; dir 0 (Enter / click) wraps around.
+template <class T>
+void StepOption(T& v, const T* opts, size_t n, int dir) {
+    int i = NearestIndex(opts, n, v);
+    if (dir == 0) i = (i + 1) % static_cast<int>(n);
+    else i = std::clamp(i + dir, 0, static_cast<int>(n) - 1);
+    v = opts[i];
+}
+
+template <class T>
+void FillLimits(UiRow& row, const T* opts, size_t n, T v) {
+    const int i = NearestIndex(opts, n, v);
+    row.at_min = (i == 0);
+    row.at_max = (i == static_cast<int>(n) - 1);
+}
+
+std::string Fmt(const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    return buf;
+}
+
+const char* kTabNames[] = {
+    "Overview", "Display", "Graphics", "Performance", "Camera",
+    "Controls", "Gameplay", "Audio", "Diagnostics",
+};
+
+const char* kTabBlurbs[] = {
+    "How the mod is running, and how this menu behaves.",
+    "Window mode, sync and monitor. Applied when the game next resets its display.",
+    "Image-quality options layered on the original renderer.",
+    "Frame-rate cap and on-screen performance readouts.",
+    "Field of view and widescreen handling. Changes are live.",
+    "Controller and mouse tuning. Changes are live.",
+    "Practice tools and movement assists.",
+    "Per-channel volume control.",
+    "Hook status and a report you can attach to bug reports.",
+};
+
+constexpr const char* kTagRestart = "Restart";
+constexpr const char* kTagSoon = "Not active yet";
+
+} // namespace
+
+const Glyph* FontData::Find(uint32_t cp) const {
+    if (cp >= 32 && cp < 128) {
+        const Glyph& g = ascii[cp - 32];
+        return g.valid ? &g : nullptr;
+    }
+    for (const auto& [code, g] : extra) {
+        if (code == cp) return &g;
+    }
+    return nullptr;
+}
+
+// ============================================================================
+// Lifetime
+// ============================================================================
+
+OverlayRenderer& OverlayRenderer::Instance() {
+    static OverlayRenderer inst;
+    return inst;
+}
+
+void OverlayRenderer::Initialize(IDirect3DDevice9* device) {
+    if (!device) return;
+    if (!state_block_) {
+        device->CreateStateBlock(D3DSBT_ALL, &state_block_);
+    }
+}
+
+void OverlayRenderer::OnDeviceLost() {
+    if (state_block_) {
+        state_block_->Release();
+        state_block_ = nullptr;
+    }
+}
+
+void OverlayRenderer::OnDeviceReset(IDirect3DDevice9* device) {
+    Initialize(device);
+}
+
+void OverlayRenderer::Shutdown() {
+    OnDeviceLost();
+    ReleaseAtlas();
+}
+
+void OverlayRenderer::ReleaseAtlas() {
+    if (atlas_) {
+        atlas_->Release();
+        atlas_ = nullptr;
+    }
+    atlas_scale_ = 0.0f;
+}
+
+double OverlayRenderer::Now() const {
+    static LARGE_INTEGER freq{};
+    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER t{};
+    QueryPerformanceCounter(&t);
+    return static_cast<double>(t.QuadPart) / static_cast<double>(freq.QuadPart);
+}
+
+float OverlayRenderer::S(float units) const {
+    return std::round(units * scale_);
+}
+
+// ============================================================================
+// Atlas: fonts, shapes and cursor baked into one texture
+// ============================================================================
+
+namespace {
+
+struct Packer {
+    int size;
+    int x = 1, y = 1, row_h = 0;
+    explicit Packer(int s) : size(s) {}
+    bool Place(int w, int h, int& ox, int& oy) {
+        if (x + w + 1 > size) {
+            x = 1;
+            y += row_h + 1;
+            row_h = 0;
+        }
+        if (y + h + 1 > size || w + 2 > size) return false;
+        ox = x;
+        oy = y;
+        x += w + 1;
+        row_h = std::max(row_h, h);
+        return true;
+    }
+};
+
+struct FontSpec {
+    float units;
+    int weight;
+};
+constexpr FontSpec kFontSpecs[] = {
+    {23.0f, FW_BOLD},     // Title
+    {18.0f, FW_SEMIBOLD}, // Heading
+    {15.0f, FW_NORMAL},   // Body
+    {12.5f, FW_NORMAL},   // Small
+};
+
+struct PendingGlyph {
+    int font;
+    uint32_t cp;
+    ABC abc;
+    int x, y, w, h;
+};
+
+} // namespace
+
+bool OverlayRenderer::BuildAtlas(IDirect3DDevice9* device, float scale) {
+    ReleaseAtlas();
+
+    HDC hdc = CreateCompatibleDC(nullptr);
+    if (!hdc) return false;
+
+    HFONT fonts[static_cast<int>(FontId::Count)]{};
+    std::vector<uint32_t> cps;
+    for (uint32_t c = 32; c < 127; ++c) cps.push_back(c);
+    for (uint32_t c : kExtraCodepoints) cps.push_back(c);
+
+    std::vector<PendingGlyph> glyphs;
+    for (int f = 0; f < static_cast<int>(FontId::Count); ++f) {
+        const int px = std::max(8, static_cast<int>(std::lround(kFontSpecs[f].units * scale)));
+        fonts[f] = CreateFontW(-px, 0, 0, 0, kFontSpecs[f].weight, FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                               ANTIALIASED_QUALITY, VARIABLE_PITCH | FF_SWISS, L"Segoe UI");
+        SelectObject(hdc, fonts[f]);
+        TEXTMETRICW tm{};
+        GetTextMetricsW(hdc, &tm);
+        fonts_[f] = FontData{};
+        fonts_[f].height = tm.tmHeight;
+        fonts_[f].ascent = tm.tmAscent;
+        for (uint32_t cp : cps) {
+            const wchar_t wc = static_cast<wchar_t>(cp);
+            WORD gi = 0;
+            if (cp > 127 && (GetGlyphIndicesW(hdc, &wc, 1, &gi, GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR || gi == 0xFFFF)) {
+                continue; // font lacks this symbol; Text() falls back to '?'
+            }
+            ABC abc{};
+            if (!GetCharABCWidthsW(hdc, cp, cp, &abc)) {
+                SIZE sz{};
+                GetTextExtentPoint32W(hdc, &wc, 1, &sz);
+                abc.abcA = 0;
+                abc.abcB = static_cast<UINT>(sz.cx);
+                abc.abcC = 0;
+            }
+            glyphs.push_back({f, cp, abc, 0, 0, static_cast<int>(abc.abcB) + 2, tm.tmHeight});
+        }
+    }
+
+    // Shape regions
+    const int discSize = 128;
+    const int cursorNative = std::max(16, GetSystemMetrics(SM_CXCURSOR));
+    const int cursorSize = static_cast<int>(std::lround(cursorNative * std::max(1.0f, scale / 1.5f)));
+
+    int size = 0;
+    int whiteX = 0, whiteY = 0, discX = 0, discY = 0, softX = 0, softY = 0, curX = 0, curY = 0;
+    for (int trySize : {512, 1024, 2048, 4096}) {
+        Packer pk(trySize);
+        bool ok = pk.Place(8, 8, whiteX, whiteY) &&
+                  pk.Place(discSize + 4, discSize + 4, discX, discY) &&
+                  pk.Place(discSize + 4, discSize + 4, softX, softY) &&
+                  pk.Place(cursorSize, cursorSize, curX, curY);
+        for (auto& g : glyphs) {
+            if (!ok) break;
+            ok = pk.Place(g.w, g.h, g.x, g.y);
+        }
+        if (ok) {
+            size = trySize;
+            break;
+        }
+    }
+    if (size == 0) {
+        for (HFONT f : fonts) if (f) DeleteObject(f);
+        DeleteDC(hdc);
+        return false;
+    }
+
+    // Rasterise text with GDI (white on black, greyscale AA)
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = size;
+    bmi.bmiHeader.biHeight = -size;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    uint32_t* gdiPx = nullptr;
+    HBITMAP bmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&gdiPx), nullptr, 0);
+    if (!bmp || !gdiPx) {
+        if (bmp) DeleteObject(bmp);
+        for (HFONT f : fonts) if (f) DeleteObject(f);
+        DeleteDC(hdc);
+        return false;
+    }
+    HGDIOBJ oldBmp = SelectObject(hdc, bmp);
+    std::memset(gdiPx, 0, static_cast<size_t>(size) * size * 4);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(255, 255, 255));
+    SetTextAlign(hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+    int curFont = -1;
+    for (const auto& g : glyphs) {
+        if (g.font != curFont) {
+            SelectObject(hdc, fonts[g.font]);
+            curFont = g.font;
+        }
+        const wchar_t wc = static_cast<wchar_t>(g.cp);
+        RECT clip{g.x, g.y, g.x + g.w, g.y + g.h};
+        ExtTextOutW(hdc, g.x + 1 - g.abc.abcA, g.y, ETO_CLIPPED, &clip, &wc, 1, nullptr);
+    }
+    GdiFlush();
+
+    std::vector<uint32_t> out(static_cast<size_t>(size) * size, 0u);
+    for (size_t i = 0; i < out.size(); ++i) {
+        const uint32_t p = gdiPx[i];
+        const uint32_t cov = std::max({p & 0xFFu, (p >> 8) & 0xFFu, (p >> 16) & 0xFFu});
+        if (cov) {
+            // Slight gamma lift: GDI greyscale coverage reads thin on dark backgrounds.
+            const auto a = static_cast<uint32_t>(std::lround(std::pow(cov / 255.0, 0.82) * 255.0));
+            out[i] = (a << 24) | 0x00FFFFFFu;
+        }
+    }
+    auto put = [&](int x, int y, uint32_t argb) { out[static_cast<size_t>(y) * size + x] = argb; };
+
+    // White texel block
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x) put(whiteX + x, whiteY + y, 0xFFFFFFFFu);
+
+    // Anti-aliased disc and soft (shadow) disc, radius 64, inside a 2px clear border
+    const float rad = discSize * 0.5f;
+    for (int y = 0; y < discSize + 4; ++y) {
+        for (int x = 0; x < discSize + 4; ++x) {
+            const float dx = (static_cast<float>(x) + 0.5f) - (rad + 2.0f);
+            const float dy = (static_cast<float>(y) + 0.5f) - (rad + 2.0f);
+            const float d = std::sqrt(dx * dx + dy * dy);
+            const float hard = std::clamp(rad - d + 0.5f, 0.0f, 1.0f);
+            float t = std::clamp(1.0f - d / rad, 0.0f, 1.0f);
+            const float soft = t * t * (3.0f - 2.0f * t);
+            put(discX + x, discY + y, (static_cast<uint32_t>(hard * 255.0f + 0.5f) << 24) | 0x00FFFFFFu);
+            put(softX + x, softY + y, (static_cast<uint32_t>(soft * 255.0f + 0.5f) << 24) | 0x00FFFFFFu);
+        }
+    }
+
+    // System arrow cursor, rendered on black and on white to recover its alpha.
+    cursor_hot_x_ = cursor_hot_y_ = 0.0f;
+    if (HCURSOR cur = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /* IDC_ARROW */)) {
+        BITMAPINFO cbi = bmi;
+        cbi.bmiHeader.biWidth = cursorSize;
+        cbi.bmiHeader.biHeight = -cursorSize;
+        uint32_t* cpx = nullptr;
+        HDC cdc = CreateCompatibleDC(hdc);
+        HBITMAP cbmp = CreateDIBSection(cdc, &cbi, DIB_RGB_COLORS, reinterpret_cast<void**>(&cpx), nullptr, 0);
+        if (cdc && cbmp && cpx) {
+            HGDIOBJ old = SelectObject(cdc, cbmp);
+            const size_t n = static_cast<size_t>(cursorSize) * cursorSize;
+            std::vector<uint32_t> onBlack(n), onWhite(n);
+            std::memset(cpx, 0x00, n * 4);
+            DrawIconEx(cdc, 0, 0, cur, cursorSize, cursorSize, 0, nullptr, DI_NORMAL);
+            GdiFlush();
+            std::memcpy(onBlack.data(), cpx, n * 4);
+            std::memset(cpx, 0xFF, n * 4);
+            DrawIconEx(cdc, 0, 0, cur, cursorSize, cursorSize, 0, nullptr, DI_NORMAL);
+            GdiFlush();
+            std::memcpy(onWhite.data(), cpx, n * 4);
+            SelectObject(cdc, old);
+            for (int y = 0; y < cursorSize; ++y) {
+                for (int x = 0; x < cursorSize; ++x) {
+                    const size_t i = static_cast<size_t>(y) * cursorSize + x;
+                    uint32_t argb = 0;
+                    int a = 0;
+                    for (int sh = 0; sh <= 16; sh += 8) {
+                        a += 255 - (static_cast<int>((onWhite[i] >> sh) & 0xFF) - static_cast<int>((onBlack[i] >> sh) & 0xFF));
+                    }
+                    a = std::clamp(a / 3, 0, 255);
+                    if (a > 0) {
+                        argb = static_cast<uint32_t>(a) << 24;
+                        for (int sh = 0; sh <= 16; sh += 8) {
+                            const int c = std::min(255, static_cast<int>((onBlack[i] >> sh) & 0xFF) * 255 / a);
+                            argb |= static_cast<uint32_t>(c) << sh;
+                        }
+                    }
+                    put(curX + x, curY + y, argb);
+                }
+            }
+            ICONINFO ii{};
+            if (GetIconInfo(cur, &ii)) {
+                cursor_hot_x_ = static_cast<float>(ii.xHotspot) * cursorSize / cursorNative;
+                cursor_hot_y_ = static_cast<float>(ii.yHotspot) * cursorSize / cursorNative;
+                if (ii.hbmMask) DeleteObject(ii.hbmMask);
+                if (ii.hbmColor) DeleteObject(ii.hbmColor);
+            }
+        }
+        if (cbmp) DeleteObject(cbmp);
+        if (cdc) DeleteDC(cdc);
+    }
+
+    SelectObject(hdc, oldBmp);
+    DeleteObject(bmp);
+    for (HFONT f : fonts) if (f) DeleteObject(f);
+    DeleteDC(hdc);
+
+    // Upload
+    if (FAILED(device->CreateTexture(size, size, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &atlas_, nullptr)) || !atlas_) {
+        atlas_ = nullptr;
+        return false;
+    }
+    D3DLOCKED_RECT lr{};
+    if (FAILED(atlas_->LockRect(0, &lr, nullptr, 0))) {
+        ReleaseAtlas();
+        return false;
+    }
+    for (int y = 0; y < size; ++y) {
+        std::memcpy(static_cast<uint8_t*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch,
+                    out.data() + static_cast<size_t>(y) * size, static_cast<size_t>(size) * 4);
+    }
+    atlas_->UnlockRect(0);
+
+    const float inv = 1.0f / static_cast<float>(size);
+    auto region = [&](int x, int y, int w, int h) {
+        AtlasRegion r;
+        r.u0 = x * inv;
+        r.v0 = y * inv;
+        r.u1 = (x + w) * inv;
+        r.v1 = (y + h) * inv;
+        r.w = static_cast<float>(w);
+        r.h = static_cast<float>(h);
+        return r;
+    };
+    white_ = region(whiteX + 2, whiteY + 2, 4, 4);
+    disc_ = region(discX + 2, discY + 2, discSize, discSize);
+    soft_ = region(softX + 2, softY + 2, discSize, discSize);
+    cursor_ = region(curX, curY, cursorSize, cursorSize);
+
+    for (const auto& g : glyphs) {
+        Glyph gl;
+        const AtlasRegion r = region(g.x, g.y, g.w, g.h);
+        gl.u0 = r.u0; gl.v0 = r.v0; gl.u1 = r.u1; gl.v1 = r.v1;
+        gl.w = static_cast<float>(g.w);
+        gl.h = static_cast<float>(g.h);
+        gl.xoff = static_cast<float>(g.abc.abcA) - 1.0f;
+        gl.advance = static_cast<float>(g.abc.abcA + static_cast<int>(g.abc.abcB) + g.abc.abcC);
+        gl.valid = true;
+        auto& fd = fonts_[g.font];
+        if (g.cp >= 32 && g.cp < 128) fd.ascii[g.cp - 32] = gl;
+        else fd.extra.emplace_back(g.cp, gl);
+    }
+
+    atlas_size_ = size;
+    atlas_scale_ = scale;
+    diagnostics::Logger::Instance().Log(
+        diagnostics::LogLevel::Info, "overlay", "UI atlas built: %dx%d, scale %.2f, %zu glyphs",
+        size, size, static_cast<double>(scale), glyphs.size());
+    return true;
+}
+
+// ============================================================================
+// Batched drawing
+// ============================================================================
+
+void OverlayRenderer::Quad(float x0, float y0, float x1, float y1,
+                           float u0, float v0, float u1, float v1,
+                           D3DCOLOR top, D3DCOLOR bottom) {
+    if (x1 <= x0 || y1 <= y0) return;
+    if (alpha_mul_ < 0.999f) {
+        top = WithAlpha(top, alpha_mul_);
+        bottom = WithAlpha(bottom, alpha_mul_);
+    }
+    // -0.5: D3D9 pixel centres sit on integer coordinates. Without the shift,
+    // every texel lands between pixels and text/edges go blurry or shimmer.
+    x0 -= 0.5f; y0 -= 0.5f; x1 -= 0.5f; y1 -= 0.5f;
+    const Vertex a{x0, y0, 0.0f, 1.0f, top, u0, v0};
+    const Vertex b{x1, y0, 0.0f, 1.0f, top, u1, v0};
+    const Vertex c{x0, y1, 0.0f, 1.0f, bottom, u0, v1};
+    const Vertex d{x1, y1, 0.0f, 1.0f, bottom, u1, v1};
+    verts_.push_back(a); verts_.push_back(b); verts_.push_back(c);
+    verts_.push_back(c); verts_.push_back(b); verts_.push_back(d);
+}
+
+void OverlayRenderer::Rect(float x, float y, float w, float h, D3DCOLOR c) {
+    RectV(x, y, w, h, c, c);
+}
+
+void OverlayRenderer::RectV(float x, float y, float w, float h, D3DCOLOR top, D3DCOLOR bottom) {
+    const float u = (white_.u0 + white_.u1) * 0.5f;
+    const float v = (white_.v0 + white_.v1) * 0.5f;
+    Quad(x, y, x + w, y + h, u, v, u, v, top, bottom);
+}
+
+// Nine-slice of a disc region: corners use the disc quarters, edges and the
+// centre stretch the disc's middle row/column. Gives AA rounded rectangles,
+// pills and (with the soft disc) drop shadows from a single texture.
+void OverlayRenderer::NineSlice(const AtlasRegion& reg, float x, float y, float w, float h, float r,
+                                D3DCOLOR top, D3DCOLOR bottom) {
+    if (w <= 0 || h <= 0) return;
+    r = std::max(0.0f, std::min({r, w * 0.5f, h * 0.5f}));
+    const float xs[4] = {x, x + r, x + w - r, x + w};
+    const float ys[4] = {y, y + r, y + h - r, y + h};
+    const float um = (reg.u0 + reg.u1) * 0.5f;
+    const float vm = (reg.v0 + reg.v1) * 0.5f;
+    const float us[4] = {reg.u0, um, um, reg.u1};
+    const float vs[4] = {reg.v0, vm, vm, reg.v1};
+    D3DCOLOR cs[4];
+    for (int i = 0; i < 4; ++i) cs[i] = Lerp(top, bottom, (ys[i] - y) / h);
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            Quad(xs[i], ys[j], xs[i + 1], ys[j + 1], us[i], vs[j], us[i + 1], vs[j + 1], cs[j], cs[j + 1]);
+        }
+    }
+}
+
+void OverlayRenderer::RoundRect(float x, float y, float w, float h, float r, D3DCOLOR top, D3DCOLOR bottom) {
+    NineSlice(disc_, x, y, w, h, r, top, bottom);
+}
+
+void OverlayRenderer::Shadow(float x, float y, float w, float h, float r, float blur, uint8_t alpha) {
+    const D3DCOLOR c = Argb(alpha, 0, 0, 0);
+    NineSlice(soft_, x - blur, y - blur * 0.5f, w + blur * 2.0f, h + blur * 2.0f,
+              r + blur, c, c);
+}
+
+void OverlayRenderer::Circle(float cx, float cy, float radius, D3DCOLOR c) {
+    Quad(cx - radius, cy - radius, cx + radius, cy + radius, disc_.u0, disc_.v0, disc_.u1, disc_.v1, c, c);
+}
+
+void OverlayRenderer::Tri(float x0, float y0, float x1, float y1, float x2, float y2, D3DCOLOR c) {
+    if (alpha_mul_ < 0.999f) c = WithAlpha(c, alpha_mul_);
+    const float u = (white_.u0 + white_.u1) * 0.5f;
+    const float v = (white_.v0 + white_.v1) * 0.5f;
+    verts_.push_back(Vertex{x0 - 0.5f, y0 - 0.5f, 0.0f, 1.0f, c, u, v});
+    verts_.push_back(Vertex{x1 - 0.5f, y1 - 0.5f, 0.0f, 1.0f, c, u, v});
+    verts_.push_back(Vertex{x2 - 0.5f, y2 - 0.5f, 0.0f, 1.0f, c, u, v});
+}
+
+// ---- Christmas pieces ------------------------------------------------------------------------------------
+namespace {
+constexpr D3DCOLOR kXmasRed = Argb(255, 196, 32, 44);
+constexpr D3DCOLOR kXmasRedDark = Argb(255, 120, 14, 24);
+constexpr D3DCOLOR kXmasGreen = Argb(255, 22, 104, 58);
+constexpr D3DCOLOR kXmasGreenDark = Argb(255, 10, 52, 30);
+constexpr D3DCOLOR kSnow = Argb(255, 250, 250, 255);
+constexpr float kTau = 6.2831853f;
+} // namespace
+
+// A ring of alternating red / white stripes (candy cane), turning slowly.
+void OverlayRenderer::CandyRing(float cx, float cy, float r0, float r1, int segments, float phase) {
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = phase + kTau * float(i) / float(segments), a1 = phase + kTau * float(i + 1) / float(segments);
+        const D3DCOLOR c = (i & 1) ? kSnow : kXmasRed;
+        const float x00 = cx + std::cos(a0) * r0, y00 = cy + std::sin(a0) * r0, x01 = cx + std::cos(a0) * r1, y01 = cy + std::sin(a0) * r1;
+        const float x10 = cx + std::cos(a1) * r0, y10 = cy + std::sin(a1) * r0, x11 = cx + std::cos(a1) * r1, y11 = cy + std::sin(a1) * r1;
+        Tri(x00, y00, x01, y01, x11, y11, c);
+        Tri(x00, y00, x11, y11, x10, y10, c);
+    }
+}
+
+// A wrapped present: red box, gold ribbon and bow. (x, y) = top left of the box, size = box width.
+void OverlayRenderer::GiftIcon(float x, float y, float size, D3DCOLOR box, D3DCOLOR ribbon) {
+    const float bowH = size * 0.28f;
+    const float by = y + bowH;
+    RoundRect(x, by, size, size * 0.78f, size * 0.12f, box);
+    Rect(x, by + size * 0.18f, size, size * 0.13f, ribbon);                        // lid line
+    Rect(x + size * 0.43f, by, size * 0.14f, size * 0.78f, ribbon);               // ribbon down
+    const float cx = x + size * 0.5f;
+    Tri(cx, by, cx - size * 0.36f, y, cx - size * 0.30f, by, ribbon);             // bow loops
+    Tri(cx, by, cx + size * 0.36f, y, cx + size * 0.30f, by, ribbon);
+}
+
+// Gift finder: a candy-cane badge at the top centre with a gold arrow toward the present (up = ahead on
+// screen), then a red pill with the distance, ABOVE / BELOW, and whether it is a hidden one.
+void OverlayRenderer::DrawGiftFinder(float W) {
+    const auto v = gameplay::moves::Finder();
+    if (!v.visible) return;
+    alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
+    const float top = S(16);
+    const float t = static_cast<float>(Now());
+    if (v.none_left) {
+        const char* msg = "ALL PRESENTS FOUND!";
+        const float ic = S(18);
+        const float w = S(16) + ic + S(10) + Measure(FontId::Body, msg) + S(16), h = S(36);
+        const float x = std::round((W - w) * 0.5f);
+        Shadow(x, top, w, h, S(12), S(6), 70);
+        RoundRect(x - S(2), top - S(2), w + S(4), h + S(4), S(14), kGold);
+        RoundRect(x, top, w, h, S(12), kXmasRed, kXmasRedDark);
+        GiftIcon(x + S(16), top + (h - ic * 1.06f) * 0.5f, ic, kXmasGreen, kGold);
+        Text(FontId::Body, x + S(16) + ic + S(10), top + (h - FontH(FontId::Body)) * 0.5f, msg, kSnow);
+        alpha_mul_ = 1.0f;
+        return;
+    }
+    const float rad = S(30);
+    const float cx = std::round(W * 0.5f), cy = top + rad + S(6);
+    Circle(cx, cy + S(3), rad + S(10), Argb(80, 0, 0, 0));
+    CandyRing(cx, cy, rad, rad + S(7), 20, t * 0.6f);
+    Circle(cx, cy, rad + S(0.5f), kGold);
+    Circle(cx, cy, rad - S(2), kXmasGreenDark);
+    Circle(cx, cy - S(3), rad - S(8), Argb(70, 60, 160, 90));   // a soft highlight
+    // Arrow: dark outline, then gold.
+    const float a = v.angle_deg * 0.017453292f;
+    const float sx = std::sin(a), sy = -std::cos(a);
+    const float px = -sy, py = sx;
+    auto arrow = [&](float grow, D3DCOLOR col) {
+        const float tip = rad * 0.74f + grow, back = rad * 0.52f + grow * 0.6f, wing = rad * 0.44f + grow, neck = rad * 0.04f;
+        const float tw = rad * 0.16f + grow * 0.6f;
+        Tri(cx + sx * tip, cy + sy * tip, cx + sx * neck + px * wing, cy + sy * neck + py * wing,
+            cx + sx * neck - px * wing, cy + sy * neck - py * wing, col);
+        Tri(cx + sx * neck + px * tw, cy + sy * neck + py * tw, cx - sx * back + px * tw, cy - sy * back + py * tw,
+            cx - sx * back - px * tw, cy - sy * back - py * tw, col);
+        Tri(cx + sx * neck + px * tw, cy + sy * neck + py * tw, cx - sx * back - px * tw, cy - sy * back - py * tw,
+            cx + sx * neck - px * tw, cy + sy * neck - py * tw, col);
+    };
+    arrow(S(2.5f), kXmasRedDark);
+    arrow(0.f, kGold);
+
+    // Distance pill.
+    std::string txt = Fmt("%.0f m", static_cast<double>(v.distance));
+    if (v.height > 2.5f) txt += "  ABOVE";
+    else if (v.height < -2.5f) txt += "  BELOW";
+    const float ic = S(16);
+    const float pw = S(12) + ic + S(8) + Measure(FontId::Body, txt) + S(14), ph = S(28);
+    const float px0 = std::round(cx - pw * 0.5f), py0 = cy + rad + S(12);
+    Shadow(px0, py0, pw, ph, S(10), S(5), 60);
+    RoundRect(px0 - S(2), py0 - S(2), pw + S(4), ph + S(4), S(12), kGold);
+    RoundRect(px0, py0, pw, ph, S(10), kXmasRed, kXmasRedDark);
+    GiftIcon(px0 + S(12), py0 + (ph - ic * 1.06f) * 0.5f, ic, kXmasGreen, kGold);
+    Text(FontId::Body, px0 + S(12) + ic + S(8), py0 + (ph - FontH(FontId::Body)) * 0.5f, txt, kSnow);
+    // Tag line.
+    const std::string tag = Fmt("%s  -  %d LEFT", v.hidden ? "HIDDEN GIFT" : "GIFT", v.left);
+    const float tw = Measure(FontId::Small, tag);
+    Text(FontId::Small, std::round(cx - tw * 0.5f) + S(1), py0 + ph + S(6) + S(1), tag, Argb(160, 0, 0, 0));
+    Text(FontId::Small, std::round(cx - tw * 0.5f), py0 + ph + S(6), tag, v.hidden ? kGold : kSnow);
+    alpha_mul_ = 1.0f;
+}
+
+// Checkpoint travel: the prompt at a point, the list (the game is paused), and the fade around a travel.
+void OverlayRenderer::DrawTravel(float W, float H) {
+    const auto& v = gameplay::travel::Get();
+    const float t = static_cast<float>(Now());
+    if (v.prompt && !v.open) {
+        const float pulse = 0.85f + 0.15f * std::sin(t * 4.0f);
+        const char* msg = "Travel to a checkpoint";
+        const float kw = S(28), h = S(38);
+        const float w = S(14) + kw + S(6) + Measure(FontId::Small, "/") + S(6) + kw + S(12) + Measure(FontId::Body, msg) + S(16);
+        const float x = std::round((W - w) * 0.5f), y = std::round(H * 0.74f);
+        Shadow(x, y, w, h, S(12), S(6), 70);
+        RoundRect(x - S(2), y - S(2), w + S(4), h + S(4), S(14), WithAlpha(kGold, pulse));
+        RoundRect(x, y, w, h, S(12), kXmasGreen, kXmasGreenDark);
+        float cx = x + S(14);
+        auto key = [&](const char* k) {
+            RoundRect(cx, y + S(5), kw, h - S(10), S(6), kGold);
+            const float kwid = Measure(FontId::Body, k);
+            Text(FontId::Body, cx + (kw - kwid) * 0.5f, y + (h - FontH(FontId::Body)) * 0.5f, k, Argb(255, 60, 30, 6));
+            cx += kw;
+        };
+        key("Y");
+        cx += S(6);
+        cx += Text(FontId::Small, cx, y + (h - FontH(FontId::Small)) * 0.5f, "/", kSnow) + S(6);
+        key("E");
+        Text(FontId::Body, cx + S(12), y + (h - FontH(FontId::Body)) * 0.5f, msg, kSnow);
+    }
+
+    if (v.open) {
+        const float k = std::clamp(v.open_anim, 0.0f, 1.0f);
+        alpha_mul_ = k;
+        Rect(0, 0, W, H, Argb(150, 4, 8, 14));
+        const float rowH = S(44), headH = S(70), footH = S(66);
+        const int n = static_cast<int>(v.rows.size());
+        const float pw = S(520), ph = headH + rowH * n + footH + S(16);
+        const float px = std::round((W - pw) * 0.5f), py = std::round((H - ph) * 0.5f + (1.0f - k) * S(16));
+        Shadow(px, py, pw, ph, S(16), S(14), 120);
+        RoundRect(px - S(3), py - S(3), pw + S(6), ph + S(6), S(18), kGold);
+        RoundRect(px, py, pw, ph, S(16), kXmasGreen, kXmasGreenDark);
+        // Header: red band with a candy-cane stripe under it.
+        RoundRect(px, py, pw, headH, S(16), kXmasRed, kXmasRedDark);
+        Rect(px, py + headH - S(16), pw, S(16), kXmasRedDark);
+        const float stripeY = py + headH, stripeH = S(8), sw = S(14);
+        for (float sx = 0; sx < pw; sx += sw) Rect(px + sx, stripeY, std::min(sw, pw - sx), stripeH, (int(sx / sw) & 1) ? kXmasRed : kSnow);
+        GiftIcon(px + S(22), py + S(18), S(30), kXmasGreen, kGold);
+        Text(FontId::Title, px + S(66), py + (headH - FontH(FontId::Title)) * 0.5f, "CHECKPOINT TRAVEL", kGold);
+        // Falling snow over the panel.
+        for (int i = 0; i < 26; ++i) {
+            const float sxp = std::fmod(float(i) * 97.31f + std::sin(t * 0.7f + float(i)) * 9.0f, pw - S(10));
+            const float syp = std::fmod(float(i) * 53.7f + t * (14.0f + float(i % 5) * 5.0f) * scale_, ph - S(8));
+            Circle(px + S(5) + std::fabs(sxp), py + S(4) + syp, S(1.2f + float(i % 3) * 0.6f), Argb(120, 255, 255, 255));
+        }
+        // Rows.
+        float ry = py + headH + stripeH + S(8);
+        for (int i = 0; i < n; ++i) {
+            const auto& row = v.rows[static_cast<size_t>(i)];
+            const bool sel = i == v.sel;
+            if (sel) {
+                RoundRect(px + S(12), ry + S(2), pw - S(24), rowH - S(4), S(10), Argb(70, 236, 190, 96));
+                Rect(px + S(12), ry + S(8), S(5), rowH - S(16), kXmasRed);
+            }
+            const float ty = ry + (rowH - FontH(FontId::Heading)) * 0.5f;
+            const float nw = Text(FontId::Heading, px + S(30), ty, row.name, sel ? kSnow : Argb(255, 214, 232, 218));
+            if (row.here) {
+                const char* here = "YOU ARE HERE";
+                const float hw = Measure(FontId::Small, here) + S(14);
+                const float hx = px + S(30) + nw + S(12), hy = ry + (rowH - S(22)) * 0.5f;
+                RoundRect(hx, hy, hw, S(22), S(11), kGold);
+                Text(FontId::Small, hx + S(7), hy + (S(22) - FontH(FontId::Small)) * 0.5f, here, Argb(255, 60, 30, 6));
+            }
+            // Presents still hidden nearest to this point.
+            const float ic = S(18);
+            const std::string cnt = row.presents > 0 ? Fmt("%d", row.presents) : std::string("ALL FOUND");
+            const FontId cf = row.presents > 0 ? FontId::Heading : FontId::Small;
+            const float cw = Measure(cf, cnt);
+            const float cx = px + pw - S(28) - cw;
+            Text(cf, cx, ry + (rowH - FontH(cf)) * 0.5f, cnt, row.presents > 0 ? kGold : kGreen);
+            if (row.presents > 0) GiftIcon(cx - S(8) - ic, ry + (rowH - ic * 1.06f) * 0.5f, ic, kXmasRed, kGold);
+            ry += rowH;
+        }
+        // Footer.
+        const float fy = ry + S(10);
+        Rect(px + S(20), fy, pw - S(40), std::max(1.0f, S(1)), Argb(90, 236, 190, 96));
+        std::string info = Fmt("%d presents left in this level", v.left);
+        if (v.ahead > 0) info += Fmt("  -  %d near checkpoints ahead", v.ahead);
+        Text(FontId::Small, px + S(24), fy + S(10), info, Argb(255, 214, 232, 218));
+        Text(FontId::Small, px + S(24), fy + S(32), "A / Enter: travel      B / Esc: back      Up / Down: choose", kGold);
+        alpha_mul_ = 1.0f;
+    }
+
+    if (v.fade > 0.001f) Rect(0, 0, W, H, Argb(static_cast<int>(std::clamp(v.fade, 0.0f, 1.0f) * 255.0f), 0, 0, 0));
+}
+
+void OverlayRenderer::Flush(IDirect3DDevice9* device) {
+    constexpr size_t kMaxVertsPerCall = 6 * 10000;
+    for (size_t off = 0; off < verts_.size(); off += kMaxVertsPerCall) {
+        const size_t n = std::min(kMaxVertsPerCall, verts_.size() - off);
+        device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(n / 3), verts_.data() + off, sizeof(Vertex));
+    }
+    verts_.clear();
+}
+
+// ============================================================================
+// Text
+// ============================================================================
+
+float OverlayRenderer::Text(FontId f, float x, float y, std::string_view s, D3DCOLOR c) {
+    const FontData& fd = fonts_[static_cast<int>(f)];
+    float pen = std::round(x);
+    const float top = std::round(y);
+    for (size_t i = 0; i < s.size();) {
+        const uint32_t cp = NextCodepoint(s, i);
+        const Glyph* g = fd.Find(cp);
+        if (!g) g = fd.Find('?');
+        if (!g) continue;
+        if (cp != ' ') {
+            const float gx = pen + g->xoff;
+            Quad(gx, top, gx + g->w, top + g->h, g->u0, g->v0, g->u1, g->v1, c, c);
+        }
+        pen += g->advance;
+    }
+    return pen - std::round(x);
+}
+
+float OverlayRenderer::Measure(FontId f, std::string_view s) const {
+    const FontData& fd = fonts_[static_cast<int>(f)];
+    float w = 0.0f;
+    for (size_t i = 0; i < s.size();) {
+        const uint32_t cp = NextCodepoint(s, i);
+        const Glyph* g = fd.Find(cp);
+        if (!g) g = fd.Find('?');
+        if (g) w += g->advance;
+    }
+    return w;
+}
+
+std::string OverlayRenderer::Fit(FontId f, std::string_view s, float max_w) const {
+    if (Measure(f, s) <= max_w) return std::string(s);
+    const char* ell = "\xE2\x80\xA6"; // …
+    std::string cut(s);
+    while (!cut.empty()) {
+        // drop one UTF-8 codepoint from the end
+        size_t back = cut.size() - 1;
+        while (back > 0 && (static_cast<unsigned char>(cut[back]) & 0xC0) == 0x80) --back;
+        cut.erase(back);
+        if (Measure(f, cut + ell) <= max_w) break;
+    }
+    while (!cut.empty() && cut.back() == ' ') cut.pop_back();
+    return cut + ell;
+}
+
+int OverlayRenderer::TextWrapped(FontId f, float x, float y, float max_w, std::string_view s, D3DCOLOR c, int max_lines) {
+    const float lineH = std::round(FontH(f) * 1.15f);
+    int lines = 0;
+    size_t pos = 0;
+    while (pos < s.size() && lines < max_lines) {
+        size_t best = std::string_view::npos;
+        size_t scan = pos;
+        while (true) {
+            size_t sp = s.find(' ', scan);
+            const size_t end = (sp == std::string_view::npos) ? s.size() : sp;
+            if (Measure(f, s.substr(pos, end - pos)) > max_w) break;
+            best = end;
+            if (sp == std::string_view::npos) break;
+            scan = sp + 1;
+        }
+        if (best == std::string_view::npos) best = std::min(s.size(), s.find(' ', pos)); // single long word
+        std::string line(s.substr(pos, best - pos));
+        if (lines == max_lines - 1 && best < s.size()) line = Fit(f, s.substr(pos), max_w);
+        Text(f, x, y + lines * lineH, line, c);
+        ++lines;
+        pos = best;
+        while (pos < s.size() && s[pos] == ' ') ++pos;
+    }
+    return lines;
+}
+
+// ============================================================================
+// Frame
+// ============================================================================
+
+bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
+    if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
+    if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
+    if (gameplay::moves::Finder().visible) return true;
+    {
+        const auto& tv = gameplay::travel::Get();
+        if (tv.prompt || tv.open || tv.fade > 0.001f) return true;
+    }
+    if (cfg.show_f10_hint && !menu_ever_opened_ && !menu::Available()) {
+        // Startup hint is visible for a short while after the first frame.
+        return first_frame_time_ < 0.0 || Now() - first_frame_time_ < 12.0;
+    }
+    return false;
+}
+
+void OverlayRenderer::SetStatus(std::string text, bool good) {
+    status_text_ = std::move(text);
+    status_good_ = good;
+    status_time_ = Now();
+}
+
+void OverlayRenderer::MarkChanged(const core::ModConfig& cfg) {
+    dirty_ = core::SerializeConfigToml(cfg) != saved_snapshot_;
+}
+
+void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, bool overlay_open) {
+    if (!device) return;
+    if (first_frame_time_ < 0.0) first_frame_time_ = Now();
+    if (!snapshot_taken_) {
+        saved_snapshot_ = core::SerializeConfigToml(cfg);
+        snapshot_taken_ = true;
+    }
+    if (!WantsToDraw(cfg, overlay_open)) {
+        was_open_ = false;
+        return;
+    }
+
+    IDirect3DSurface9* backBuffer = nullptr;
+    if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) || !backBuffer) return;
+    D3DSURFACE_DESC desc{};
+    backBuffer->GetDesc(&desc);
+    const float W = static_cast<float>(desc.Width);
+    const float H = static_cast<float>(desc.Height);
+
+    // UI scale follows the back buffer so the menu reads the same at 720p and 4K.
+    float scale = std::min(W / 1150.0f, H / 700.0f);
+    scale = std::clamp(std::round(scale * 8.0f) / 8.0f, 0.75f, 3.0f);
+    scale_ = scale;
+    if (!atlas_ || std::fabs(atlas_scale_ - scale) > 0.01f) {
+        if (!BuildAtlas(device, scale)) {
+            backBuffer->Release();
+            return;
+        }
+    }
+    Initialize(device);
+    if (!state_block_) {
+        backBuffer->Release();
+        return;
+    }
+
+    state_block_->Capture();
+    IDirect3DSurface9* prevRt = nullptr;
+    IDirect3DSurface9* prevDs = nullptr;
+    device->GetRenderTarget(0, &prevRt);
+    device->GetDepthStencilSurface(&prevDs);
+    device->SetRenderTarget(0, backBuffer);
+    device->SetDepthStencilSurface(nullptr);
+    const D3DVIEWPORT9 vp{0, 0, desc.Width, desc.Height, 0.0f, 1.0f};
+    device->SetViewport(&vp);
+
+    // Fixed-function state for 2D: reset everything the game might have left set.
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    device->SetFVF(kFvf);
+    device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+    device->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+    device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_LIGHTING, FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
+    device->SetRenderState(D3DRS_COLORVERTEX, TRUE);
+    device->SetRenderState(D3DRS_CLIPPING, TRUE);
+    device->SetRenderState(D3DRS_VERTEXBLEND, D3DVBF_DISABLE);
+    device->SetRenderState(D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, FALSE);
+    device->SetRenderState(D3DRS_ANTIALIASEDLINEENABLE, FALSE);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_TEXTUREFACTOR, 0xFFFFFFFF);
+    device->SetRenderState(D3DRS_WRAP0, 0);
+    device->SetTexture(0, atlas_);
+    for (DWORD st = 1; st < 8; ++st) device->SetTexture(st, nullptr);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, 1);
+    device->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, 0);
+    device->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0);
+
+    if (SUCCEEDED(device->BeginScene())) {
+        verts_.clear();
+        alpha_mul_ = 1.0f;
+        if (overlay_open && !was_open_) {
+            open_time_ = Now();
+            menu_ever_opened_ = true;
+        }
+        was_open_ = overlay_open;
+
+        DrawHud(cfg, W, H, overlay_open);
+        if (overlay_open) DrawMenu(cfg, W, H);
+        Flush(device);
+        device->EndScene();
+    }
+
+    // Restore: render target first (it resets the viewport), then the state block.
+    device->SetRenderTarget(0, prevRt);
+    device->SetDepthStencilSurface(prevDs);
+    state_block_->Apply();
+    if (prevRt) prevRt->Release();
+    if (prevDs) prevDs->Release();
+    backBuffer->Release();
+}
+
+// ============================================================================
+// HUD (visible while playing)
+// ============================================================================
+
+void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open) {
+    if (!overlay_open) DrawGiftFinder(W);
+    const auto& telem = performance::FrameLimiter::Instance().GetTelemetry();
+    const float m = S(14);
+    float y = m;
+    const float pad = S(10);
+    const float pillH = S(28);
+    const float r = S(8);
+
+    // The mod's pills stack in the chosen corner (default bottom left: the game's lives and timer are at the top
+    // left and its present counter at the top right). Bottom corners stack upward.
+    const int corner = std::clamp(cfg.hud_corner, 0, 3);
+    const bool onRight = corner == 1 || corner == 3, onBottom = corner >= 2;
+    float cursor = onBottom ? H - m : m;
+    auto Place = [&](float w, float h, float& x, float& yy) {
+        x = onRight ? W - m - w : m;
+        if (onBottom) { yy = cursor - h; cursor -= h + S(6); }
+        else { yy = cursor; cursor += h + S(6); }
+    };
+
+    if (cfg.show_fps_counter) {
+        const double fps = telem.avg_fps;
+        const D3DCOLOR fc = fps >= 55.0 ? kGreen : (fps >= 29.0 ? kAmber : kRed);
+        const std::string big = Fmt("%.0f", fps);
+        const std::string sub = Fmt("FPS  %.1f ms", telem.last_frame_ms);
+        const float w = pad * 2 + Measure(FontId::Heading, big) + S(6) + Measure(FontId::Small, sub);
+        float bx = 0.f, by = 0.f;
+        Place(w, pillH, bx, by);
+        Shadow(bx, by, w, pillH, r, S(6), 60);
+        RoundRect(bx, by, w, pillH, r, Argb(200, 14, 19, 29));
+        const float tx = bx + pad;
+        const float bw = Text(FontId::Heading, tx, by + (pillH - FontH(FontId::Heading)) * 0.5f, big, fc);
+        Text(FontId::Small, tx + bw + S(6), by + (pillH - FontH(FontId::Small)) * 0.5f + S(1), sub, kTextMuted);
+    }
+
+    if (cfg.show_frametime_graph) {
+        const float gw = S(220), gh = S(62);
+        float bx = 0.f, by = 0.f;
+        Place(gw, gh, bx, by);
+        Shadow(bx, by, gw, gh, r, S(6), 60);
+        RoundRect(bx, by, gw, gh, r, Argb(200, 14, 19, 29));
+        const float ix = bx + S(8), iy = by + S(18), iw = gw - S(16), ih = gh - S(26);
+        Text(FontId::Small, ix, by + S(3), "Frame time", kTextMuted);
+        const std::string p95 = Fmt("p95 %.1f ms", telem.p95_frame_ms);
+        Text(FontId::Small, bx + gw - S(8) - Measure(FontId::Small, p95), by + S(3), p95, kTextMuted);
+        constexpr float kMaxMs = 50.0f;
+        // 60 fps and 30 fps guide lines
+        for (float guide : {16.67f, 33.33f}) {
+            const float gy = iy + ih - (guide / kMaxMs) * ih;
+            Rect(ix, std::round(gy), iw, std::max(1.0f, S(1)), Argb(60, 255, 255, 255));
+        }
+        const size_t n = performance::FrameTelemetry::kHistorySize;
+        const float barW = iw / static_cast<float>(n);
+        for (size_t i = 0; i < n; ++i) {
+            const size_t idx = (telem.history_head + i) % n;
+            const float ms = std::clamp(telem.history_ms[idx], 0.0f, kMaxMs);
+            const float bh = (ms / kMaxMs) * ih;
+            if (bh < 0.5f) continue;
+            const D3DCOLOR bc = ms <= 17.5f ? Argb(230, 92, 200, 255) : (ms <= 34.0f ? kAmber : kRed);
+            Rect(ix + i * barW, iy + ih - bh, std::max(1.0f, barW - 0.5f), bh, bc);
+        }
+    }
+
+    if (cfg.gameplay_enabled && cfg.present_tracker) {
+        const auto& qst = gameplay::GameplayQol::Instance().GetState();
+        if (qst.presents_valid) {
+            const int left = qst.presents_total - qst.presents_collected;
+            const std::string big = Fmt("%d", left);
+            const std::string sub = left == 0 ? "ALL PRESENTS FOUND" : Fmt("OF %d PRESENTS LEFT", qst.presents_total);
+            const float w = pad * 2 + Measure(FontId::Heading, big) + S(8) + Measure(FontId::Small, sub);
+            float bx = 0.f, by = 0.f;
+            Place(w, pillH, bx, by);
+            Shadow(bx, by, w, pillH, r, S(6), 60);
+            RoundRect(bx, by, w, pillH, r, Argb(200, 14, 19, 29));
+            const float bw = Text(FontId::Heading, bx + pad, by + (pillH - FontH(FontId::Heading)) * 0.5f, big, left == 0 ? kGreen : kGold);
+            Text(FontId::Small, bx + pad + bw + S(8), by + (pillH - FontH(FontId::Small)) * 0.5f + S(1), sub, kTextMuted);
+        }
+    }
+
+    if (cfg.gameplay_enabled && cfg.practice_mode && (!core::PluginMain::Instance().GetBuildInfo().is_known_game_build ||
+                                                       gameplay::GameplayQol::Instance().GetState().in_level)) {
+        const auto& qst = gameplay::GameplayQol::Instance().GetState();
+        const double t = qst.practice_elapsed_sec;
+        const int mins = static_cast<int>(t / 60.0);
+        const double secs = t - mins * 60.0;
+        const std::string tm = Fmt("%02d:%05.2f", mins, secs);
+        const char* lbl = "TIMER";
+        const float w = pad * 2 + S(14) + Measure(FontId::Small, lbl) + S(8) + Measure(FontId::Heading, "00:00.00");
+        float bx = 0.f, by = 0.f;
+        Place(w, pillH, bx, by);
+        Shadow(bx, by, w, pillH, r, S(6), 60);
+        RoundRect(bx, by, w, pillH, r, Argb(200, 14, 19, 29));
+        Circle(bx + pad + S(4), by + pillH * 0.5f, S(4), qst.practice_timer_running ? kGreen : kAmber);
+        const float lx = bx + pad + S(14);
+        const float lw = Text(FontId::Small, lx, by + (pillH - FontH(FontId::Small)) * 0.5f + S(1), lbl, kTextMuted);
+        Text(FontId::Heading, lx + lw + S(8), by + (pillH - FontH(FontId::Heading)) * 0.5f, tm, kGold);
+    }
+
+    if (!overlay_open && cfg.show_f10_hint && !menu_ever_opened_ && first_frame_time_ >= 0.0 && !menu::Available()) {
+        const double age = Now() - first_frame_time_;
+        const float fade = static_cast<float>(std::clamp(std::min(age / 0.4, (12.0 - age) / 1.0), 0.0, 1.0));
+        if (fade > 0.0f) {
+            alpha_mul_ = fade;
+            const char* key = input::InputManager::HotkeyDisplayName(input::InputManager::Instance().GetHotkeyVk());
+            const char* msg = "Enhanced settings";
+            const float kw = Measure(FontId::Small, key) + S(12);
+            const float w = pad + kw + S(8) + Measure(FontId::Body, msg) + pad;
+            const float h = S(32);
+            Shadow(m, y, w, h, r, S(6), 70);
+            RoundRect(m, y, w, h, r, Argb(215, 14, 19, 29));
+            RoundRect(m + pad, y + S(6), kw, h - S(12), S(4), kGold);
+            Text(FontId::Small, m + pad + S(6), y + (h - FontH(FontId::Small)) * 0.5f, key, Argb(255, 40, 26, 8));
+            Text(FontId::Body, m + pad + kw + S(8), y + (h - FontH(FontId::Body)) * 0.5f, msg, kText);
+            alpha_mul_ = 1.0f;
+        }
+    }
+    if (!overlay_open) DrawTravel(W, H);
+}
+
+// ============================================================================
+// Settings rows per tab
+// ============================================================================
+
+void OverlayRenderer::BuildRows(core::ModConfig& cfg, std::vector<UiRow>& rows) {
+    auto section = [&](const char* title) {
+        UiRow r;
+        r.kind = RowKind::Section;
+        r.label = title;
+        rows.push_back(std::move(r));
+    };
+    auto toggle = [&](const char* label, bool& v, const char* help, bool dimmed = false, const char* tag = nullptr, bool inactive = false) {
+        UiRow r;
+        r.kind = RowKind::Toggle;
+        r.label = label;
+        r.on = v;
+        r.help = help;
+        r.dimmed = dimmed;
+        r.tag = tag;
+        r.tag_inactive = inactive;
+        r.change = [&v](int) { v = !v; };
+        rows.push_back(std::move(r));
+    };
+    auto info = [&](const char* label, std::string value, const char* help = "", D3DCOLOR color = 0) {
+        UiRow r;
+        r.kind = RowKind::Info;
+        r.label = label;
+        r.value = std::move(value);
+        r.help = help;
+        r.value_color = color;
+        rows.push_back(std::move(r));
+    };
+    auto action = [&](const char* label, const char* caption, const char* help, std::function<void(int)> fn) {
+        UiRow r;
+        r.kind = RowKind::Action;
+        r.label = label;
+        r.value = caption;
+        r.help = help;
+        r.change = std::move(fn);
+        rows.push_back(std::move(r));
+    };
+    auto choice = [&](UiRow r) { r.kind = RowKind::Choice; rows.push_back(std::move(r)); };
+
+    auto& plugin = core::PluginMain::Instance();
+    const auto& build = plugin.GetBuildInfo();
+
+    switch (active_tab_) {
+    case OverlayTab::Overview: {
+        const auto lb = core::EvaluateLeaderboardCompatibility(cfg);
+        size_t sigOk = 0;
+        for (const auto& s : plugin.GetSignatureResults()) sigOk += s.validated ? 1 : 0;
+        section("Status");
+        info("Game version", build.build_label, "", build.is_known_game_build ? kText : kAmber);
+        info("Mod mode", build.is_known_game_build ? "Active" : "Safe pass-through",
+             "", build.is_known_game_build ? kGreen : kAmber);
+        info("Leaderboards", lb.leaderboard_compatible ? "Allowed" : "Off while assists are on",
+             "", lb.leaderboard_compatible ? kGreen : kAmber);
+        info("Graphics card", rendering::RenderManager::Instance().GetCapabilities().adapter_description);
+        info("Engine signatures", Fmt("%zu of %zu found", sigOk, plugin.GetSignatureResults().size()),
+             "", sigOk == plugin.GetSignatureResults().size() ? kText : kAmber);
+        section("Menu");
+        toggle("Show menu hint at startup", cfg.show_f10_hint,
+               "Shows a small reminder of the menu key for a few seconds when the game starts.");
+        toggle("Open this menu at startup", cfg.overlay_start_open,
+               "Opens this menu as soon as the game starts. Handy while you are tweaking settings.");
+        break;
+    }
+    case OverlayTab::Display: {
+        static const core::WindowMode kModes[] = {core::WindowMode::Vanilla, core::WindowMode::Exclusive,
+                                                  core::WindowMode::Windowed, core::WindowMode::Borderless};
+        static const char* kModeNames[] = {"Game default", "Fullscreen", "Windowed", "Borderless"};
+        UiRow r;
+        r.label = "Window mode";
+        r.value = kModeNames[static_cast<int>(cfg.window_mode)];
+        r.help = "Borderless keeps the game fullscreen but lets you alt-tab instantly.";
+        r.tag = kTagRestart;
+        r.at_min = cfg.window_mode == kModes[0];
+        r.at_max = cfg.window_mode == kModes[3];
+        r.change = [&cfg](int d) {
+            int i = static_cast<int>(cfg.window_mode);
+            i = d == 0 ? (i + 1) % 4 : std::clamp(i + d, 0, 3);
+            cfg.window_mode = kModes[i];
+        };
+        choice(r);
+
+        static const char* kVsyncNames[] = {"Game default", "On", "Off"};
+        UiRow v;
+        v.label = "Vertical sync";
+        v.value = kVsyncNames[static_cast<int>(cfg.vsync)];
+        v.help = "On removes screen tearing. Off lowers input delay; pair it with a frame-rate cap.";
+        v.tag = kTagRestart;
+        v.at_min = static_cast<int>(cfg.vsync) == 0;
+        v.at_max = static_cast<int>(cfg.vsync) == 2;
+        v.change = [&cfg](int d) {
+            int i = static_cast<int>(cfg.vsync);
+            i = d == 0 ? (i + 1) % 3 : std::clamp(i + d, 0, 2);
+            cfg.vsync = static_cast<core::VSyncMode>(i);
+        };
+        choice(v);
+
+        const auto& mons = display::DisplayManager::Instance().GetMonitors();
+        const int nMon = std::max<int>(1, static_cast<int>(mons.size()));
+        UiRow mo;
+        mo.label = "Monitor";
+        if (cfg.monitor_index >= 0 && cfg.monitor_index < static_cast<int>(mons.size())) {
+            const auto& mi = mons[static_cast<size_t>(cfg.monitor_index)];
+            mo.value = Fmt("%d  \xC2\xB7  %dx%d", cfg.monitor_index + 1, mi.current_width, mi.current_height);
+        } else {
+            mo.value = Fmt("%d of %d", cfg.monitor_index + 1, nMon);
+        }
+        mo.help = "Which display the game opens on.";
+        mo.tag = kTagRestart;
+        mo.at_min = cfg.monitor_index <= 0;
+        mo.at_max = cfg.monitor_index >= nMon - 1;
+        mo.change = [&cfg, nMon](int d) {
+            cfg.monitor_index = d == 0 ? (cfg.monitor_index + 1) % nMon : std::clamp(cfg.monitor_index + d, 0, nMon - 1);
+        };
+        choice(mo);
+
+        toggle("Keep mouse inside the window", cfg.confine_cursor,
+               "Stops the mouse from drifting onto another monitor while you play. Released while this menu is open.");
+        break;
+    }
+    case OverlayTab::Graphics: {
+        const auto& caps = rendering::RenderManager::Instance().GetCapabilities();
+        static const int kMsaa[] = {-1, 0, 2, 4, 8};
+        UiRow a;
+        a.label = "Anti-aliasing";
+        a.value = cfg.msaa_samples < 0 ? "Game default" : (cfg.msaa_samples == 0 ? "Off" : Fmt("%dx MSAA", cfg.msaa_samples));
+        a.help = "Smooths jagged edges. Unsupported levels fall back to the closest your graphics card offers.";
+        a.tag = kTagRestart;
+        FillLimits(a, kMsaa, std::size(kMsaa), cfg.msaa_samples);
+        a.change = [&cfg](int d) { StepOption(cfg.msaa_samples, kMsaa, std::size(kMsaa), d); };
+        choice(a);
+
+        std::vector<int> af = {-1, 2, 4, 8, 16};
+        while (af.size() > 2 && af.back() > static_cast<int>(std::max<uint32_t>(2, caps.max_anisotropy))) af.pop_back();
+        UiRow f;
+        f.label = "Texture filtering";
+        f.value = cfg.anisotropy < 0 ? "Game default" : Fmt("%dx anisotropic", cfg.anisotropy);
+        f.help = "Keeps floors and distant textures sharp at shallow angles. Almost free on modern GPUs.";
+        FillLimits(f, af.data(), af.size(), cfg.anisotropy);
+        f.change = [&cfg, af](int d) { StepOption(cfg.anisotropy, af.data(), af.size(), d); };
+        choice(f);
+        info("GPU maximum", Fmt("%ux anisotropic", caps.max_anisotropy));
+        break;
+    }
+    case OverlayTab::Performance: {
+        const auto& telem = performance::FrameLimiter::Instance().GetTelemetry();
+        static const int kFps[] = {0, 30, 60, 75, 90, 120, 144};
+        UiRow c;
+        c.label = "Frame-rate cap";
+        c.value = cfg.fps_limit <= 0 ? "Off" : Fmt("%d FPS", cfg.fps_limit);
+        c.help = "Limits how fast the game renders. 60 matches the original game's pacing.";
+        FillLimits(c, kFps, std::size(kFps), cfg.fps_limit);
+        c.change = [&cfg](int d) { StepOption(cfg.fps_limit, kFps, std::size(kFps), d); };
+        choice(c);
+
+        static const char* kPacing[] = {"Precise", "Power saving", "None"};
+        UiRow p;
+        p.label = "Frame pacing";
+        p.value = kPacing[static_cast<int>(cfg.frame_pacing)];
+        p.help = "Precise gives the smoothest frame times. Power saving uses less CPU but is a little less even.";
+        p.dimmed = cfg.fps_limit <= 0;
+        p.at_min = static_cast<int>(cfg.frame_pacing) == 0;
+        p.at_max = static_cast<int>(cfg.frame_pacing) == 2;
+        p.change = [&cfg](int d) {
+            int i = static_cast<int>(cfg.frame_pacing);
+            i = d == 0 ? (i + 1) % 3 : std::clamp(i + d, 0, 2);
+            cfg.frame_pacing = static_cast<core::FramePacingMode>(i);
+        };
+        choice(p);
+
+        toggle("FPS counter", cfg.show_fps_counter, "Shows the current frame rate in the top-left corner.");
+        toggle("Frame-time graph", cfg.show_frametime_graph,
+               "Shows recent frame times. Spikes above the lower line are stutters.");
+        section("Right now");
+        info("Average", Fmt("%.1f FPS", telem.avg_fps));
+        info("Frame time", Fmt("%.2f ms  (p95 %.2f ms)", telem.last_frame_ms, telem.p95_frame_ms));
+        break;
+    }
+    case OverlayTab::Camera: {
+        const bool off = !cfg.camera_enabled;
+        toggle("Camera adjustments", cfg.camera_enabled,
+               "Master switch for everything on this page. Off leaves the camera exactly as the game ships.");
+        UiRow f;
+        f.kind = RowKind::Choice;
+        f.label = "Field of view";
+        const int fov = static_cast<int>(std::lround(cfg.fov_degrees));
+        f.value = fov == 100 ? std::string("100\xC2\xB0  (original)") : Fmt("%d\xC2\xB0", fov);
+        f.help = "Wider shows more of the level around Santa. The original game uses 100\xC2\xB0.";
+        f.dimmed = off;
+        f.at_min = cfg.fov_degrees <= 60.5f;
+        f.at_max = cfg.fov_degrees >= 139.5f;
+        f.change = [&cfg](int d) {
+            if (d == 0) d = 1;
+            cfg.fov_degrees = std::clamp(std::round(cfg.fov_degrees / 5.0f) * 5.0f + 5.0f * d, 60.0f, 140.0f);
+        };
+        rows.push_back(std::move(f));
+        toggle("Ultrawide aspect fix", cfg.ultrawide_aspect_fix,
+               "Corrects stretching on 21:9 and wider screens.", off);
+        toggle("Camera recenter key", cfg.camera_recenter_enabled,
+               "Snaps the camera behind Santa with a key press. Waiting on an engine hook.", off, kTagSoon, true);
+        break;
+    }
+    case OverlayTab::Controls: {
+        const bool off = !cfg.controls_enabled;
+        toggle("Input adjustments", cfg.controls_enabled,
+               "Master switch for this page. Off passes controller and mouse input through untouched.");
+        static const float kDz[] = {0.0f, 0.05f, 0.10f, 0.15f, 0.20f, 0.25f, 0.30f, 0.35f, 0.40f};
+        UiRow l;
+        l.label = "Left stick dead zone";
+        l.value = Fmt("%d%%", static_cast<int>(std::lround(cfg.left_stick_deadzone * 100)));
+        l.help = "Raise this if Santa creeps while the stick is untouched; lower it for finer control.";
+        l.dimmed = off;
+        FillLimits(l, kDz, std::size(kDz), cfg.left_stick_deadzone);
+        l.change = [&cfg](int d) { StepOption(cfg.left_stick_deadzone, kDz, std::size(kDz), d); };
+        choice(l);
+        UiRow rz = l;
+        rz.label = "Right stick dead zone";
+        rz.value = Fmt("%d%%", static_cast<int>(std::lround(cfg.right_stick_deadzone * 100)));
+        rz.help = "Raise this if the camera drifts on its own.";
+        FillLimits(rz, kDz, std::size(kDz), cfg.right_stick_deadzone);
+        rz.change = [&cfg](int d) { StepOption(cfg.right_stick_deadzone, kDz, std::size(kDz), d); };
+        choice(rz);
+        static const float kSens[] = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+        UiRow cs;
+        cs.label = "Camera stick speed";
+        cs.value = Fmt("%.2fx", cfg.right_stick_sensitivity);
+        cs.help = "How fast the right stick turns the camera.";
+        cs.dimmed = off;
+        FillLimits(cs, kSens, std::size(kSens), cfg.right_stick_sensitivity);
+        cs.change = [&cfg](int d) { StepOption(cfg.right_stick_sensitivity, kSens, std::size(kSens), d); };
+        choice(cs);
+        toggle("Invert camera horizontal", cfg.invert_camera_x, "Flips left/right on the camera stick.", off);
+        toggle("Invert camera vertical", cfg.invert_camera_y, "Flips up/down on the camera stick.", off);
+        static const float kRumble[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+        UiRow ru;
+        ru.label = "Vibration";
+        ru.value = cfg.rumble_scale <= 0.01f ? std::string("Off") : Fmt("%d%%", static_cast<int>(std::lround(cfg.rumble_scale * 100)));
+        ru.help = "Controller rumble strength.";
+        ru.dimmed = off;
+        FillLimits(ru, kRumble, std::size(kRumble), cfg.rumble_scale);
+        ru.change = [&cfg](int d) { StepOption(cfg.rumble_scale, kRumble, std::size(kRumble), d); };
+        choice(ru);
+        static const float kMouse[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
+        UiRow ms;
+        ms.label = "Mouse sensitivity";
+        ms.value = Fmt("%.2fx", cfg.mouse_sensitivity);
+        ms.help = "Scales mouse camera movement.";
+        ms.dimmed = off;
+        FillLimits(ms, kMouse, std::size(kMouse), cfg.mouse_sensitivity);
+        ms.change = [&cfg](int d) { StepOption(cfg.mouse_sensitivity, kMouse, std::size(kMouse), d); };
+        choice(ms);
+        info("Custom remaps", Fmt("%zu keys, %zu buttons", cfg.key_remaps.size(), cfg.gamepad_button_remaps.size()),
+             "Remaps are edited in scit-enhanced.toml.");
+        break;
+    }
+    case OverlayTab::Gameplay: {
+        const bool off = !cfg.gameplay_enabled;
+        toggle("Gameplay features", cfg.gameplay_enabled,
+               "Master switch for this page. Off plays exactly like the original game.");
+        section("Practice");
+        toggle("Practice timer", cfg.practice_mode, "Shows a run timer in the corner of the screen.", off);
+        if (cfg.practice_mode) {
+            const auto& q = gameplay::GameplayQol::Instance().GetState();
+            action("Timer", q.practice_timer_running ? "Pause" : "Start",
+                   "Starts or pauses the practice timer.",
+                   [](int) { gameplay::GameplayQol::Instance().TogglePracticeTimer(); });
+            action("Reset timer", "Reset", "Sets the practice timer back to zero.",
+                   [](int) { gameplay::GameplayQol::Instance().ResetPracticeTimer(); });
+        }
+        toggle("Restart level key", cfg.quick_restart_enabled,
+               "Restarts the current level (key set in the config, F5 by default).", off);
+        section("Movement assists");
+        toggle("Jump buffering", cfg.jump_buffering,
+               "Replays a jump pressed just before landing (after the double jump).", off);
+        {
+            static const int kJb[] = {80, 100, 120, 160, 200};
+            UiRow r;
+            r.label = "Jump buffer window";
+            r.value = Fmt("%d ms", cfg.jump_buffer_ms);
+            r.help = "How early a jump press still counts.";
+            r.dimmed = off || !cfg.jump_buffering;
+            FillLimits(r, kJb, std::size(kJb), cfg.jump_buffer_ms);
+            r.change = [&cfg](int d) { StepOption(cfg.jump_buffer_ms, kJb, std::size(kJb), d); };
+            choice(r);
+        }
+        toggle("Coyote time", cfg.coyote_time_override,
+               "Lets you jump a moment after running off a ledge.", off);
+        {
+            static const int kCt[] = {100, 150, 200, 250};
+            UiRow r;
+            r.label = "Coyote time window";
+            r.value = cfg.coyote_time_ms == 100 ? std::string("100 ms  (original)") : Fmt("%d ms", cfg.coyote_time_ms);
+            r.help = "How long after leaving a ledge a jump still works.";
+            r.dimmed = off || !cfg.coyote_time_override;
+            FillLimits(r, kCt, std::size(kCt), cfg.coyote_time_ms);
+            r.change = [&cfg](int d) { StepOption(cfg.coyote_time_ms, kCt, std::size(kCt), d); };
+            choice(r);
+        }
+        {
+            static const float kAir[] = {1.0f, 1.25f, 1.5f, 1.75f};
+            UiRow r;
+            r.label = "Air control";
+            r.value = cfg.air_control_scale <= 1.001f ? std::string("1.00x  (original)") : Fmt("%.2fx", cfg.air_control_scale);
+            r.help = "How much you can steer mid-jump.";
+            r.dimmed = off;
+            FillLimits(r, kAir, std::size(kAir), cfg.air_control_scale);
+            r.change = [&cfg](int d) { StepOption(cfg.air_control_scale, kAir, std::size(kAir), d); };
+            choice(r);
+        }
+        toggle("Presents left", cfg.present_tracker, "Counts the presents left in the level.", off);
+        toggle("Infinite lives", cfg.infinite_lives, "A death never costs a life.", off);
+        break;
+    }
+    case OverlayTab::Audio: {
+        section("Volume (on top of the game's own)");
+        for (const auto& ch : audio::GetAudioChannelsSummary()) {
+            UiRow r;
+            r.kind = RowKind::Info;
+            r.label = ch.name;
+            r.value = Fmt("%.0f%%", ch.configured_volume * 100.0f);
+            r.tag = ch.live_hook_verified ? nullptr : "Not found";
+            r.tag_inactive = true;
+            rows.push_back(std::move(r));
+        }
+        section("Change these in Mod Options in the game's menus.");
+        break;
+    }
+    case OverlayTab::Diagnostics: {
+        const auto hookSnap = hooks::HookManager::Instance().GetSnapshot();
+        info("Active hooks", Fmt("%zu", hookSnap.size()));
+        info("Loaded modules", Fmt("%zu", build.modules.size()));
+        section("Engine signatures");
+        if (plugin.GetSignatureResults().empty()) {
+            info("None scanned", "Unknown game build, safe mode", "", kAmber);
+        }
+        for (const auto& sig : plugin.GetSignatureResults()) {
+            info(sig.name.c_str(), sig.validated ? Fmt("OK  (0x%X)", static_cast<unsigned>(sig.rva)) : std::string("Not found"),
+                 "", sig.validated ? kGreen : kRed);
+        }
+        section("Report");
+        action("Diagnostic report", "Export", "Writes scit-enhanced-diag.txt next to the game. Attach it to bug reports.",
+               [this, &plugin](int) {
+                   const bool ok = plugin.ExportDiagnostics();
+                   SetStatus(ok ? "Saved scit-enhanced-diag.txt" : "Could not write the diagnostic report", ok);
+               });
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+// ============================================================================
+// Settings window
+// ============================================================================
+
+void OverlayRenderer::DrawMenu(core::ModConfig& cfg, float W, float H) {
+    auto in = input::InputManager::Instance().ConsumeFrameInput();
+    if (in.from_gamepad && (in.key_up || in.key_down || in.key_left || in.key_right || in.key_enter ||
+                            in.key_tab_next || in.key_tab_prev)) {
+        used_gamepad_ = true;
+    } else if (in.mouse_moved || in.mouse_clicked || (!in.from_gamepad && (in.key_up || in.key_down || in.key_enter))) {
+        used_gamepad_ = false;
+    }
+
+    // Window client coords -> back buffer pixels
+    if (in.mouse_x >= 0 && in.client_w > 0 && in.client_h > 0) {
+        mouse_x_ = static_cast<float>(in.mouse_x) * W / static_cast<float>(in.client_w);
+        mouse_y_ = static_cast<float>(in.mouse_y) * H / static_cast<float>(in.client_h);
+    } else if (in.mouse_x >= 0) {
+        mouse_x_ = static_cast<float>(in.mouse_x);
+        mouse_y_ = static_cast<float>(in.mouse_y);
+    }
+    const float mx = mouse_x_, my = mouse_y_;
+    const bool click = in.mouse_clicked;
+    auto hit = [&](float x, float y, float w, float h) { return mx >= x && mx < x + w && my >= y && my < y + h; };
+
+    const double t = Now() - open_time_;
+    const float fadeIn = static_cast<float>(std::clamp(t / 0.12, 0.0, 1.0));
+
+    // Dim the game behind the window
+    alpha_mul_ = fadeIn;
+    Rect(0, 0, W, H, Argb(120, 4, 7, 12));
+
+    // Window geometry
+    const float pw = S(860), ph = S(600);
+    const float px = std::round((W - pw) * 0.5f);
+    const float py = std::round((H - ph) * 0.5f + (1.0f - fadeIn) * S(10));
+    const float rad = S(14);
+    const float headerH = S(66);
+    const float footerH = S(54);
+
+    Shadow(px, py, pw, ph, rad, S(26), 150);
+    RoundRect(px, py, pw, ph, rad, kPanelTop, kPanelBot);
+
+    // Header (rounded top, square bottom)
+    RoundRect(px, py, pw, headerH + rad, rad, kHeaderTop, kHeaderBot);
+    RectV(px, py + headerH, pw, rad, Lerp(kPanelTop, kPanelBot, headerH / ph), Lerp(kPanelTop, kPanelBot, (headerH + rad) / ph));
+    Rect(px, py + headerH - S(2), pw, S(2), kGold);
+
+    const float titleX = px + S(24);
+    Text(FontId::Title, titleX, py + S(9), "HD Enhanced", kText);
+    Text(FontId::Small, titleX, py + S(9) + FontH(FontId::Title) - S(2),
+         "Santa Claus in Trouble  \xC2\xB7  v" SCIT_ENHANCED_VERSION, Argb(255, 246, 206, 196));
+
+    // Close button
+    const float cbS = S(30);
+    const float cbX = px + pw - S(16) - cbS, cbY = py + (headerH - cbS) * 0.5f - S(1);
+    const bool cbHover = hit(cbX, cbY, cbS, cbS);
+    if (cbHover) RoundRect(cbX, cbY, cbS, cbS, S(8), Argb(70, 255, 255, 255));
+    const char* xglyph = "\xC3\x97"; // ×
+    Text(FontId::Title, cbX + (cbS - Measure(FontId::Title, xglyph)) * 0.5f, cbY + (cbS - FontH(FontId::Title)) * 0.5f, xglyph, kText);
+    if (cbHover && click) {
+        input::InputManager::Instance().SetOverlayOpen(false);
+        return;
+    }
+
+    // Status chips
+    {
+        const auto& build = core::PluginMain::Instance().GetBuildInfo();
+        const auto lb = core::EvaluateLeaderboardCompatibility(cfg);
+        float cx = cbX - S(12);
+        auto chip = [&](const char* text, D3DCOLOR dot) {
+            const float w = S(26) + Measure(FontId::Small, text) + S(12);
+            const float h = S(26);
+            cx -= w;
+            const float cy = py + (headerH - h) * 0.5f - S(1);
+            RoundRect(cx, cy, w, h, h * 0.5f, Argb(90, 0, 0, 0));
+            Circle(cx + S(13), cy + h * 0.5f, S(4), dot);
+            Text(FontId::Small, cx + S(23), cy + (h - FontH(FontId::Small)) * 0.5f, text, kText);
+            cx -= S(8);
+        };
+        chip(build.is_known_game_build ? "Active" : "Safe mode", build.is_known_game_build ? kGreen : kAmber);
+        if (!lb.leaderboard_compatible) chip("Leaderboards off", kAmber);
+    }
+
+    // ---- sidebar
+    const float sbX = px + S(14), sbY = py + headerH + S(14);
+    const float sbW = S(188);
+    const float tabH = S(38), tabGap = S(4);
+    const int nTabs = static_cast<int>(OverlayTab::Count);
+    for (int i = 0; i < nTabs; ++i) {
+        const float ty = sbY + i * (tabH + tabGap);
+        const bool active = static_cast<int>(active_tab_) == i;
+        const bool hov = hit(sbX, ty, sbW, tabH);
+        if (active) {
+            RoundRect(sbX, ty, sbW, tabH, S(8), kRowSel);
+            RoundRect(sbX, ty + S(9), S(4), tabH - S(18), S(2), kGold);
+        } else if (hov) {
+            RoundRect(sbX, ty, sbW, tabH, S(8), kRowHover);
+        }
+        Text(FontId::Body, sbX + S(16), ty + (tabH - FontH(FontId::Body)) * 0.5f, kTabNames[i],
+             active ? kText : (hov ? Argb(255, 210, 218, 230) : kTextMuted));
+        if (hov && click) active_tab_ = static_cast<OverlayTab>(i);
+    }
+    const int tabSteps = in.key_tab_next - in.key_tab_prev;
+    if (tabSteps != 0) {
+        active_tab_ = static_cast<OverlayTab>(((static_cast<int>(active_tab_) + tabSteps) % nTabs + nTabs) % nTabs);
+    }
+    // vertical divider
+    Rect(sbX + sbW + S(13), py + headerH + S(14), std::max(1.0f, S(1)), ph - headerH - footerH - S(28), Argb(255, 34, 44, 62));
+
+    // ---- content
+    const int tabIdx = static_cast<int>(active_tab_);
+    std::vector<UiRow> rows;
+    BuildRows(cfg, rows);
+
+    const float cX = sbX + sbW + S(28);
+    const float cW = px + pw - S(22) - cX;
+    float cy = py + headerH + S(14);
+    Text(FontId::Heading, cX, cy, kTabNames[tabIdx], kText);
+    cy += FontH(FontId::Heading) + S(2);
+    Text(FontId::Small, cX, cy, Fit(FontId::Small, kTabBlurbs[tabIdx], cW), kTextMuted);
+    cy += FontH(FontId::Small) + S(12);
+
+    const float helpH = S(48);
+    const float listTop = cy;
+    const float listBottom = py + ph - footerH - helpH - S(12);
+    const float rowH = S(38), sectionH = S(28), rowGap = S(3);
+
+    // Selection: keep on a selectable row
+    int& sel = selected_[tabIdx];
+    int& first = first_row_[tabIdx];
+    const int nRows = static_cast<int>(rows.size());
+    auto selectable = [&](int i) { return i >= 0 && i < nRows && rows[static_cast<size_t>(i)].Selectable(); };
+    if (!selectable(sel)) {
+        int fix = -1;
+        for (int i = std::clamp(sel, 0, std::max(0, nRows - 1)); i < nRows; ++i) if (selectable(i)) { fix = i; break; }
+        if (fix < 0) for (int i = std::min(sel, nRows - 1); i >= 0; --i) if (selectable(i)) { fix = i; break; }
+        sel = fix;
+    }
+    auto moveSel = [&](int dir) {
+        if (sel < 0) return;
+        int i = sel;
+        for (int n = 0; n < nRows; ++n) {
+            i = (i + dir + nRows) % nRows;
+            if (selectable(i)) { sel = i; return; }
+        }
+    };
+    for (int k = 0; k < in.key_down; ++k) moveSel(+1);
+    for (int k = 0; k < in.key_up; ++k) moveSel(-1);
+
+    // Scrolling (whole rows)
+    auto heightOf = [&](int i) { return rows[static_cast<size_t>(i)].kind == RowKind::Section ? sectionH : rowH; };
+    auto lastVisibleFrom = [&](int start) {
+        float yy = listTop;
+        int last = start - 1;
+        for (int i = start; i < nRows; ++i) {
+            yy += heightOf(i);
+            if (yy > listBottom + 0.5f) break;
+            last = i;
+            yy += rowGap;
+        }
+        return last;
+    };
+    first = std::clamp(first - in.wheel_steps, 0, std::max(0, nRows - 1));
+    if (in.wheel_steps == 0 && sel >= 0) {
+        if (sel < first) first = sel;
+        while (first < sel && lastVisibleFrom(first) < sel) ++first;
+        // keep the section header above the first selectable row visible
+        if (first > 0 && first == sel && rows[static_cast<size_t>(first - 1)].kind == RowKind::Section) --first;
+    }
+    while (first > 0 && lastVisibleFrom(first - 1) >= nRows - 1) --first; // don't leave blank space at the end
+    const int lastVis = lastVisibleFrom(first);
+
+    bool changed = false;
+    auto apply = [&](UiRow& r, int dir) {
+        if (r.change) {
+            r.change(dir);
+            if (r.kind != RowKind::Action) changed = true;
+        }
+    };
+
+    float ry = listTop;
+    for (int i = first; i <= lastVis; ++i) {
+        UiRow& r = rows[static_cast<size_t>(i)];
+        const float h = heightOf(i);
+        if (r.kind == RowKind::Section) {
+            Text(FontId::Small, cX + S(2), ry + h - FontH(FontId::Small) - S(4), r.label, kGold);
+            ry += h + rowGap;
+            continue;
+        }
+        const bool hov = hit(cX, ry, cW, h);
+        if (hov && in.mouse_moved && r.Selectable()) sel = i;
+        const bool isSel = (i == sel);
+        if (isSel) {
+            RoundRect(cX, ry, cW, h, S(8), kRowSel);
+            RoundRect(cX, ry + S(10), S(4), h - S(20), S(2), kGold);
+        } else if (hov && r.Selectable()) {
+            RoundRect(cX, ry, cW, h, S(8), kRowHover);
+        }
+
+        const float dimMul = r.dimmed ? 0.55f : 1.0f;
+        const D3DCOLOR labelCol = WithAlpha(r.kind == RowKind::Info ? kTextMuted : kText, dimMul);
+        const float textY = ry + (h - FontH(FontId::Body)) * 0.5f;
+
+        // Right-hand control geometry
+        const float ctrlR = cX + cW - S(14);
+        float ctrlW = 0;
+        if (r.kind == RowKind::Toggle) ctrlW = S(46);
+        else if (r.kind == RowKind::Choice) ctrlW = S(216);
+        else if (r.kind == RowKind::Action) ctrlW = std::max(S(96), Measure(FontId::Body, r.value) + S(32));
+        else ctrlW = std::min(cW * 0.55f, Measure(FontId::Body, r.value));
+
+        // Label + tag chip
+        const float labelMax = cW - S(28) - ctrlW - S(16);
+        float lw = Text(FontId::Body, cX + S(16), textY, Fit(FontId::Body, r.label, labelMax), labelCol);
+        if (r.tag && lw + S(16) + Measure(FontId::Small, r.tag) + S(16) < labelMax) {
+            const float tw = Measure(FontId::Small, r.tag) + S(14);
+            const float th = S(20);
+            const float tx = cX + S(16) + lw + S(10);
+            const float tyy = ry + (h - th) * 0.5f;
+            RoundRect(tx, tyy, tw, th, th * 0.5f, WithAlpha(r.tag_inactive ? kTagInactiveBg : kTagRestartBg, dimMul));
+            Text(FontId::Small, tx + S(7), tyy + (th - FontH(FontId::Small)) * 0.5f, r.tag,
+                 WithAlpha(r.tag_inactive ? Argb(255, 186, 194, 208) : Argb(255, 200, 222, 255), dimMul));
+        }
+
+        switch (r.kind) {
+        case RowKind::Toggle: {
+            const float tw = S(46), th = S(24);
+            const float tx = ctrlR - tw, ty = ry + (h - th) * 0.5f;
+            RoundRect(tx, ty, tw, th, th * 0.5f, WithAlpha(r.on ? kToggleOn : kToggleOff, dimMul));
+            const float kr = th * 0.5f - S(3);
+            const float kx = r.on ? tx + tw - th * 0.5f : tx + th * 0.5f;
+            Circle(kx, ty + th * 0.5f, kr, WithAlpha(Argb(255, 250, 250, 252), dimMul));
+            const char* st = r.on ? "On" : "Off";
+            Text(FontId::Small, tx - S(10) - Measure(FontId::Small, st), ry + (h - FontH(FontId::Small)) * 0.5f, st,
+                 WithAlpha(r.on ? kText : kTextMuted, dimMul));
+            if (hov && click) { apply(r, 0); sel = i; }
+            break;
+        }
+        case RowKind::Choice: {
+            const float cw = ctrlW, ch = S(30);
+            const float bx = ctrlR - cw, by = ry + (h - ch) * 0.5f;
+            RoundRect(bx, by, cw, ch, S(7), WithAlpha(isSel ? Argb(255, 22, 30, 44) : Argb(255, 28, 37, 54), dimMul));
+            const float arrowW = S(30);
+            const bool hl = hit(bx, by, arrowW, ch);
+            const bool hr = hit(bx + cw - arrowW, by, arrowW, ch);
+            const char* la = "\xE2\x80\xB9"; // ‹
+            const char* ra = "\xE2\x80\xBA"; // ›
+            const D3DCOLOR arrowOn = isSel || hov ? kGold : kTextMuted;
+            const D3DCOLOR lc = WithAlpha(r.at_min ? kTextDim : (hl ? kText : arrowOn), dimMul * (r.at_min ? 0.6f : 1.0f));
+            const D3DCOLOR rc = WithAlpha(r.at_max ? kTextDim : (hr ? kText : arrowOn), dimMul * (r.at_max ? 0.6f : 1.0f));
+            Text(FontId::Title, bx + (arrowW - Measure(FontId::Title, la)) * 0.5f, by + (ch - FontH(FontId::Title)) * 0.5f - S(1), la, lc);
+            Text(FontId::Title, bx + cw - arrowW + (arrowW - Measure(FontId::Title, ra)) * 0.5f, by + (ch - FontH(FontId::Title)) * 0.5f - S(1), ra, rc);
+            const std::string val = Fit(FontId::Body, r.value, cw - arrowW * 2);
+            Text(FontId::Body, bx + (cw - Measure(FontId::Body, val)) * 0.5f, by + (ch - FontH(FontId::Body)) * 0.5f, val,
+                 WithAlpha(kText, dimMul));
+            if (hov && click) {
+                sel = i;
+                if (hl) apply(r, -1);
+                else if (hr) apply(r, +1);
+                else apply(r, 0);
+            }
+            break;
+        }
+        case RowKind::Action: {
+            const float bw = ctrlW, bh = S(28);
+            const float bx = ctrlR - bw, by = ry + (h - bh) * 0.5f;
+            const bool bhov = hit(bx, by, bw, bh);
+            RoundRect(bx, by, bw, bh, S(7), isSel || bhov ? Argb(255, 200, 150, 64) : Argb(255, 58, 72, 96));
+            Text(FontId::Body, bx + (bw - Measure(FontId::Body, r.value)) * 0.5f, by + (bh - FontH(FontId::Body)) * 0.5f,
+                 r.value, isSel || bhov ? Argb(255, 34, 22, 6) : kText);
+            if (hov && click) { apply(r, 0); sel = i; }
+            break;
+        }
+        case RowKind::Info: {
+            const std::string val = Fit(FontId::Body, r.value, ctrlW + S(1));
+            Text(FontId::Body, ctrlR - Measure(FontId::Body, val), textY, val, r.value_color ? r.value_color : kText);
+            break;
+        }
+        default:
+            break;
+        }
+        ry += h + rowGap;
+    }
+
+    // Keyboard / pad changes on the selected row
+    if (sel >= 0 && sel < nRows) {
+        UiRow& r = rows[static_cast<size_t>(sel)];
+        for (int k = 0; k < in.key_left; ++k) apply(r, r.kind == RowKind::Choice ? -1 : 0);
+        for (int k = 0; k < in.key_right; ++k) apply(r, r.kind == RowKind::Choice ? +1 : 0);
+        for (int k = 0; k < in.key_enter; ++k) apply(r, 0);
+    }
+    if (changed) MarkChanged(cfg);
+
+    // Scrollbar (only when the page doesn't fit)
+    if (first > 0 || lastVis < nRows - 1) {
+        float total = 0, before = 0, shown = 0;
+        for (int i = 0; i < nRows; ++i) {
+            const float hh = heightOf(i) + rowGap;
+            total += hh;
+            if (i < first) before += hh;
+            else if (i <= lastVis) shown += hh;
+        }
+        const float trackX = cX + cW + S(8), trackW = S(4);
+        const float trackH = listBottom - listTop;
+        RoundRect(trackX, listTop, trackW, trackH, trackW * 0.5f, Argb(255, 30, 40, 58));
+        const float thumbH = std::max(S(24), trackH * shown / total);
+        const float thumbY = listTop + (trackH - thumbH) * (before / std::max(1.0f, total - shown));
+        RoundRect(trackX, std::min(thumbY, listBottom - thumbH), trackW, thumbH, trackW * 0.5f, Argb(255, 120, 134, 158));
+    }
+
+    // Help card for the selected row
+    {
+        const float hy = py + ph - footerH - helpH - S(4);
+        RoundRect(cX, hy, cW, helpH, S(8), kCard);
+        const char* help = (sel >= 0 && sel < nRows && rows[static_cast<size_t>(sel)].help && *rows[static_cast<size_t>(sel)].help)
+                               ? rows[static_cast<size_t>(sel)].help
+                               : (tabIdx == static_cast<int>(OverlayTab::Overview)
+                                      ? "Changes apply right away unless marked Restart. Press Save to keep them for next time."
+                                      : kTabBlurbs[tabIdx]);
+        const float lineH = std::round(FontH(FontId::Small) * 1.15f);
+        const int lines = std::max(1, std::min(2, static_cast<int>(Measure(FontId::Small, help) / (cW - S(28))) + 1));
+        TextWrapped(FontId::Small, cX + S(14), hy + (helpH - lines * lineH) * 0.5f, cW - S(28), help, Argb(255, 196, 206, 222), 2);
+    }
+
+    // ---- footer
+    const float fy = py + ph - footerH;
+    Rect(px + S(14), fy, pw - S(28), std::max(1.0f, S(1)), Argb(255, 34, 44, 62));
+    {
+        // key hints
+        struct Hint { const char* key; const char* what; };
+        static const Hint kKb[] = {{"\xE2\x86\x91\xE2\x86\x93", "Select"}, {"\xE2\x86\x90\xE2\x86\x92", "Change"},
+                                   {"Tab", "Page"}, {"Esc", "Close"}};
+        static const Hint kPad[] = {{"D-pad", "Select / change"}, {"A", "Toggle"}, {"LB RB", "Page"}, {"B", "Close"}};
+        const Hint* hints = used_gamepad_ ? kPad : kKb;
+        float hx = px + S(22);
+        const float kh = S(22);
+        const float ky = fy + (footerH - kh) * 0.5f;
+        for (int i = 0; i < 4; ++i) {
+            const float kw = Measure(FontId::Small, hints[i].key) + S(14);
+            RoundRect(hx, ky, kw, kh, S(5), Argb(255, 44, 56, 78));
+            Text(FontId::Small, hx + S(7), ky + (kh - FontH(FontId::Small)) * 0.5f, hints[i].key, kText);
+            hx += kw + S(6);
+            hx += Text(FontId::Small, hx, ky + (kh - FontH(FontId::Small)) * 0.5f, hints[i].what, kTextMuted) + S(16);
+        }
+
+        // Save button
+        const char* saveLbl = dirty_ ? "Save changes" : "Saved";
+        const float bw = Measure(FontId::Body, saveLbl) + S(36), bh = S(32);
+        const float bx = px + pw - S(22) - bw, by = fy + (footerH - bh) * 0.5f;
+        const bool bhov = hit(bx, by, bw, bh);
+        if (dirty_) {
+            RoundRect(bx, by, bw, bh, S(8), bhov ? Argb(255, 250, 206, 112) : Argb(255, 236, 186, 88),
+                      bhov ? Argb(255, 228, 170, 70) : Argb(255, 206, 150, 56));
+            Text(FontId::Body, bx + S(18), by + (bh - FontH(FontId::Body)) * 0.5f, saveLbl, Argb(255, 40, 24, 6));
+        } else {
+            RoundRect(bx, by, bw, bh, S(8), Argb(255, 34, 44, 62));
+            Text(FontId::Body, bx + S(18), by + (bh - FontH(FontId::Body)) * 0.5f, saveLbl, kTextMuted);
+        }
+        if (bhov && click && dirty_) {
+            const bool saved = core::PluginMain::Instance().SaveConfig();
+            if (saved) {
+                saved_snapshot_ = core::SerializeConfigToml(cfg);
+                dirty_ = false;
+            }
+            SetStatus(saved ? "Settings saved" : "Could not save scit-enhanced.toml", saved);
+        }
+
+        // Toast left of the button
+        const double age = Now() - status_time_;
+        if (!status_text_.empty() && age < 3.5) {
+            const float a = static_cast<float>(std::clamp((3.5 - age) / 0.5, 0.0, 1.0));
+            const float sw = Measure(FontId::Small, status_text_);
+            const float saved = alpha_mul_;
+            alpha_mul_ *= a;
+            Text(FontId::Small, bx - S(14) - sw, fy + (footerH - FontH(FontId::Small)) * 0.5f, status_text_,
+                 status_good_ ? kGreen : kRed);
+            alpha_mul_ = saved;
+        } else if (dirty_) {
+            const char* note = "Unsaved changes";
+            Text(FontId::Small, bx - S(14) - Measure(FontId::Small, note), fy + (footerH - FontH(FontId::Small)) * 0.5f, note, kAmber);
+        }
+    }
+
+    // Cursor on top of everything (works in exclusive fullscreen, where the OS cursor is hidden)
+    alpha_mul_ = 1.0f;
+    if (mx >= 0 && my >= 0 && !used_gamepad_) {
+        const float x0 = std::round(mx - cursor_hot_x_), y0 = std::round(my - cursor_hot_y_);
+        Quad(x0, y0, x0 + cursor_.w, y0 + cursor_.h, cursor_.u0, cursor_.v0, cursor_.u1, cursor_.v1, 0xFFFFFFFF, 0xFFFFFFFF);
+    }
+}
+
+} // namespace scit::overlay
