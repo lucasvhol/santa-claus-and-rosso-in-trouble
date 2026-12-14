@@ -12,7 +12,7 @@ namespace scit::rendering::world_camera {
 namespace {
 
 struct Mat { float m[16]; };   // row-vector convention: clip = p * M
-struct Cand { Mat mat; int reg; };
+struct Cand { Mat mat; int reg; const float* src; };
 constexpr int kMaxCands = 256;
 Cand g_cands[kMaxCands];
 int g_numCands = 0;
@@ -31,6 +31,19 @@ int g_vpReg = -1, g_vpLayout = -1;
 double g_vpFrames = 0;
 bool g_loggedVP = false, g_loggedNoVP = false;
 int g_framesNoVP = 0;
+// v11.5: where the game keeps that matrix (the upload's source, if not on the stack): read every frame, so
+// it is there even when no effect uploads it.
+const float* g_vpSrc = nullptr;
+int g_vpSrcLayout = 0;
+bool OnStack(const void* p) {
+    const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+    return p >= tib->StackLimit && p < tib->StackBase;
+}
+bool ReadMat(const float* src, Mat& m) {
+    __try { memcpy(m.m, src, sizeof m.m); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    for (float f : m.m) if (!std::isfinite(f)) return false;
+    return true;
+}
 
 bool g_calibrated = false;
 Mat g_proj{};                    // measured projection
@@ -105,7 +118,12 @@ void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count) {
             bool dup = false;
             for (int i = 0; i < g_numCands && !dup; ++i)
                 dup = g_cands[i].reg == int(start + k) && !memcmp(g_cands[i].mat.m, data + k * 4, sizeof(Mat));
-            if (!dup) { memcpy(g_cands[g_numCands].mat.m, data + k * 4, sizeof(Mat)); g_cands[g_numCands].reg = int(start + k); ++g_numCands; }
+            if (!dup) {
+                memcpy(g_cands[g_numCands].mat.m, data + k * 4, sizeof(Mat));
+                g_cands[g_numCands].reg = int(start + k);
+                g_cands[g_numCands].src = data + k * 4;
+                ++g_numCands;
+            }
         } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
     }
 }
@@ -173,6 +191,11 @@ void OnFrameEnd(const core::ModConfig&) {
                 if (diag && pass == 1) continue;   // the dump lists every candidate
                 g_vp = r;
                 g_haveVP = true;
+                if (g_cands[i].src != g_vpSrc && !OnStack(g_cands[i].src)) {
+                    g_vpSrc = g_cands[i].src;
+                    g_vpSrcLayout = layout;
+                    Log("the game keeps its camera matrix at a fixed place: read every frame from now on");
+                }
                 // v11.3: the game uploads this matrix only for some effects (the gift finder's sparkles...):
                 // keep its projection part (view^-1 x it), so the camera object's view carries on without it.
                 {
@@ -203,6 +226,16 @@ void OnFrameEnd(const core::ModConfig&) {
                     g_loggedVP = true;
                 }
             }
+        if (!found && g_vpSrc) {   // not uploaded this frame: read it where the game keeps it
+            Mat m{};
+            if (ReadMat(g_vpSrc, m)) {
+                const Mat r = g_vpSrcLayout ? Transposed(m) : m;
+                float c[4];
+                const float v[4] = { santa.x, santa.y + 1.f, santa.z, 1.f };
+                for (int j = 0; j < 4; ++j) { c[j] = 0.f; for (int k = 0; k < 4; ++k) c[j] += v[k] * r.m[k * 4 + j]; }
+                if (!haveSanta || (c[3] > 1.f && c[3] < 60.f)) { g_vp = r; g_haveVP = true; g_framesNoVP = 0; found = true; }
+            }
+        }
         if (!found && ++g_framesNoVP > 30) g_haveVP = false;   // a moment without it keeps the last one
         if (!found && g_framesNoVP == 300 && !g_loggedNoVP) {
             g_loggedNoVP = true;
@@ -225,7 +258,7 @@ void OnFrameEnd(const core::ModConfig&) {
         void* lvl = game::Level();
         if (lvl != nudgeLevel) { nudgeLevel = lvl; nudges = 0; nudgeAt = GetTickCount64() + 1500; }
         game::Vec3 feet{};
-        if (!g_calibrated && !g_haveVP && nudges < 3 && GetTickCount64() >= nudgeAt && game::GetPos(feet)) {
+        if (!g_haveVP && !g_vpSrc && nudges < 3 && GetTickCount64() >= nudgeAt && game::GetPos(feet)) {
             ++nudges;
             nudgeAt = GetTickCount64() + 2000;
             game::SpawnPresentSparkle({ feet.x, feet.y + 0.5f, feet.z }, 0);
@@ -272,7 +305,7 @@ bool MeasureProjection(const float eye[3], const float target[3], const float up
     return ok;
 }
 
-bool Ready() { return g_haveVP || (g_haveView && (g_calibrated || g_framesWithout >= 180)); }
+bool Ready() { return g_haveVP; }
 
 bool Project(const game::Vec3& p, float W, float H, float& x, float& y, bool* onScreen) {
     if (H > 0.f) g_aspect = W / H;
