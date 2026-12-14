@@ -11,7 +11,7 @@ Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** 
    ```powershell
    .\install.ps1 -DryRun
    ```
-3. Install `d3d9.dll`, `scit-random.exe` (builds Random chapters) and `scit-enhanced.toml` into the game directory:
+3. Install `d3d9.dll`, `scit-levels.exe` (builds the Hard chapters) and `scit-enhanced.toml` into the game directory:
    ```powershell
    .\install.ps1
    ```
@@ -19,8 +19,11 @@ Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** 
    applies right away (screen mode and vsync included) and is saved when you leave the window.
    The mod writes edited copies of the game's menu files to `bin_win32\ui\` at startup; the game's
    paks are never changed. (`F10` opens the old settings overlay only if the native menu could not be set up.)
-   The chapter select has a **Random** row: a new four-level chapter made from the game's own levels, built
-   in the background by `scit-random.exe` and written to `bin_win32\levels` and `bin_win32\textures`.
+   The chapter select has a **Hard** row: harder versions of the five chapters (longer levels with a stretch
+   of a sibling level put in, wider gaps, presents off the beaten path, more creatures, fewer checkpoints),
+   the same for every player. `scit-levels.exe` builds them once in the background (a few minutes at idle
+   priority) into `bin_win32\hard`. In Time Attack, "Race your best run" shows your best run as a ghost
+   marker.
 5. To revert cleanly without touching saves or original archives:
    ```powershell
    .\uninstall.ps1 -GameDir "<path-to-game>"

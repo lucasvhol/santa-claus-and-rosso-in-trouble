@@ -76,6 +76,8 @@ add_library(scit_core STATIC
     native/gameplay/moves.cpp
     native/gameplay/modes.cpp
     native/gameplay/random_chapter.cpp
+    native/gameplay/ghost.cpp
+    native/rendering/world_camera.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp
     native/overlay/overlay_renderer.cpp
@@ -137,7 +139,7 @@ add_test(NAME d3d9_harness_headless COMMAND d3d9_harness --headless)
 add_executable(scit_level_tool tools/level_tool.cpp)
 target_link_libraries(scit_level_tool PRIVATE scit_core)
 
-# v9: builds one Random chapter in its own process (installed next to d3d9.dll as scit-random.exe).
+# v9: builds level sets (v10: Hard chapters; Random off) in its own process, installed next to d3d9.dll as scit-levels.exe.
 add_executable(scit_random_builder tools/random_builder.cpp)
 target_link_libraries(scit_random_builder PRIVATE scit_random)
-set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-random")
+set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-levels")

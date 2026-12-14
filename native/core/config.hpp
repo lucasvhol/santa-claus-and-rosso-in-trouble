@@ -105,6 +105,7 @@ struct ModConfig {
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
+    bool ta_ghost = true;          // v10: Time Attack shows the level's best run as a ghost marker
     bool AnyExperimental() const {
         return experimental && (exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide ||
                                 exp_low_gravity || exp_ledge_grab || exp_slide || exp_wall_run || exp_sack_attack);

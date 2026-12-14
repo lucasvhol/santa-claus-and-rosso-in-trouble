@@ -81,6 +81,10 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
+bool     g_hardOnly = false;          // v10: opened from the chapter select's "Hard" row: the Hard page only
+void*    g_hardDesk = nullptr;        // the chapter select's desk and argument, for starting episode 6
+int      g_hardArg = 0;
+void StartHardChapter(int c);
 double   g_openedAt = 0;
 std::atomic<WORD> g_pad{ 0 };
 std::atomic<bool> g_hold{ false };          // the key that closed the window is still down
@@ -115,7 +119,7 @@ struct Row {
     bool display = false;                   // needs the device reset (applied shortly after the last change)
     bool action = false;                    // runs something; the window closes
 };
-struct Page { const wchar_t* name; std::vector<Row> rows; };
+struct Page { const wchar_t* name; std::vector<Row> rows; bool hardList = false; };
 
 std::wstring OnOff(bool b) { return b ? L"On" : L"Off"; }
 int Wrap(int i, int n) { return ((i % n) + n) % n; }
@@ -238,6 +242,11 @@ std::vector<Page> BuildPages() {
         for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
         pg.rows.push_back(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }));
         pg.rows.push_back(Row{ L"Goal", [&c] { return std::wstring(gameplay::modes::Goal(c.game_mode)); }, [](int) {} });
+        {   // v10: the level's best Time Attack run as a ghost marker
+            Row ghostRow = Toggle(L"Race your best run", c.ta_ghost);
+            ghostRow.visible = [&c] { return c.game_mode == 3; };
+            pg.rows.push_back(ghostRow);
+        }
         pg.rows.push_back(MovementRow(c));
         pg.rows.push_back(SpeedRow(c));
         pg.rows.push_back(Toggle(L"Dash (RB/Shift)", c.dash_enabled));
@@ -250,8 +259,21 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
-    // -- Random chapter (v9) --
+    // -- Hard chapters (v10): only from the chapter select's "Hard" row --
     {
+        Page pg{ L"Hard chapters", {}, true };
+        static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
+        for (int ch = 1; ch <= 5; ++ch) {
+            Row r{ kHardNames[ch], [ch] { return gameplay::random_chapter::HardStatus(ch); }, [ch](int) { StartHardChapter(ch); } };
+            r.action = true;
+            pg.rows.push_back(r);
+        }
+        pg.rows.push_back(Row{ L"Hard levels", [] { return std::wstring(L"Longer, wider gaps, fewer checkpoints"); }, [](int) {} });
+        p.push_back(std::move(pg));
+    }
+
+    // -- Random chapter (v9; off in v10) --
+    if (gameplay::random_chapter::RandomEnabled()) {
         Page pg{ L"Random chapter", {} };
         pg.rows.push_back(Choice(L"Random plays", { L"A new chapter", L"The last one again" }, [&c] { return c.random_replay ? 1 : 0; },
                                  [&c](int i) { c.random_replay = i == 1; }));
@@ -477,7 +499,14 @@ void Refresh() {
     swprintf_s(buf, L"Mod Options  -  %ls", page.name);
     SetText(kTitle, buf);
     SetText(kLabel0, L"Page");
-    swprintf_s(buf, L"%ls  %d/%d", page.name, g_page + 1, int(Pages().size()));
+    int shownPages = 0, myIndex = 0;
+    for (size_t i = 0; i < Pages().size(); ++i) {
+        if (Pages()[i].hardList) continue;
+        ++shownPages;
+        if (int(i) <= g_page) myIndex = shownPages;
+    }
+    if (g_hardOnly) swprintf_s(buf, L"%ls", page.name);
+    else swprintf_s(buf, L"%ls  %d/%d", page.name, myIndex, shownPages);
     SetText(kValue0, buf);
     for (int r = 1; r < kNativeRows; ++r) {
         const Row* row = size_t(r - 1) < g_shown.size() ? g_shown[size_t(r - 1)] : nullptr;
@@ -488,11 +517,16 @@ void Refresh() {
         SetText(kValue0 + r, row->value());
     }
     ShowElem(kNote, true);
-    SetText(kNote, L"LB / RB or Q / E: page");
+    SetText(kNote, g_hardOnly ? L"Pick a chapter - B / Esc: back" : L"LB / RB or Q / E: page");
 }
 
 void ChangePage(int dir) {
-    g_page = Wrap(g_page + dir, int(Pages().size()));
+    if (g_hardOnly) return;
+    const int n = int(Pages().size());
+    for (int guard = 0; guard < n; ++guard) {   // the Hard page is not in the cycle
+        g_page = Wrap(g_page + dir, n);
+        if (!Pages()[size_t(g_page)].hardList) break;
+    }
     Refresh();
     PlayMenuSound(3);
 }
@@ -584,6 +618,7 @@ bool Open(bool fromPause) {
     if (g_open) return true;
     g_fromPause = fromPause;
     g_page = 0;
+    g_hardOnly = false;
     SetGameMenusEnabled(false);
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
@@ -630,6 +665,18 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         if (g_available) Open(cmd == kCmdModOptionsPause);
         return true;
     }
+    if (cmd == kCmdRandomChapter && !gameplay::random_chapter::RandomEnabled()) {
+        // v10: the "Hard" row: the Hard chapters page of the mod's window, over the chapter select.
+        g_hardDesk = desk;
+        g_hardArg = a;
+        if (g_available && Open(false)) {
+            for (size_t i = 0; i < Pages().size(); ++i) if (Pages()[i].hardList) g_page = int(i);
+            g_hardOnly = true;
+            Refresh();
+            Log("Hard chapters opened from the chapter select");
+        }
+        return true;
+    }
     if (cmd == kCmdRandomChapter) {
         // v9: the chapter's files in place first, then episode 6 exactly like the game's chapter buttons.
         if (!gameplay::random_chapter::Start()) { PlayMenuSound(4); return true; }
@@ -637,6 +684,19 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         return g_realCmd(desk, edx, a, 0x0C, gameplay::random_chapter::kEpisode - 1);
     }
     return g_realCmd(desk, edx, a, cmd, param);
+}
+
+// v10: a Hard chapter picked (the window has closed): its files in place, then episode 6 exactly like the
+// game's chapter buttons.
+void StartHardChapter(int c) {
+    if (!gameplay::random_chapter::StartHard(c)) { PlayMenuSound(4); return; }
+    char what[48];
+    std::snprintf(what, sizeof what, "Starting Hard chapter %d (episode 6)", c);
+    Log("%s", what);
+    void* desk = g_hardDesk ? g_hardDesk : game::Desk();
+    if (!g_realCmd || !desk) return;
+    __try { g_realCmd(desk, nullptr, g_hardArg, 0x0C, gameplay::random_chapter::kEpisode - 1); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { Log("starting the Hard chapter faulted"); }
 }
 
 // Keyboard / controller focus. A menu window only lets focus visit the elements named in its name table

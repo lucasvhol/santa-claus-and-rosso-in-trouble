@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — v10: Hard chapters, ghost runs
+
+- **Hard** is the chapter select's sixth row (Random is set aside for now; its code stays, switched off). It
+  opens a list of the five chapters in a harder version, the same for every player:
+  - **longer**: 14 of the 20 levels get a stretch of a sibling level of the same chapter put in between two of
+    their own (same look and music, a part you haven't walked there), never the same stretch twice in a chapter;
+  - **harder**: free-standing platforms taken out or moved further away (never beyond the game's own longest
+    jumps), a quarter of the presents moved to high or side spots, half as many creatures again;
+  - **fewer checkpoints**: every other one goes (the first stays).
+  Every level is checked walkable from the start through each checkpoint to the exit and gets its own lighting.
+  `scit-levels.exe` (was `scit-random.exe`) builds them once, in the background at idle priority, about three
+  minutes for all five, into `bin_win32\hard`; records are kept per Hard level.
+- **Time Attack ranks on the original levels.** The game's elements carry no exit marker there, so the mode
+  never saw the exit; the exits now come from the level file (class Exit elements).
+- **Ghost runs** (Time Attack, "Race your best run", on by default): your best run of each level is saved in
+  `scit-ghosts\` and shown as a marker in the game's art with how far ahead or behind you are. The first step
+  towards online co-op (docs/COOP.md).
+- Lightmap pages are packed tighter (skyline packer; the old shelf packer filled pages to about 60 %).
+
 ## Unreleased — v9.2: quick Random chapters, swings fixed
 
 - **Random chapters build in about half a minute at idle priority** instead of over a minute at full load. The

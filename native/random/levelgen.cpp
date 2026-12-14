@@ -27,6 +27,7 @@
 #include "random/levelwalk.hpp"
 #include "random/tiles.hpp"
 #include <algorithm>
+#include <numeric>
 #include <array>
 #include <chrono>
 #include <climits>
@@ -1460,6 +1461,187 @@ bool BuildChapter(const Library& lib, uint32_t seed, Chapter& out, std::string& 
     return true;
 }
 
+// ---- Hard chapters ----------------------------------------------------------------------------------
+namespace {
+bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, bool thin, HardLevel& out,
+            std::vector<int>* newIndexOut, std::string& err);   // below, with BuildHard
+// The sections of seq joined in this order (no choice of sections): each placed by the first of its joins
+// whose route works (a section that follows its own predecessor keeps its place in its own level).
+bool StitchSequence(const std::vector<const Section*>& seq, Rng& rng, const Elements& el, const levelwalk::Limits& lim,
+                    std::vector<Placed>& out, LevelReport& rep, PieceCache& cache) {
+    out.clear();
+    World w;
+    Vec3 cursor;
+    for (size_t slot = 0; slot < seq.size(); ++slot) {
+        const Section& c = *seq[slot];
+        if (slot == 0) {
+            TryPlace(w, out, c, 0, {}, 0, cache, true);
+        } else {
+            Rect oldGround{};
+            std::vector<const Section*> secs;
+            for (auto& p : out) secs.push_back(p.sec);
+            std::vector<Piece> prevPieces;
+            for (const Piece& p : w.pieces) if (p.slot == int(slot) - 1 && !p.removed) prevPieces.push_back(p);
+            const bool haveOld = GroundUnder(prevPieces, cursor, el, &secs, oldGround);
+            bool ok = false;
+            int checks = 0;
+            for (const Join& j : Joins(w, out, c, int(slot), cursor, el, rng, cache, haveOld ? &oldGround : nullptr)) {
+                if (checks >= 16) break;
+                std::vector<Placed> out2 = out;
+                if (!TryPlace(w, out2, c, j.turn, j.off, int(slot), cache, false, j.hop)) continue;
+                ++checks;
+                ++rep.routeChecks;
+                const RouteCheck rc = CheckRoute(Assemble(out2, true), out2.front().sec->src->lv.trailer, el, lim);
+                if (!rc.ok) { ++rep.routeRejects; continue; }
+                TryPlace(w, out, c, j.turn, j.off, int(slot), cache, true, j.hop);
+                ok = true;
+                break;
+            }
+            if (!ok) return false;
+        }
+        const Placed& p = out.back();
+        cursor = PlaceAt(*p.sec, p.turn, p.offset, p.sec->exit);
+    }
+    return true;
+}
+
+// Lightmap pages the relighter will need for a level (its rectangles in 4x4 blocks, 2-texel borders, on
+// 2048-texel source pages, packed at about 90 %): the relighter takes 27 at most.
+float EstimatePages(const std::string& lmd) {
+    Lightmap lm;
+    std::string err;
+    if (!ParseLightmap(lmd, lm, err)) return 1e9f;
+    double blocks = 0;
+    for (const LightEntry& e : lm.entries)
+        blocks += std::ceil((double(e.w) * 2048 + 4) / 4) * std::ceil((double(e.h) * 2048 + 4) / 4);
+    return float(blocks / (512.0 * 512.0 * 0.9));
+}
+constexpr float kHardPageBudget = 25.f;
+
+// The level as a Source again (its route and checkpoints learned), read from the chapter's files.
+bool ReloadAsSource(const Chapter& ch, const Elements& el, const levelwalk::Limits& lim, int number, Source& s, std::string& err) {
+    const ReadFn read = [&](const std::string& path, std::string& data) {
+        auto it = ch.files.find(path);
+        if (it == ch.files.end()) return false;
+        data = it->second;
+        return true;
+    };
+    return LoadSource(read, el, lim, number, s, err);
+}
+}  // namespace
+
+uint32_t HardSeed(int number) { return 0x48A50000u + uint32_t(number) * 7919u; }
+
+bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string& err, const std::map<int, uint32_t>* seeds) {
+    if (!lib.Loaded()) { err = "source levels not loaded"; return false; }
+    if (chapter < 1 || chapter > 5) { err = "no such chapter"; return false; }
+    const Elements& el = lib.impl_->el;
+    const levelwalk::Limits lim = lib.impl_->lim;
+    const auto t0 = std::chrono::steady_clock::now();
+    out = {};
+    out.seed = 0x48000000u + uint32_t(chapter);
+    out.sourceMs = lib.loadMs;
+    PieceCache cache(el);
+    std::set<const Section*> usedDetours;   // variety: a stretch is a detour in one level of the chapter only
+    for (int lvl = 1; lvl <= 4; ++lvl) {
+        const int n = chapter * 100 + lvl, number = 600 + lvl;
+        uint32_t seed = HardSeed(n);
+        if (seeds) if (auto it = seeds->find(n); it != seeds->end()) seed = it->second;
+        Rng rng(seed);
+        const auto& own = lib.impl_->sections.at(n);
+        // Detours: a middle stretch of a sibling level (same chapter, so the same look and music), put in
+        // between two of this level's own sections; the middle joins first.
+        std::vector<const Section*> detours;
+        for (int sib = 1; sib <= 4; ++sib) {
+            if (sib == lvl) continue;
+            for (const Section& sec : lib.impl_->sections.at(chapter * 100 + sib))
+                if (sec.usable && !sec.start && !sec.end) detours.push_back(&sec);
+        }
+        for (size_t i = detours.size(); i > 1; --i) std::swap(detours[i - 1], detours[rng.Int(int(i))]);
+        detours.erase(std::remove_if(detours.begin(), detours.end(), [&](const Section* d) { return usedDetours.count(d) > 0; }), detours.end());
+        std::vector<size_t> cuts;   // insert after own[cut]
+        for (size_t k = 0; k + 1 < own.size(); ++k) cuts.push_back(k);
+        std::sort(cuts.begin(), cuts.end(), [&](size_t a, size_t b) {
+            const float m = (float(own.size()) - 2.f) * 0.5f;
+            return fabsf(float(a) - m) < fabsf(float(b) - m);
+        });
+        LevelReport rep;
+        bool done = false;
+        std::vector<const Section*> base;
+        for (const Section& sec : own) base.push_back(&sec);
+        int tries = 0, shortLong = 0, noJoin = 0, noBuild = 0, tooBig = 0;
+        static const bool why = getenv("SCIT_HARD_WHY") != nullptr;
+        for (const Section* d : detours) {
+            if (done || tries >= 48) break;
+            for (size_t cut : cuts) {
+                if (done || ++tries > 48) break;
+                const float len = std::accumulate(base.begin(), base.end(), 0.f, [](float a, const Section* x) { return a + x->length; });
+                if (d->length < len * 0.15f || d->length > len * 0.8f) { ++shortLong; break; }   // a real detour, not a second level
+                std::vector<const Section*> seq = base;
+                seq.insert(seq.begin() + long(cut) + 1, d);
+                std::vector<Placed> placed;
+                rep = {};
+                rep.chapters = {chapter};
+                rep.sourceLevels = {n, d->src->number};
+                rep.attempts = tries;
+                Chapter trial = out;
+                if (!StitchSequence(seq, rng, el, lim, placed, rep, cache)) { ++noJoin; continue; }
+                if (!Build(placed, el, lim, rng, number, lib.impl_->signs, lib.impl_->kits, lib.impl_->sources, trial, rep)) { ++noBuild; continue; }
+                rep.pagesEstimate = EstimatePages(trial.files[std::string("levels/") + std::to_string(number) + ".lmd"]);
+                if (rep.pagesEstimate > kHardPageBudget) { ++tooBig; continue; }   // too much to light: a shorter stretch, or none
+                char det[48];
+                snprintf(det, sizeof det, "%03d s%d after s%zu", d->src->number, d->index, own[cut].index);
+                rep.detour = det;
+                usedDetours.insert(d);
+                out = std::move(trial);
+                done = true;
+            }
+        }
+        if (why)
+            fprintf(stderr, "hard %d: %zu detours, %zu cuts, %d tries: %d too short/long, %d no join, %d no build, %d too many pages%s\n", n,
+                    detours.size(), cuts.size(), tries, shortLong, noJoin, noBuild, tooBig, done ? "" : " - none fits");
+        if (!done) {   // no detour fits: the level as it is, made harder below
+            std::vector<Placed> placed;
+            rep = {};
+            rep.chapters = {chapter};
+            rep.sourceLevels = {n};
+            Chapter trial = out;
+            if (!StitchSequence(base, rng, el, lim, placed, rep, cache) ||
+                !Build(placed, el, lim, rng, number, lib.impl_->signs, lib.impl_->kits, lib.impl_->sources, trial, rep)) {
+                err = "level " + std::to_string(n) + ": its own sections do not join up again";
+                return false;
+            }
+            rep.pagesEstimate = EstimatePages(trial.files[std::string("levels/") + std::to_string(number) + ".lmd"]);
+            out = std::move(trial);
+        }
+        // Harder: gaps, presents off the route, more creatures, fewer checkpoints.
+        Source built;
+        if (!ReloadAsSource(out, el, lim, number, built, err)) { err = "level " + std::to_string(n) + " reread: " + err; return false; }
+        HardLevel hl;
+        std::vector<int> newIndex;
+        if (!Harden(built, el, lim, seed ^ 0x9E3779B9u, true, hl, &newIndex, err)) { err = "level " + std::to_string(n) + ": " + err; return false; }
+        Level lv;
+        std::string raw;
+        if (!Unpack(hl.files.at(std::string("levels/") + std::to_string(number) + ".dat"), raw, &lv, err)) return false;
+        std::vector<std::pair<int, int>> origin(lv.records.size(), {0, -1});
+        for (size_t i = 0; i < newIndex.size() && i < rep.origin.size(); ++i)
+            if (newIndex[i] >= 0) origin[size_t(newIndex[i])] = rep.origin[i];
+        rep.origin = std::move(origin);
+        std::vector<uint8_t> slotOf(lv.records.size(), 0);
+        for (size_t i = 0; i < newIndex.size() && i < rep.slotOf.size(); ++i)
+            if (newIndex[i] >= 0) slotOf[size_t(newIndex[i])] = rep.slotOf[i];
+        rep.slotOf = std::move(slotOf);
+        rep.records = int(lv.records.size());
+        for (auto& [path, data] : hl.files) out.files[path] = data;
+        rep.hard = DescribeHard(hl.rep);
+        rep.checkpoints -= hl.rep.checkpointsRemoved;
+        rep.number = number;
+        out.levels.push_back(rep);
+    }
+    out.buildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return true;
+}
+
 bool ExitStand(const Library& lib, const std::string& dat, float out[3]) {
     if (!lib.Loaded()) return false;
     Level lv;
@@ -1502,6 +1684,10 @@ std::string Describe(const Chapter& c) {
                  l.enemies, l.records, l.dropped, l.lightPages, l.lifted, l.signsTurned, l.signsDropped, l.rotationMisses, l.rotationPieces, l.fillers, l.tilesSwapped, l.edgesOpen, l.attempts, l.routeChecks,
                  l.routeRejects);
         s += buf;
+        if (!l.detour.empty() || !l.hard.empty()) {
+            snprintf(buf, sizeof buf, " (about %.1f light pages)", l.pagesEstimate);
+            s += "   hard: detour " + (l.detour.empty() ? std::string("none") : l.detour) + buf + "; " + l.hard + "\n";
+        }
     }
     return s;
 }
@@ -1811,22 +1997,39 @@ bool Over(const Rect& box, Vec3 p) { return p.x > box.x0 && p.x < box.x1 && p.z 
 
 }  // namespace
 
-bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err) {
-    if (!lib.Loaded()) { err = "source levels not loaded"; return false; }
-    auto it = lib.impl_->sources.find(number);
-    if (it == lib.impl_->sources.end()) { err = "level " + std::to_string(number) + " is not a chapter level"; return false; }
-    const Source& s = it->second;
-    const Elements& el = lib.impl_->el;
-    const levelwalk::Limits lim = lib.impl_->lim;
+namespace {
+// The work of BuildHard on any level read as a Source (an original, or a Hard chapter level after
+// Build). thin: every other checkpoint goes (Hard chapters). newIndex: source record -> record in the
+// result (-1 = out); records after the kept ones are added creatures.
+bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, bool thin, HardLevel& out,
+            std::vector<int>* newIndexOut, std::string& err) {
+    const int number = s.number;
     out = {};
     HardReport& rep = out.rep;
     rep.number = number;
-    Rng rng(0x4A5D0000u + uint32_t(number) * 7919u);
+    Rng rng(seed);
 
     HardState st{s, el, lim, s.lv.records, std::vector<char>(s.lv.records.size(), 1), s.bounds, {}};
     for (size_t i = 1; i < s.nodeRecord.size(); ++i) st.targets.push_back(s.nodeRecord[i]);
     for (size_t i = 0; i < s.lv.records.size(); ++i) if (s.lv.records[i].kind != 1) st.keep[i] = 0;
     if (!st.Check().ok) { err = "the original level does not pass the route check"; return false; }
+    // Fewer safe points: every other checkpoint on the way (the first stays), if the level still walks
+    // without it (a checkpoint can be part of the floor). Rolled pieces stay (the rolls would shift).
+    if (thin) {
+        // The checkpoints on the route, in order (nodes 1 .. n-2; the last node is the exit).
+        std::vector<int> saves;
+        for (size_t k = 1; k + 1 < s.nodeRecord.size(); ++k)
+            if (!el.Get(s.lv.records[size_t(s.nodeRecord[k])].element).randomRotation) saves.push_back(s.nodeRecord[k]);
+        for (size_t k = 1; k < saves.size(); k += 2) {
+            const int r = saves[k];
+            const auto oldTargets = st.targets;
+            st.keep[size_t(r)] = 0;
+            st.targets.erase(std::remove(st.targets.begin(), st.targets.end(), r), st.targets.end());
+            if (st.Check().ok) { ++rep.checkpointsRemoved; continue; }
+            st.keep[size_t(r)] = 1;
+            st.targets = oldTargets;
+        }
+    }
 
     // Where things stay as they are: around the start, every checkpoint and the exit.
     std::vector<Vec3> fixed = {s.nodes.front()};
@@ -2070,7 +2273,7 @@ bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err)
         ++rep.presentsMoved;
     }
     // Pickups of a removed platform that found no new place go with it.
-    for (int i : relocate) if (!movedOk.count(i)) st.keep[i] = 0;
+    for (int i : relocate) if (!movedOk.count(i) && !el.Get(st.recs[i].element).randomRotation) st.keep[i] = 0;
 
     // ---- creatures: half as many again, of the kinds the level has ----
     std::vector<Record> added;
@@ -2184,8 +2387,9 @@ bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err)
         if (!ok) { err = "the finished level does not pass the route check"; return false; }
     }
 
-    // Baked shadows of what was taken out: the lit pieces below get their dark parts lifted.
-    {
+    // Baked shadows of what was taken out: the lit pieces below get their dark parts lifted (original
+    // levels only; Hard chapter levels are relit as a whole).
+    if (number < 600) {
         std::vector<char> lift(st.recs.size(), 0);
         for (int c : removedRecs) {
             const Rect& o = s.bounds[c];
@@ -2217,7 +2421,16 @@ bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err)
     snprintf(base, sizeof base, "levels/%03d", number);
     out.files[std::string(base) + ".dat"] = Pack(lv);
     out.files[std::string(base) + ".lmd"] = WriteLightmap(lm);
+    if (newIndexOut) *newIndexOut = newIndex;
     return true;
+}
+}  // namespace
+
+bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err) {
+    if (!lib.Loaded()) { err = "source levels not loaded"; return false; }
+    auto it = lib.impl_->sources.find(number);
+    if (it == lib.impl_->sources.end()) { err = "level " + std::to_string(number) + " is not a chapter level"; return false; }
+    return Harden(it->second, lib.impl_->el, lib.impl_->lim, 0x4A5D0000u + uint32_t(number) * 7919u, false, out, nullptr, err);
 }
 
 std::string DescribeHard(const HardReport& r) {
@@ -2225,6 +2438,7 @@ std::string DescribeHard(const HardReport& r) {
     snprintf(buf, sizeof buf, "%d: %d of %d free-standing platforms taken out, %d moved further away, %d presents moved off the route, "
              "%d creatures added, %d pieces' baked shadows lifted%s",
              r.number, r.removed, r.platforms, r.moved, r.presentsMoved, r.creaturesAdded, r.lifted, r.routeOk ? "" : " - ROUTE FAILS");
+    if (r.checkpointsRemoved) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), ", %d checkpoints taken out", r.checkpointsRemoved);
     return buf;
 }
 }  // namespace levelgen

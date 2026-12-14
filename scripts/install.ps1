@@ -46,10 +46,10 @@ Write-Host "Target directory : $target"
 Write-Host "Executable SHA256: $exeHash"
 
 $proxySrc = Join-Path $BuildDir "d3d9.dll"
-$builderSrc = Join-Path $BuildDir "scit-random.exe"   # v9: builds Random chapters in its own process
+$builderSrc = Join-Path $BuildDir "scit-levels.exe"   # v10: builds the Hard chapters in its own process (v9: scit-random.exe)
 $cfgSrc = Join-Path $PSScriptRoot "..\config\scit-enhanced.toml"
 if (-not (Test-Path $proxySrc)) { throw "Missing built proxy: $proxySrc" }
-if (-not (Test-Path $builderSrc)) { throw "Missing built Random chapter builder: $builderSrc" }
+if (-not (Test-Path $builderSrc)) { throw "Missing built level builder: $builderSrc" }
 if (-not (Test-Path $cfgSrc)) { throw "Missing default config: $cfgSrc" }
 
 $existingProxy = Join-Path $target "d3d9.dll"
@@ -60,7 +60,7 @@ if ((Test-Path $existingProxy) -and (-not $Force)) {
 $manifestPath = Join-Path $target "scit-enhanced-manifest.txt"
 $filesToInstall = @(
     @{ Src = $proxySrc; Dst = (Join-Path $target "d3d9.dll"); Overwrite = $true },
-    @{ Src = $builderSrc; Dst = (Join-Path $target "scit-random.exe"); Overwrite = $true },
+    @{ Src = $builderSrc; Dst = (Join-Path $target "scit-levels.exe"); Overwrite = $true },
     @{ Src = $cfgSrc;   Dst = (Join-Path $target "scit-enhanced.toml"); Overwrite = $false }
 )
 
@@ -82,6 +82,8 @@ foreach ($item in $filesToInstall) {
     Copy-Item -Path $item.Src -Destination $item.Dst -Force
     $installed += (Split-Path $item.Dst -Leaf)
 }
+$oldBuilder = Join-Path $target "scit-random.exe"   # v9's name for the builder
+if (Test-Path $oldBuilder) { Remove-Item $oldBuilder -Force; Write-Host "Removed the old $oldBuilder" }
 $installed += "scit-enhanced-manifest.txt"
 $installed | Set-Content -Path $manifestPath -Encoding UTF8
 Write-Host "Installation complete. Manifest written to $manifestPath"

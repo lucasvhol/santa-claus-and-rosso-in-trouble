@@ -3,7 +3,7 @@
 //
 // The chapter select has a sixth row, "Random" (menu_files.cpp). Picking it starts episode 6, levels
 // 601-604, which the game loads from loose files under bin_win32 (it reads files on disk before its paks).
-// Those files are made by scit-random.exe (tools/random_builder.cpp) in its own process: four levels
+// Those files are made by scit-levels.exe (tools/random_builder.cpp) in its own process: four levels
 // stitched from the 20 chapter levels, every one checked walkable from start to exit, cut ground closed
 // with the kits' own edge tiles, and lit with lightmap pages of their own (native/random/relight.hpp).
 //
@@ -26,7 +26,14 @@ void Frame(double now);   // every frame: starts / watches the builder
 // "Random" picked: puts the chapter in place. False (with a notice shown) if none is ready yet.
 bool Start();
 
-bool InRandomLevel(int* level = nullptr);   // 1..4
+// v10 Hard chapters: chapter c (1-5) of the original game made longer and harder (levelgen::BuildHardChapter),
+// built once by scit-levels.exe into bin_win32\hard\<c> and copied into the episode-6 slot when picked.
+bool RandomEnabled();             // false in this build: the chapter select's sixth row is "Hard"
+bool StartHard(int c);            // the chapter in place (true), or a notice why not
+std::wstring HardStatus(int c);   // "Ready", "Preparing 40 s", "Waiting", ...
+int CurrentHard();                // the Hard chapter in the slot (0: none)
+
+bool InRandomLevel(int* level = nullptr);   // 1..4 (episode 6: a Hard or Random chapter)
 uint32_t Seed();
 // The exit of Random level 1-4 as the generator placed it (false if unknown).
 bool ExitOf(int level, float out[3]);                            // the chapter on disk; 0 = none

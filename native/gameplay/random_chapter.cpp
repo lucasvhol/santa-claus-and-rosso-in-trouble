@@ -6,6 +6,7 @@
 #include "game/game_api.hpp"
 #include "gameplay/modes.hpp"
 #include "menu/native_menu.hpp"
+#include "random/hard_version.hpp"
 
 #include <Windows.h>
 
@@ -43,16 +44,21 @@ std::wstring LevelsDir() { return Bin() + L"\\levels"; }
 std::wstring TexDir() { return Bin() + L"\\textures"; }
 std::wstring CurrentInfoPath() { return LevelsDir() + L"\\random_chapter.txt"; }
 std::wstring RecentPath() { return LevelsDir() + L"\\random_recent.txt"; }
-std::wstring Builder() { return GameDir() + L"\\scit-random.exe"; }
+std::wstring Builder() { return GameDir() + L"\\scit-levels.exe"; }
+std::wstring HardDir(int c) { return Bin() + L"\\hard\\" + std::to_wstring(c); }
+// v10: the Random chapter is set aside (the user's call); its code stays, switched off here.
+constexpr bool kRandomEnabled = false;
 bool Exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// chapter.txt, as scit-random.exe writes it.
+// chapter.txt, as scit-levels.exe writes it.
 struct Info {
     uint32_t seed = 0;
     std::string sections;
     float exit[5][3] = {};
     bool exitKnown[5] = {};
     std::string tag;   // the pages' name suffix (lmaps_601_00_<tag>), empty: plain names
+    int hard = 0;      // v10: Hard chapter 1-5 (0 = a Random chapter)
+    int version = 0;   // v10: Hard design version it was built with
 };
 bool ReadInfo(const std::wstring& path, Info& out) {
     std::ifstream in(path);
@@ -65,6 +71,8 @@ bool ReadInfo(const std::wstring& path, Info& out) {
         if (key == "seed") ss >> std::hex >> out.seed;
         else if (key == "sections") ss >> out.sections;
         else if (key == "tag") ss >> out.tag;
+        else if (key == "hard") ss >> out.hard;
+        else if (key == "version") ss >> out.version;
         else if (key == "exit") {
             int n = 0;
             float x = 0, y = 0, z = 0;
@@ -87,6 +95,14 @@ Info g_current;              // the chapter in bin_win32\levels
 std::string g_notice;
 double g_noticeUntil = 0.0;
 bool g_skipPending = false;
+bool g_hardReady[6] = {};    // v10: bin_win32\hard\<c> holds chapter c, current version
+int g_building = 0;          // the Hard chapter being built (0: none / a Random chapter)
+int g_want = 0;              // a Hard chapter the player picked before it was ready: built first
+bool HardOk(int c) {
+    Info i;
+    return ReadInfo(HardDir(c) + L"\\chapter.txt", i) && i.hard == c && i.version == scit::random::kHardVersion &&
+           Exists(HardDir(c) + L"\\levels\\601.dat");
+}
 
 void Notify(const std::string& text, double seconds) {
     g_notice = text;
@@ -151,18 +167,49 @@ std::string NewTag(const std::string& avoid) {
 }
 
 std::string LastLogLine() {
-    std::ifstream in(Staging() + L"\\build.log");
+    std::ifstream in((g_building ? HardDir(g_building) : Staging()) + L"\\build.log");
     std::string line, last;
     while (std::getline(in, line)) if (!line.empty()) last = line;
     return last;
 }
 
+bool StartProcess(const std::wstring& cmdIn, double now) {
+    std::wstring cmd = cmdIn;
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(Builder().c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS, nullptr,
+                        GameDir().c_str(), &si, &pi)) {
+        ++g_fails;
+        g_retryAt = now + 30.0 * g_fails;
+        Log("could not start scit-levels.exe (error %lu)", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    g_proc = pi.hProcess;
+    g_procStart = now;
+    return true;
+}
+
+// v10: the next Hard chapter not built yet (the one the player picked first).
+void LaunchHard(double now) {
+    int c = g_want && !g_hardReady[g_want] ? g_want : 0;
+    for (int i = 1; i <= 5 && !c; ++i) if (!g_hardReady[i]) c = i;
+    if (!c) return;
+    CreateDirectoryW((Bin() + L"\\hard").c_str(), nullptr);
+    const std::wstring cmd = L"\"" + Builder() + L"\" \"" + GameDir() + L"\" hard " + std::to_wstring(c) + L" \"" + HardDir(c) + L"\"";
+    g_building = c;
+    if (StartProcess(cmd, now)) Log("building Hard chapter %d in the background", c);
+    else g_building = 0;
+}
+
 void Launch(double now) {
     if (!Exists(Builder())) {
-        if (!g_noBuilder) Log("scit-random.exe is missing next to the game: the Random chapter can't be built");
+        if (!g_noBuilder) Log("scit-levels.exe is missing next to the game: Hard chapters can't be built");
         g_noBuilder = true;
         return;
     }
+    if (!kRandomEnabled) { LaunchHard(now); return; }
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     const uint32_t seed = uint32_t(t.QuadPart ^ (t.QuadPart >> 32) ^ GetTickCount() ^ 0x5A17u) | 1u;
@@ -171,19 +218,7 @@ void Launch(double now) {
     wchar_t seedHex[16];
     swprintf_s(seedHex, L"%08X", seed);
     std::wstring cmd = L"\"" + Builder() + L"\" \"" + GameDir() + L"\" " + seedHex + L" \"" + Staging() + L"\" \"" + RecentPath() + L"\"";
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(Builder().c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS, nullptr,
-                        GameDir().c_str(), &si, &pi)) {
-        ++g_fails;
-        g_retryAt = now + 30.0 * g_fails;
-        Log("could not start scit-random.exe (error %lu)", GetLastError());
-        return;
-    }
-    CloseHandle(pi.hThread);
-    g_proc = pi.hProcess;
-    g_procStart = now;
+    if (!StartProcess(cmd, now)) return;
     Log("building the next chapter in the background (seed %08X)", seed);
 }
 
@@ -194,6 +229,23 @@ void Watch(double now) {
     GetExitCodeProcess(g_proc, &code);
     CloseHandle(g_proc);
     g_proc = nullptr;
+    if (g_building) {
+        const int c = g_building;
+        g_building = 0;
+        g_hardReady[c] = code == 0 && HardOk(c);
+        if (g_hardReady[c]) {
+            g_fails = 0;
+            Log("Hard chapter %d ready (%.0f s)", c, now - g_procStart);
+            if (g_want == c) { g_want = 0; Notify("Hard chapter " + std::to_string(c) + " is ready", 5.0); }
+        } else {
+            ++g_fails;
+            g_retryAt = now + 30.0 * g_fails;
+            g_building = c;   // for LastLogLine
+            Log("building Hard chapter %d failed (exit %lu): %s", c, code, LastLogLine().c_str());
+            g_building = 0;
+        }
+        return;
+    }
     Info info;
     g_ready = code == 0 && ReadInfo(Staging() + L"\\chapter.txt", info);
     if (g_ready) {
@@ -274,6 +326,62 @@ bool InstallStaged() {
     return levels >= 12;
 }
 
+// v10: Hard chapter c from its cache (bin_win32\hard\<c>) into the episode-6 slot, by copy (the cache
+// stays for next time), pages under a fresh tag.
+bool InstallHard(int c) {
+    Info info;
+    const std::wstring dir = HardDir(c);
+    if (!ReadInfo(dir + L"\\chapter.txt", info) || info.hard != c) return false;
+    DeleteAll(TexDir(), L"lmaps_60?_*.dds");
+    DeleteAll(LevelsDir(), L"60?.*");
+    int levels = 0, pages = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\levels\\60?.*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do levels += CopyFileW((dir + L"\\levels\\" + fd.cFileName).c_str(), (LevelsDir() + L"\\" + fd.cFileName).c_str(), FALSE) != 0;
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    info.tag = g_hooked ? NewTag(g_current.tag) : std::string();
+    const std::wstring wt(info.tag.begin(), info.tag.end());
+    h = FindFirstFileW((dir + L"\\textures\\lmaps_60?_??.dds").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring nm = fd.cFileName;   // lmaps_601_00.dds
+            if (nm.size() != 16) continue;
+            const std::wstring to = info.tag.empty() ? nm : nm.substr(0, 12) + L"_" + wt + L".dds";
+            pages += CopyFileW((dir + L"\\textures\\" + nm).c_str(), (TexDir() + L"\\" + to).c_str(), FALSE) != 0;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (!CopyFileW((dir + L"\\chapter.txt").c_str(), CurrentInfoPath().c_str(), FALSE)) return false;
+    if (!info.tag.empty()) std::ofstream(CurrentInfoPath(), std::ios::app) << "tag " << info.tag << "\n";
+    g_current = info;
+    SetTag(info.tag);
+    Log("Hard chapter %d in place: %d level files, %d lightmap pages", c, levels, pages);
+    return levels >= 12;
+}
+
+// v10: files a Random chapter left behind (Random is off): its staging folder, its recent list and, when the
+// slot holds a Random chapter, the slot itself.
+void RemoveRandomLeftovers() {
+    DeleteAll(Staging() + L"\\levels", L"*");
+    DeleteAll(Staging() + L"\\textures", L"*");
+    DeleteAll(Staging(), L"*.*");
+    RemoveDirectoryW((Staging() + L"\\levels").c_str());
+    RemoveDirectoryW((Staging() + L"\\textures").c_str());
+    const bool had = RemoveDirectoryW(Staging().c_str()) != 0;
+    DeleteFileW(RecentPath().c_str());
+    if (g_current.seed && !g_current.hard) {
+        DeleteAll(LevelsDir(), L"60?.*");
+        DeleteAll(TexDir(), L"lmaps_60?_*.dds");
+        DeleteFileW(CurrentInfoPath().c_str());
+        g_current = Info{};
+        SetTag("");
+        Log("Random chapter files removed (Random is off in this build)");
+    } else if (had) Log("Random chapter staging folder removed");
+}
+
 } // namespace
 
 void Install() {
@@ -292,12 +400,21 @@ void Frame(double now) {
         ReadInfo(CurrentInfoPath(), g_current);
         SetTag(g_current.tag);
         if (!g_current.tag.empty()) g_usedTags.push_back(g_current.tag);
-        Info staged;
-        g_ready = ReadInfo(Staging() + L"\\chapter.txt", staged);
-        if (g_current.seed) Log("chapter on disk: %08X; next chapter %s", g_current.seed, g_ready ? "ready" : "to be built");
+        if (kRandomEnabled) {
+            Info staged;
+            g_ready = ReadInfo(Staging() + L"\\chapter.txt", staged);
+            if (g_current.seed) Log("chapter on disk: %08X; next chapter %s", g_current.seed, g_ready ? "ready" : "to be built");
+        } else {
+            RemoveRandomLeftovers();
+            int ready = 0;
+            for (int c = 1; c <= 5; ++c) ready += g_hardReady[c] = HardOk(c);
+            Log("Hard chapters ready: %d of 5%s", ready, ready < 5 ? " (the rest are built in the background)" : "");
+        }
     }
     Watch(now);
-    if (!g_proc && !g_ready && !g_noBuilder && g_fails < 3 && now >= g_retryAt) Launch(now);
+    bool need = kRandomEnabled ? !g_ready : false;
+    if (!kRandomEnabled) for (int c = 1; c <= 5; ++c) need |= !g_hardReady[c];
+    if (!g_proc && need && !g_noBuilder && g_fails < 3 && now >= g_retryAt) Launch(now);
     // "Skip this Random level": once the menu has closed and the game runs again.
     if (g_skipPending && !menu::IsOpen() && game::InLevel() && game::Paused()) menu::ContinueGame();
     if (g_skipPending && !menu::IsOpen() && game::InLevel() && !game::Paused()) {
@@ -328,11 +445,45 @@ bool Start() {
         Notify("The new Random chapter isn't ready yet - replaying the last one", 5.0);
         return true;
     }
-    if (g_noBuilder) Notify("Random chapter: scit-random.exe is missing (reinstall the mod)", 6.0);
+    if (g_noBuilder) Notify("Random chapter: scit-levels.exe is missing (reinstall the mod)", 6.0);
     else if (g_proc) Notify("Preparing the Random chapter... about half a minute, then pick Random again", 6.0);
     else Notify("The Random chapter could not be built (see scit-enhanced.log)", 6.0);
     return false;
 }
+
+bool RandomEnabled() { return kRandomEnabled; }
+
+bool StartHard(int c) {
+    if (c < 1 || c > 5) return false;
+    if (g_hardReady[c]) {
+        // The same chapter again: its files are in place already (same pages, same names).
+        if (g_current.hard == c && Exists(LevelsDir() + L"\\601.dat")) { Log("Hard chapter %d again", c); return true; }
+        if (InstallHard(c)) return true;
+        Notify("Hard chapter " + std::to_string(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
+        return false;
+    }
+    g_want = c;
+    if (g_noBuilder) Notify("Hard chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
+    else if (g_fails >= 3) Notify("Hard chapter " + std::to_string(c) + " could not be built (see scit-enhanced.log)", 6.0);
+    else if (g_building == c) Notify("Preparing Hard chapter " + std::to_string(c) + "... about a minute", 6.0);
+    else Notify("Hard chapter " + std::to_string(c) + " is next to be prepared, then pick it again", 6.0);
+    return false;
+}
+
+std::wstring HardStatus(int c) {
+    if (c < 1 || c > 5) return L"";
+    if (g_hardReady[c]) return L"Ready";
+    if (g_noBuilder) return L"Builder missing";
+    if (g_building == c && g_proc) {
+        wchar_t b[48];
+        swprintf_s(b, L"Preparing  %.0f s", g_lastNow - g_procStart);
+        return b;
+    }
+    if (g_fails >= 3) return L"Failed (see the log)";
+    return L"Waiting";
+}
+
+int CurrentHard() { return g_current.hard; }
 
 bool InRandomLevel(int* level) {
     int e = 0, l = 0;
@@ -351,7 +502,7 @@ bool ExitOf(int level, float out[3]) {
 
 std::wstring Status() {
     wchar_t b[96];
-    if (g_noBuilder) return L"scit-random.exe missing";
+    if (g_noBuilder) return L"scit-levels.exe missing";
     if (g_ready) return L"Ready";
     if (g_proc) { swprintf_s(b, L"Preparing  %.0f s", g_lastNow - g_procStart); return b; }
     if (g_fails >= 3) return L"Failed (see the log)";

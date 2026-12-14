@@ -1,7 +1,8 @@
-// scit-random.exe: builds one Random chapter for the mod, in its own process so the game (a 32-bit
-// process without large-address support) keeps all of its memory and stays smooth.
+// scit-levels.exe (scit-random.exe before v10): builds level sets for the mod, in its own process so the
+// game (a 32-bit process without large-address support) keeps all of its memory and stays smooth.
 //
-//   scit-random.exe <game dir> <seed (hex)> <staging dir> [recent file]
+//   scit-levels.exe <game dir> hard <chapter 1-5> <out dir>      (v10: a Hard chapter, always the same)
+//   scit-levels.exe <game dir> <seed (hex)> <staging dir> [recent file]   (a Random chapter; off in v10)
 //
 // Reads the game's archives (never changes them) and writes into <staging dir>:
 //   levels\601..604.{dat,lmd,txt}, textures\lmaps_60N_PP.dds, and last of all chapter.txt (the "ready"
@@ -9,6 +10,7 @@
 // The mod (native/gameplay/random_chapter.cpp) starts it at the main menu and moves the files into
 // bin_win32 when the player picks Random. Sections listed in [recent file] (one chapter per line,
 // comma-separated, as chapter.txt's "sections" line) are only used again when nothing else fits.
+#include "random/hard_version.hpp"
 #include "random/levelgen.hpp"
 #include "random/pak_index.hpp"
 #include "random/relight.hpp"
@@ -55,18 +57,31 @@ void Log(const char* fmt, const std::string& a = std::string()) {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: scit-random <game dir> <seed hex> <staging dir> [recent file]\n");
+        fprintf(stderr, "usage: scit-levels <game dir> hard <chapter> <out dir> | <game dir> <seed hex> <staging dir> [recent file]\n");
         return 2;
     }
     // Background work: below the game in every way (idle CPU priority, low disk and memory priority).
     SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN);
     SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
-    const std::wstring gameDir = argv[1], staging = argv[3];
-    const uint32_t seed0 = uint32_t(wcstoul(argv[2], nullptr, 16));
+    const bool hard = wcscmp(argv[2], L"hard") == 0;
+    if (hard && argc < 5) return 2;
+    const int hardChapter = hard ? _wtoi(argv[3]) : 0;
+    const std::wstring gameDir = argv[1], staging = hard ? argv[4] : argv[3];
+    const uint32_t seed0 = hard ? 0u : uint32_t(wcstoul(argv[2], nullptr, 16));
+    if (hard) CreateDirectoryW(staging.substr(0, staging.find_last_of(L"\\/")).c_str(), nullptr);
     CreateDirectoryW(staging.c_str(), nullptr);
     CreateDirectoryW((staging + L"\\levels").c_str(), nullptr);
     CreateDirectoryW((staging + L"\\textures").c_str(), nullptr);
     DeleteFileW((staging + L"\\chapter.txt").c_str());
+    // Files of an earlier build (a chapter can come out with fewer pages than the last one).
+    for (const wchar_t* sub : { L"\\levels\\", L"\\textures\\" }) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((staging + sub + L"*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((staging + sub + fd.cFileName).c_str());
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
     g_log = _wfopen((staging + L"\\build.log").c_str(), L"w");
     const auto t0 = std::chrono::steady_clock::now();
     auto ms = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
@@ -77,7 +92,7 @@ int wmain(int argc, wchar_t** argv) {
     const levelgen::ReadFn read = [&g](const std::string& path, std::string& out) { return g.Read(path, out); };
 
     std::set<std::string> avoid;
-    if (argc > 4) {
+    if (!hard && argc > 4) {
         std::ifstream in(argv[4]);
         for (std::string line; std::getline(in, line);) {
             std::stringstream ss(line);
@@ -94,7 +109,12 @@ int wmain(int argc, wchar_t** argv) {
     levelgen::Chapter ch;
     uint32_t seed = seed0;
     bool built = false;
-    for (int tries = 0; tries < 8 && !built; ++tries, ++seed) {
+    if (hard) {
+        built = levelgen::BuildHardChapter(lib, hardChapter, ch, err);
+        if (!built) Log("hard chapter failed: %s", err);
+        seed = ch.seed + 1;
+    }
+    for (int tries = 0; !hard && tries < 8 && !built; ++tries, ++seed) {
         built = levelgen::BuildChapter(lib, seed, ch, err, &avoid);
         if (!built) Log("seed failed: %s", err);
     }
@@ -126,6 +146,10 @@ int wmain(int argc, wchar_t** argv) {
     std::string txt;
     snprintf(buf, sizeof buf, "seed %08X\n", seed);
     txt += buf;
+    if (hard) {
+        snprintf(buf, sizeof buf, "hard %d\nversion %d\n", hardChapter, scit::random::kHardVersion);
+        txt += buf;
+    }
     std::string sections;
     for (auto& l : ch.levels)
         for (auto& s : l.sections) sections += (sections.empty() ? "" : ",") + s;

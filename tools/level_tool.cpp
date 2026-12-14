@@ -129,19 +129,30 @@ int GenerateMany(const std::wstring& dir, int count) {
     return failed || badIds || noExit || overlaps ? 1 : 0;
 }
 
-int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bool relit = true) {
+int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bool relit = true, int hardChapter = 0) {
     GameData g;
     if (!OpenGame(dir, g)) return 1;
     std::string err;
     levelgen::Chapter ch;
     const auto t0 = std::chrono::steady_clock::now();
-    if (!levelgen::BuildChapter(Reader(g), seed, ch, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    if (hardChapter) {   // seed: 0 = the shipped seeds; else tried for every level (seed + level)
+        levelgen::Library lib;
+        std::map<int, uint32_t> seeds;
+        if (seed) for (int l = 1; l <= 4; ++l) seeds[hardChapter * 100 + l] = seed + uint32_t(l);
+        if (!lib.Load(Reader(g), err) || !levelgen::BuildHardChapter(lib, hardChapter, ch, err, seed ? &seeds : nullptr)) {
+            fprintf(stderr, "%s\n", err.c_str());
+            return 1;
+        }
+    } else if (!levelgen::BuildChapter(Reader(g), seed, ch, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
     const auto t1 = std::chrono::steady_clock::now();
     scit::random::Relighter relight;
     // Experiments: SCIT_RELIGHT="rays step distance threads".
     if (const char* e = getenv("SCIT_RELIGHT")) sscanf(e, "%d %d %f %d", &relight.rays, &relight.step, &relight.distance, &relight.threads);
     std::vector<scit::random::RelightReport> rr;
-    if (relit && (!relight.Load(Reader(g), err) || !relight.Apply(ch, rr, err))) { fprintf(stderr, "relight: %s\n", err.c_str()); return 1; }
+    if (relit && (!relight.Load(Reader(g), err) || !relight.Apply(ch, rr, err))) {
+        fprintf(stderr, "relight: %s\n%s", err.c_str(), levelgen::Describe(ch).c_str());
+        return 1;
+    }
     if (!relit)   // the old way, for comparison: source pages copied under the level's names (no lifts)
         for (auto& [dest, src] : ch.textures) { std::string data; if (g.Read(src, data)) ch.pages[dest] = data; }
     const auto t2 = std::chrono::steady_clock::now();
@@ -842,6 +853,15 @@ int main(int argc, char** argv) {
         return View(dir, strcmp(argv[3], "-") ? W(argv[3]) : std::wstring(), atoi(argv[4]), W(argv[5]), argc > 6 ? float(atof(argv[6])) : 4.f,
                     nullptr, argc > 9 ? crop : nullptr);   // [px per m] [centre x z, half size m]
     }
+    if (cmd == "cat" && argc > 3) {   // <path in the game data>: the file to stdout
+        GameData g;
+        std::string data;
+        if (!OpenGame(dir, g) || !g.Read(argv[3], data)) return 1;
+        fwrite(data.data(), 1, data.size(), stdout);
+        return 0;
+    }
+    if (cmd == "genhard" && argc > 4)   // <chapter 1-5> <out dir> [seed to try]
+        return Generate(dir, argc > 5 ? uint32_t(strtoul(argv[5], nullptr, 0)) : 0u, W(argv[4]), true, atoi(argv[3]));
     if (cmd == "gen" && argc > 4)
         return Generate(dir, uint32_t(strtoul(argv[3], nullptr, 0)), W(argv[4]), !(argc > 5 && !strcmp(argv[5], "--norelight")));
     fprintf(stderr, "unknown command\n");

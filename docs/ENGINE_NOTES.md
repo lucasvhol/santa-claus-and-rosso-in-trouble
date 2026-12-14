@@ -27,6 +27,9 @@ Level elements: `[[world+0x1B8]+0x1CC3BC]+4`, next +0x6C, type +0x4 (behaviour +
 ## Rendering
 Lost-device recovery at 0x4D8B54: Present → D3DERR_DEVICELOST → TestCooperativeLevel → D3DERR_DEVICENOTRESET
 → 0x4D9F00 (release, Reset, recreate). The mod uses it for live display changes.
+The game draws with vertex shaders and never sends a fixed-function view or projection. v10 finds the camera
+(view x projection) among each frame's `SetVertexShaderConstantF` blocks (`rendering/world_camera`, from
+santa-patcher): the block that puts Santa ahead at the camera distance and keeps doing so after he moved 5 m.
 
 ## Audio
 Sound categories (config `volume` table 0x6734D8): Interface 0, FX 1, Ambient 2, Music 3, Voices 4.
@@ -74,6 +77,9 @@ EnemyWaylist 13, Wall 14, Pillar 15, EnemyShooting 16, Bullet 17, EnemyRollOver 
 SelfRotating 20, SelfMoving 21. Creatures = 9 / 13 / 16 / 18 with type flag bit 28 (animated). Element flag
 bit 0 = consumed (picked up / defeated, restored by a respawn), bit 1 = inactive. The results screen is the
 `LevelComplete` window of ui/interface.cui; the mod logs which desk window slots are visible after the exit.
+v10: in the original levels no live element has behaviour 8 (2-1: 6x100 9x26 10x4 11x2 13x11), so the exit is
+taken from the level file: records of class `Exit` in settings/elements.txt (`Platform_Exit`, id 107, Radius
+1.35 at Scaling 2.8).
 
 ## Levels, meshes and lightmaps (v9)
 - `levels/NNN.dat` holds a compressed body of element records (element id, position, quarter-turn
@@ -99,6 +105,16 @@ bit 0 = consumed (picked up / defeated, restored by a respawn), bit 1 = inactive
   mushroom_ice {1,0}; grass_to_snow_full_t_a {0,2,1}, _t_b {2,1,0}, grass_to_snow_length {2,0,1}.
 - Floor tiles are 3 m kits; per tile type, each side is either always or never continued by ground (the
   learned open-side mask), which is how the generator picks edge tiles.
+
+## Hard chapters (v10)
+`levelgen::BuildHardChapter`: per level, its own sections in order with one middle section of a sibling level
+(same chapter) put in between two of them (`StitchSequence`: the first of each section's joins whose route
+works; a section after its own predecessor keeps its place), built like a Random level, read back as a source
+(`LoadSource`) and made harder by BuildHard's steps plus every other route checkpoint taken out (`Harden`);
+the record origins are mapped through, then the relighter lights it. A level must fit 27 lightmap pages: the
+estimate (`EstimatePages`, rectangle area at about 90 % packing) keeps detours under 25. Level 204 alone needs
+27 (as in the game). Fixed seed per level (`HardSeed`); `kHardVersion` (random/hard_version.hpp) tells the mod
+to rebuild. The mod copies a chapter from `bin_win32\hard\<c>` into the episode-6 slot with a fresh page tag.
 
 ## Moving boards (v9.2)
 Swings (`CCTBehaviour RideOn`, kinematic pendulums), movers and rotating trunks are dynamic actors (concrete

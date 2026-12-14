@@ -2,11 +2,17 @@
 #include "gameplay/modes.hpp"
 #include "gameplay/mode_math.hpp"
 #include "gameplay/random_chapter.hpp"
+#include "gameplay/ghost.hpp"
+#include "rendering/world_camera.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "menu/menu_files.hpp"
 #include "menu/native_menu.hpp"
+#include "random/level.hpp"
+#include <regex>
+#include <set>
 #include <Windows.h>
 #include <algorithm>
 #include <cmath>
@@ -78,7 +84,9 @@ void SaveRecords(const std::map<std::string, std::pair<int, double>>& m) {
 std::string RecordKey(int mode) {
     char b[64];
     // v9: a Random chapter's levels are new every chapter, so their records go by the chapter's seed.
-    if (g_ep == random_chapter::kEpisode && random_chapter::Seed())
+    if (g_ep == random_chapter::kEpisode && random_chapter::CurrentHard())   // v10: Hard chapters
+        std::snprintf(b, sizeof b, "hard_%d_%d_%d", random_chapter::CurrentHard(), g_lvl, mode);
+    else if (g_ep == random_chapter::kEpisode && random_chapter::Seed())
         std::snprintf(b, sizeof b, "random_%08X_%d_%d", random_chapter::Seed(), g_lvl, mode);
     else
         std::snprintf(b, sizeof b, "level_%d_%d_%d", g_ep, g_lvl, mode);
@@ -104,6 +112,57 @@ void Count(int& pTotal, int& pFound, int& cTotal, int& cDone) {
     });
 }
 
+// v10: the exits of a level from its file. The game's elements carry no exit behaviour in the original
+// levels (none with behaviour 8), so Time Attack never ranked there; the level file names them: elements
+// of class Exit in settings/elements.txt ("Platform_Exit", trigger radius 1.35 at scaling 2.8).
+bool ReadGameFile(const std::string& name, std::string& out) {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir = exe;
+    dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    std::wstring loose = dir + L"\\bin_win32\\" + std::wstring(name.begin(), name.end());
+    std::replace(loose.begin(), loose.end(), L'/', L'\\');
+    std::ifstream f(loose, std::ios::binary);
+    if (f) { std::ostringstream ss; ss << f.rdbuf(); out = ss.str(); return true; }
+    for (const wchar_t* pak : { L"data_win32.pak", L"data_assets_win32.pak" })
+        if (menu::PakReadFile(dir + L"\\" + pak, name, out)) return true;
+    return false;
+}
+bool ExitsFromFile(int ep, int lvl, std::vector<game::Vec3>& out, float& radius) {
+    static std::map<uint32_t, float> exitIds;   // element id -> trigger radius (scaled)
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        std::string text;
+        if (ReadGameFile("settings/elements.txt", text)) {
+            static const std::regex head(R"(Element\s*\(\s*(\d+)\s*,\s*\"[^\"]+\"\s*,\s*Exit\s*\)\s*\{([^}]*)\})");
+            static const std::regex rad(R"(Radius\s+(-?[0-9.]+))"), scal(R"(Scaling\s+(-?[0-9.]+))");
+            for (std::sregex_iterator it(text.begin(), text.end(), head), end; it != end; ++it) {
+                const std::string body = (*it)[2];
+                std::smatch m;
+                float r = 1.35f, sc = 1.f;
+                if (std::regex_search(body, m, rad)) r = std::stof(m[1]);
+                if (std::regex_search(body, m, scal)) sc = std::stof(m[1]);
+                exitIds[uint32_t(std::stoul((*it)[1]))] = r * sc;
+            }
+        }
+        Log("exit element types in settings/elements.txt: %zu", exitIds.size());
+    }
+    if (exitIds.empty()) return false;
+    char name[32];
+    std::snprintf(name, sizeof name, "levels/%03d.dat", ep * 100 + lvl);
+    std::string dat, raw, err;
+    level::Level lv;
+    if (!ReadGameFile(name, dat) || !level::Unpack(dat, raw, &lv, err)) return false;
+    for (const auto& r : lv.records) {
+        auto it = r.kind == 1 ? exitIds.find(r.element) : exitIds.end();
+        if (it == exitIds.end()) continue;
+        out.push_back(game::Vec3{ r.a.x, r.a.y, r.a.z });
+        radius = it->second;
+    }
+    return !out.empty();
+}
+
 // A new level: its exits and (Time Attack) the route target from where Santa starts.
 void StartLevel(const core::ModConfig& c, const game::Vec3& start) {
     g_exits.clear();
@@ -122,9 +181,16 @@ void StartLevel(const core::ModConfig& c, const game::Vec3& start) {
     if (g_exits.empty()) {
         // v9: a Random level's exit as the generator placed it.
         float x[3];
+        std::vector<game::Vec3> fromFile;
+        float radius = 2.f;
         if (g_ep == random_chapter::kEpisode && random_chapter::ExitOf(g_lvl, x)) {
             g_exits.push_back({ game::Vec3{ x[0], x[1], x[2] }, 2.0f });
             exits.push_back({ x[0], x[1], x[2] });
+        } else if (ExitsFromFile(g_ep, g_lvl, fromFile, radius)) {
+            for (const auto& p : fromFile) {
+                g_exits.push_back({ p, std::clamp(radius, 1.f, 5.f) });
+                exits.push_back({ p.x, p.y, p.z });
+            }
         } else {
             // Diagnostics: which behaviours the level's elements have (the Exit one is expected to be 8).
             std::map<uint32_t, int> seen;
@@ -152,7 +218,7 @@ void Finish(int mode) {
     g_finished = true;
     g_finishAt = GetTickCount64() / 1000.0;
     View& v = g_view;
-    if (g_voided) { v.results = false; Log("level %d-%d skipped: no rank", g_ep, g_lvl); return; }
+    if (g_voided) { v.results = false; ghost::End(false, false); Log("level %d-%d skipped: no rank", g_ep, g_lvl); return; }
     const float ps = v.presents_total > 0 ? float(v.presents_found) / float(v.presents_total) : 1.f;
     const float cs = v.creatures_total > 0 ? float(v.creatures_defeated) / float(v.creatures_total) : 1.f;
     switch (mode) {
@@ -168,6 +234,8 @@ void Finish(int mode) {
     const int oldRank = it == rec.end() ? -1 : it->second.first;
     const double oldTime = it == rec.end() ? 0.0 : it->second.second;
     v.new_best = mm::Better(v.rank, v.time, oldRank, oldTime);
+    // v10: a faster Time Attack run becomes the level's ghost (time, not rank: the ghost is a pace).
+    ghost::End(mode == 3 && (oldTime <= 0.0 || v.time < oldTime), mode == 3);
     if (v.new_best) {
         rec[key] = { v.rank, v.time };
         SaveRecords(rec);
@@ -203,11 +271,13 @@ void Frame(const core::ModConfig& c, double dt) {
     if (!game::Ready() || !game::InLevel()) {
         g_ep = g_lvl = -1;
         g_levelPtr = nullptr;
+        ghost::Clear();
         // The results stay up a while if the game leaves the level for its own results screen.
         const bool keep = g_view.results && GetTickCount64() / 1000.0 - g_finishAt < 20.0;
         if (!keep) g_view = View{};
         g_view.mode = mode;
         g_view.active = false;
+        rendering::world_camera::SetWanted(false);
         return;
     }
     int e = 0, l = 0;
@@ -228,11 +298,14 @@ void Frame(const core::ModConfig& c, double dt) {
     if (!g_started && havePos) {
         g_started = true;
         StartLevel(c, feet);
+        if (mode == 3) ghost::Begin(RecordKey(mode), c.ta_ghost);   // v10: Time Attack records the run
+        else ghost::Clear();
     }
     Count(g_view.presents_total, g_view.presents_found, g_view.creatures_total, g_view.creatures_defeated);
     const bool paused = game::Paused() || menu::IsOpen();
     if (!g_finished) {
         if (!paused && dt > 0.0 && dt < 1.0) g_view.time += dt;
+        if (mode == 3 && g_started && havePos && !paused) ghost::Sample(g_view.time, feet);
         if (g_started && havePos && !paused && AtExit(feet)) Finish(mode);
     }
     // Once per session: which desk windows the game shows on its results screen (ENGINE_NOTES).
@@ -244,6 +317,7 @@ void Frame(const core::ModConfig& c, double dt) {
         Log("windows shown after the exit:%s", shown.empty() ? " none" : shown.c_str());
     }
     g_view.active = mode != 0 && !g_finished;
+    rendering::world_camera::SetWanted(mode == 3 && c.ta_ghost && !g_finished && ghost::Get().show);
 }
 
 void VoidRun() { g_voided = true; }

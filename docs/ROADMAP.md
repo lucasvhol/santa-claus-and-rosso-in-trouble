@@ -7,7 +7,7 @@ and menu art. Each is optional and off in the Classic preset.
 | # | Idea | Why it fits | Builds on | Effort |
 |---|------|-------------|-----------|--------|
 | 1 | **Level stats on the level select**: presents found per level and best time, shown next to each level in the game's own level menu | The game is about finding every present; today you can't see which levels still hide some | `ForEachElement` present counts, level detection, native menu files (`interface.cui`) | M |
-| 2 | **Ghost replay / time trial**: record Santa's position, yaw and animation per physics step; replay your best run as a translucent Santa or a marker | Short levels with a timer invite replays; it is also step 1 of online co-op (a remote player is a ghost fed from the network) | Physics-step counter (`moves::PhysicsSteps`), camera hook, `docs/COOP.md` | M–L |
+| 2 | **Ghost replay / time trial**: in since v10 as a marker (Time Attack, "Race your best run"). Open: a real second Santa model instead of the marker | Short levels with a timer invite replays; it is also step 1 of online co-op (a remote player is a ghost fed from the network) | `gameplay/ghost`, `rendering/world_camera`, `docs/COOP.md` | M–L |
 | 3 | **Safe-ground pit respawn (assist)**: a fall into a pit puts Santa back on the last solid ground he stood on, minus nothing or a small time penalty, instead of costing a life | The game's pits are the main frustration; checkpoint travel already does the hard part (teleport) | `game::Teleport`, air-time tracking | S |
 | 4 | **Present "warmer / colder" chime**: an audio-only gift finder mode (a jingle that speeds up as you get closer) | Keeps the screen clean; fits the festive theme | Finder target picking, `game::PlaySound` | S |
 | 5 | **Rumble**: a short pulse on stomp, damage, present pickup and dash | The game has no rumble; the pad hook already exists | `input::ControllerHooks` (XInputSetState) | S |
@@ -30,6 +30,12 @@ from real runs (the log prints each level's route and target); a sack combo fini
 ranks in the level select.
 
 ## Random chapter (v9)
-In: chapter select row, background builder, relit lightmaps, kit edge tiles, seed / replay / skip. Open:
-feedback on joins from real play; mixing in the bonus levels; a chosen seed typed in; tile kits for the few
-families without an end piece (ice floes are left as they are on purpose).
+In: chapter select row, background builder, relit lightmaps, kit edge tiles, seed / replay / skip. Set aside
+in v10 (switched off by `kRandomEnabled` in `random_chapter.cpp`; the code stays). Open if it comes back:
+feedback on joins from real play; mixing in the bonus levels; a chosen seed typed in.
+
+## Hard chapters (v10)
+In: the five chapters made longer (a sibling level's stretch put in; 14 of 20 levels), harder (gaps, presents
+off the route, more creatures) and with fewer checkpoints, the same for everyone, built once. Open: feedback
+on difficulty from real play (the levels have fixed seeds per level in `HardSeed`, so a level can be swapped
+for another seed without touching the others); a detour for the 6 levels where none fits.

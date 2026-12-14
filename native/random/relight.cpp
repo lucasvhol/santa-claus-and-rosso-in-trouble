@@ -4,6 +4,7 @@
 #include "random/levelwalk.hpp"
 #include "random/mesh.hpp"
 #include <algorithm>
+#include <climits>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -114,18 +115,59 @@ uint64_t EncodeBlock(const int v[16]) {
 }
 
 // Shelf packing of block rectangles into pages.
+// Skyline packer (v10; the shelf packer before it filled pages to about 60 %): every page keeps its
+// skyline as segments (x, top, width); a rectangle goes where it sits lowest on any open page (then
+// leftmost), a new page only when it fits on none.
 struct Packer {
     struct Spot { int page = -1, bx = 0, by = 0; };
-    int pages = 0, shelfY = 0, shelfH = 0, x = 0;
+    struct Seg { int x, y, w; };
+    int pages = 0;
+    std::vector<std::vector<Seg>> sky;
+    // Where a w x h rectangle would sit on page p: its top-left y (-1 if it does not fit) and segment index.
+    static int Fit(const std::vector<Seg>& segs, size_t i, int w, int h) {
+        const int x = segs[i].x;
+        if (x + w > kPageBlocks) return -1;
+        int y = 0, left = w;
+        for (size_t j = i; left > 0 && j < segs.size(); ++j) {
+            y = std::max(y, segs[j].y);
+            if (y + h > kPageBlocks) return -1;
+            left -= segs[j].w;
+        }
+        return left > 0 ? -1 : y;
+    }
     Spot Place(int w, int h) {
         if (w > kPageBlocks || h > kPageBlocks) return {};
-        if (pages == 0) pages = 1;
-        if (x + w > kPageBlocks) { shelfY += shelfH; shelfH = 0; x = 0; }
-        if (shelfY + h > kPageBlocks) { ++pages; shelfY = 0; shelfH = 0; x = 0; }
-        Spot s{ pages - 1, x, shelfY };
-        x += w;
-        shelfH = std::max(shelfH, h);
-        return s;
+        int bestP = -1, bestY = INT_MAX, bestX = INT_MAX;
+        size_t bestI = 0;
+        for (int p = 0; p < pages; ++p) {
+            const auto& segs = sky[size_t(p)];
+            for (size_t i = 0; i < segs.size(); ++i) {
+                const int y = Fit(segs, i, w, h);
+                if (y >= 0 && (y < bestY || (y == bestY && segs[i].x < bestX))) { bestP = p; bestY = y; bestX = segs[i].x; bestI = i; }
+            }
+            if (bestP >= 0 && bestY == 0) break;
+        }
+        if (bestP < 0) {
+            sky.push_back({ Seg{ 0, 0, kPageBlocks } });
+            bestP = pages++;
+            bestY = 0; bestX = 0; bestI = 0;
+        }
+        // The new segment, then the ones it covers shortened or removed, and equal neighbours merged.
+        auto& segs = sky[size_t(bestP)];
+        segs.insert(segs.begin() + long(bestI), Seg{ bestX, bestY + h, w });
+        for (size_t j = bestI + 1; j < segs.size();) {
+            const int end = segs[bestI].x + segs[bestI].w;
+            if (segs[j].x >= end) break;
+            const int cut = end - segs[j].x;
+            if (cut >= segs[j].w) { segs.erase(segs.begin() + long(j)); continue; }
+            segs[j].x += cut; segs[j].w -= cut;
+            break;
+        }
+        for (size_t j = 0; j + 1 < segs.size();) {
+            if (segs[j].y == segs[j + 1].y) { segs[j].w += segs[j + 1].w; segs.erase(segs.begin() + long(j) + 1); }
+            else ++j;
+        }
+        return Spot{ bestP, bestX, bestY };
     }
 };
 
@@ -358,7 +400,7 @@ bool Relighter::Apply(levelgen::Chapter& ch, std::vector<RelightReport>& reports
             items[k].dst = packer.Place(items[k].bw, items[k].bh);
             if (items[k].dst.page < 0) { err = "lightmap rectangle larger than a page"; return false; }
         }
-        if (packer.pages > kMaxPages) { err = "more than " + std::to_string(kMaxPages) + " lightmap pages"; return false; }
+        if (packer.pages > kMaxPages) { err = "level " + std::to_string(rep.number) + ": " + std::to_string(packer.pages) + " lightmap pages, more than " + std::to_string(kMaxPages); return false; }
         rr.pages = packer.pages;
         rr.entries = int(items.size());
         std::vector<std::vector<uint64_t>> dst(size_t(packer.pages), std::vector<uint64_t>(size_t(kPageBlocks) * kPageBlocks, 0));

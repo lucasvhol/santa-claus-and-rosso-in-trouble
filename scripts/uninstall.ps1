@@ -20,7 +20,7 @@ if (-not (Test-Path $manifestPath)) {
     throw "Manifest not found: $manifestPath"
 }
 
-$allowedOwned = @("d3d9.dll", "scit-random.exe", "scit-enhanced.log", "scit-enhanced-diag.txt", "scit-enhanced-manifest.txt")
+$allowedOwned = @("d3d9.dll", "scit-levels.exe", "scit-random.exe", "scit-enhanced.log", "scit-enhanced-diag.txt", "scit-enhanced-manifest.txt")
 if ($RemoveConfig) { $allowedOwned += "scit-enhanced.toml" }
 
 $entries = Get-Content $manifestPath
@@ -69,9 +69,13 @@ if (Test-Path $texDir) {
 foreach ($f in $randomFiles) {
     if ($DryRun) { Write-Host "[DRY-RUN] Would remove $($f.FullName)" } else { Remove-Item $f.FullName -Force; Write-Host "Removed $($f.FullName)" }
 }
-$staging = Join-Path $GameDir "bin_win32\random_next"
-if (Test-Path $staging) {
-    if ($DryRun) { Write-Host "[DRY-RUN] Would remove $staging" } else { Remove-Item $staging -Recurse -Force; Write-Host "Removed $staging" }
+# v10 Hard chapters: built once into bin_win32\hard\<chapter>. (scit-records.ini and scit-ghosts\ are the
+# player's records and stay, like the game's own save.)
+foreach ($rel in @("bin_win32\random_next", "bin_win32\hard")) {
+    $staging = Join-Path $GameDir $rel
+    if (Test-Path $staging) {
+        if ($DryRun) { Write-Host "[DRY-RUN] Would remove $staging" } else { Remove-Item $staging -Recurse -Force; Write-Host "Removed $staging" }
+    }
 }
 foreach ($rel in @("bin_win32\levels", "bin_win32\textures")) {
     $dir = Join-Path $GameDir $rel

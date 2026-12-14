@@ -1,3 +1,4 @@
+#include "rendering/world_camera.hpp"
 #include "proxy/d3d9_wrappers.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -250,6 +251,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         input::InputManager::Instance().PollHotkeyAsync();
         auto& cfg = plugin.GetConfig();
         const bool open = input::InputManager::Instance().IsOverlayOpen();
+        rendering::world_camera::OnFrameEnd(cfg);   // v10: the camera of the frame just drawn (ghost marker)
         auto& overlayR = overlay::OverlayRenderer::Instance();
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
@@ -325,6 +327,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTransform(D3DTRANSFORMSTATETYPE 
         // The game draws with shaders and never sends a fixed-function projection, so the field of view is
         // set in the camera's own settings instead (gameplay/camera_control.cpp).
     }
+    rendering::world_camera::OnSetTransform(State, pMatrix);
     return real_->SetTransform(State, pMatrix);
 }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMatrix) { return real_->GetTransform(State, pMatrix); }
@@ -388,7 +391,10 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetFVF(DWORD* pFVF) { return real_-
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) { return real_->CreateVertexShader(pFunction, ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShader(IDirect3DVertexShader9* pShader) { return real_->SetVertexShader(pShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShader(IDirect3DVertexShader9** ppShader) { return real_->GetVertexShader(ppShader); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) { return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) {
+    rendering::world_camera::OnSetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+    return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+}
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount) { return real_->GetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantI(UINT StartRegister, CONST int* pConstantData, UINT Vector4iCount) { return real_->SetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShaderConstantI(UINT StartRegister, int* pConstantData, UINT Vector4iCount) { return real_->GetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount); }

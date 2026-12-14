@@ -10,6 +10,9 @@
 #include "random/mesh.hpp"
 #include "random/pak_index.hpp"
 #include "random/tiles.hpp"
+#include "random/levelgen.hpp"
+#include "gameplay/ghost.hpp"
+#include "game/game_api.hpp"
 #include <string>
 #include <windows.h>
 #include <cmath>
@@ -235,10 +238,10 @@ int TestMenuFiles() {
     CHECK(r.string_id > 0);
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
-    // v9: the chapter select's sixth row, and the Random chapter's name in string id 11.
+    // v9: the chapter select's sixth row; v10: its name in string id 11 is "Hard".
     CHECK(r.random_row);
     CHECK(cuiOut.find(std::string("\x0D\0\0\0RandomChapter", 17)) != std::string::npos);
-    CHECK(ctxOut.find(std::string("\x0B\0\0\0\x06\0\0\0R\0a\0n\0d\0o\0m\0", 20)) != std::string::npos);
+    CHECK(ctxOut.find(std::string("\x0B\0\0\0\x04\0\0\0H\0a\0r\0d\0", 16)) != std::string::npos);
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -605,6 +608,46 @@ int TestRandomV9() {
     c.random_replay = true;
     CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.random_replay);
     std::printf("  random: tile masks, DXT1, baker, mesh reader and level codec ok\n");
+
+    // v10 ghost runs: the file round trip, interpolation between samples, ends clamped, junk refused;
+    // the "Race your best run" setting saved and read back.
+    {
+        namespace gh = scit::gameplay::ghost;
+        gh::Track t;
+        for (int i = 0; i < 5; ++i) { t.xyz.push_back(float(i)); t.xyz.push_back(1.f); t.xyz.push_back(-float(i) * 2.f); }
+        gh::Track back;
+        CHECK(gh::Decode(gh::Encode(t), back) && back.xyz == t.xyz);
+        scit::game::Vec3 gp{};
+        CHECK(back.At(0.075, gp) && std::fabs(gp.x - 1.5f) < 1e-4f && std::fabs(gp.z + 3.f) < 1e-4f);
+        CHECK(back.At(99.0, gp) && std::fabs(gp.x - 4.f) < 1e-4f && back.At(-1.0, gp) && gp.x == 0.f);
+        CHECK(std::fabs(back.Duration() - 0.2) < 1e-6);
+        std::string bad = gh::Encode(t);
+        bad.resize(bad.size() - 4);
+        CHECK(!gh::Decode(bad, back) && !gh::Decode("SCGX", back));
+        scit::core::ModConfig cg;
+        cg.ta_ghost = false;
+        CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(cg)).config.ta_ghost);
+        CHECK(scit::core::ModConfig{}.ta_ghost);
+    }
+    // v10 Hard chapters: the same files every time, every level walkable, longer than its original,
+    // fewer checkpoints, one origin per record.
+    {
+        const levelgen::ReadFn read = [&g](const std::string& path, std::string& out) { return g.Read(path, out); };
+        levelgen::Library lib;
+        CHECK(lib.Load(read, err));
+        levelgen::Chapter a, b;
+        CHECK(levelgen::BuildHardChapter(lib, 1, a, err) && levelgen::BuildHardChapter(lib, 1, b, err));
+        CHECK(a.files == b.files && a.levels.size() == 4);
+        int detours = 0, thinned = 0;
+        for (const auto& l : a.levels) {
+            CHECK(l.routeOk && l.overlaps == 0);
+            CHECK(int(l.origin.size()) == l.records && l.slotOf.size() == l.origin.size());
+            detours += !l.detour.empty();
+            thinned += l.hard.find("checkpoints taken out") != std::string::npos;
+        }
+        CHECK(detours >= 2 && thinned >= 3);
+        std::printf("  hard: chapter 1 the same twice, %d of 4 levels with a detour, %d with fewer checkpoints\n", detours, thinned);
+    }
     return 0;
 }
 

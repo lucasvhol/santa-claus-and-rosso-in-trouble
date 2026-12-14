@@ -45,6 +45,8 @@ struct LevelReport {
     float fogShift = 0;                   // the fog band moved down by this much (lowest section move), metres
     float length = 0;                     // sum of the sections' walking lengths, metres
     std::vector<uint8_t> slotOf;          // section slot of every record (for maps)
+    float pagesEstimate = 0;              // Hard chapters: lightmap pages the relighter is expected to need
+    std::string detour, hard;             // Hard chapters: the sibling stretch put in, and what was made harder
     std::vector<std::pair<int, int>> origin;   // (source level, source record) of every record; (0, -1) = added
 };
 
@@ -107,6 +109,7 @@ struct HardReport {
     int number = 0;
     int platforms = 0, removed = 0, moved = 0;   // free-standing platforms on the route: found, taken out, moved
     int presentsMoved = 0, creaturesAdded = 0;
+    int checkpointsRemoved = 0;                  // Hard chapters: every other checkpoint
     int lifted = 0;                              // lit pieces under removed ones whose baked shadows are lifted
     bool routeOk = false;
 };
@@ -119,5 +122,12 @@ struct HardLevel {
 };
 bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err);
 std::string DescribeHard(const HardReport& r);
+
+// Hard chapters (v10): levels 601..604 made from chapter `chapter`'s four levels, the same every time.
+// Each keeps its own sections in order with a stretch of a sibling level of the same chapter put in
+// between (longer, never seen there), then BuildHard's changes and every other checkpoint taken out,
+// all route-checked. Relight it like a Random chapter. seeds (optional): level -> seed, for trying.
+uint32_t HardSeed(int number);
+bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string& err, const std::map<int, uint32_t>* seeds = nullptr);
 
 }  // namespace levelgen

@@ -1,7 +1,14 @@
 # Online co-op: design
 
 Goal: two players (Steam friends) play the same level together, each with their own Santa, sharing presents and
-checkpoints. This is analysis only; nothing here is implemented yet.
+checkpoints. Status (v10): step 1 is in as a marker (the Time Attack ghost: a recorded run drawn in the world
+through the captured camera, `gameplay/ghost` + `rendering/world_camera`); networking is not started.
+
+v10 puppet research: the game has a static Santa decoration (element 356 `DECO_Santa_Claus`,
+`santa_claus_deco_01.crf`, scaling 7.5: a large statue), not a second player model. The player's model is
+named only in the player settings (`Resource "santa_claus_01.crf"`, `AnimationPrefix "santa_claus_"`), so a
+second animated Santa needs the game's character construction located in the exe (not done). The marker is
+what a partner looks like until then.
 
 ## What the game gives us
 

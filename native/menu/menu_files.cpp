@@ -39,13 +39,14 @@ const struct { const char* code; const char16_t* text; } kLabels[] = {
     { "ukr", u"Налаштування мода" },
 };
 
-// v9: name of the Random chapter (string id kRandomNameId, empty in the game).
+// Name of the sixth chapter-select row (string id kRandomNameId, empty in the game): v9 "Random",
+// v10 "Hard" (the Hard chapters; Random is off).
 const struct { const char* code; const char16_t* text; } kRandomLabels[] = {
-    { "eng", u"Random" },      { "ger", u"Zufall" },      { "fre", u"Aléatoire" },
-    { "ita", u"Casuale" },     { "spa", u"Aleatorio" },   { "por", u"Aleatório" },
-    { "dut", u"Willekeurig" }, { "rus", u"Случайно" },    { "pol", u"Losowo" },
-    { "cze", u"Náhodně" },     { "slo", u"Náhodne" },     { "tur", u"Rastgele" },
-    { "ukr", u"Випадково" },
+    { "eng", u"Hard" },        { "ger", u"Schwer" },      { "fre", u"Difficile" },
+    { "ita", u"Difficile" },   { "spa", u"Difícil" },     { "por", u"Difícil" },
+    { "dut", u"Moeilijk" },    { "rus", u"Сложно" },      { "pol", u"Trudne" },
+    { "cze", u"Těžké" },       { "slo", u"Ťažké" },       { "tur", u"Zor" },
+    { "ukr", u"Складно" },
 };
 
 // One language block, copied with string `id` set to `text` (the entry keeps its place).
@@ -126,7 +127,7 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std:
             for (char16_t c : t) if (c != u' ' && !l.glyphs.count(c)) return false;
             return !t.empty();
         };
-        if (!drawable(rnd)) rnd = u"Random";
+        if (!drawable(rnd)) rnd = u"Hard";
         if (!drawable(rnd)) rnd.clear();
         table += Le32(uint32_t(l.code.size())) + l.code + Le32(uint32_t(data.size()));
         data += RewriteBlock(in, l.begin, per, kRandomNameId, rnd);
