@@ -196,7 +196,7 @@ int g_dodge = 0, g_dodgeReq = 0;
 double g_dodgeAt = -1.0, g_knockAt = -1.0;
 float g_dodgeT = 0.f, g_dodgeLen = 0.4f, g_dodgeVy = 0.f, g_dodgeVX = 0.f, g_dodgeVZ = 0.f;
 bool g_guard = false;
-float g_circle = 0.f, g_sideSpeed = 0.f;
+float g_circle = 0.f, g_sideSpeed = 0.f, g_sideAngle = 0.f;
 float g_dashX = 0.f, g_dashZ = 0.f;   // a dash while locked goes where the stick points ((0, 0): his facing)
 // The jump attack (g_atk 5): a dive at the creature, the hit comes with the landing.
 bool g_diveLanded = false;
@@ -795,7 +795,8 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         if (v > 0.01f && !board && floorAt(feet.x, feet.z) && !floorAt(feet.x + vx / v * 0.5f, feet.z + vz / v * 0.5f)) vx = vz = 0.f;
         d.x = vx * dt;
         d.z = vz * dt;
-        if (lockm::Walk(l) == 0) g_sideSpeed = l.x < 0.f ? -std::sqrt(vx * vx + vz * vz) : std::sqrt(vx * vx + vz * vz);
+        g_sideSpeed = std::sqrt(vx * vx + vz * vz);
+        if (g_sideSpeed > 0.01f) g_sideAngle = lockm::TravelAngle(lockm::ToLocal(vx, vz, yaw));   // seen from where he really faces
     } else if (lock::Held() && airborne && !g_dashJump && !g_longJump && g_exp == Exp::None) {
         // v17.2: a jump while locked can drift sideways (the game only knows forward and back).
         float yaw = 0.f;
@@ -1604,7 +1605,7 @@ AnimRequest GetAnimRequest() {
     }
     if (g_atk == 0 && lock::Held() && AirTime() <= 0.f && g_dash == DashState::None && g_exp == Exp::None) {
         AnimRequest r;
-        if (std::fabs(g_sideSpeed) > 0.4f) { r.side = g_sideSpeed < 0.f ? -1 : 1; r.ground = std::fabs(g_sideSpeed); return r; }
+        if (g_sideSpeed > 0.4f) { r.side = true; r.ground = g_sideSpeed; r.angle = g_sideAngle; return r; }
         float sx = 0.f, sz = 0.f;
         analog::StickWorld(sx, sz);
         if (lock::HasTarget() && sx * sx + sz * sz < 0.04f) {   // standing: ready to fight

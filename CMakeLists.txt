@@ -179,6 +179,10 @@ add_test(NAME d3d9_harness_headless COMMAND d3d9_harness --headless)
 add_executable(scit_level_tool tools/level_tool.cpp)
 target_link_libraries(scit_level_tool PRIVATE scit_core)
 
+# v18.1: Santa's generated clips, drawn on the real model.
+add_executable(scit_anim_view tools/anim_view.cpp)
+target_link_libraries(scit_anim_view PRIVATE scit_core)
+
 # v9: builds level sets (v10: Hard chapters; Random off) in its own process, installed next to d3d9.dll as scit-levels.exe.
 add_executable(scit_random_builder tools/random_builder.cpp)
 target_link_libraries(scit_random_builder PRIVATE scit_random)

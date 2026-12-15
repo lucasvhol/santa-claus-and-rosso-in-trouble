@@ -104,6 +104,29 @@ Clip MakeJigStep(const Clip& idle, const Clip& walk, const std::vector<Bone>& bo
 // The sidestep loop by [Animations] Sidestep: 0 MakeStrafe (15-degree hip turn) over the lively run's legs,
 // 1 over the stock run (v5.8), 2 the Classic jig (MakeJigStep).
 Clip MakeSidestep(const Clip& walk, int direction, const Clip& idle, const std::vector<Bone>& bones, int style = 0);
+// v18.1: the sidestep while locked on, in any direction, built from where the boots go (see the .cpp).
+struct SideGait {
+    float speed = 4.5f;            // m/s at playback rate 1
+    float cycle = 0.43f;           // s for two steps
+    float duty = 0.29f;            // share of the cycle each boot is planted
+    float hips = 38.f, toes = 20.f;   // degrees the hips turn into the movement, and the boots further
+    float chest = 8.f;             // ... and the chest
+    float cross = 0.4f;           // how far the boots are drawn together along the way (1 = one behind the other)
+    float lead = 0.f;            // the steps' middle, ahead of the body (x reach)
+    float lift = 0.06f;            // units a boot lifts
+    float land = 8.f, push = 38.f, tuck = 12.f;   // degrees the heel is up: landing, pushing off, in the air
+    float crouch = 0.045f, bob = 0.022f;
+    float lean = 6.f, twist = 7.f, roll = 3.f;
+    float upper = 0.8f;            // the run's upper body: x its swing
+    float trail = 14.f, flop = 5.f;   // the hat
+    float stretch = 1.12f;         // the most a leg may lengthen to keep a boot planted
+};
+inline SideGait RunSideGait() { return {}; }
+inline SideGait WalkSideGait() {
+    SideGait g; g.speed = 1.6f; g.cycle = 0.86f; g.duty = 0.58f; g.hips = 26.f; g.toes = 14.f; g.lift = 0.05f; g.land = 3.f; g.push = 24.f;
+    g.tuck = 8.f; g.crouch = 0.03f; g.bob = 0.008f; g.lean = 3.f; g.twist = 5.f; g.roll = 2.f; g.upper = 0.35f; g.trail = 5.f; g.flop = 2.f; return g;
+}
+Clip MakeSideGait(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones, float angle, const SideGait& gait);
 // Walking backward: the stock run played backwards (as the game does) with a shorter stride, quieter
 // arms held a little out from the body, and the chest upright. Play it at (speed / run speed) / stride.
 struct BackStyle {

@@ -60,6 +60,20 @@ inline int Walk(const Local& l) {
     const float m = std::sqrt(l.x * l.x + l.y * l.y);
     return m < 0.2f || std::fabs(l.x) > std::fabs(l.y) ? 0 : l.y > 0.f ? 1 : -1;
 }
+// v18.1: the way he moves seen from where he faces, degrees, + = to his right.
+inline float TravelAngle(const Local& v) { return std::atan2(v.x, v.y) / kDeg; }
+// Which sidestep clip: 5 directions a side. Straight ahead and straight back (-1) keep the game's own walk. `now`
+// (the clip playing, -1 = none) holds on a few degrees longer, so a stick on the border doesn't flicker.
+constexpr float kSideAngles[5] = { 35.f, 62.f, 90.f, 118.f, 145.f };
+inline int SideClip(float angle, int now) {
+    const float a = std::fabs(angle), keep = now >= 0 ? 5.f : 0.f;
+    if (a < 24.f - keep || a > 156.f + keep) return -1;
+    int best = 0;
+    for (int i = 1; i < 5; ++i) if (std::fabs(a - kSideAngles[i]) < std::fabs(a - kSideAngles[best])) best = i;
+    const int side = angle < 0.f ? 0 : 5;
+    if (now >= side && now < side + 5 && std::fabs(a - kSideAngles[now - side]) < std::fabs(a - kSideAngles[best]) + 2.f * keep) return now;
+    return side + best;
+}
 // What a jump press does while locked: 0 the game's own jump, 1 hop left, 2 hop right, 3 backflip.
 inline int Dodge(const Local& l) {
     if (std::sqrt(l.x * l.x + l.y * l.y) < 0.4f) return 0;

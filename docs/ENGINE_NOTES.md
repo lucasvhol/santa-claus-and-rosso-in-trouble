@@ -210,6 +210,13 @@ Textures: `textures/santa_claus_01_c.dds` (colour, 2048 x 2048), `textures/santa
 - The pit code (0x426ACA) starts a death by writing 0x34000000 to player +0x1554 (negative = alive). The timer
   then counts, and the game takes the life and respawns by itself.
 
+## Santa's proportions and clips (v18.1)
+Model units (x 1.5 in the game): hip 0.417, knee 0.181, ankle 0.111 high, hips 0.27 apart, so a leg reaches only
+0.31. -Z is ahead, -X his right. CRF skeleton matrices are inverse binds (row vectors); texture coordinates are
+i16 at vertex +20, (v / 65534 + 0.5). `santa_claus_idle_loop_01` looks 40 degrees to his right; the walk clip (the
+run, 0.4 s) looks ahead and swings the head 30 degrees either way. `MakeSideGait` plants the left boot at the run's
+phase (`PlantPhase`), so step sounds fit and loops can take over from each other at the same phase (+0xC, +0x2C).
+
 ## Lock-on input and creatures (v17.2)
 - The pad scheme (0x42B740) takes LT above 0x64 as "back" and RT as "forward"; the keyboard scheme (0x42BA60) takes
   the left mouse button as jump and the right one as forward. Adventure hides the triggers and overrides the mouse.

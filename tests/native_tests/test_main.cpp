@@ -667,14 +667,46 @@ int TestMoveClips() {
         CHECK(ok && c.duration > 0.f && c.tracks.size() == idle.tracks.size());
     }
     std::printf("  anim: 20 move clips built from Santa's rig\n");
-    for (int side : { -1, 1 }) {   // v17.2: the sidesteps
-        santa_anim::Clip c = santa_anim::MakeSidestep(walk, side, idle, bones);
-        c.loop = 1;
-        const bool ok = santa_anim::Validate(c, err);
-        if (!ok) std::printf("  sidestep %d: %s\n", side, err.c_str());
-        const float mps = santa_anim::StanceSpeed(c, bones) * 1.5f;
-        std::printf("  sidestep %s: boots pass at %.2f m/s\n", side < 0 ? "left" : "right", double(mps));
-        CHECK(ok && c.tracks.size() == idle.tracks.size() && mps > 0.5f && mps < 15.f);
+    // v18.1: the sidesteps. A planted boot stays on its spot of the floor, the legs reach it, the two sides are alike,
+    // and the loop closes.
+    const float plant = santa_anim::PlantPhase(walk, bones, false);
+    auto bone = [&](const char* n) { for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == n) return i; return size_t(0); };
+    const size_t ball[2] = { bone("Bip01LToe0"), bone("Bip01RToe0") };
+    float worst = 0.f;
+    const ULONGLONG t0 = GetTickCount64();
+    for (int k = 0; k < 20; ++k) santa_anim::MakeSideGait(walk, idle, bones, 90.f, santa_anim::RunSideGait());
+    std::printf("  anim: 20 sidesteps built in %llu ms\n", GetTickCount64() - t0);
+    for (const santa_anim::SideGait& g : { santa_anim::WalkSideGait(), santa_anim::RunSideGait() })
+        for (float a : scit::gameplay::lockm::kSideAngles)
+            for (float angle : { -a, a }) {
+                const santa_anim::Clip c = santa_anim::MakeSideGait(walk, idle, bones, angle, g);
+                const bool ok = santa_anim::Validate(c, err);
+                if (!ok) std::printf("  sidestep %.0f: %s\n", double(angle), err.c_str());
+                CHECK(ok && c.loop == 1 && c.tracks.size() == idle.tracks.size());
+                const float v = g.speed / 1.5f * c.duration, rad = angle * 3.14159265f / 180.f;   // units a cycle
+                for (int s = 0; s < 2; ++s) {
+                    float x0 = 0.f, z0 = 0.f;
+                    for (int k = 0; k <= 10; ++k) {   // the middle of its planting (it lands and leaves at the ends)
+                        const float q = g.duty * (0.25f + 0.5f * float(k) / 10.f);
+                        float u = plant + (s ? 0.5f : 0.f) + q;
+                        u -= std::floor(u);
+                        const auto p = santa_anim::JointPositions(c, bones, u)[ball[s]];
+                        const float x = p[0] - std::sin(rad) * v * q, z = p[2] - std::cos(rad) * v * q;
+                        if (!k) { x0 = x; z0 = z; }
+                        worst = std::max(worst, std::sqrt((x - x0) * (x - x0) + (z - z0) * (z - z0)));
+                        CHECK(p[1] > -0.01f && p[1] < 0.03f);
+                    }
+                }
+            }
+    std::printf("  anim: 20 sidesteps, a planted boot moves %.1f mm on the floor at most\n", double(worst * 1500.f));
+    CHECK(worst < 0.02f);
+    {
+        namespace k = scit::gameplay::lockm;
+        CHECK(k::SideClip(0.f, -1) == -1 && k::SideClip(180.f, -1) == -1 && k::SideClip(-90.f, -1) == 2 && k::SideClip(90.f, -1) == 7);
+        CHECK(k::SideClip(45.f, -1) == 5 && k::SideClip(-140.f, -1) == 4);
+        CHECK(k::SideClip(79.f, 7) == 7 && k::SideClip(73.f, 7) == 7 && k::SideClip(66.f, 7) == 6);   // holds on a little
+        CHECK(k::SideClip(20.f, 5) == 5 && k::SideClip(20.f, -1) == -1 && k::SideClip(-90.f, 7) == 2);
+        CHECK(std::fabs(k::TravelAngle(k::ToLocal(1.f, 0.f, 0.f)) - 90.f) < 0.01f && std::fabs(k::TravelAngle(k::ToLocal(0.f, 1.f, 90.f)) + 90.f) < 0.01f);
     }
     // Developer: SCIT_CLIP_DUMP=<file.csv> writes joint positions (clip, phase, joint, parent, x, y, z) for a contact sheet.
     char dump[MAX_PATH] = {};

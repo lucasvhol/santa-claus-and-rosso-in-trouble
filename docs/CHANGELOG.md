@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — v18.1: a new sidestep while locked on
+
+- The old one was the forward run with the hips turned a little, so the legs pumped forward while Santa slid
+  sideways. The new one is built from the boots: a planted boot stays on its spot of the floor, the legs cross
+  as he goes, the hips turn into the movement, and his chest and eyes stay on the target.
+- Ten directions, diagonals included, each with a calm step (stick tilted a little) and a running one. Changing
+  direction keeps the step where it was.
+- The combat stance and the guard look at the target (the idle pose they start from looks off to his right).
+- Developer: `scit_anim_view` draws Santa's generated clips on his real model (contact sheet, GIF, numbers).
+
 ## Unreleased — v18: the Team style for co-op
 
 Mod Options > Co-op has a second page, "Co-op style". **Standard** (the default) is co-op as it was. **Team** adds

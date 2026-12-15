@@ -4,6 +4,7 @@
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/lock_math.hpp"
 #include "gameplay/moves.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/native_menu.hpp"
@@ -89,12 +90,14 @@ const int kUsed[] = { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim:
                       santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk,
                       santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
                       santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock };   // v17.2
-// v17.2 lock-on: the sidestep loops (0 left, 1 right) and how fast their boots pass at rate 1.
-santa_anim::RuntimeClip g_side[2];
-bool g_sideBuilt[2] = {};
-float g_sideMps[2] = { 3.2f, 3.2f }, g_sideRate = 1.f;
+// v18.1 lock-on: the sidestep, walking and running, in five directions a side (lockm::SideClip). All of them, and the
+// game's run, put the left boot down at the same phase, so one can take over from another in mid-step.
+namespace lockm = gameplay::lockm;
+santa_anim::RuntimeClip g_side[2][10];
+bool g_sideBuilt = false, g_sideRun = false;
+int g_sideClip = -1;
+float g_sideSpeed[2] = { 1.6f, 4.5f }, g_sideRate = 1.f, g_leftPlant = 0.2f;
 constexpr uint32_t kPlayerInputFlags = 0x14FC;   // bit 1: the game plays footsteps for the clip
-constexpr float kVisualScale = 1.5f;             // character.txt VisualScaling
 
 bool EnsureClips(void* object) {
     if (g_tried) return g_loaded;
@@ -127,14 +130,17 @@ bool EnsureClips(void* object) {
         }
         santa_anim::Clip walk;
         if (menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", bytes) && santa_anim::Decode(bytes, walk, err)) {
-            for (int i = 0; i < 2; ++i) {
-                g_side[i].clip = santa_anim::MakeSidestep(walk, i ? 1 : -1, g_idle, g_bones);
-                g_side[i].clip.loop = 1;
-                if (!santa_anim::Validate(g_side[i].clip, err)) { Log(LogLevel::Warn, "sidestep rejected (%s)", err.c_str()); continue; }
-                const float st = santa_anim::StanceSpeed(g_side[i].clip, g_bones) * kVisualScale;
-                if (st > 0.3f) g_sideMps[i] = st;
-                g_side[i].Bind(i ? "mod_strafe_r" : "mod_strafe_l");
-                g_sideBuilt[i] = true;
+            g_leftPlant = santa_anim::PlantPhase(walk, g_bones, false);
+            g_sideBuilt = true;
+            for (int gait = 0; gait < 2; ++gait) {
+                const santa_anim::SideGait g = gait ? santa_anim::RunSideGait() : santa_anim::WalkSideGait();
+                g_sideSpeed[gait] = g.speed;
+                for (int i = 0; i < 10; ++i) {
+                    auto& rc = g_side[gait][i];
+                    rc.clip = santa_anim::MakeSideGait(walk, g_idle, g_bones, i < 5 ? -lockm::kSideAngles[i] : lockm::kSideAngles[i - 5], g);
+                    if (!santa_anim::Validate(rc.clip, err)) { Log(LogLevel::Warn, "sidestep rejected (%s)", err.c_str()); g_sideBuilt = false; break; }
+                    rc.Bind("mod_strafe");
+                }
             }
         }
     } catch (const std::exception& e) {
@@ -149,14 +155,14 @@ bool EnsureClips(void* object) {
 using StartFn = void(__fastcall*)(void*, void*, santa_anim::NativeClip*, int, int, float, int);
 
 // One-shot clips are driven by their phase (mode 0); loops play at `speed` (mode 1).
-bool PlayCustom(void* object, santa_anim::NativeClip* clip, bool loops, bool restart, float speed, float phase) {
+bool PlayCustom(void* object, santa_anim::NativeClip* clip, bool loops, bool restart, float speed, float phase, float blend = 0.08f) {
     __try {
         auto* obj = static_cast<uint8_t*>(object);
         auto* animator = obj + kAnimator;
         void* playing = *reinterpret_cast<void**>(animator + 0x80);
         if (playing != clip || restart) {
             *reinterpret_cast<uint16_t*>(animator + 4) &= ~uint16_t(8);   // clear "walk backwards"
-            reinterpret_cast<StartFn>(game::Base() + kRvaStartClip)(animator, nullptr, clip, loops ? 1 : 0, 1, 0.08f, 0);
+            reinterpret_cast<StartFn>(game::Base() + kRvaStartClip)(animator, nullptr, clip, loops ? 1 : 0, 1, blend, 0);
             *reinterpret_cast<uint32_t*>(obj + kCurrentIndex) = loops ? 0u : 1u;
         }
         *reinterpret_cast<float*>(animator + 8) = speed;
@@ -166,6 +172,25 @@ bool PlayCustom(void* object, santa_anim::NativeClip* clip, bool loops, bool res
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// The phase of the loop playing now, if it is the game's run or a sidestep (-1 = something else).
+float StepPhase(void* object) {
+    __try {
+        auto* obj = static_cast<uint8_t*>(object);
+        void* playing = *reinterpret_cast<void**>(obj + kAnimator + 0x80);
+        bool step = playing && playing == *reinterpret_cast<void**>(obj + kPlayerTable);
+        for (auto& gait : g_side) for (auto& c : gait) step = step || playing == &c.native;
+        const float p = *reinterpret_cast<float*>(obj + kAnimator + 0x0C);
+        return step && p >= 0.f && p <= 1.f ? p : -1.f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1.f; }
+}
+void SetPhase(void* object, float phase) {
+    __try {
+        auto* animator = static_cast<uint8_t*>(object) + kAnimator;
+        *reinterpret_cast<float*>(animator + 0x0C) = phase;
+        *reinterpret_cast<float*>(animator + 0x2C) = phase;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 // The sidestep makes the walk's step sounds: its events are lent by the same player's walk clip, every update.
@@ -220,16 +245,27 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         strcpy_s(g_status, "custom playback failed; stock animations");
         Log(LogLevel::Warn, "custom playback failed; stock animations from now on");
     }
-    if (req.side && g_loaded && g_sideBuilt[req.side > 0]) {   // v17.2
-        const int i = req.side > 0 ? 1 : 0, id = santa_anim::kMvCount + i;
-        const bool restart = object != g_lastObject || g_lastClip != id;
-        const float want = std::clamp(req.ground / g_sideMps[i], 0.3f, 2.5f);
-        g_sideRate = restart ? want : g_sideRate + (want - g_sideRate) * (1.f - std::exp(-dt / 0.2f));
-        BorrowFootsteps(object, g_side[i].native, player);
-        if (PlayCustom(object, &g_side[i].native, true, restart, g_sideRate, 0.f)) {
+    const bool wasSide = object == g_lastObject && g_lastClip >= santa_anim::kMvCount;
+    const int way = req.side && g_loaded && g_sideBuilt ? lockm::SideClip(req.angle, wasSide ? g_sideClip : -1) : -1;
+    if (way >= 0) {   // v18.1
+        g_sideRun = req.ground > (wasSide ? (g_sideRun ? 2.1f : 2.7f) : 2.4f);
+        const int gait = g_sideRun ? 1 : 0, id = santa_anim::kMvCount + gait * 10 + way;
+        const bool restart = !wasSide || g_lastClip != id;
+        const float want = std::clamp(req.ground / g_sideSpeed[gait], 0.3f, 2.2f);
+        g_sideRate = restart ? want : g_sideRate + (want - g_sideRate) * (1.f - std::exp(-dt / 0.1f));
+        float phase = restart ? StepPhase(object) : -1.f;
+        if (phase < 0.f) {   // from standing: the boot on the side he goes to reaches out first
+            phase = g_leftPlant + (way >= 5 ? 0.5f : 0.f) - 0.15f;
+            phase -= std::floor(phase);
+        }
+        santa_anim::NativeClip* clip = &g_side[gait][way].native;
+        BorrowFootsteps(object, *clip, player);
+        if (PlayCustom(object, clip, true, restart, g_sideRate, 0.f, 0.14f)) {
+            if (restart) SetPhase(object, std::min(phase, 0.999f));
             g_lastObject = object;
             g_lastSerial = 0;
             g_lastClip = id;
+            g_sideClip = way;
             g_wasCustom = true;
             return;
         }
