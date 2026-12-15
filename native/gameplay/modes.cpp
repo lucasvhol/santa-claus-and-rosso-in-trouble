@@ -3,6 +3,8 @@
 #include "gameplay/mode_math.hpp"
 #include "gameplay/adventure.hpp"
 #include "gameplay/fun.hpp"
+#include "gameplay/team.hpp"
+#include "gameplay/team_math.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
@@ -234,6 +236,17 @@ void Finish(int mode) {
     g_finished = true;
     g_finishAt = GetTickCount64() / 1000.0;
     View& v = g_view;
+    if (coop::Active() && coop::TeamNow().rules.team && coop::TeamNow().rules.rank) {   // v18: shown, never saved
+        const float share = v.presents_total > 0 ? float(v.presents_found) / float(v.presents_total) : 1.f;
+        v.team_falls = coop::TeamNow().falls;
+        v.rank = teamm::Rank(mm::RankFromShare(share), v.team_falls);
+        v.result_time = v.time;
+        v.results = true;
+        ghost::End(false, false);
+        Log("level %d-%d finished as a team: rank %s (presents %d/%d, both down %d times)", g_ep, g_lvl, mm::RankLetter(v.rank),
+            v.presents_found, v.presents_total, v.team_falls);
+        return;
+    }
     if (g_voided) { v.results = false; ghost::End(false, false); Log("level %d-%d %s: no rank", g_ep, g_lvl, coop::Active() ? "played together" : "skipped"); return; }
     const float ps = v.presents_total > 0 ? float(v.presents_found) / float(v.presents_total) : 1.f;
     const float cs = v.creatures_total > 0 ? float(v.creatures_defeated) / float(v.creatures_total) : 1.f;
@@ -270,6 +283,14 @@ void Finish(int mode) {
 
 } // namespace
 
+bool NearestExit(const game::Vec3& from, game::Vec3& at, float& radius) {
+    float best = 1e30f;
+    for (const Exit& x : g_exits) {
+        const float dx = x.pos.x - from.x, dy = x.pos.y - from.y, dz = x.pos.z - from.z, d = dx * dx + dy * dy + dz * dz;
+        if (d < best) { best = d; at = x.pos; radius = x.radius; }
+    }
+    return best < 1e30f;
+}
 bool AtExitNow(const float feet[3], float exitPos[3]) { return ExitNear(feet, exitPos); }
 
 const wchar_t* Name(int m) { return m >= 0 && m < kModeCount ? kNames[m] : L"?"; }

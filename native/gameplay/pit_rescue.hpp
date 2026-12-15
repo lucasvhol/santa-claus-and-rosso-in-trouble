@@ -9,6 +9,8 @@ namespace scit::gameplay::pit {
 
 void GroundStep(void* controller, const game::Vec3& feet);   // a physics step standing on the ground, no board
 bool Frame(bool airborne);                                   // game thread, while playing: true = just rescued
+bool LastSafe(game::Vec3& at, float& yaw);                   // v18: the last safe ground in this level
+void StartFade();
 float Fade();                                                // black over the screen, 1 .. 0
 
 } // namespace scit::gameplay::pit

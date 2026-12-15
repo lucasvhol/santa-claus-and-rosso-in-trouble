@@ -18,6 +18,7 @@ constexpr uint32_t kRvaPlaySound     = 0x50BB0;   // thiscall SoundMgr::Play(std
 constexpr uint32_t kRvaStrCtor       = 0x1DBE0;   // thiscall std::string::string(const char*) ret 4
 constexpr uint32_t kRvaStrDtor       = 0x1B120;   // thiscall std::string::~string()
 constexpr uint32_t kRvaHitTestCall   = 0x27272;   // E8 rel32 -> HitTest, in the character's enemy loop
+constexpr uint32_t kRvaPickupTestCall = 0x26E60;  // v18: E8 rel32 -> HitTest, in the character's pickup loop
 constexpr uint32_t kRvaHitTest       = 0x38130;   // thiscall ElementType::HitTest(const vec3* santa, const vec3* pos), radius in xmm3, ret 8
 constexpr uint32_t kRvaSetMoveTarget = 0x8DCE0;   // thiscall NX::SetMoveTarget(const vec3* vel, float grip, bool instant) ret 0xC
 constexpr uint32_t kRvaAddPresent    = 0x4DED0;   // v11: thiscall Session::AddPresent(int variant) ret 4 (counts +0x3C+v*4, +0x54, [[s]+0x3C])

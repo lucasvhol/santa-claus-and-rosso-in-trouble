@@ -7,6 +7,8 @@
 #include "game/game_api.hpp"
 #include "gameplay/modes.hpp"
 #include "gameplay/random_chapter.hpp"
+#include "gameplay/moves.hpp"
+#include "gameplay/team.hpp"
 #include "menu/native_menu.hpp"
 #include "net/scit_coop.h"
 #include "net/local_link.hpp"
@@ -44,6 +46,7 @@ constexpr uint32_t kBehaviourExtraLife = 11;
 ScCoop* g_core = nullptr;
 bool g_coreTried = false;
 ScStatus g_status{};
+ScTeam g_team{};
 double g_now = 0;
 bool g_loopback = false;
 bool g_available = false;
@@ -69,7 +72,7 @@ double g_noticeUntil = 0;
 bool Core() {
     if (!g_coreTried) {
         g_coreTried = true;
-        if (!scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner))) {
+        if (!scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner), sizeof(ScTeam))) {
             Log("the co-op library doesn't match this build (struct sizes): co-op off");
             return false;
         }
@@ -208,6 +211,10 @@ void Execute(const ScCmd& c) {
         break;
     case kScLog: Log("%s", Text(c).c_str()); break;
     case kScWhoIs: scit_coop_set_name(g_core, c.peer, wire::NameOf(c.peer).c_str()); break;   // v16: joined through Steam
+    case kScUnbubble: team::OnUnbubble({ c.pos.x, c.pos.y, c.pos.z }, c.yaw); break;   // v18
+    case kScDie: team::OnDie(); break;
+    case kScRespawn: team::OnRespawn(); break;
+    case kScBounced: team::OnBounced(); break;
     default: break;
     }
 }
@@ -241,6 +248,7 @@ void Drain() {
     ScCmd c{};
     while (scit_coop_next(g_core, &c)) Execute(c);
     scit_coop_status(g_core, &g_status);
+    if (!scit_coop_team(g_core, &g_team)) g_team = ScTeam{};
 }
 
 } // namespace
@@ -251,6 +259,8 @@ void Frame(const core::ModConfig& c, double now) {
     rendering::partner_santa::SetPartner(false, nullptr, 0.f, kNone);   // drawn again below while there is a partner
     if (!game::CallsReady() || !Core()) return;
     g_loopback = c.coop_loopback;
+    scit_coop_set_rules(g_core, ScRules{ uint8_t(c.coop_style == 1), uint8_t(c.coop_bubble), uint8_t(c.coop_bubble_limit), uint8_t(c.coop_bounce),
+                                         uint8_t(c.coop_twins), uint8_t(c.coop_exit), uint8_t(c.coop_combo), uint8_t(c.coop_rank) });
     if (!g_loopback && c.coop_local != g_local && g_status.state == 0) {   // switched between Steam and local
         g_local = c.coop_local;
         g_available = false;
@@ -318,6 +328,14 @@ void Frame(const core::ModConfig& c, double now) {
         game::ReadF(pl + game::kPlayerYaw, in.yaw);
         float air = 0.f;
         in.airborne = uint8_t(game::ReadF(pl + game::kPlayerAirTime, air) && air > 0.f);
+        float death = -1.f;
+        in.dying = uint8_t(inLevel && game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f);
+    }
+    in.jump_held = uint8_t(moves::JumpHeld());
+    if (havePos) {
+        game::Vec3 x{};
+        float r = 0.f;
+        if (modes::NearestExit(feet, x, r)) { in.has_gate = 1; in.gate = { x.x, x.y, x.z }; }
     }
     if (inLevel) {
         int32_t lives = -1;
@@ -339,6 +357,25 @@ void Frame(const core::ModConfig& c, double now) {
 
 bool Available() { return g_core && (g_available || g_loopback); }
 bool Active() { return g_core && g_status.state == 3; }
+
+const ScTeam& TeamNow() { return g_team; }
+bool Leading() { return !Active() || g_status.leader; }
+bool Fell(const game::Vec3& safe) {
+    if (!Active() || !scit_coop_fell(g_core, { safe.x, safe.y, safe.z })) return false;
+    scit_coop_team(g_core, &g_team);   // in the bubble from this moment on
+    return true;
+}
+void Bounced() { if (Active()) scit_coop_bounced(g_core); }
+uint8_t* ElementAt(uint32_t index) {
+    Tracked* t = Find(index);
+    return t ? t->elem : nullptr;
+}
+bool ElementPlace(uint32_t index, game::Vec3& at) {
+    Tracked* t = Find(index);
+    if (t) at = t->pos;
+    return t != nullptr;
+}
+std::string PartnerName() { return g_status.name; }
 
 std::wstring StatusText() {
     if (!Available()) return g_local ? L"Local co-op: no free port" : L"Steam not available";

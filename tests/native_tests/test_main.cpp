@@ -3,6 +3,7 @@
 #include "menu/focus_grid.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/lock_math.hpp"
+#include "gameplay/team_math.hpp"
 #include "gameplay/modes.hpp"
 #include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
@@ -519,6 +520,47 @@ int TestAdventureV171() {
     return 0;
 }
 
+// v18: the Team style's game side.
+int TestTeam() {
+    namespace k = scit::gameplay::teamm;
+    CHECK(k::OnHead(0.3f, 1.6f, 0.2f, -4.f));
+    CHECK(!k::OnHead(0.3f, 1.6f, 0.2f, 2.f) && !k::OnHead(0.f, 0.1f, 0.f, -4.f) && !k::OnHead(1.f, 1.6f, 0.f, -4.f) && !k::OnHead(0.f, 3.f, 0.f, -4.f));
+    // Walking at the closed exit from 10 m away, straight and at an angle: never closer than 5 m, and free to leave.
+    for (float angle : { 0.f, 0.3f, 1.2f }) {
+        float x = 10.f, z = 0.f;
+        for (int i = 0; i < 400; ++i) {
+            const float l = std::sqrt(x * x + z * z);
+            float dx = (-x / l * std::cos(angle) - z / l * std::sin(angle)) * 0.1f, dz = (-z / l * std::cos(angle) + x / l * std::sin(angle)) * 0.1f;
+            k::Gate(-x, -z, 5.f, dx, dz);
+            x += dx; z += dz;
+            CHECK(std::sqrt(x * x + z * z) > 4.99f);
+        }
+        CHECK(std::sqrt(x * x + z * z) < 5.1f);
+        float ox = 0.1f, oz = 0.f;
+        k::Gate(-x, -z, 5.f, ox, oz);
+        if (x > 0.f) CHECK(ox == 0.1f);
+    }
+    float dx = 0.f, dy = 0.f, dz = 0.f;
+    k::Toward(0.f, 0.1f, 0.f, 20.f, 1.f / 60.f, dx, dy, dz);
+    CHECK(dy == 0.1f);
+    k::Toward(30.f, 0.f, 40.f, 20.f, 0.05f, dx, dy, dz);
+    CHECK(std::fabs(std::sqrt(dx * dx + dz * dz) - 1.f) < 1e-4f);
+    CHECK(k::Rank(0, 0) == 0 && k::Rank(1, 2) == 3 && k::Rank(3, 5) == 4);
+    // Settings: Standard with every rule on by default; kept in the file; Classic goes back to Standard only.
+    scit::core::ModConfig c;
+    CHECK(c.coop_style == 0 && c.coop_bubble == 1 && c.coop_bubble_limit == 3 && c.coop_bounce && c.coop_twins && c.coop_exit && c.coop_combo && c.coop_rank);
+    c.coop_style = 1;
+    c.coop_bubble = 0;
+    c.coop_twins = false;
+    scit::core::presets::Apply(c, 1);
+    CHECK(c.coop_style == 1 && c.coop_bubble == 0 && !c.coop_twins);
+    scit::core::presets::Apply(c, 0);
+    CHECK(c.coop_style == 0 && !c.coop_twins && scit::core::presets::Detect(c) == 0);
+    c.ResetTeamRules();
+    CHECK(c.coop_bubble == 1 && c.coop_twins);
+    return 0;
+}
+
 // v17.2: lock-on rules.
 int TestLockOn() {
     namespace k = scit::gameplay::lockm;
@@ -922,7 +964,7 @@ int TestRandomV9() {
     }
     // v13 co-op: the Rust core as linked into the proxy (32-bit, static CRT); its rules are tested in Rust.
     {
-        CHECK(scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner)) == 1);
+        CHECK(scit_coop_abi(sizeof(ScFrameIn), sizeof(ScElem), sizeof(ScCmd), sizeof(ScStatus), sizeof(ScPartner), sizeof(ScTeam)) == 1);
         ScCoop* core = scit_coop_new();
         CHECK(core != nullptr && !scit_coop_poisoned(core));
         const ScWhere here{ 1, 2, 0 };
@@ -1092,6 +1134,7 @@ int main() {
     if (TestMenuV17() != 0) return 1;
     if (TestAdventureV171() != 0) return 1;
     if (TestLockOn() != 0) return 1;
+    if (TestTeam() != 0) return 1;
     if (TestExperimental() != 0) return 1;
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;

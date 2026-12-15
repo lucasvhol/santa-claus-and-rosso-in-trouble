@@ -8,6 +8,7 @@
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/analog_move.hpp"
 #include "gameplay/coop.hpp"
+#include "gameplay/team.hpp"
 
 #include <windows.h>
 
@@ -77,7 +78,7 @@ bool DangerNear(const game::Vec3& at) {
 } // namespace
 
 void GroundStep(void* controller, const game::Vec3& feet) {
-    if ((++g_step % 10) != 0 || !On() || !game::ray::Usable() || !SameLevel()) return;
+    if ((++g_step % 10) != 0 || !(On() || team::On()) || !game::ray::Usable() || !SameLevel()) return;
     const float dx = feet.x - g_safe.pos.x, dy = feet.y - g_safe.pos.y, dz = feet.z - g_safe.pos.z;
     if (g_safe.valid && dx * dx + dy * dy + dz * dz < 1.f) return;
     static const float around[5][2] = { { 0, 0 }, { kAround, 0 }, { -kAround, 0 }, { 0, kAround }, { 0, -kAround } };
@@ -93,13 +94,15 @@ void GroundStep(void* controller, const game::Vec3& feet) {
 }
 
 bool Frame(bool airborne) {
-    if (!airborne || !On() || !SameLevel() || !g_safe.valid) return false;
+    if (!airborne || !(On() || team::BubbleAllowed()) || !SameLevel() || !g_safe.valid) return false;
     auto* world = static_cast<uint8_t*>(game::World());
     float kill = 0.f;
     game::Vec3 feet{}, v{};
     if (!world || !game::ReadF(world + game::kWorldKillHeight, kill) || !std::isfinite(kill) || !game::GetPos(feet) ||
         !game::GetVelocity(v) || v.y > -1.f || feet.y > kill + adv::CatchMargin(v.y))
         return false;
+    if (team::Fell(g_safe.pos, true, "a pit")) { g_fadeAt = Now(); return true; }   // v18
+    if (!On()) return false;
     if (!g_guard.Allow(Now())) return false;
     if (adventure::On() && !adventure::OnPit()) return false;   // the last heart: the game's own death
     const game::Vec3 to{ g_safe.pos.x, g_safe.pos.y + 0.15f, g_safe.pos.z };
@@ -114,6 +117,14 @@ bool Frame(bool airborne) {
                                             double(feet.y), double(kill), double(to.x), double(to.y), double(to.z));
     return true;
 }
+
+bool LastSafe(game::Vec3& at, float& yaw) {
+    if (!g_safe.valid || !SameLevel() || !g_safe.valid) return false;
+    at = g_safe.pos;
+    yaw = g_safe.yaw;
+    return true;
+}
+void StartFade() { g_fadeAt = Now(); }
 
 float Fade() { return float(std::clamp(1.0 - (Now() - g_fadeAt) / kFadeSec, 0.0, 1.0)); }
 

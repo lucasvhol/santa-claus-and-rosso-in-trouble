@@ -11,6 +11,8 @@ pub mod ffi;
 pub mod interp;
 pub mod progress;
 pub mod proto;
+pub mod team;
 
 pub use crate::core::{plain_name, Cmd, Core, FrameIn, State, Status};
 pub use crate::proto::{ElemKind, Where};
+pub use crate::team::{Rules, TeamView, TwinState};

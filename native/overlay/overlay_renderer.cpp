@@ -12,6 +12,7 @@
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/fun.hpp"
 #include "gameplay/lock_on.hpp"
+#include "gameplay/team.hpp"
 #include "gameplay/pit_rescue.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
@@ -1314,6 +1315,8 @@ bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open)
         if (mv.active || mv.results) return true;
     }
     if (gameplay::fun::Get().show || gameplay::pit::Fade() > 0.f) return true;   // v17.1
+    // v18 fix: the partner's name, the co-op notices and the Team style drew only alongside other items.
+    if (gameplay::coop::Get().show || gameplay::team::Get().show || !gameplay::coop::Notice(GetTickCount64() / 1000.0).empty()) return true;
     if (!gameplay::random_chapter::Notice(GetTickCount64() / 1000.0).empty()) return true;   // v9
     {
         const auto& tv = gameplay::travel::Get();
@@ -1588,6 +1591,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         DrawCombo(W, H);
         DrawGhost(W, H);
         DrawPartner(W, H);
+        DrawTeam(W, H);
         DrawModeHud(W, H);
         DrawModeResults(W, H);
         DrawRandomNotice(W, H);
@@ -1739,7 +1743,82 @@ void OverlayRenderer::DrawGhost(float W, float H) {
 void OverlayRenderer::DrawPartner(float W, float H) {
     const auto p = gameplay::coop::Get();
     if (!p.show) return;
+    if (gameplay::team::Get().partner_down) {   // v18
+        const std::string text = p.name + ": touch the bubble!";
+        DrawMarker(W, H, p.x, p.y + 0.5f, p.z, text, Fmt("%s  %.0f m", text.c_str(), double(p.distance)), Argb(255, 255, 214, 96), 1.0f, true);
+        return;
+    }
     DrawMarker(W, H, p.x, p.y, p.z, p.name, Fmt("%s  %.0f m", p.name.c_str(), double(p.distance)), Argb(255, 150, 215, 255), 1.0f, !p.model);
+}
+
+// v18: a snow bubble, see-through with a bright rim and a light spot.
+void OverlayRenderer::Bubble(float cx, float cy, float r) {
+    Circle(cx, cy, r, Argb(46, 190, 226, 255));
+    const float w = std::max(1.5f, r * 0.07f);
+    constexpr int kSeg = 48;
+    for (int i = 0; i < kSeg; ++i) {
+        const float a0 = float(i) * 6.2831853f / kSeg, a1 = float(i + 1) * 6.2831853f / kSeg;
+        const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+        const D3DCOLOR rim = Argb(static_cast<uint8_t>(150 + 70 * std::cos(a0 + 2.3f)), 236, 247, 255);
+        Tri(cx + c0 * r, cy + s0 * r, cx + c1 * r, cy + s1 * r, cx + c0 * (r - w), cy + s0 * (r - w), rim);
+        Tri(cx + c1 * r, cy + s1 * r, cx + c1 * (r - w), cy + s1 * (r - w), cx + c0 * (r - w), cy + s0 * (r - w), rim);
+    }
+    Circle(cx - r * 0.42f, cy - r * 0.46f, r * 0.15f, Argb(190, 255, 255, 255));
+    Circle(cx - r * 0.20f, cy - r * 0.66f, r * 0.06f, Argb(170, 255, 255, 255));
+}
+
+// v18 the Team style: the bubbles, how many are left, and what waits for both.
+void OverlayRenderer::DrawTeam(float W, float H) {
+    const auto v = gameplay::team::Get();
+    if (!v.show) return;
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
+    const float k = H / 768.f, kGS = S(16), kGT = S(22);
+    const float wob = 1.f + 0.03f * std::sin(static_cast<float>(Now()) * 4.f);
+    auto around = [&](const game::Vec3& feet, float px) {
+        float x = px, y = H * 0.42f, r = S(70);
+        if (!v.preview) {
+            float tx = 0, ty = 0;
+            bool on = false, top = false;
+            if (!rendering::world_camera::Project({ feet.x, feet.y + 0.95f, feet.z }, W, H, x, y, &on) || !on ||
+                !rendering::world_camera::Project({ feet.x, feet.y + 2.25f, feet.z }, W, H, tx, ty, &top)) return;
+            r = std::clamp(std::hypot(tx - x, ty - y), S(6), H * 0.4f);
+        }
+        Bubble(x, y, r * wob);
+    };
+    if (v.partner_down) around(v.other, W * 0.62f);
+    if (v.down) around(v.me, W * 0.5f);
+    auto centred = [&](float gs, float y, const std::string& t, D3DCOLOR c) {
+        GameTextOutlined(gs, std::round((W - GameMeasure(gs, t)) * 0.5f), std::round(y), t, c, kLine);
+    };
+    if (v.left != 255) {   // under the game's lives and clock
+        const float r = 15.f * k, x = 12.f * k + r, y = 160.f * k;
+        Circle(x, y, r + std::max(1.5f, S(2.5f)), kLine);
+        Circle(x, y, r, Argb(255, 118, 178, 222));
+        Bubble(x, y, r);
+        GameTextOutlined(kGT, x + r + S(8), y - GameH(kGT) * 0.5f, Fmt("x %d", v.left), v.left ? kFill : Argb(255, 255, 120, 96), kLine);
+    }
+    if (v.down) {
+        centred(kGT, H * 0.70f, v.partner + " can get you out", kFill);
+        const std::string t = "Hold jump to give up";
+        const float y = std::round(H * 0.70f + GameH(kGT) + S(6)), w = GameMeasure(kGS, t);
+        centred(kGS, y, t, v.hold > 0.f ? kTagGold : kFill);
+        if (v.hold > 0.f) {
+            const float bx = std::round((W - w) * 0.5f), by = y + GameH(kGS) + S(5), bh = S(6);
+            Rect(bx - S(2), by - S(2), w + S(4), bh + S(4), kLine);
+            Rect(bx, by, w * v.hold, bh, kTagGold);
+        }
+        return;
+    }
+    if (v.exit_waits) centred(kGT, H * 0.22f, "The exit waits for " + v.partner, kTagGold);
+    else if (v.twin_waits) centred(kGT, H * 0.22f, "Twin present: wait for " + v.partner, kTagGold);
+    for (const auto& t : v.twin) {
+        if (!t.show) continue;
+        float x = W * 0.36f, y = H * 0.5f;
+        bool on = true;
+        if (!v.preview && (!rendering::world_camera::Project({ t.at.x, t.at.y + 1.3f, t.at.z }, W, H, x, y, &on) || !on)) continue;
+        const std::string s = t.open ? "Twin present!" : "Twin present: both of you";
+        GameTextOutlined(kGS, std::round(x - GameMeasure(kGS, s) * 0.5f), std::round(y - GameH(kGS)), s, t.open ? Argb(255, 170, 240, 140) : kTagGold, kLine);
+    }
 }
 
 // The game's arrow over a place in the world (a person standing there), outlined, with a label above it;
@@ -1799,13 +1878,14 @@ void OverlayRenderer::DrawModeResults(float W, float H) {
     static const D3DCOLOR kRankCol[5] = { Argb(255, 255, 214, 96), Argb(255, 170, 240, 140), Argb(255, 140, 200, 255),
                                           Argb(255, 255, 246, 230), Argb(255, 220, 200, 190) };
     const D3DCOLOR kLine = Argb(235, 74, 14, 6);
-    const std::string title = Fmt("%ls  -  rank", gameplay::modes::Name(v.mode));
+    const bool team = v.team_falls >= 0;   // v18
+    const std::string title = team ? std::string("Team  -  rank") : Fmt("%ls  -  rank", gameplay::modes::Name(v.mode));
     std::string info;
     if (v.mode == 0 || v.mode == 2 || v.mode == 4) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
     if (v.mode == 1 || v.mode == 2 || v.mode == 4) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
     info += "Time " + mm::FormatTime(v.result_time);
     if (v.mode == 3) info += "  (S: " + mm::FormatTime(v.target) + ")";
-    const std::string best = v.new_best ? std::string("New best!")
+    const std::string best = team ? (v.team_falls == 0 ? std::string("Never both down!") : Fmt("Both down: %d", v.team_falls)) : v.new_best ? std::string("New best!")
                                         : Fmt("Best: %s  %s", mm::RankLetter(v.best_rank), mm::FormatTime(v.best_time).c_str());
     const float b = S(22), pad = S(12);
     const float rankW = GameMeasure(kRank, "S") + S(10);
@@ -1823,7 +1903,7 @@ void OverlayRenderer::DrawModeResults(float W, float H) {
     ty += GameH(kGT) + S(4);
     GameText(kGS, tx, ty, info, kGameGrey);
     ty += GameH(kGS) + S(6);
-    GameText(kGS, tx, ty, best, v.new_best ? kGameGreen : kGameGrey);
+    GameText(kGS, tx, ty, best, v.new_best || (team && v.team_falls == 0) ? kGameGreen : kGameGrey);
 }
 
 // ============================================================================

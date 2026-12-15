@@ -18,6 +18,9 @@
 #include <cstdint>
 #include <string>
 
+#include "game/game_api.hpp"
+#include "net/scit_coop.h"
+
 namespace scit::core { struct ModConfig; }
 
 namespace scit::gameplay::coop {
@@ -53,6 +56,14 @@ struct View {
     float distance = 0;
 };
 View Get();
+// v18 the Team style (gameplay/team.*).
+const ScTeam& TeamNow();                    // the rules in force and where things stand
+bool Leading();                             // my settings count (alone, or leading)
+bool Fell(const game::Vec3& safe);          // true: a bubble takes Santa
+void Bounced();
+uint8_t* ElementAt(uint32_t index);         // a shared element of this level (null: none)
+bool ElementPlace(uint32_t index, game::Vec3& at);
+std::string PartnerName();
 std::string Notice(double now);   // a short notice ("Bob joined", ...), empty when none
 
 } // namespace scit::gameplay::coop

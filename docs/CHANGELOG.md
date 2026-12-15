@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — v18: the Team style for co-op
+
+Mod Options > Co-op has a second page, "Co-op style". **Standard** (the default) is co-op as it was. **Team** adds
+mechanics for two. The leader's settings count for both players; both need this version.
+
+- **Bubble** (Off / 3 per level / Unlimited; default 3, shared by both): a fall or a hit puts you in a bubble
+  instead of costing a life. It floats after your partner, who has to touch it while standing on the ground.
+  If both are down, the team loses one life and goes back to the checkpoint. Hold jump for 2 s to give up.
+- **Head bounce**: land on your partner's head to jump higher, with jump held higher still.
+- **Twin presents**: up to three per level open only while both are near. All of them give an extra life.
+- **Exit waits for both**: the level ends when both are near the exit.
+- **Shared combo**: the present combo counts both players' presents.
+- **Team rank**: S to D from the presents found, a step lower each time both were down. Not saved.
+- Each has its own switch (default On), and "Default rules" puts them back. Classic goes back to Standard.
+- If the partner leaves or plays another level, nothing stays locked and a bubble puts you on safe ground.
+- Fixed: the partner's name and the co-op notices were only drawn while something else was on screen.
+
+Tested with simulated players and unit tests, not yet with two players in the game.
+
 ## Unreleased — v17.2: lock-on, dodges and guard (Adventure)
 
 - **Lock-on**: hold LT / right mouse. Santa faces the creature nearest the middle of the view (15 m, in sight) and

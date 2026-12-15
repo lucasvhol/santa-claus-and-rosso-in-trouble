@@ -4,6 +4,8 @@
 // Game thread only (the frame update). Reads level elements and draws; it never changes the level.
 #include <string>
 
+#include "game/game_api.hpp"
+
 namespace scit::core { struct ModConfig; }
 
 namespace scit::gameplay::modes {
@@ -27,6 +29,7 @@ struct View {
     int best_rank = -1;
     double best_time = 0.0;
     bool new_best = false;
+    int team_falls = -1;        // v18: the team's rank (no record): times both were down, else -1
 };
 
 void Frame(const core::ModConfig& c, double dt);
@@ -34,6 +37,7 @@ View Get();
 // v9: this level's run gets no rank or record (it was skipped).
 void VoidRun();
 // v13 co-op: Santa (feet) stands in one of this level's exits; exitPos = its centre.
+bool NearestExit(const game::Vec3& from, game::Vec3& at, float& radius);   // v18: near or not; radius = its trigger
 bool AtExitNow(const float feet[3], float exitPos[3]);
 
 } // namespace scit::gameplay::modes

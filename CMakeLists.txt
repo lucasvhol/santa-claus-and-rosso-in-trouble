@@ -111,6 +111,7 @@ add_library(scit_core STATIC
     native/gameplay/adventure.cpp
     native/gameplay/pit_rescue.cpp
     native/gameplay/lock_on.cpp
+    native/gameplay/team.cpp
     native/gameplay/fun.cpp
     native/rendering/suit.cpp
     native/overlay/overlay_renderer.cpp

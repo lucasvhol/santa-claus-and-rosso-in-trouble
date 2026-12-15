@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use crate::interp::{At, Sample, SeqFilter, Trail};
 use crate::progress::{moves_respawn, Level};
 use crate::proto::{self, Body, ElemKind, Message, Where};
+use crate::team::Team;
 
 /// No word from the partner this long: gone.
 pub const TIMEOUT: f64 = 12.0;
@@ -44,6 +45,11 @@ pub struct FrameIn {
     /// Santa stands in a level exit, and where it is.
     pub at_exit: bool,
     pub exit_pos: [f32; 3],
+    /// v18: the level's exit nearest to Santa, near or not (None: not known).
+    pub gate: Option<[f32; 3]>,
+    /// v18: the game's own death is running.
+    pub dying: bool,
+    pub jump_held: bool,
     pub game_stamp: u32,
     pub hard_version: u32,
     /// Developer test: play with a delayed echo of yourself.
@@ -72,6 +78,14 @@ pub enum Cmd {
     Log(String),
     /// v16: someone joined through Steam: the proxy tells the core their name (`set_name`).
     WhoIs { id: u64 },
+    /// v18: out of the bubble, standing here (safe for a moment).
+    Unbubble { pos: [f32; 3], yaw: f32 },
+    /// v18: run the game's own death (a life, the checkpoint).
+    Die,
+    /// v18: back to the checkpoint without losing a life.
+    Respawn,
+    /// v18: the partner bounced off my head.
+    Bounced,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +103,10 @@ pub struct PartnerPresence {
     pub pos: [f32; 3],
     pub yaw: f32,
     pub airborne: bool,
+    /// v18: in a bubble; dying; bubbles used in this level.
+    pub down: bool,
+    pub dying: bool,
+    pub used: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -121,30 +139,31 @@ pub fn plain_name(utf8: &str) -> String {
 }
 
 pub struct Core {
-    state: State,
+    pub(crate) state: State,
     partner: u64,
-    name: String,
-    leader: bool,
-    inp: FrameIn,
-    last_heard: f64,
+    pub(crate) name: String,
+    pub(crate) leader: bool,
+    pub(crate) inp: FrameIn,
+    pub(crate) last_heard: f64,
     last_hello: f64,
     joined_at: f64,
-    last_presence: f64,
+    pub(crate) last_presence: f64,
     seq: u32,
     seq_in: SeqFilter,
     trail: Trail,
-    partner_last: Option<PartnerPresence>,
+    pub(crate) partner_last: Option<PartnerPresence>,
     loopback_was: bool,
     echo: VecDeque<(f64, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
-    level: Option<Level>,
-    out: VecDeque<Cmd>,
+    pub(crate) level: Option<Level>,
+    pub(crate) out: VecDeque<Cmd>,
+    pub(crate) team: Team,
     last_follow: f64,
     last_elsewhere: f64,
     // lives
     lives_seen: i32,
     pending_count: Option<i32>,
-    pending_delta: i32,
+    pub(crate) pending_delta: i32,
     // level end
     exit_sent: bool,
     was_at_exit: bool,
@@ -178,6 +197,7 @@ impl Core {
             inbox: VecDeque::new(),
             level: None,
             out: VecDeque::new(),
+            team: Team::default(),
             last_follow: -100.0,
             last_elsewhere: -100.0,
             lives_seen: -1,
@@ -281,6 +301,11 @@ impl Core {
             if at.hard != 0 { " (Hard)" } else { "" },
             l.items.len()
         ));
+        self.team.new_level(start, Some(&l));
+        if !self.team.twins().is_empty() {
+            let places: Vec<String> = l.items.iter().filter(|t| self.team.twins().contains(&t.index)).map(|t| format!("#{} ({:.0} {:.0} {:.0})", t.index, t.pos[0], t.pos[1], t.pos[2])).collect();
+            self.log(format!("twin presents: {}", places.join(", ")));
+        }
         self.level = Some(l);
         self.exit_sent = false;
         self.was_at_exit = false;
@@ -289,6 +314,7 @@ impl Core {
 
     pub fn clear_level(&mut self) {
         self.level = None;
+        self.team.new_level([0.0; 3], None);
         self.lives_seen = -1;
     }
 
@@ -356,6 +382,7 @@ impl Core {
         }
 
         self.watch(flags);
+        self.team_tick();
         if self.state != State::Connected {
             return;
         }
@@ -369,6 +396,9 @@ impl Core {
                 pos: if inp.in_level { inp.feet } else { [0.0; 3] },
                 yaw: inp.yaw,
                 airborne: inp.airborne,
+                down: self.team.down(),
+                dying: inp.in_level && inp.dying,
+                used: self.team.used,
                 pose: if inp.in_level { inp.pose.clone() } else { Vec::new() },
             };
             self.send(body);
@@ -380,20 +410,21 @@ impl Core {
 
     // ---- internals ----
 
-    fn log(&mut self, s: String) { self.out.push_back(Cmd::Log(s)); }
-    fn notify(&mut self, text: String, secs: f32) { self.out.push_back(Cmd::Notify { text, secs }); }
+    pub(crate) fn log(&mut self, s: String) { self.out.push_back(Cmd::Log(s)); }
+    pub(crate) fn notify(&mut self, text: String, secs: f32) { self.out.push_back(Cmd::Notify { text, secs }); }
     fn presence(&mut self, v: String) {
         if !self.inp.loopback {
             self.out.push_back(Cmd::SetPresence(v));
         }
     }
 
-    fn send(&mut self, body: Body) {
+    pub(crate) fn send(&mut self, body: Body) {
         let reliable = body.reliable();
         if self.inp.loopback {
             let mut body = body;
-            if let Body::Presence { pos, .. } = &mut body {
+            if let Body::Presence { pos, down, dying, used, .. } = &mut body {
                 pos[0] += 2.0; // beside you, so you can see it
+                (*down, *dying, *used) = (false, false, 0); // the echo itself never falls
             }
             let data = proto::encode(&Message { sender: ECHO_ID, body });
             self.echo.push_back((self.inp.now + 1.0, data));
@@ -430,6 +461,7 @@ impl Core {
         self.trail.clear();
         self.seq_in = SeqFilter::default();
         self.partner_last = None;
+        self.team.new_session();
         self.echo.clear();
         self.pending_count = None;
         self.pending_delta = 0;
@@ -503,7 +535,7 @@ impl Core {
         let here = self.inp.at;
         let in_level = self.inp.in_level;
         match m.body {
-            Body::Presence { seq, at, in_level: their_in, pos, yaw, airborne, pose } => {
+            Body::Presence { seq, at, in_level: their_in, pos, yaw, airborne, down, dying, used, pose } => {
                 if !self.seq_in.accept(seq) {
                     return;
                 }
@@ -515,7 +547,7 @@ impl Core {
                         self.send(Body::LifeCount { count: self.lives_seen as i16 });
                     }
                 }
-                self.partner_last = Some(PartnerPresence { at, in_level: their_in, pos, yaw, airborne });
+                self.partner_last = Some(PartnerPresence { at, in_level: their_in, pos, yaw, airborne, down, dying, used });
                 if their_in {
                     self.trail.add_sample(Sample { t: now, pos, yaw, pose });
                 }
@@ -540,6 +572,7 @@ impl Core {
             Body::LevelEnd { at, pos } => {
                 if in_level && at == here && !self.exit_sent && !self.inp.at_exit {
                     self.exit_sent = true;
+                    self.team.level_over();
                     self.out.push_back(Cmd::Teleport { pos: [pos[0], pos[1] + 0.3, pos[2]] });
                     self.notify(format!("{} reached the exit!", self.name), 5.0);
                     self.log("partner reached the exit: pulled there".into());
@@ -548,6 +581,12 @@ impl Core {
             Body::Bye => {
                 self.notify(format!("{} left the game together", self.name), 6.0);
                 self.reset("the partner left");
+            }
+            b @ Body::Rules(_) => self.team_message(b),
+            Body::Free { at, .. } | Body::BothDown { at } | Body::Bounce { at } => {
+                if in_level && at == here && !self.inp.loopback {
+                    self.team_message(m.body);
+                }
             }
             Body::Hello { .. } => unreachable!(),
         }

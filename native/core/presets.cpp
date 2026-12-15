@@ -86,6 +86,7 @@ void Apply(ModConfig& c, int i) {
         c.game_mode = 0;   // Present Hunt: the game's own goal
         c.suit_colour = 0;
         c.present_combo = false;
+        c.coop_style = 0;   // v18: Standard co-op
     }
 }
 
@@ -104,7 +105,7 @@ int Detect(const ModConfig& c) {
             (exp && c.exp_super_bounce) == s.superBounce && (exp && c.exp_glide) == s.glide &&
             (exp ? c.exp_low_gravity : 0) == s.lowGravity && (exp && c.exp_ledge_grab) == s.ledge && (exp && c.exp_slide) == s.slide &&
             (exp && c.exp_wall_run) == s.wallRun && (exp && c.exp_sack_attack) == s.sack &&
-            (i != 0 || (!c.free_move && c.game_mode == 0 && c.suit_colour == 0 && !c.present_combo));
+            (i != 0 || (!c.free_move && c.game_mode == 0 && c.suit_colour == 0 && !c.present_combo && c.coop_style == 0));
         if (match) return i;
     }
     return -1;

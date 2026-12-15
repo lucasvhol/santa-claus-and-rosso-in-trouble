@@ -112,6 +112,12 @@ struct ModConfig {
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
     bool menu_tour = false;        // v16: photograph every Mod Options screen once (developer check)
     bool coop_open = true;         // v16: friends may join me through Steam while I play alone
+    // v18 the co-op style (the leader's count for both) and the Team rules, each with its own switch.
+    int coop_style = 0;            // 0 Standard, 1 Team
+    int coop_bubble = 1;           // a fall puts Santa in a bubble: 0 off, 1 limited, 2 unlimited
+    int coop_bubble_limit = 3;     // limited: per level, both together (file only)
+    bool coop_bounce = true, coop_twins = true, coop_exit = true, coop_combo = true, coop_rank = true;
+    void ResetTeamRules() { coop_bubble = 1; coop_bubble_limit = 3; coop_bounce = coop_twins = coop_exit = coop_combo = coop_rank = true; }
     bool coop_local = false;       // v15: co-op between two copies of the game on this PC (developer test)
     float coop_partner_hue = 120.f; // v14: the partner Santa's suit, degrees from red (120 green, 240 blue)
     bool ta_ghost = true;          // v10: Time Attack shows the level's best run as a ghost marker

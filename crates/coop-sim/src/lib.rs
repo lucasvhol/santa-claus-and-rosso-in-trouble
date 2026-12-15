@@ -117,6 +117,15 @@ pub fn test_level(at: Where) -> LevelDef {
     }
 }
 
+/// v18: as `test_level`, with trails of presents for the twins at about 60, 120 and 180 m.
+pub fn team_level(at: Where) -> LevelDef {
+    let mut d = test_level(at);
+    for (k, x) in [57.0f32, 60.0, 117.0, 120.0, 177.0, 180.0].iter().enumerate() {
+        d.elems.push((40 + k as u32, ElemKind::Present, [*x, 0.0, 0.0]));
+    }
+    d
+}
+
 pub struct Player {
     pub id: u64,
     pub name: String,
@@ -141,6 +150,13 @@ pub struct Player {
     pub pose: Vec<u8>,
     /// v16: ids the core asked the name of (someone joined through Steam).
     pub asked: Vec<u64>,
+    /// v18
+    pub airborne: bool,
+    pub jump_held: bool,
+    /// Seconds left of the game's own death.
+    pub dying: f64,
+    pub deaths: u32,
+    pub bounced: u32,
 }
 
 impl Player {
@@ -167,6 +183,11 @@ impl Player {
             started: Vec::new(),
             pose: Vec::new(),
             asked: Vec::new(),
+            airborne: false,
+            jump_held: false,
+            dying: 0.0,
+            deaths: 0,
+            bounced: 0,
         }
     }
 
@@ -216,6 +237,15 @@ impl Player {
         }
     }
 
+    /// v18: a hit or a pit, as the proxy handles it: a bubble, or the game's own death.
+    pub fn fall(&mut self) -> bool {
+        let took = self.core.fell(self.feet);
+        if !took {
+            self.dying = 1.0;
+        }
+        took
+    }
+
     fn frame_in(&self, now: f64) -> FrameIn {
         let (at, at_exit, exit_pos) = match &self.level {
             Some(d) => {
@@ -233,10 +263,13 @@ impl Player {
             in_menus: self.in_menus,
             feet: self.feet,
             yaw: self.yaw,
-            airborne: false,
+            airborne: self.airborne,
             lives: if self.level.is_some() { self.lives } else { -1 },
             at_exit,
             exit_pos,
+            gate: self.level.as_ref().map(|d| d.exit),
+            dying: self.dying > 0.0,
+            jump_held: self.jump_held,
             game_stamp: self.game_stamp,
             hard_version: self.hard_version,
             loopback: self.loopback,
@@ -275,6 +308,13 @@ impl Player {
             Cmd::Notify { text, .. } => self.notices.push(text),
             Cmd::Log(s) => self.log.push(format!("{now:7.2}  {s}")),
             Cmd::WhoIs { id } => self.asked.push(id),
+            Cmd::Unbubble { pos, yaw } => {
+                self.feet = pos;
+                self.yaw = yaw;
+            }
+            Cmd::Die => self.dying = 1.0,
+            Cmd::Respawn => self.feet = self.respawn.unwrap_or([0.0; 3]),
+            Cmd::Bounced => self.bounced += 1,
         }
     }
 
@@ -302,6 +342,18 @@ impl Sim {
             let inp = self.p[i].frame_in(self.now);
             let flags = self.p[i].flags.clone();
             self.p[i].core.frame(&inp, &flags);
+            // v18: in a bubble Santa is where the bubble is; the game's death takes a second.
+            let t = self.p[i].core.team_view();
+            if t.me_down {
+                self.p[i].feet = t.bubble;
+            }
+            if self.p[i].dying > 0.0 {
+                self.p[i].dying -= DT;
+                if self.p[i].dying <= 0.0 {
+                    self.p[i].deaths += 1;
+                    self.p[i].die();
+                }
+            }
             while let Some(c) = self.p[i].core.next_cmd() {
                 self.p[i].apply(c, self.now, &mut self.net, i);
             }

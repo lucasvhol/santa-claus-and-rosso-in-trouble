@@ -202,6 +202,14 @@ part 1 (the body) = 8426 / 14796. Per part: the 32-byte vertices as in static me
 Textures: `textures/santa_claus_01_c.dds` (colour, 2048 x 2048), `textures/santa_claus_01_x.dds`,
 `textures/santa_claus_02_c.dds` (not used by the levels).
 
+## Pickups and the death timer (v18)
+- The pickup loop (0x426E20) skips elements with flag bit 0 and tests presents (6), checkpoints (10) and extra
+  lives (11) through one call at 0x426E60 to HitTest (0x438130), the function the enemy loop calls at 0x427272:
+  thiscall, ecx = type, args (Santa centre*, element pos* = element + 0x18), radius in xmm3, al, ret 8. Returning 0
+  there holds a pickup without changing the level.
+- The pit code (0x426ACA) starts a death by writing 0x34000000 to player +0x1554 (negative = alive). The timer
+  then counts, and the game takes the life and respawns by itself.
+
 ## Lock-on input and creatures (v17.2)
 - The pad scheme (0x42B740) takes LT above 0x64 as "back" and RT as "forward"; the keyboard scheme (0x42BA60) takes
   the left mouse button as jump and the right one as forward. Adventure hides the triggers and overrides the mouse.

@@ -18,6 +18,8 @@ struct ScFrameIn {
     float yaw;
     int32_t lives;          // -1: unknown
     ScVec3 exit_pos;
+    ScVec3 gate;            // v18: the nearest exit (has_gate), the game's death running, jump held
+    uint8_t has_gate, dying, jump_held;
     uint32_t game_stamp, hard_version;
     const uint8_t* pose;    // v14: my Santa's packed pose (null: none)
     uint32_t pose_len;
@@ -30,6 +32,7 @@ enum : uint32_t {
     kScSend = 1, kScSetPresence = 2, kScAccept = 3, kScClose = 4, kScCollectPresent = 5, kScMarkElement = 6,
     kScSetRespawn = 7, kScStartLevel = 8, kScTeleport = 9, kScSetLives = 10, kScSound = 11, kScNotify = 12, kScLog = 13,
     kScWhoIs = 14,   // v16: peer joined through Steam: answer with scit_coop_set_name
+    kScUnbubble = 15, kScDie = 16, kScRespawn = 17, kScBounced = 18,   // v18
 };
 struct ScCmd {
     uint32_t kind, index;
@@ -64,8 +67,21 @@ struct ScPartner {
     uint32_t pose_b_len;
 };
 
+// v18: the co-op style and its switches (crates/coop/src/team.rs). bubble: 0 off, 1 limited, 2 unlimited.
+struct ScRules { uint8_t team, bubble, limit, bounce, twins, exit, combo, rank; };
+struct ScTeam {
+    ScRules rules;          // in force: the leader's
+    uint8_t partner_here, me_down, partner_down, exit_closed, bounce;
+    uint8_t left;           // bubbles left (255: no limit)
+    uint8_t falls;          // times both were down
+    float hold;
+    ScVec3 bubble;
+    uint32_t twin[3];       // element indexes
+    uint8_t twin_state[3];  // 0 none, 1 locked, 2 open, 3 taken
+};
+
 struct ScCoop;
-int32_t scit_coop_abi(uint32_t frame, uint32_t elem, uint32_t cmd, uint32_t status, uint32_t partner);
+int32_t scit_coop_abi(uint32_t frame, uint32_t elem, uint32_t cmd, uint32_t status, uint32_t partner, uint32_t team);
 ScCoop* scit_coop_new();
 void scit_coop_free(ScCoop*);
 int32_t scit_coop_poisoned(ScCoop*);
@@ -75,6 +91,10 @@ void scit_coop_packet(ScCoop*, const uint8_t* data, uint32_t len);
 void scit_coop_invite(ScCoop*, uint64_t id, const char* name);
 void scit_coop_join(ScCoop*, uint64_t id, const char* name);
 void scit_coop_leave(ScCoop*);
+void scit_coop_set_rules(ScCoop*, ScRules mine);
+int32_t scit_coop_fell(ScCoop*, ScVec3 safe);
+void scit_coop_bounced(ScCoop*);
+int32_t scit_coop_team(ScCoop*, ScTeam* out);
 void scit_coop_set_open(ScCoop*, uint8_t open);
 void scit_coop_set_name(ScCoop*, uint64_t id, const char* name);
 void scit_coop_frame(ScCoop*, const ScFrameIn* in, const uint8_t* flags, uint32_t n);

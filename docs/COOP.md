@@ -41,6 +41,21 @@ The original game stays the engine. The co-op rules are a "sans-IO" Rust library
 - **Level end**: reaching an exit sends `LevelEnd`. The other player is teleported 0.3 m above that exit, so
   their own game finishes the level. It is sent once per level, and a level end that came in isn't sent back.
 
+### Team style (v18, crates/coop/src/team.rs, gameplay/team.*)
+- **Protocol 4, rules version 2**: older versions can't connect. Presence also carries "in a bubble", "dying" and
+  the bubbles used. New reliable messages: Rules (leader to partner), Free, BothDown, Bounce.
+- **Bubble**: before Santa dies the proxy calls `scit_coop_fell`; 1 means a bubble took him. The core moves the
+  bubble (up for 1 s, then after the partner, 2.5 m short). The rescuer's game decides the rescue: on the ground,
+  within 1.3 m of the bubble as it sees it, after 1.2 s. It sends Free with its own place.
+- **Both down**: the one who really dies runs the game's own death and sends BothDown; the other goes to the
+  checkpoint without paying. If both are in bubbles (the same moment), the leader's game dies.
+- **Limit**: each side counts its own bubbles in the level; the partner's count comes with Presence.
+- **Twins**: both sides pick them from the same level list (a present with another within 6 m, at least 15 m from
+  the start and each other, farthest first). The log lists them per level ("twin presents: ...").
+- **Exit**: the proxy stops Santa 1 m outside the trigger, so up to 7 m from its centre; it opens with both
+  within 10 m. Coming from above puts him back on the last safe ground.
+- "Partner here" = same level and heard within 4 s. Otherwise everything is open.
+
 ### Still open
 - Not yet seen in game: whether writing lives at session +0x50 updates the HUD, whether a creature marked with
   bit 0 really stops, and level end in vanilla levels with no exit element (`modes` reads exits from the

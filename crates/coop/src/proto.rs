@@ -1,9 +1,10 @@
-//! Wire format, protocol 3 (v14: Presence carries Santa's pose). Little-endian, packed by hand:
+//! Wire format, protocol 4 (v18: the Team style; v14: Presence carries Santa's pose). Little-endian, packed by hand:
 //!
 //! ```text
 //! header      "SCCO" u8 protocol u8 kind u64 sender
 //! Hello       u32 game stamp, u32 hard version, u32 rules version, u8 leader, u8 reply
-//! Presence    u32 seq, where, u8 in level, f32 x y z yaw, u8 airborne, u16 n, u8 pose[n]
+//! Presence    u32 seq, where, u8 in level, f32 x y z yaw, u8 airborne,
+//!             u8 flags (1 in a bubble, 2 dying), u8 bubbles used, u16 n, u8 pose[n]
 //!             (pose: native/anim/santa_skin EncodePose, empty when not drawn)
 //! Element     u8 kind, where, u32 element index, f32 x y z yaw
 //!             (present / creature / extra life: the element's place; checkpoint: where the sender stood)
@@ -11,15 +12,21 @@
 //! LifeCount   i16 count               (leader -> partner: the shared pool)
 //! LevelEnd    where, f32 x y z        (the exit the sender reached)
 //! Bye         (nothing)
+//! Rules       u8 bits, u8 bubble, u8 limit   (leader -> partner: team.rs Rules)
+//! Free        where, f32 x y z yaw           (I touched your bubble; come out here)
+//! BothDown    where                          (the team's last one fell)
+//! Bounce      where                          (I bounced off your head)
 //! where       = i16 episode, i16 level, u8 hard chapter
 //! ```
 
-pub const PROTOCOL: u8 = 3;
+pub const PROTOCOL: u8 = 4;
 /// Largest pose accepted (48 bones x 16 bytes + 2 fit easily).
 pub const MAX_POSE: usize = 1100;
 /// Bumped whenever the co-op rules change in a way both sides must agree on.
-pub const RULES_VERSION: u32 = 1;
+pub const RULES_VERSION: u32 = 2;
 const MAGIC: &[u8; 4] = b"SCCO";
+
+use crate::team::Rules;
 
 /// A level, the same on both PCs (episode 0 = not in a level).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,12 +62,16 @@ impl ElemKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
     Hello { game_stamp: u32, hard_version: u32, rules_version: u32, leader: bool, reply: bool },
-    Presence { seq: u32, at: Where, in_level: bool, pos: [f32; 3], yaw: f32, airborne: bool, pose: Vec<u8> },
+    Presence { seq: u32, at: Where, in_level: bool, pos: [f32; 3], yaw: f32, airborne: bool, down: bool, dying: bool, used: u8, pose: Vec<u8> },
     Element { kind: ElemKind, at: Where, index: u32, pos: [f32; 3], yaw: f32 },
     LifeDelta { delta: i8 },
     LifeCount { count: i16 },
     LevelEnd { at: Where, pos: [f32; 3] },
     Bye,
+    Rules(Rules),
+    Free { at: Where, pos: [f32; 3], yaw: f32 },
+    BothDown { at: Where },
+    Bounce { at: Where },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +90,10 @@ impl Body {
             Body::LifeCount { .. } => 5,
             Body::LevelEnd { .. } => 6,
             Body::Bye => 7,
+            Body::Rules(_) => 8,
+            Body::Free { .. } => 9,
+            Body::BothDown { .. } => 10,
+            Body::Bounce { .. } => 11,
         }
     }
     /// Presence goes unreliably (the next one replaces it); everything else must arrive.
@@ -138,13 +153,15 @@ pub fn encode(m: &Message) -> Vec<u8> {
             w.flag(*leader);
             w.flag(*reply);
         }
-        Body::Presence { seq, at, in_level, pos, yaw, airborne, pose } => {
+        Body::Presence { seq, at, in_level, pos, yaw, airborne, down, dying, used, pose } => {
             w.u32(*seq);
             w.at(*at);
             w.flag(*in_level);
             w.v3(*pos);
             w.f32(*yaw);
             w.flag(*airborne);
+            w.u8(*down as u8 | (*dying as u8) << 1);
+            w.u8(*used);
             let n = pose.len().min(MAX_POSE);
             w.0.extend_from_slice(&(n as u16).to_le_bytes());
             w.0.extend_from_slice(&pose[..n]);
@@ -163,11 +180,22 @@ pub fn encode(m: &Message) -> Vec<u8> {
             w.v3(*pos);
         }
         Body::Bye => {}
+        Body::Rules(r) => {
+            w.u8(r.bits());
+            w.u8(r.bubble);
+            w.u8(r.limit);
+        }
+        Body::Free { at, pos, yaw } => {
+            w.at(*at);
+            w.v3(*pos);
+            w.f32(*yaw);
+        }
+        Body::BothDown { at } | Body::Bounce { at } => w.at(*at),
     }
     w.0
 }
 
-/// `None` for anything that isn't a whole protocol-2 message (other protocol, cut short, trailing
+/// `None` for anything that isn't a whole message of this protocol (other protocol, cut short, trailing
 /// bytes, unknown kind, a non-finite float).
 pub fn decode(s: &[u8]) -> Option<Message> {
     if s.len() < 14 || &s[..4] != MAGIC {
@@ -189,19 +217,24 @@ pub fn decode(s: &[u8]) -> Option<Message> {
         },
         2 => {
             let (seq, at, in_level, pos, yaw, airborne) = (r.u32()?, r.at()?, r.flag()?, r.v3()?, r.f32()?, r.flag()?);
+            let (flags, used) = (r.u8()?, r.u8()?);
             let n = u16::from_le_bytes(r.take()?) as usize;
             if n > MAX_POSE {
                 return None;
             }
             let pose = r.s.get(r.at..r.at + n)?.to_vec();
             r.at += n;
-            Body::Presence { seq, at, in_level, pos, yaw, airborne, pose }
+            Body::Presence { seq, at, in_level, pos, yaw, airborne, down: flags & 1 != 0, dying: flags & 2 != 0, used, pose }
         }
         3 => Body::Element { kind: ElemKind::from_u8(r.u8()?)?, at: r.at()?, index: r.u32()?, pos: r.v3()?, yaw: r.f32()? },
         4 => Body::LifeDelta { delta: r.i8()? },
         5 => Body::LifeCount { count: r.i16()? },
         6 => Body::LevelEnd { at: r.at()?, pos: r.v3()? },
         7 => Body::Bye,
+        8 => Body::Rules(Rules::from_wire(r.u8()?, r.u8()?, r.u8()?)?),
+        9 => Body::Free { at: r.at()?, pos: r.v3()?, yaw: r.f32()? },
+        10 => Body::BothDown { at: r.at()? },
+        11 => Body::Bounce { at: r.at()? },
         _ => return None,
     };
     if r.at != s.len() {
@@ -234,14 +267,18 @@ mod tests {
     fn every_kind_round_trips() {
         let at = Where { episode: 6, level: 3, hard: 2 };
         round(Body::Hello { game_stamp: 1688678198, hard_version: 2, rules_version: 1, leader: true, reply: false });
-        round(Body::Presence { seq: 42, at, in_level: true, pos: [1.5, -2.0, 300.25], yaw: 91.0, airborne: true, pose: vec![] });
-        round(Body::Presence { seq: 43, at, in_level: true, pos: [0.0; 3], yaw: 0.0, airborne: false, pose: (0..=255).collect() });
+        round(Body::Presence { seq: 42, at, in_level: true, pos: [1.5, -2.0, 300.25], yaw: 91.0, airborne: true, down: true, dying: false, used: 2, pose: vec![] });
+        round(Body::Presence { seq: 43, at, in_level: true, pos: [0.0; 3], yaw: 0.0, airborne: false, down: false, dying: true, used: 0, pose: (0..=255).collect() });
         round(Body::Element { kind: ElemKind::Checkpoint, at, index: 1234, pos: [3.0, 4.0, 5.0], yaw: 6.0 });
         round(Body::Element { kind: ElemKind::Creature, at, index: 7, pos: [0.0; 3], yaw: 0.0 });
         round(Body::LifeDelta { delta: -1 });
         round(Body::LifeCount { count: 12 });
         round(Body::LevelEnd { at, pos: [9.0, 8.0, 7.0] });
         round(Body::Bye);
+        round(Body::Rules(Rules { team: true, bubble: 2, exit: false, ..Rules::default() }));
+        round(Body::Free { at, pos: [1.0, 2.0, 3.0], yaw: 45.0 });
+        round(Body::BothDown { at });
+        round(Body::Bounce { at });
     }
 
     #[test]

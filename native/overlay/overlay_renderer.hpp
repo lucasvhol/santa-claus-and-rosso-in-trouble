@@ -85,6 +85,8 @@ private:
     void DrawHearts(float W, float H);
     void DrawCombo(float W, float H);
     void DrawLockOn(float W, float H);
+    void Bubble(float cx, float cy, float r);
+    void DrawTeam(float W, float H);
     void EnsureSkin(IDirect3DDevice9* device);
     void StartSkin();
     bool SkinPending() const;

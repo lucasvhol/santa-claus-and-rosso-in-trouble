@@ -12,6 +12,7 @@
 #include "gameplay/pit_rescue.hpp"
 #include "gameplay/lock_math.hpp"
 #include "gameplay/lock_on.hpp"
+#include "gameplay/team.hpp"
 #include "menu/native_menu.hpp"
 
 #include <Xinput.h>
@@ -631,7 +632,11 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
                reach < arc.reach ? (solid ? " (an edge)" : " (no solid floor)") : "");
     }
     if (g_lungeLeft > 0.f && (airborne || g_dash != DashState::None || g_exp != Exp::None)) g_lungeLeft = 0.f;
-    if (g_knockLeft > 0.f) {
+    if (team::Down() && haveFeet) {   // v18: carried by the bubble
+        team::BubbleStep(feet, dt, d.x, d.y, d.z);
+        SetVy(0.f);
+        ownsY = true;
+    } else if (g_knockLeft > 0.f) {
         g_knockLeft -= dt;
         const bool floor = floorAt(feet.x + g_knockX * 0.8f, feet.z + g_knockZ * 0.8f);
         d.x = floor ? g_knockX * kKnockSpeed * dt : 0.f;
@@ -839,6 +844,8 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             d.z = uz * want;
         }
     }
+
+    if (haveFeet && !team::Down()) team::GateStep(feet, d.x, d.z);   // v18: the exit that waits for both
 
     double walk[2] = { d.x, d.z }, boardCarry[2] = { 0, 0 };
     if (board) {
@@ -1132,8 +1139,16 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
 // After a real hit: 1 = nothing happened to Santa (a stomp, or v17.1 Adventure took a heart instead), 0 lets the
 // game hurt him. Creatures, traps and shots all come through here.
 extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+    if (team::Down()) return 1;   // v18
     if (StompDecide(type, enemyPos)) return 1;
+    if (team::Protected()) return 1;
     game::Vec3 feet{};
+    if (team::BubbleAllowed() && Playing() && game::GetPos(feet)) {
+        game::Vec3 safe = feet;
+        float yaw = 0.f;
+        if (AirTime() > 0.f) pit::LastSafe(safe, yaw);   // hit in the air: come out on solid ground
+        if (team::Fell(safe, false, "a hit")) return 1;
+    }
     if (!adventure::On() || !Playing() || !game::GetPos(feet)) return 0;
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
     const game::Vec3 from{ enemyPos[0], enemyPos[1], enemyPos[2] };
@@ -1191,6 +1206,36 @@ extern "C" __declspec(naked) void ScitStompThunk() {
     }
 }
 
+// v18: the game's pickup test (0x426E60, the same function as the enemies'). 1: not picked up now.
+extern "C" int __stdcall ScitPickupDecide(const float* pos) {
+    return team::HoldPickup(reinterpret_cast<uint8_t*>(const_cast<float*>(pos)) - game::kElemPos) ? 1 : 0;
+}
+extern "C" __declspec(naked) void ScitPickupThunk() {
+    __asm {
+        // [esp] ret, [esp+4] santaCenter*, [esp+8] elementPos*; ecx = element type; xmm3 = radius
+        push dword ptr [esp + 8]
+        push dword ptr [esp + 8]
+        call dword ptr [g_scitOrigHitTest]   // thiscall, ret 8
+        test al, al
+        jz done
+        push eax
+        sub esp, 32
+        movdqu xmmword ptr [esp], xmm6
+        movdqu xmmword ptr [esp + 16], xmm7
+        push dword ptr [esp + 44]            // elementPos
+        call ScitPickupDecide
+        movdqu xmm6, xmmword ptr [esp]
+        movdqu xmm7, xmmword ptr [esp + 16]
+        add esp, 32
+        test eax, eax
+        pop eax
+        jz done
+        xor eax, eax                         // "not touching"
+    done:
+        ret 8
+    }
+}
+
 namespace {
 bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk) {
     uint8_t* call = game::Rva<uint8_t>(callRva);
@@ -1232,6 +1277,10 @@ void Install() {
         Log(LogLevel::Info, "Enemy hit test hooked (bounce kills)");
     else
         Log(LogLevel::Warn, "Enemy hit test call differs: bounce kills unavailable");
+    if (PatchCall(game::kRvaPickupTestCall, game::kRvaHitTest, reinterpret_cast<void*>(&ScitPickupThunk)))
+        Log(LogLevel::Info, "Pickup test hooked (twin presents)");
+    else
+        Log(LogLevel::Warn, "Pickup test call differs: twin presents open for one");
 }
 
 namespace {
@@ -1346,6 +1395,11 @@ void AttackFrame(bool held, bool airborne) {
 
 void OnPad(const XINPUT_GAMEPAD& raw) { g_pad = raw.wButtons; g_padState = raw; }
 XINPUT_GAMEPAD PadRaw() { return g_padState; }
+bool JumpHeld() { return g_jumpHeld; }
+void EndForBounce() {
+    ResetMoves();
+    g_hopActive = false;
+}
 
 void OnSchemeInput(uint32_t* out) {
     if (!out) return;
@@ -1392,7 +1446,15 @@ void OnSchemeInput(uint32_t* out) {
     g_finderHeldPrev = finderHeld;
     FinderUpdate();
 
-    if (pit::Frame(AirTime() > 0.f)) ResetMoves();   // v17.1: caught above a pit
+    if (!team::Down() && pit::Frame(AirTime() > 0.f)) ResetMoves();   // v17.1: caught above a pit
+    if (team::Frame(AirTime() > 0.f)) {   // v18: in a bubble
+        ResetMoves();
+        out[0] &= ~(2u | 4u);
+        g_poundHeldPrev = poundHeld;
+        g_dashHeldPrev = dashHeld;
+        g_atkHeldPrev = attackHeld;
+        return;
+    }
 
     // Dash
     const bool airborne = AirTime() > 0.f;
@@ -1460,6 +1522,7 @@ void OnSchemeInput(uint32_t* out) {
 
 bool OnJumpPress() {
     const auto& c = Cfg();
+    if (team::Down()) return true;   // v18
     // v17.2: locked on, a jump sideways or back is a dodge.
     if (g_dodge || g_dodgeReq) return Playing();
     if (lock::Held() && Playing() && AirTime() <= 0.f && g_knockLeft <= 0.f && g_exp == Exp::None && g_dash == DashState::None) {

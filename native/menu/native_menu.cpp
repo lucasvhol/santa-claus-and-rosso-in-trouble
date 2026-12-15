@@ -533,6 +533,44 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
+    // -- Co-op style (v18): the leader's settings count for both; the partner sees them --
+    {
+        Page pg{ L"Co-op style", {}, false, true };
+        namespace co = gameplay::coop;
+        auto rules = [&c] {
+            return co::Leading() ? ScRules{ uint8_t(c.coop_style == 1), uint8_t(c.coop_bubble), uint8_t(c.coop_bubble_limit), uint8_t(c.coop_bounce),
+                                            uint8_t(c.coop_twins), uint8_t(c.coop_exit), uint8_t(c.coop_combo), uint8_t(c.coop_rank) }
+                                 : co::TeamNow().rules;
+        };
+        auto help = [](Row r, const wchar_t* text) {
+            std::wstring t = text;
+            r.help = [t] { return co::Leading() ? t : std::wstring(L"Your partner leads and picks this for both of you."); };
+            return r;
+        };
+        auto onlyTeam = [rules] { return rules().team != 0; };
+        pg.rows.push_back(help(Row{ L"Co-op style", [rules] { return std::wstring(rules().team ? L"Team" : L"Standard"); },
+                                    [&c](int) { if (co::Leading()) c.coop_style = c.coop_style == 1 ? 0 : 1; } },
+                               L"Standard: the normal game, shared. Team: moves and goals made for two. The leader's choice counts for both."));
+        Row bubble{ L"Bubble", [rules]() -> std::wstring {
+                        const ScRules r = rules();
+                        return r.bubble == 0 ? L"Off" : r.bubble == 2 ? L"Unlimited" : std::to_wstring(int(r.limit)) + L" per level";
+                    },
+                    [&c](int dir) { if (co::Leading()) c.coop_bubble = Wrap(c.coop_bubble + dir, 3); }, onlyTeam };
+        pg.rows.push_back(help(bubble, L"A fall or a hit puts you in a bubble until your partner touches it. Off: it costs a life, as usual."));
+        auto sw = [&](const wchar_t* label, uint8_t ScRules::*now, bool core::ModConfig::*set, const wchar_t* text) {
+            pg.rows.push_back(help(Row{ label, [rules, now] { return OnOff(rules().*now != 0); },
+                                        [&c, set](int) { if (co::Leading()) c.*set = !(c.*set); }, onlyTeam }, text));
+        };
+        sw(L"Head bounce", &ScRules::bounce, &core::ModConfig::coop_bounce, L"Land on your partner's head to jump higher. Hold jump for even more.");
+        sw(L"Twin presents", &ScRules::twins, &core::ModConfig::coop_twins, L"Three sparkling presents a level open only when you are both there. All three give a life.");
+        sw(L"Exit waits for both", &ScRules::exit, &core::ModConfig::coop_exit, L"The level ends when you are both at the exit. Off: the first one there ends it for both.");
+        sw(L"Shared combo", &ScRules::combo, &core::ModConfig::coop_combo, L"Presents picked up quickly by either of you count up together.");
+        sw(L"Team rank", &ScRules::rank, &core::ModConfig::coop_rank, L"S to D at the exit, from your presents. Both being down costs a step.");
+        Row reset{ L"Default rules", [] { return std::wstring(L"Reset"); }, [&c](int) { if (co::Leading()) c.ResetTeamRules(); }, onlyTeam };
+        pg.rows.push_back(help(reset, L"Puts the rules above back to how they came."));
+        p.push_back(std::move(pg));
+    }
+
     {
         Page pg{ L"Hard chapters", {}, true, true };
         static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
@@ -567,7 +605,7 @@ std::vector<Category>& Categories() {
             { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op" } };
+            { L"Play style" }, { L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op", L"Co-op style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1406,7 +1444,7 @@ std::vector<MenuText> AllTexts() {
             out.push_back({ MenuText::Note, HintText(pad, View::Page, false, flag) });
         }
     for (Page& p : Pages()) {
-        if (p.live && !p.hardList) continue;   // Co-op: names and status come from Steam
+        if (p.live && !p.hardList && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
             if (p.hardList) {
                 out.push_back({ MenuText::List, LabelOf(r) });

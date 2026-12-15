@@ -6,6 +6,7 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/adventure_math.hpp"
+#include "gameplay/coop.hpp"
 
 #include <windows.h>
 
@@ -28,7 +29,8 @@ constexpr double kHide = 0.35;
 } // namespace
 
 void Frame(const core::ModConfig& c, bool inLevel, int found) {
-    g_on = c.present_combo && inLevel;
+    const bool together = coop::Active() && coop::TeamNow().rules.team && coop::TeamNow().rules.combo;   // v18: both players' presents count
+    g_on = (c.present_combo || together) && inLevel;
     if (!g_on) { g_found = -1; g_combo = {}; return; }
     const int got = g_found >= 0 ? found - g_found : 0;   // fewer: a respawn or a new level
     g_found = found;

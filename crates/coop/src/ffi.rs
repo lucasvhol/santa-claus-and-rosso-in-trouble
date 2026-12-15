@@ -7,6 +7,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::core::{Cmd, Core, FrameIn, State};
 use crate::proto::{ElemKind, Where};
+use crate::team::{Rules, TWINS};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -38,6 +39,11 @@ pub struct ScFrameIn {
     pub yaw: f32,
     pub lives: i32,
     pub exit_pos: ScVec3,
+    /// v18: the nearest exit, known or not; the game's death running; jump held.
+    pub gate: ScVec3,
+    pub has_gate: u8,
+    pub dying: u8,
+    pub jump_held: u8,
     pub game_stamp: u32,
     pub hard_version: u32,
     /// v14: my Santa's packed pose this frame (null / 0: none).
@@ -67,6 +73,10 @@ pub const CMD_SOUND: u32 = 11;
 pub const CMD_NOTIFY: u32 = 12;
 pub const CMD_LOG: u32 = 13;
 pub const CMD_WHO_IS: u32 = 14;
+pub const CMD_UNBUBBLE: u32 = 15;
+pub const CMD_DIE: u32 = 16;
+pub const CMD_RESPAWN: u32 = 17;
+pub const CMD_BOUNCED: u32 = 18;
 
 /// One command. `data` / `len`: the bytes to send, or UTF-8 text (presence, notice, log, sound
 /// name), not NUL-terminated; valid until the next `scit_coop_next` call.
@@ -111,6 +121,37 @@ pub struct ScPartner {
     pub pose_b_len: u32,
 }
 
+/// v18: the co-op rules (team.rs).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScRules {
+    pub team: u8,
+    pub bubble: u8,
+    pub limit: u8,
+    pub bounce: u8,
+    pub twins: u8,
+    pub exit: u8,
+    pub combo: u8,
+    pub rank: u8,
+}
+
+/// v18: the Team style now.
+#[repr(C)]
+pub struct ScTeam {
+    pub rules: ScRules,
+    pub partner_here: u8,
+    pub me_down: u8,
+    pub partner_down: u8,
+    pub exit_closed: u8,
+    pub bounce: u8,
+    pub left: u8,
+    pub falls: u8,
+    pub hold: f32,
+    pub bubble: ScVec3,
+    pub twin: [u32; TWINS],
+    pub twin_state: [u8; TWINS],
+}
+
 pub struct Handle {
     core: Core,
     data: Vec<u8>,
@@ -153,9 +194,10 @@ unsafe fn text(p: *const c_char) -> String {
 
 /// 1 when the proxy's structs are the ones this library was built with.
 #[no_mangle]
-pub extern "C" fn scit_coop_abi(frame: u32, elem: u32, cmd: u32, status: u32, partner: u32) -> i32 {
+pub extern "C" fn scit_coop_abi(frame: u32, elem: u32, cmd: u32, status: u32, partner: u32, team: u32) -> i32 {
     use std::mem::size_of;
     (partner as usize == size_of::<ScPartner>()
+        && team as usize == size_of::<ScTeam>()
         && frame as usize == size_of::<ScFrameIn>()
         && elem as usize == size_of::<ScElem>()
         && cmd as usize == size_of::<ScCmd>()
@@ -248,6 +290,66 @@ pub unsafe extern "C" fn scit_coop_set_name(h: *mut Handle, id: u64, name: *cons
     with(h, (), |h| h.core.set_name(id, &name));
 }
 
+/// v18: my co-op settings (they count for both while I lead).
+#[no_mangle]
+pub extern "C" fn scit_coop_set_rules(h: *mut Handle, r: ScRules) {
+    let rules = Rules {
+        team: r.team != 0,
+        bubble: r.bubble.min(2),
+        limit: r.limit,
+        bounce: r.bounce != 0,
+        twins: r.twins != 0,
+        exit: r.exit != 0,
+        combo: r.combo != 0,
+        rank: r.rank != 0,
+    };
+    with(h, (), |h| h.core.set_rules(rules));
+}
+
+/// v18: Santa is about to die: 1 = a bubble takes him instead. `safe`: solid ground nearby.
+#[no_mangle]
+pub extern "C" fn scit_coop_fell(h: *mut Handle, safe: ScVec3) -> i32 { with(h, 0, |h| h.core.fell(v(safe)) as i32) }
+
+#[no_mangle]
+pub extern "C" fn scit_coop_bounced(h: *mut Handle) { with(h, (), |h| h.core.bounced()); }
+
+/// v18: the Team style now (1 and `out`, or 0).
+///
+/// # Safety
+/// `out` valid.
+#[no_mangle]
+pub unsafe extern "C" fn scit_coop_team(h: *mut Handle, out: *mut ScTeam) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    let Some(t) = with(h, None, |h| Some(h.core.team_view())) else { return 0 };
+    let r = t.rules;
+    *out = ScTeam {
+        rules: ScRules {
+            team: r.team as u8,
+            bubble: r.bubble,
+            limit: r.limit,
+            bounce: r.bounce as u8,
+            twins: r.twins as u8,
+            exit: r.exit as u8,
+            combo: r.combo as u8,
+            rank: r.rank as u8,
+        },
+        partner_here: t.partner_here as u8,
+        me_down: t.me_down as u8,
+        partner_down: t.partner_down as u8,
+        exit_closed: t.exit_closed as u8,
+        bounce: t.bounce as u8,
+        left: t.left,
+        falls: t.falls,
+        hold: t.hold,
+        bubble: sv(t.bubble),
+        twin: t.twins.map(|x| x.0),
+        twin_state: t.twins.map(|x| x.1 as u8),
+    };
+    1
+}
+
 #[no_mangle]
 pub extern "C" fn scit_coop_leave(h: *mut Handle) {
     with(h, (), |h| h.core.leave());
@@ -273,6 +375,9 @@ pub unsafe extern "C" fn scit_coop_frame(h: *mut Handle, inp: *const ScFrameIn, 
         lives: i.lives,
         at_exit: i.at_exit != 0,
         exit_pos: v(i.exit_pos),
+        gate: (i.has_gate != 0).then(|| v(i.gate)),
+        dying: i.dying != 0,
+        jump_held: i.jump_held != 0,
         game_stamp: i.game_stamp,
         hard_version: i.hard_version,
         loopback: i.loopback != 0,
@@ -371,6 +476,14 @@ pub unsafe extern "C" fn scit_coop_next(h: *mut Handle, out: *mut ScCmd) -> i32 
                 c.kind = CMD_WHO_IS;
                 c.peer = id;
             }
+            Cmd::Unbubble { pos, yaw } => {
+                c.kind = CMD_UNBUBBLE;
+                c.pos = sv(pos);
+                c.yaw = yaw;
+            }
+            Cmd::Die => c.kind = CMD_DIE,
+            Cmd::Respawn => c.kind = CMD_RESPAWN,
+            Cmd::Bounced => c.kind = CMD_BOUNCED,
             Cmd::Log(s) => {
                 c.kind = CMD_LOG;
                 h.data = s.into_bytes();
