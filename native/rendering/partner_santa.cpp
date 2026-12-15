@@ -35,8 +35,60 @@ void Log(const char* fmt, ...) {
 constexpr UINT kRegs = 256;
 float g_vs[kRegs * 4] = {};
 struct Upload { UINT start = 0, count = 0; uint64_t frame = ~0ull; };
-Upload g_big;            // the last large upload (the bone block)
-uint64_t g_frame = 0;
+Upload g_big;            // the last bone block: one large upload, or (v14.1, what the game does) a run of
+uint64_t g_frame = 0;    // 3-register uploads one bone after the other (c80, c83, ... for Santa's 48 bones)
+struct Run { UINT start = 0, end = 0, per = 0; uint64_t frame = ~0ull; };
+Run g_run;
+// v14.1 diagnostics: the last uploads (start, count, frame) and how many Santa draws were described.
+struct Recent { UINT start, count; uint64_t frame; };
+Recent g_recent[24] = {};
+int g_recentAt = 0;
+int g_described = 0;
+
+// What the game set up for this Santa draw (first few in a level): uploads, vertex format, buffer.
+void Describe(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
+    if (g_described >= 4 || !game::InLevel()) return;
+    ++g_described;
+    char ups[700] = "";
+    for (int k = 0; k < 24; ++k) {
+        const Recent& r = g_recent[(g_recentAt + k) % 24];
+        if (!r.count) continue;
+        char e[40];
+        std::snprintf(e, sizeof e, " c%u+%u%s", r.start, r.count, r.frame == g_frame ? "" : "(old)");
+        strncat_s(ups, e, _TRUNCATE);
+    }
+    Log("draw %d (%u verts, %u tris), last uploads:%s", g_described, numVertices, primCount, ups[0] ? ups : " none");
+    char decl[400] = "";
+    IDirect3DVertexDeclaration9* vd = nullptr;
+    if (SUCCEEDED(dev->GetVertexDeclaration(&vd)) && vd) {
+        D3DVERTEXELEMENT9 el[MAXD3DDECLLENGTH + 1] = {};
+        UINT n = MAXD3DDECLLENGTH + 1;
+        if (SUCCEEDED(vd->GetDeclaration(el, &n)))
+            for (UINT i = 0; i < n && el[i].Stream != 0xFF; ++i) {
+                char e[40];
+                std::snprintf(e, sizeof e, " s%u+%u:u%u/t%u", el[i].Stream, el[i].Offset, el[i].Usage, el[i].Type);
+                strncat_s(decl, e, _TRUNCATE);
+            }
+        vd->Release();
+    }
+    DWORD fvf = 0;
+    dev->GetFVF(&fvf);
+    Log("  vertex format:%s (usage 1 = blend weights, 2 = blend indices) fvf %08lx", decl[0] ? decl : " none", fvf);
+    for (UINT st = 0; st < 3; ++st) {
+        IDirect3DVertexBuffer9* vb = nullptr;
+        UINT off = 0, stride = 0;
+        if (FAILED(dev->GetStreamSource(st, &vb, &off, &stride)) || !vb) continue;
+        D3DVERTEXBUFFER_DESC d{};
+        vb->GetDesc(&d);
+        vb->Release();
+        Log("  stream %u: %u bytes, stride %u, usage %08lx (%s), pool %d", st, d.Size, stride, d.Usage,
+            (d.Usage & D3DUSAGE_DYNAMIC) ? "dynamic: rewritten by the CPU" : "static", int(d.Pool));
+    }
+    IDirect3DVertexShader9* vs = nullptr;
+    const bool shader = SUCCEEDED(dev->GetVertexShader(&vs)) && vs;
+    if (vs) vs->Release();
+    Log("  vertex shader: %s", shader ? "yes" : "none (fixed function)");
+}
 
 bool IsSanta(UINT numVertices, UINT primCount) {
     return (numVertices == 8426 && primCount == 14796) || (numVertices == 202 && primCount == 360);
@@ -172,12 +224,20 @@ void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count) {
     __try { std::memcpy(g_vs + size_t(start) * 4, data, size_t(n) * 16); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return; }
     if (n >= 120) g_big = { start, n, g_frame };
+    if (n == 3 || n == 4) {
+        if (g_run.frame == g_frame && g_run.per == n && start == g_run.end) g_run.end += n;
+        else g_run = { start, start + n, n, g_frame };
+        if ((g_run.end - g_run.start) / g_run.per >= 40) g_big = { g_run.start, g_run.end - g_run.start, g_frame };
+    }
+    g_recent[g_recentAt] = { start, n, g_frame };
+    g_recentAt = (g_recentAt + 1) % 24;
 }
 
 void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT numVertices, UINT startIndex, UINT primCount) {
     if (!dev || !IsSanta(numVertices, primCount)) return;
+    Describe(dev, numVertices, primCount);
     if (g_big.frame != g_frame) {
-        if (!g_loggedNoBlock) { g_loggedNoBlock = true; Log("Santa drawn without a bone upload this frame (skinned on the CPU?): no partner model"); }
+        if (!g_loggedNoBlock && game::InLevel()) { g_loggedNoBlock = true; Log("Santa drawn without a bone upload this frame (skinned on the CPU?): no partner model"); }
         return;
     }
     const float* block = g_vs + size_t(g_big.start) * 4;

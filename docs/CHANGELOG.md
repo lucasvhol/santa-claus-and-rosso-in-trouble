@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — v15: local co-op (two copies on one PC)
+
+- `coop_local = true` in the toml: co-op between two copies of the game on this PC, over UDP 127.0.0.1
+  (ports 27450-27453) instead of Steam. Each copy is "Santa 1" / "Santa 2" in Co-op → Friends in game;
+  invite and join as usual.
+- The second copy (found by a named mutex) writes `scit-enhanced.2.log`, keeps its progress in
+  `savegame*.bin.p2` / `useroptions.bin.p2` (copied from yours the first time) and never saves the toml.
+- With `coop_local` both copies open windowed, side by side; the window you aren't playing keeps running
+  (it isn't told it lost focus); copy 1 reads controller 1 and copy 2 controller 2.
+- v14 fix: the game uploads Santa's bones one at a time (3 registers each from c80), not in one block; the
+  partner Santa now reads that run.
+
 ## Unreleased — v14: the partner is a Santa
 
 - **Your co-op partner is now a second Santa** (and so is the echo with `coop_loopback = true`), in a green

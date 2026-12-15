@@ -1,3 +1,4 @@
+#include "core/instance.hpp"
 #include "core/plugin_main.hpp"
 #include "audio/audio_config.hpp"
 #include "audio/music_player.hpp"
@@ -45,8 +46,13 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     auto cfgRes = LoadConfigFile(config_path_);
     config_ = cfgRes.config;
 
+    instance::Detect();   // v15: a second copy beside the first (local co-op) gets its own log and saves
+    file_window_mode_ = config_.window_mode;
+    if (config_.coop_local) config_.window_mode = WindowMode::Windowed;   // two windows side by side
+
     const auto logLevel = diagnostics::ParseLogLevel(config_.log_level);
-    diagnostics::Logger::Instance().Init(base_dir_ + L"\\scit-enhanced.log", logLevel, config_.max_log_bytes);
+    diagnostics::Logger::Instance().Init(base_dir_ + (instance::Index() ? L"\\scit-enhanced.2.log" : L"\\scit-enhanced.log"), logLevel,
+                                         config_.max_log_bytes);
     auto& log = diagnostics::Logger::Instance();
 
     log.Log(diagnostics::LogLevel::Info, "core", "SCIT HD Enhanced %s initializing", SCIT_ENHANCED_VERSION);
@@ -87,6 +93,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
             signatures_.push_back(std::move(res));
         }
         input::ControllerHooks::Install(build_info_.module_base);
+        instance::InstallSaveRedirect(build_info_.module_base);
 
         // Native "Mod Options" window + live gameplay / audio features.
         game::Init(build_info_.module_base, true);
@@ -133,7 +140,10 @@ bool PluginMain::IsOverlayAllowed() const {
 
 bool PluginMain::SaveConfig() const {
     if (config_path_.empty()) return false;
-    return SaveConfigFileAtomic(config_path_, config_);
+    if (instance::Index() != 0) return true;   // v15: the second copy never writes the toml
+    ModConfig saved = config_;
+    if (saved.coop_local) saved.window_mode = file_window_mode_;   // the forced window isn't the user's choice
+    return SaveConfigFileAtomic(config_path_, saved);
 }
 
 bool PluginMain::ExportDiagnostics() const {

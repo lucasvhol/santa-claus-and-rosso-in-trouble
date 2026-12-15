@@ -1,4 +1,5 @@
 #include "input/controller_hooks.hpp"
+#include "core/instance.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "hooks/hook_manager.hpp"
@@ -40,10 +41,19 @@ void ApplyRadialDeadzone(SHORT& sx, SHORT& sy, float deadzone, float sensitivity
     sy = static_cast<SHORT>(y * 32767.0f);
 }
 
+// v15 local co-op: each copy plays with its own controller (the first copy pad 1, the second pad 2); the
+// other pads look unplugged to it. -1 = none.
+int PadFor(DWORD index) {
+    if (!core::PluginMain::Instance().GetConfig().coop_local) return int(index);
+    return index == 0 ? core::instance::Index() : -1;
+}
+
 DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     auto orig = reinterpret_cast<PFN_XInputGetState>(g_orig_xinput_get_state);
     if (!orig) return ERROR_DEVICE_NOT_CONNECTED;
-    const DWORD res = orig(dwUserIndex, pState);
+    const int real = PadFor(dwUserIndex);
+    if (real < 0) return ERROR_DEVICE_NOT_CONNECTED;
+    const DWORD res = orig(DWORD(real), pState);
     if (res == ERROR_SUCCESS && pState) {
         const auto& cfg = core::PluginMain::Instance().GetConfig();
         auto& im = InputManager::Instance();
@@ -66,7 +76,8 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
 
 bool ControllerHooks::PollRawPad(XINPUT_STATE& st) {
     auto orig = reinterpret_cast<PFN_XInputGetState>(g_orig_xinput_get_state);
-    return orig && orig(0, &st) == ERROR_SUCCESS;
+    const int real = PadFor(0);
+    return orig && real >= 0 && orig(DWORD(real), &st) == ERROR_SUCCESS;
 }
 
 namespace {
@@ -77,9 +88,11 @@ DWORD WINAPI Hooked_XInputSetState(DWORD dwUserIndex, XINPUT_VIBRATION* pVibrati
     if (pVibration) {
         XINPUT_VIBRATION copy = *pVibration;
         ControllerHooks::ProcessXInputVibration(copy, core::PluginMain::Instance().GetConfig());
-        return orig(dwUserIndex, &copy);
+        const int real = PadFor(dwUserIndex);
+        return real < 0 ? ERROR_DEVICE_NOT_CONNECTED : orig(DWORD(real), &copy);
     }
-    return orig(dwUserIndex, pVibration);
+    const int realPad = PadFor(dwUserIndex);
+    return realPad < 0 ? ERROR_DEVICE_NOT_CONNECTED : orig(DWORD(realPad), pVibration);
 }
 
 // DirectInput8 vtable wrapper (IDirectInput8A::CreateDevice at vtable[3], IDirectInputDevice8A::GetDeviceState at vtable[9])

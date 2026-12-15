@@ -15,6 +15,7 @@
 #include "gameplay/ghost.hpp"
 #include "rendering/world_camera.hpp"
 #include "net/scit_coop.h"
+#include "net/local_link.hpp"
 #include "anim/santa_skin.hpp"
 #include "game/game_api.hpp"
 #include <string>
@@ -752,6 +753,72 @@ int TestRandomV9() {
         CHECK(logs > 0 && sends == 0);                     // loopback never touches Steam
         scit_coop_free(core);
         std::printf("  coop: Rust core linked, loopback connected, echo drawn at x=%.2f\n", double(v.x));
+    }
+    // v15 local co-op: two endpoints on 127.0.0.1 find each other, and two Rust cores connect over them.
+    {
+        namespace lo = scit::net::local;
+        lo::Endpoint* a = lo::OpenEndpoint();
+        lo::Endpoint* b = lo::OpenEndpoint();
+        if (!a || !b) {
+            std::printf("  (local co-op: no free UDP ports, skipped)\n");
+        } else {
+            lo::SetPresence(a, "hello");
+            bool seen = false;
+            for (int i = 0; i < 300 && !seen; ++i) {
+                const auto& fb = lo::FriendsOf(b, 0);
+                lo::FriendsOf(a, 0);
+                seen = fb.size() == 1 && fb[0].id == lo::IdOf(a) && fb[0].coop == "hello" && fb[0].name.rfind("Santa ", 0) == 0;
+                if (!seen) Sleep(5);
+            }
+            CHECK(seen);
+            CHECK(lo::SendFrom(a, lo::IdOf(b), "event", 1) && lo::SendFrom(a, lo::IdOf(b), "pose", 0));
+            std::vector<lo::Received> ev, pr;
+            for (int i = 0; i < 100 && (ev.empty() || pr.empty()); ++i) {
+                lo::ReceiveAt(b, 1, ev);
+                lo::ReceiveAt(b, 0, pr);
+                if (ev.empty() || pr.empty()) Sleep(2);
+            }
+            CHECK(ev.size() == 1 && ev[0].data == "event" && pr.size() == 1 && pr[0].data == "pose");
+
+            ScCoop* ca = scit_coop_new();
+            ScCoop* cb = scit_coop_new();
+            const ScWhere menus{ 0, 0, 0 };
+            scit_coop_invite(ca, lo::IdOf(b), "Santa B");
+            scit_coop_join(cb, lo::IdOf(a), "Santa A");
+            ScCoop* cores[2] = { ca, cb };
+            lo::Endpoint* ends[2] = { a, b };
+            ScStatus sa{}, sb{};
+            for (int i = 0; i < 400 && !(sa.state == 3 && sb.state == 3); ++i) {
+                for (int k = 0; k < 2; ++k) {
+                    std::vector<lo::Received> in;
+                    lo::ReceiveAt(ends[k], 1, in);
+                    lo::ReceiveAt(ends[k], 0, in);
+                    for (const auto& r : in) scit_coop_packet(cores[k], reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
+                    ScFrameIn fin{};
+                    fin.now = i / 60.0;
+                    fin.my_id = lo::IdOf(ends[k]);
+                    fin.at = menus;
+                    fin.in_menus = 1;
+                    fin.lives = -1;
+                    fin.game_stamp = 1;
+                    fin.hard_version = 2;
+                    scit_coop_frame(cores[k], &fin, nullptr, 0);
+                    ScCmd cmd{};
+                    while (scit_coop_next(cores[k], &cmd))
+                        if (cmd.kind == kScSend)
+                            lo::SendFrom(ends[k], cmd.peer, std::string(reinterpret_cast<const char*>(cmd.data), cmd.len), cmd.reliable ? 1 : 0);
+                }
+                scit_coop_status(ca, &sa);
+                scit_coop_status(cb, &sb);
+                Sleep(1);
+            }
+            CHECK(sa.state == 3 && sb.state == 3 && sa.leader == 1 && sb.leader == 0);
+            scit_coop_free(ca);
+            scit_coop_free(cb);
+            std::printf("  local co-op: two copies found each other on 127.0.0.1 and connected\n");
+        }
+        lo::CloseEndpoint(a);
+        lo::CloseEndpoint(b);
     }
     // v10.1 camera: a view x projection uploaded transposed (as a shader takes it) gives back the projection.
     {

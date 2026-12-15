@@ -101,6 +101,8 @@ add_library(scit_core STATIC
     native/gameplay/ghost.cpp
     native/gameplay/coop.cpp
     native/net/steam_link.cpp
+    native/net/local_link.cpp
+    native/core/instance.cpp
     native/rendering/world_camera.cpp
     native/rendering/partner_santa.cpp
     native/gameplay/analog_move.cpp

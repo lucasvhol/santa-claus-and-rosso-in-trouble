@@ -36,6 +36,7 @@ private:
     std::wstring base_dir_;
     std::wstring config_path_;
     ModConfig config_;
+    WindowMode file_window_mode_ = WindowMode::Vanilla;   // v15: as in the toml (coop_local forces Windowed)
     BuildInfo build_info_;
     std::vector<SignatureResult> signatures_;
 };

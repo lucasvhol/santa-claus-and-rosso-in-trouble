@@ -117,3 +117,11 @@ game normally; the mod sends what matters and shows the other player.
 | 4 | Phase B (enemies, lives, level end) | L |
 
 Start with step 1 (the ghost replay in `docs/ROADMAP.md`): it is useful on its own and answers the key risk.
+
+## Local co-op for testing (v15)
+`coop_local = true` swaps Steam for `net/local_link`: UDP on 127.0.0.1, the first free port of 27450-27453,
+a beacon a second (id, name, "scit_coop" presence) to the other ports, so the same invite/join flow works.
+`gameplay/coop.cpp` calls through a small `wire` table (Steam or local). `core/instance` tells the copies
+apart (mutex): the second one redirects save files to `*.p2` (CreateFileA/W IAT hooks), logs to
+`scit-enhanced.2.log` and never saves the toml. The local link has no resend: on one PC nothing is lost
+unless the 1 MB receive buffer overflows.

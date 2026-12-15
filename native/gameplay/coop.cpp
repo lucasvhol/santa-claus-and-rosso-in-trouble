@@ -9,6 +9,7 @@
 #include "gameplay/random_chapter.hpp"
 #include "menu/native_menu.hpp"
 #include "net/scit_coop.h"
+#include "net/local_link.hpp"
 #include "net/steam_link.hpp"
 #include "random/hard_version.hpp"
 #include "rendering/partner_santa.hpp"
@@ -46,6 +47,21 @@ ScStatus g_status{};
 double g_now = 0;
 bool g_loopback = false;
 bool g_available = false;
+bool g_linkTried = false;
+bool g_local = false;   // v15: two copies on this PC instead of Steam (coop_local)
+
+// v15: where the bytes go: Steam, or the local link (the same calls).
+namespace wire {
+bool Init() { return g_local ? net::local::Init() : steam::Init(); }
+uint64_t MyId() { return g_local ? net::local::MyId() : steam::MyId(); }
+const std::vector<steam::Friend>& FriendsInGame(double now) { return g_local ? net::local::FriendsInGame(now) : steam::FriendsInGame(now); }
+std::string NameOf(uint64_t id) { return g_local ? net::local::NameOf(id) : steam::NameOf(id); }
+void SetRichPresence(const char* k, const char* v) { g_local ? net::local::SetRichPresence(k, v) : steam::SetRichPresence(k, v); }
+bool Send(uint64_t to, const std::string& d, bool rel, int ch) { return g_local ? net::local::Send(to, d, rel, ch) : steam::Send(to, d, rel, ch); }
+void Receive(int ch, std::vector<steam::Received>& out) { g_local ? net::local::Receive(ch, out) : steam::Receive(ch, out); }
+void Accept(uint64_t id) { g_local ? net::local::Accept(id) : steam::Accept(id); }
+void Close(uint64_t id) { g_local ? net::local::Close(id) : steam::Close(id); }
+} // namespace wire
 
 std::string g_notice;
 double g_noticeUntil = 0;
@@ -142,12 +158,12 @@ void MarkElement(Tracked& t, uint32_t bits) {
 void Execute(const ScCmd& c) {
     switch (c.kind) {
     case kScSend:
-        steam::Send(c.peer, std::string(reinterpret_cast<const char*>(c.data), c.len), c.reliable != 0,
+        wire::Send(c.peer, std::string(reinterpret_cast<const char*>(c.data), c.len), c.reliable != 0,
                     c.reliable ? kChanEvents : kChanPresence);
         break;
-    case kScSetPresence: steam::SetRichPresence("scit_coop", Text(c).c_str()); break;
-    case kScAccept: steam::Accept(c.peer); break;
-    case kScClose: steam::Close(c.peer); break;
+    case kScSetPresence: wire::SetRichPresence("scit_coop", Text(c).c_str()); break;
+    case kScAccept: wire::Accept(c.peer); break;
+    case kScClose: wire::Close(c.peer); break;
     case kScCollectPresent:
         if (Tracked* t = Find(c.index)) {
             const bool counted = game::CollectPresentForPartner(t->elem);
@@ -234,16 +250,20 @@ void Frame(const core::ModConfig& c, double now) {
     rendering::partner_santa::SetPartner(false, nullptr, 0.f, kNone);   // drawn again below while there is a partner
     if (!game::CallsReady() || !Core()) return;
     g_loopback = c.coop_loopback;
+    if (!g_loopback && c.coop_local != g_local && g_status.state == 0) {   // switched between Steam and local
+        g_local = c.coop_local;
+        g_available = false;
+        g_linkTried = false;
+    }
     if (!g_loopback && !g_available) {
-        static bool tried = false;
-        if (!tried) { tried = true; g_available = steam::Init(); }
+        if (!g_linkTried) { g_linkTried = true; g_available = wire::Init(); }
         if (!g_available) return;
     }
     // Received packets go to the core; it handles them in this frame.
     if (!g_loopback) {
         std::vector<steam::Received> in;
-        steam::Receive(kChanEvents, in);
-        steam::Receive(kChanPresence, in);
+        wire::Receive(kChanEvents, in);
+        wire::Receive(kChanPresence, in);
         for (const auto& r : in) scit_coop_packet(g_core, reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
     }
 
@@ -267,7 +287,7 @@ void Frame(const core::ModConfig& c, double now) {
 
     ScFrameIn in{};
     in.now = now;
-    in.my_id = g_loopback ? 0 : steam::MyId();
+    in.my_id = g_loopback ? 0 : wire::MyId();
     in.at = here;
     in.in_level = uint8_t(inLevel && g_haveLevel);
     in.in_menus = uint8_t(InMenus());
@@ -300,22 +320,22 @@ bool Available() { return g_core && (g_available || g_loopback); }
 bool Active() { return g_core && g_status.state == 3; }
 
 std::wstring StatusText() {
-    if (!Available()) return L"Steam not available";
+    if (!Available()) return g_local ? L"Local co-op: no free port" : L"Steam not available";
     const std::wstring name = Wide(g_status.name);
     switch (g_status.state) {
     case 1: return L"Inviting " + name + L"...";
     case 2: return L"Joining " + name + L"...";
     case 3: return L"Playing with " + name + (g_status.leader ? L" (you lead)" : L"");
-    default: return L"Not playing together";
+    default: return g_local && !g_loopback ? L"Local co-op (this PC): " + Wide(net::local::MyName().c_str()) : L"Not playing together";
     }
 }
 
 namespace {
 const std::vector<steam::Friend>& Friends() {
     static const std::vector<steam::Friend> none;
-    return g_available && !g_loopback ? steam::FriendsInGame(g_now) : none;
+    return g_available && !g_loopback ? wire::FriendsInGame(g_now) : none;
 }
-bool InvitesMe(const steam::Friend& f) { return f.coop == "invite:" + std::to_string(steam::MyId()); }
+bool InvitesMe(const steam::Friend& f) { return f.coop == "invite:" + std::to_string(wire::MyId()); }
 } // namespace
 
 int FriendCount() { return Active() ? 0 : std::min(5, int(Friends().size())); }

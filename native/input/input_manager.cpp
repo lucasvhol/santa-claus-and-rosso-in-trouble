@@ -1,4 +1,5 @@
 #include "input/input_manager.hpp"
+#include "core/plugin_main.hpp"
 #include "menu/native_menu.hpp"
 #include "gameplay/travel.hpp"
 #include "diagnostics/logger.hpp"
@@ -202,6 +203,12 @@ LRESULT CALLBACK InputManager::WndProcHook(HWND hwnd, UINT msg, WPARAM wParam, L
         std::lock_guard<std::mutex> lock(self.mutex_);
         if (msg == WM_ACTIVATEAPP) self.state_.app_focused = (wParam != FALSE);
         else self.state_.app_focused = (msg == WM_SETFOCUS);
+    }
+    // v15 local co-op: two copies side by side; the one you aren't playing must not pause, so it never
+    // hears that it lost focus (its partner Santa keeps moving, its network keeps up).
+    if (core::PluginMain::Instance().GetConfig().coop_local &&
+        ((msg == WM_ACTIVATEAPP && wParam == FALSE) || msg == WM_KILLFOCUS || (msg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE))) {
+        return 0;
     }
 
     if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR) && wParam == VK_ESCAPE && (menu::SwallowBack() || gameplay::travel::KeyHidden(0x01))) {

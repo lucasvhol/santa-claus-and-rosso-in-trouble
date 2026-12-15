@@ -106,6 +106,7 @@ struct ModConfig {
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
+    bool coop_local = false;       // v15: co-op between two copies of the game on this PC (developer test)
     float coop_partner_hue = 120.f; // v14: the partner Santa's suit, degrees from red (120 green, 240 blue)
     bool ta_ghost = true;          // v10: Time Attack shows the level's best run as a ghost marker
     bool AnyExperimental() const {

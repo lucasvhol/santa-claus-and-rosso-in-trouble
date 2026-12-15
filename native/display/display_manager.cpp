@@ -1,3 +1,4 @@
+#include "core/instance.hpp"
 #include "display/display_manager.hpp"
 #include "diagnostics/logger.hpp"
 
@@ -178,12 +179,17 @@ void DisplayManager::ApplyWindowStyleForMode(HWND hwnd, const core::ModConfig& c
     } else if (cfg.window_mode == core::WindowMode::Windowed) {
         LONG_PTR style = (saved_.style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
-        const int w = cfg.width > 0 ? cfg.width : 1280;
-        const int h = cfg.height > 0 ? cfg.height : 720;
+        int w = cfg.width > 0 ? cfg.width : 1280;
+        int h = cfg.height > 0 ? cfg.height : 720;
+        if (cfg.coop_local) {   // v15: two copies side by side, each half the screen wide, 16:9
+            w = monW / 2 - 16;
+            h = w * 9 / 16;
+        }
         RECT r{0, 0, w, h};
         AdjustWindowRectEx(&r, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(saved_.ex_style));
-        const int x = monRect.left + (monW - (r.right - r.left)) / 2;
-        const int y = monRect.top + (monH - (r.bottom - r.top)) / 2;
+        int x = monRect.left + (monW - (r.right - r.left)) / 2;
+        int y = monRect.top + (monH - (r.bottom - r.top)) / 2;
+        if (cfg.coop_local) x = monRect.left + (core::instance::Index() ? monW / 2 : 0) + (monW / 2 - (r.right - r.left)) / 2;
         SetWindowPos(
             hwnd,
             HWND_TOP,
