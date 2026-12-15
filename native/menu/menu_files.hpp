@@ -22,12 +22,15 @@ constexpr uint32_t kRandomNameId  = 11;
 // The native settings window: one more .cui template ("ModOptions") after the game's 0..20.
 // v12: two views in one template. The hub: up to kHubRows category buttons (the chapter select's look) that
 // send kCmdHub + i. A page: kNativeRows rows of a label and a left/right value button that sends
-// kCmdRow + 2i (left) / +1 (right). Both: a framed list, a help text under it, a hint line and Back.
+// kCmdRow + 2i (left) / +1 (right). Both: a framed list, a help text above OK, a hint line and Back.
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
+constexpr int kHardRows       = 5;   // v17: the Hard chapters have rows of their own (New Game's geometry)
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
+// Text boxes (the tests check that every text fits them).
+constexpr uint16_t kLabelW = 378, kValueW = 430, kHelpW = 816, kHelpY = 512, kNoteW = 290, kListW = 640;
 
 struct MenuFilesResult {
     bool ok = false;

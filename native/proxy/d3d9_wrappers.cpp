@@ -257,6 +257,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         rendering::world_camera::OnFrameEnd(cfg);   // v10: the camera of the frame just drawn (ghost marker)
         rendering::partner_santa::OnFrameEnd(cfg);  // v14: my pose of this frame, for co-op
         auto& overlayR = overlay::OverlayRenderer::Instance();
+        if (real_->TestCooperativeLevel() == D3D_OK) overlayR.Preload(real_);   // v17: the art before it is needed
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
         }

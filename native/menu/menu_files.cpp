@@ -238,35 +238,39 @@ std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16
     return r;
 }
 
-// "ModOptions" (v12): the hub and the pages in one window, built from the game's own widgets so the mod
-// knows every element's index by name: FrameHub1..8, FramePage1..8, Title, Label0..7, Value0..7, Hub0..7,
-// HelpHub1..8, HelpPage1..8, Note, Back (see native_menu.cpp). Layout in the game's 1024 x 700 menu space, inside the parchment of
-// FrameTemplateDefault (64..960 x 66..638).
+// "ModOptions" (v12): the hub, the pages and the Hard list in one window, built from the game's own widgets so
+// the mod knows every element's index by name: FrameHub1..8, FramePage1..8, FrameHard, Title, TitleHard,
+// Label0..7, Value0..7, Hub0..7, Hard0..4, Help, Note, Back (see native_menu.cpp). Layout in the game's
+// 1024 x 700 menu space, inside the parchment of FrameTemplateDefault (64..960 x 66..638).
+// v17: one help line at a fixed place above OK; the Hard list stands exactly where New Game's chapters do.
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     std::string els;
     int count = 0;
     auto add = [&](const std::string& e) { els += e; ++count; };
-    // v12.1: a frame (and a help line right under it) for every row count, so the frame fits its rows.
+    // v12.1: a frame for every row count, so the frame fits its rows.
     for (int n = 1; n <= kHubRows; ++n)
         add(FrameElement("FrameHub" + std::to_string(n), 184, 136, 656, uint16_t(16 + 44 * n)));   // like the chapter list (v13: 44 apart, as the pages)
     for (int n = 1; n <= kNativeRows; ++n)
         add(FrameElement("FramePage" + std::to_string(n), 84, 136, 856, uint16_t(16 + 44 * n)));
+    // New Game's own places (PatchChapterSelect): title 106, rows from 172 every 48, the frame 8 around them.
+    add(FrameElement("FrameHard", 184, 164, 656, uint16_t(12 + 48 * kHardRows)));
     add(Element(2, 0x00, 5, 1, 3, "Title", 192, 88, 640, 44, textId, 0, 0xFFFFFFFF, 0));
+    add(Element(2, 0x00, 5, 1, 3, "TitleHard", 192, 106, 640, 54, textId, 0, 0xFFFFFFFF, 0));
     for (int i = 0; i < kNativeRows; ++i)
-        add(Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 110, uint16_t(148 + 44 * i), 366, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1)));
+        add(Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 110, uint16_t(148 + 44 * i), kLabelW, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1)));
     for (int i = 0; i < kNativeRows; ++i)
-        add(Element(2, 0x10, 9, 3, 3, "Value" + std::to_string(i), 490, uint16_t(144 + 44 * i), 430, 44, textId, uint32_t(kCmdRow + 2 * i), 1,
+        add(Element(2, 0x10, 9, 3, 3, "Value" + std::to_string(i), 490, uint16_t(144 + 44 * i), kValueW, 44, textId, uint32_t(kCmdRow + 2 * i), 1,
                     uint32_t(i)));
     for (int i = 0; i < kHubRows; ++i)   // the chapter select's Episode buttons: 640 wide (v13: 44 apart, 8 of them fit)
         add(Element(2, 0x10, 9, 3, 3, "Hub" + std::to_string(i), 192, uint16_t(144 + 44 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
-    // The Help screen's text, centred under the frame.
-    for (int n = 1; n <= kHubRows; ++n)
-        add(Element(2, 0x01, 10, 1, 3, "HelpHub" + std::to_string(n), 104, uint16_t(160 + 44 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
-    for (int n = 1; n <= kNativeRows; ++n)
-        add(Element(2, 0x01, 10, 1, 3, "HelpPage" + std::to_string(n), 104, uint16_t(160 + 44 * n), 816, 52, textId, 0, 0xFFFFFFFF, 0));
+    for (int i = 0; i < kHardRows; ++i)
+        add(Element(2, 0x10, 9, 3, 3, "Hard" + std::to_string(i), 192, uint16_t(172 + 48 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
+                    uint32_t(i)));
+    // The Help screen's text, centred between the tallest frame (ends at 504) and OK.
+    add(Element(2, 0x01, 10, 1, 3, "Help", 104, kHelpY, kHelpW, 52, textId, 0, 0xFFFFFFFF, 0));
     // Button hints in the row labels' font, small, left of OK.
-    add(Element(2, 0x11, 8, 1, 0, "Note", 96, 580, 290, 28, textId, 0, 0xFFFFFFFF, 1));
+    add(Element(2, 0x11, 8, 1, 0, "Note", 96, 580, kNoteW, 28, textId, 0, 0xFFFFFFFF, 1));
     add(Element(2, 0x10, 1, 3, 3, "Back", 400, 567, 224, 44, 0x35, kCmdBack, 1, 0));   // the game's "Confirm" text
     const std::string name = "ModOptions";
     return Le32(tmpl) + Le32(uint32_t(name.size())) + name + Le32(uint32_t(count)) + els + Le32(0);

@@ -4,6 +4,8 @@
 // handling; every setting applies immediately and is saved when the window closes.
 #include <windows.h>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace scit::menu {
 
@@ -19,6 +21,9 @@ void OnFrame();
 // Raw pad buttons, before the mod's own filtering (XInput hook).
 void FeedPad(WORD raw_buttons);
 
+// v17 controller self-test (menu_tour): while it runs, the pad's state is the test's. True = `buttons` is set.
+bool TestPad(WORD& buttons);
+
 // While true the game must not see Esc / B (our window is open, or the key that closed it is still held).
 bool SwallowBack();
 
@@ -29,6 +34,11 @@ bool RequestRestartLevel();
 bool StartLevel(int episode, int level);
 // v9: closes the game's pause menu (its own "Continue"), if it shows. False if it doesn't.
 bool ContinueGame();
+
+// Every text the window can show, for the tests (does it fit its box?). Steps through the settings' values
+// and puts the settings back.
+struct MenuText { enum Kind { Title, List, Label, Value, Help, Note } kind; std::wstring text; };
+std::vector<MenuText> AllTexts();
 
 // The game's own UI sounds: 0 click, 3 focus, 4 error.
 void UiSound(int id);

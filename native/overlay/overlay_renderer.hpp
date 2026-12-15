@@ -54,6 +54,7 @@ public:
     static OverlayRenderer& Instance();
 
     void Initialize(IDirect3DDevice9* device);
+    void Preload(IDirect3DDevice9* device);   // every frame: the game's art is ready before the HUD needs it
     void OnDeviceLost();
     void OnDeviceReset(IDirect3DDevice9* device);
     void Shutdown();
@@ -81,6 +82,8 @@ private:
 
     // --- the game's menu art (overlay/game_skin.hpp); only when skin_tex_ is loaded
     void EnsureSkin(IDirect3DDevice9* device);
+    void StartSkin();
+    bool SkinPending() const;
     void SkinBlit(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, D3DCOLOR tint);
     void SkinSprite(int id, float x, float y, float w, float h, D3DCOLOR tint = 0xFFFFFFFF, bool flipX = false);
     float SkinSpriteH(int id, float x, float y, float h, D3DCOLOR tint = 0xFFFFFFFF, bool flipX = false);

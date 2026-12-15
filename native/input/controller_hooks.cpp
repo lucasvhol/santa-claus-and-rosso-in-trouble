@@ -53,7 +53,15 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     if (!orig) return ERROR_DEVICE_NOT_CONNECTED;
     const int real = PadFor(dwUserIndex);
     if (real < 0) return ERROR_DEVICE_NOT_CONNECTED;
-    const DWORD res = orig(DWORD(real), pState);
+    DWORD res = orig(DWORD(real), pState);
+    WORD test = 0;
+    if (dwUserIndex == 0 && pState && menu::TestPad(test)) {   // v17: the menu tour's controller check
+        const DWORD packet = pState->dwPacketNumber;
+        *pState = {};
+        pState->dwPacketNumber = packet + 1 + test;
+        pState->Gamepad.wButtons = test;
+        res = ERROR_SUCCESS;
+    }
     if (res == ERROR_SUCCESS && pState) {
         const auto& cfg = core::PluginMain::Instance().GetConfig();
         auto& im = InputManager::Instance();

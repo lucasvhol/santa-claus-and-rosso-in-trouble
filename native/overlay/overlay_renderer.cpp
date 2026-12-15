@@ -203,15 +203,32 @@ OverlayRenderer& OverlayRenderer::Instance() {
     return inst;
 }
 
+// v17: every frame, also when there is nothing to draw: the game's menu art is loaded and on the graphics card
+// long before the gift finder first shows (it used to start loading on the first draw, and the finder showed
+// its plain fallback look until it was there).
+void OverlayRenderer::Preload(IDirect3DDevice9* device) {
+    if (!device || skin_tex_ || skin_upload_failed_) return;
+    StartSkin();
+    EnsureSkin(device);
+}
+
+// The game's art is still on its way: draw nothing instead of the fallback look (that one is for a failed load).
+bool OverlayRenderer::SkinPending() const { return !skin_tex_ && !skin_upload_failed_ && !skin::Failed(); }
+
+void OverlayRenderer::StartSkin() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    const std::wstring dir = exe;
+    const size_t sl = dir.find_last_of(L"\\/");
+    skin::StartLoad(sl == std::wstring::npos ? L"." : dir.substr(0, sl));
+}
+
 void OverlayRenderer::Initialize(IDirect3DDevice9* device) {
     if (!device) return;
-    {
-        wchar_t exe[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring dir = exe;
-        const size_t sl = dir.find_last_of(L"\\/");
-        skin::StartLoad(sl == std::wstring::npos ? L"." : dir.substr(0, sl));
-    }
+    StartSkin();
     if (!state_block_) {
         device->CreateStateBlock(D3DSBT_ALL, &state_block_);
     }
@@ -699,7 +716,7 @@ void OverlayRenderer::GiftIcon(float x, float y, float size, D3DCOLOR box, D3DCO
 // screen), then a red pill with the distance, ABOVE / BELOW, and whether it is a hidden one.
 void OverlayRenderer::DrawGiftFinder(float W) {
     const auto v = gameplay::moves::Finder();
-    if (!v.visible) return;
+    if (!v.visible || SkinPending()) return;
     if (skin_tex_) {
         DrawGiftFinderSkin(W);
         return;
@@ -766,6 +783,7 @@ void OverlayRenderer::DrawGiftFinder(float W) {
 
 // Checkpoint travel: the prompt at a point, the list (the game is paused), and the fade around a travel.
 void OverlayRenderer::DrawTravel(float W, float H) {
+    if (SkinPending()) return;
     if (skin_tex_) {
         DrawTravelSkin(W, H);
         return;

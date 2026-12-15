@@ -1,5 +1,7 @@
 #include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
+#include "menu/focus_grid.hpp"
+#include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "gameplay/exp_math.hpp"
@@ -244,7 +246,7 @@ int TestMenuFiles() {
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
     // v12: hub + pages in one window: frames, hub buttons, the help text.
-    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "Hub0", "Hub6", "Value7", "HelpHub5", "HelpPage8", "Note" }) {
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameHard", "TitleHard", "Hub0", "Hub6", "Hard4", "Value7", "Help", "Note" }) {
         const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
         CHECK(cuiOut.find(want) != std::string::npos);
     }
@@ -375,6 +377,81 @@ int TestGameFont() {
         CHECK(T && real.Find('a') && real.Find('?') && real.Kern(*T, 'o') < 0);
         std::printf("  font: FntInika.jff parsed (%zu glyphs)\n", real.glyphs.size());
     }
+    return 0;
+}
+
+// v17: the menu's focus grid, and every text against its box.
+int TestMenuV17() {
+    namespace grid = scit::menu::grid;
+    // 12 elements, three rows and OK on screen: 0..3 in order, everything else left out.
+    const std::vector<int> order = { 4, 5, 7, 11 };
+    const auto pos = grid::Positions(12, order);
+    for (size_t k = 0; k < order.size(); ++k) CHECK(pos[size_t(order[k])] == uint32_t(k) << 16);
+    CHECK(pos[0] == grid::kNone && pos[6] == grid::kNone && std::count(pos.begin(), pos.end(), grid::kNone) == 8);
+    static_assert(grid::kNone == 0xFFFFFFFFu);   // x = y = -1: the game skips negatives
+    CHECK(grid::Keep(order, 5) == 5);     // still there
+    CHECK(grid::Keep(order, 6) == 5);     // its row went away: the one above
+    CHECK(grid::Keep(order, 1) == 4);     // nothing above: the first
+    CHECK(grid::Keep({}, 3) == -1);
+
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir = exe;
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    std::string jff;
+    namespace gf = scit::overlay::gamefont;
+    gf::Font font;
+    if (!scit::menu::PakReadFile(dir + L"\\data_win32.pak", "ui/FntInika.jff", jff) || !gf::ParseJff(jff, font)) return 0;
+    auto measure = [&](const std::wstring& t) {
+        float w = 0;
+        for (size_t i = 0; i < t.size(); ++i) {
+            if (t[i] == L' ') { w += float(font.space); continue; }
+            const gf::Glyph* g = font.Find(t[i]);
+            if (!g) return -1.f;   // not in the game's font
+            w += float(g->Advance() + font.Kern(*g, i + 1 < t.size() ? uint32_t(t[i + 1]) : 0u));
+        }
+        return w;
+    };
+    // Scales from the game's own screen (menu units per font unit), measured on captures of v16.
+    const float kList = 470.f / measure(L"Chapter 3: Northern Lights");
+    const float kHelp = 814.f / measure(L"A cold blue night under a bright moon.  Longer levels with stretches from other");
+    const float kNote = 176.f / measure(L"A: open    B: close");
+    const float kArrows = 2 * 75.f;   // a list row's or value's two arrows at its edges
+    using T = scit::menu::MenuText;
+    int bad = 0, n = 0;
+    for (const T& t : scit::menu::AllTexts()) {
+        ++n;
+        const float w = measure(t.text);
+        bool ok = w >= 0.f;
+        float shown = 0.f, box = 0.f;
+        switch (t.kind) {
+        case T::Title: shown = w * kList; box = scit::menu::kListW; break;
+        case T::List:  shown = w * kList; box = scit::menu::kListW - kArrows; break;
+        case T::Label: shown = w * kList; box = scit::menu::kLabelW; break;
+        case T::Value: shown = w * kList; box = scit::menu::kValueW - kArrows; break;
+        case T::Note:  shown = w * kNote; box = scit::menu::kNoteW; break;
+        case T::Help: {   // two lines, broken at the spaces
+            box = scit::menu::kHelpW;
+            int lines = 1;
+            std::wstring line, word;
+            for (size_t i = 0; i <= t.text.size(); ++i) {
+                if (i < t.text.size() && t.text[i] != L' ') { word += t.text[i]; continue; }
+                const std::wstring next = line.empty() ? word : line + L" " + word;
+                if (measure(next) * kHelp > box) { ++lines; line = word; } else line = next;
+                word.clear();
+            }
+            ok = ok && lines <= 2;
+            shown = measure(line) * kHelp;
+            break;
+        }
+        }
+        if (!ok || shown > box) {
+            ++bad;
+            std::printf("  menu text too wide (%.0f of %.0f, kind %d): %ls\n", double(shown), double(box), int(t.kind), t.text.c_str());
+        }
+    }
+    std::printf("  menu texts: %d checked, %d too wide\n", n, bad);
+    CHECK(bad == 0);
     return 0;
 }
 
@@ -894,6 +971,7 @@ int main() {
     if (TestMenuFiles() != 0) return 1;
     if (TestSkinAndConfigV5() != 0) return 1;
     if (TestGameFont() != 0) return 1;
+    if (TestMenuV17() != 0) return 1;
     if (TestExperimental() != 0) return 1;
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;

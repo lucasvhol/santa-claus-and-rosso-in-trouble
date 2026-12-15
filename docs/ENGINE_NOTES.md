@@ -15,6 +15,18 @@ Everything is only used when version detection reports this exact build, and gam
 | Focus (v12) | a menu window keeps the focused element's position (x, y words) at window +0x70; `FocusFirst` 0x481240 returns the top-left element's +0x14/+0x16. Writing an element's position there moves the focus |
 | Widget styles (v12) | 1 big button, 2 frame / image (kind 0 frame box, kind 2 picture), 5 title, 8 row label, 9 value / chapter button, 10 Help-screen text (wraps), 11 small note |
 
+### Focus and arrows (v17)
+- Every element has a grid position (x, y words at +0x14 / +0x16). Keys / pad move the focus by exactly one
+  step, only onto a visible, enabled element (direction mask 0x47E6F0). `FocusInit` 0x480FB0 runs once, in each
+  window's constructor, and numbers every element of the name table from top to bottom. Negative positions
+  are left out (min 0x481240, max 0x481310).
+- The focus is at window +0x70 / +0x72; the desktop keeps the live copy at its +0x70 while `[desk+0x134]` == 1
+  (pad / keys; 0 = mouse, 2 = touch). A change from mouse to pad starts from the window's copy (0x423FD3).
+  Element +4 bit 2 = highlighted (also under the mouse).
+- Text button (vtable 0x6950A0, draw 0x4560D0): command +0x108, arrow mode +0x164: 0 tight around the text,
+  1 at the row's edges pointing inwards (New Game's factory 0x448EC0, only for commands 0xC / 0xD), 2 a
+  left/right selector. New Game's window: vtable 0x692764.
+
 ## Session (`[[desk+0x26C]+0x20]`)
 +0x08 classic mode, +0x14 u16 episode / u16 level (from 1), +0x1C lives at start, +0x50 lives now.
 0x44DE60 starts a session (resets lives), 0x44DEF0 adds a life, 0x44DF00 takes one (game over at 1).

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — v17: the menu works with a controller, and looks like the game's
+
+- **Fixed: Mod Options and the Hard list can be used with a controller** (and the arrow keys), OK included. The
+  game moves the focus one grid step at a time and had numbered every named element of the window, hidden ones
+  too; the mod now numbers the buttons on screen itself after every change.
+- **Fixed: the arrows around the selected row** stand at the row's edges and point inwards, as on New Game,
+  in Mod Options, the Hard list and New Game's "Hard" row (they were drawn over the text).
+- **Fixed: the help text follows the mouse** (it kept describing the row the pad focus was on).
+- **Fixed: the gift finder flashed its old look** the first time it showed. The game's art is loaded in the
+  menus now; the plain look is only for a failed load.
+- Layout: the Hard list stands where New Game's chapters do; the help text has one fixed place above OK; the
+  hints name the buttons of what you used last (controller or keyboard). Extra moves are pages 2 and 3 of Moves.
+- A Hard chapter that is still being built says so in the help text instead of in its row.
+- Tests: the focus grid, and every text of the window against its box, measured with the game's font.
+  `menu_tour = true` also runs a controller check (buttons pressed through the mod's own XInput hook) and
+  writes the result to the log.
+
 ## Unreleased — v16: Steam invites (menu overhaul to follow)
 
 - **Invite through Steam** (Mod Options → Co-op) opens Steam's own friend picker; the invite starts the

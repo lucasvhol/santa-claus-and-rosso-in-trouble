@@ -227,7 +227,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         std::string file = std::strstr(lpCmdLine, "--ui-shot ") + 10;
         const size_t sp = file.find(" --");
         if (sp != std::string::npos) file.resize(sp);
-        for (int i = 0; i < 60; ++i) {
+        // --warmup N: frames before the shot (0 = the very first frame the game would show).
+        int warmup = 60;
+        if (const char* wp = std::strstr(lpCmdLine, "--warmup ")) warmup = std::atoi(wp + 9);
+        for (int i = 0; i < warmup; ++i) {
             DrawFakeScene(dev, bbW, bbH);
             if (SUCCEEDED(dev->BeginScene())) dev->EndScene();
             dev->Present(nullptr, nullptr, nullptr, nullptr);
