@@ -3,6 +3,8 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/moves.hpp"
+#include "gameplay/lock_math.hpp"
+#include "gameplay/lock_on.hpp"
 #include "menu/native_menu.hpp"
 
 #include <windows.h>
@@ -55,12 +57,17 @@ double g_last = 0.0, g_lastCamInput = -10.0;
 game::Vec3 g_lastPos{};
 std::atomic<long> g_mouse{ 0 };
 bool g_r3Was = false;
+float g_sx = 0.f, g_sz = 0.f;   // v17.2: the stick in the world
+int g_lockWalk = 0;              // while locked: 1 forward, -1 back (the game plays its walk for these)
+bool g_swing = false;
 
 } // namespace
 
 bool Active() { return g_active; }
 void AddMouse(long dx) { if (g_active) g_mouse += dx; }
 void ResetCamera() { g_reset = true; }
+void SwingBehind() { g_swing = true; }
+void StickWorld(float& x, float& z) { x = g_sx; z = g_sz; }
 
 float SpeedScale() {
     if (!g_active) return 1.f;
@@ -80,13 +87,15 @@ void Frame() {
     uint8_t* pl = game::Player();
     float yaw = 0.f, death = -1.f, air = 0.f;
     game::Vec3 p{};
-    const bool can = c.gameplay_enabled && c.free_move && game::InLevel() && !game::Paused() && !menu::IsOpen() && pl &&
+    const bool locked = lock::Held();
+    const bool can = ((c.gameplay_enabled && c.free_move) || locked) && game::InLevel() && !game::Paused() && !menu::IsOpen() && pl &&
                      game::ReadF(pl + game::kPlayerYaw, yaw) && game::GetPos(p) && game::ReadF(pl + game::kPlayerDeath, death) && death < 0.f;
     g_forward = false;
     if (!can) {
         g_active = false;
         g_haveCam = false;
-        g_mx = g_my = 0.f;
+        g_lockWalk = 0;
+        g_mx = g_my = g_sx = g_sz = 0.f;
         g_mouse = 0;
         return;
     }
@@ -126,14 +135,20 @@ void Frame() {
     const float invX = c.controls_enabled && c.invert_camera_x ? -1.f : 1.f;
     const float sens = c.controls_enabled ? c.right_stick_sensitivity : 1.f;
     const long mouse = g_mouse.exchange(0);
-    if (std::fabs(rx) > 0.01f || mouse != 0) {
+    const bool onTarget = lock::HasTarget();
+    if (onTarget) {   // v17.2: the right stick picks the creature, the camera eases in behind Santa
+        lock::Flick(rx);
+        g_camYaw += Wrap(lock::Heading(g_camYaw) - g_camYaw) * (1.f - std::exp(-5.f * dt));
+        g_lastCamInput = now;
+    } else if (std::fabs(rx) > 0.01f || mouse != 0) {
         g_camYaw += invX * (rx * kCamStickSpeed * sens * dt) + float(mouse) * 0.2f * (c.controls_enabled ? c.mouse_sensitivity : 1.f);
         g_lastCamInput = now;
     }
     // R3 / middle mouse: camera behind Santa.
     const bool r3 = (pad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) || (Focused() && Key(VK_MBUTTON));
     static float resetLeft = 0.f;
-    if (r3 && !g_r3Was) resetLeft = 0.2f;
+    if ((r3 && !g_r3Was && !onTarget) || g_swing) resetLeft = 0.2f;
+    g_swing = false;
     g_r3Was = r3;
     if (resetLeft > 0.f) {
         const float k = dt >= resetLeft ? 1.f : dt / resetLeft;
@@ -145,6 +160,19 @@ void Frame() {
 
     // ---- Santa: turn toward the stick direction, run while it is pushed ----
     const float m = std::fmin(1.f, std::sqrt(lx * lx + ly * ly));
+    {
+        const float h = (g_camYaw + std::atan2(lx, ly) / kDeg) * kDeg;
+        g_sx = m > 0.01f ? std::sin(h) * m : 0.f;
+        g_sz = m > 0.01f ? std::cos(h) * m : 0.f;
+    }
+    g_lockWalk = 0;
+    if (locked) {
+        const float heading = onTarget ? lock::Heading(yaw) : resetLeft > 0.f || lock::Picking() ? yaw : g_camYaw;
+        game::WriteF(pl + game::kPlayerYaw, yaw + Wrap(heading - yaw) * (1.f - std::exp(-16.f * dt)));
+        game::WriteF(pl + game::kPlayerYawVel, 0.f);
+        g_lockWalk = lockm::Walk(lockm::ToLocal(g_sx, g_sz, heading));
+        return;
+    }
     if (m > 0.2f) {
         const float target = g_camYaw + std::atan2(lx, ly) / kDeg;
         const float diff = Wrap(target - yaw);
@@ -173,7 +201,8 @@ void Frame() {
 void FixOutput(uint32_t* out) {
     if (!g_active || !out) return;
     out[0] &= ~(2u | 4u | 8u | 0x10u);
-    if (g_forward) out[0] |= 2u;
+    if (g_forward || g_lockWalk > 0) out[0] |= 2u;
+    if (g_lockWalk < 0) out[0] |= 4u;
     out[1] = 0;
     out[3] = 0;
 }

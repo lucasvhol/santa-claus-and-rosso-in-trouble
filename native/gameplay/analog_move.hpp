@@ -19,6 +19,10 @@ void FixOutput(uint32_t* out);       // after each control scheme: forward only,
 bool CameraYaw(float& yaw);          // the camera's yaw while active
 float SpeedScale();                  // 0.35..1: a partly tilted stick walks
 void AddMouse(long dx);              // DirectInput mouse X counts
+// v17.2 lock-on: active as well while it is held, with classic movement too. Santa faces the creature, the stick
+// moves him without turning, the right stick switches creature.
+void StickWorld(float& x, float& z); // the left stick / keys as a world direction x tilt
+void SwingBehind();                  // turns the camera behind Santa (like R3)
 void ResetCamera();                  // e.g. after a checkpoint travel
 
 } // namespace scit::gameplay::analog

@@ -30,7 +30,8 @@ bool OnJumpPress();
 
 // The clip a move wants this frame (anim_player.cpp asks every animation update). clip -1 = none;
 // stock_state >= 0 = play the game's own clip for that locomotion state instead (1 = the run).
-struct AnimRequest { int clip = -1; uint32_t serial = 0; float phase = 0.f; float length = 0.3f; int stock_state = -1; };
+struct AnimRequest { int clip = -1; uint32_t serial = 0; float phase = 0.f; float length = 0.3f; int stock_state = -1;
+                     int side = 0; float ground = 0.f; };   // v17.2: -1 / 1 = the sidestep loop left / right at `ground` m/s
 AnimRequest GetAnimRequest();
 uint32_t PhysicsSteps();                     // Santa's controller moves so far (0 if the hook is missing)
 bool StepCounterLive();

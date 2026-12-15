@@ -113,6 +113,24 @@ bool Strike(uint8_t* elem, uint32_t behaviour, const game::Vec3& at, int damage)
     return true;
 }
 
+void Stun(uint8_t* elem, double seconds) {
+    Foe& f = g_foes[elem];
+    f.stunUntil = std::fmax(f.stunUntil, Now() + seconds);
+}
+bool Stunned(uint8_t* elem) {
+    const auto it = g_foes.find(elem);
+    return it != g_foes.end() && Now() < it->second.stunUntil;
+}
+void HitsLeft(uint8_t* elem, int& left, int& total) {
+    game::Element e{};
+    void* next = nullptr;
+    left = total = 0;
+    if (!elem || !game::ReadElement(elem, e, next) || !e.type) return;
+    total = adv::CreatureHits(e.behaviour);
+    const auto it = g_foes.find(elem);
+    left = total - (it != g_foes.end() ? it->second.hits : 0);
+}
+
 bool OnPit() {
     const double now = Now();
     g_hurtAt = now;

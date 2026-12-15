@@ -11,6 +11,7 @@
 #include "gameplay/adventure.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/fun.hpp"
+#include "gameplay/lock_on.hpp"
 #include "gameplay/pit_rescue.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
@@ -1582,6 +1583,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
     if (!overlay_open) DrawTravel(W, H);
     if (const float f = gameplay::pit::Fade(); f > 0.f) Rect(0, 0, W, H, Argb(int(f * 255.f), 0, 0, 0));   // v17.1
     if (!overlay_open && skin_tex_) {
+        DrawLockOn(W, H);
         DrawHearts(W, H);
         DrawCombo(W, H);
         DrawGhost(W, H);
@@ -1628,6 +1630,37 @@ void OverlayRenderer::DrawHearts(float, float H) {
     const std::string line = note ? (std::strcmp(v.note, "Heart piece") == 0 ? Fmt("Heart piece  %d / %d", v.pieces, gameplay::adv::kPiecesPerHeart) : std::string(v.note))
                                   : Fmt("%d / %d pieces", v.pieces, gameplay::adv::kPiecesPerHeart);
     GameTextOutlined(kGS, x0, y + s * 0.72f, line, note ? kTagGold : kFill, kLine);
+}
+
+// v17.2 lock-on: the game's arrow over the creature (red when it is about to strike) with the hits it still takes.
+void OverlayRenderer::DrawLockOn(float W, float H) {
+    const auto v = gameplay::lock::Get();
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
+    if (v.hint > 0.f) {
+        alpha_mul_ = v.hint;
+        const float gs = S(24);
+        const std::string key = v.pad ? "LT" : "Right mouse", what = "Lock on";
+        const float kw = GameMeasure(gs, key), gap = S(12), w = kw + gap + GameMeasure(gs, what);
+        const float x = std::round((W - w) * 0.5f), y = std::round(H * 0.8f);
+        GameTextOutlined(gs, x, y, key, kTagGold, kLine);
+        GameTextOutlined(gs, x + kw + gap, y, what, kFill, kLine);
+        alpha_mul_ = 1.0f;
+    }
+    if (!v.show) return;
+    float x = W * 0.5f, y = H * 0.45f;
+    bool on = true;
+    if (!v.preview && (!rendering::world_camera::Project(v.head, W, H, x, y, &on) || !on)) return;
+    const float t = static_cast<float>(Now());
+    const float aw = S(40), ah = S(30), o = std::max(1.5f, S(2.f));
+    const float cy = y - ah * 0.9f - S(5) * (0.5f + 0.5f * std::sin(t * (v.danger ? 16.f : 5.f)));
+    for (int i = 0; i < 8; ++i) {
+        const float a = float(i) * 0.785398f;
+        SkinSpriteRot(skin::kArrow, x + std::cos(a) * o, cy + std::sin(a) * o, aw, ah, 1.5707963f, v.danger ? Argb(255, 226, 30, 18) : kLine);
+    }
+    SkinSpriteRot(skin::kArrow, x, cy, aw, ah, 1.5707963f);
+    const float hs = S(16), step = S(19);
+    for (int i = 0; i < v.total && v.total > 1; ++i)
+        Heart(x + (float(i) - float(v.total - 1) * 0.5f) * step, cy - aw * 0.5f - S(14), hs, i < v.left, kLine);
 }
 
 // v17.1 Fun: the present combo, under the gift finder's place.

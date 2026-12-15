@@ -84,6 +84,7 @@ private:
     void Heart(float cx, float cy, float size, bool full, D3DCOLOR line);
     void DrawHearts(float W, float H);
     void DrawCombo(float W, float H);
+    void DrawLockOn(float W, float H);
     void EnsureSkin(IDirect3DDevice9* device);
     void StartSkin();
     bool SkinPending() const;

@@ -202,6 +202,16 @@ part 1 (the body) = 8426 / 14796. Per part: the 32-byte vertices as in static me
 Textures: `textures/santa_claus_01_c.dds` (colour, 2048 x 2048), `textures/santa_claus_01_x.dds`,
 `textures/santa_claus_02_c.dds` (not used by the levels).
 
+## Lock-on input and creatures (v17.2)
+- The pad scheme (0x42B740) takes LT above 0x64 as "back" and RT as "forward"; the keyboard scheme (0x42BA60) takes
+  the left mouse button as jump and the right one as forward. Adventure hides the triggers and overrides the mouse.
+- Behaviour 12 (EnemyElevator) with type flag bit 28 = creatures standing still or on fixed lines, 161 in the
+  original levels. Fireplaces, campfires and ice spikes are enemies without bit 28. Snowballs are behaviour 17.
+- Creature movement: 0x42F910, called only from 0x43370C, moves along normalize(target +0x30 - previous point +0x24)
+  x speed +0x58 and snaps onto the target; the next waypoint is picked on an exact match. Moving one by hand means
+  writing both points and restoring both. Current yaw +0x5C, wanted yaw +0x64 (degrees, 180 - atan2(dx, dz)).
+- Creature clips: 0x436C70 on [element +0x0C]; 0 Walk, 1 Idle, 2 Attack, 3 Hit, 4 Dying.
+
 ## Hurting and pits (v17.1)
 - Everything that hurts by touch (creatures, traps, shots: type flag bit 14) goes through the one HitTest call at
   0x427272 in the character's update; it is skipped for collected elements, player flag bit 3 and while dying.

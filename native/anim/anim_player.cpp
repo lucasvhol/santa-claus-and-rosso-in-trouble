@@ -86,7 +86,15 @@ bool LiveChannelsMatch(void* object) {
 // The clips the moves use (see moves::AnimRequest).
 const int kUsed[] = { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
                       santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
-                      santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk };
+                      santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk,
+                      santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
+                      santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock };   // v17.2
+// v17.2 lock-on: the sidestep loops (0 left, 1 right) and how fast their boots pass at rate 1.
+santa_anim::RuntimeClip g_side[2];
+bool g_sideBuilt[2] = {};
+float g_sideMps[2] = { 3.2f, 3.2f }, g_sideRate = 1.f;
+constexpr uint32_t kPlayerInputFlags = 0x14FC;   // bit 1: the game plays footsteps for the clip
+constexpr float kVisualScale = 1.5f;             // character.txt VisualScaling
 
 bool EnsureClips(void* object) {
     if (g_tried) return g_loaded;
@@ -117,6 +125,18 @@ bool EnsureClips(void* object) {
             g_move[id].Bind("mod_move");
             g_built[id] = true;
         }
+        santa_anim::Clip walk;
+        if (menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", bytes) && santa_anim::Decode(bytes, walk, err)) {
+            for (int i = 0; i < 2; ++i) {
+                g_side[i].clip = santa_anim::MakeSidestep(walk, i ? 1 : -1, g_idle, g_bones);
+                g_side[i].clip.loop = 1;
+                if (!santa_anim::Validate(g_side[i].clip, err)) { Log(LogLevel::Warn, "sidestep rejected (%s)", err.c_str()); continue; }
+                const float st = santa_anim::StanceSpeed(g_side[i].clip, g_bones) * kVisualScale;
+                if (st > 0.3f) g_sideMps[i] = st;
+                g_side[i].Bind(i ? "mod_strafe_r" : "mod_strafe_l");
+                g_sideBuilt[i] = true;
+            }
+        }
     } catch (const std::exception& e) {
         Log(LogLevel::Warn, "move clips off: %s", e.what());
         return false;
@@ -146,6 +166,19 @@ bool PlayCustom(void* object, santa_anim::NativeClip* clip, bool loops, bool res
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// The sidestep makes the walk's step sounds: its events are lent by the same player's walk clip, every update.
+void BorrowFootsteps(void* object, santa_anim::NativeClip& clip, uint8_t* player) {
+    __try {
+        auto* walk = *reinterpret_cast<santa_anim::NativeClip**>(static_cast<uint8_t*>(object) + kPlayerTable);
+        clip.eventsBegin = walk->eventsBegin;
+        clip.eventsEnd = walk->eventsEnd;
+        clip.eventsCapacity = walk->eventsCapacity;
+        *reinterpret_cast<uint32_t*>(player + kPlayerInputFlags) |= 2u;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        clip.eventsBegin = clip.eventsEnd = clip.eventsCapacity = nullptr;
+    }
 }
 
 // Hands the animator back to the game's chooser (it picks its own clip again on this call).
@@ -186,6 +219,22 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         g_safe = false;
         strcpy_s(g_status, "custom playback failed; stock animations");
         Log(LogLevel::Warn, "custom playback failed; stock animations from now on");
+    }
+    if (req.side && g_loaded && g_sideBuilt[req.side > 0]) {   // v17.2
+        const int i = req.side > 0 ? 1 : 0, id = santa_anim::kMvCount + i;
+        const bool restart = object != g_lastObject || g_lastClip != id;
+        const float want = std::clamp(req.ground / g_sideMps[i], 0.3f, 2.5f);
+        g_sideRate = restart ? want : g_sideRate + (want - g_sideRate) * (1.f - std::exp(-dt / 0.2f));
+        BorrowFootsteps(object, g_side[i].native, player);
+        if (PlayCustom(object, &g_side[i].native, true, restart, g_sideRate, 0.f)) {
+            g_lastObject = object;
+            g_lastSerial = 0;
+            g_lastClip = id;
+            g_wasCustom = true;
+            return;
+        }
+        g_safe = false;
+        Log(LogLevel::Warn, "sidestep playback failed; stock animations from now on");
     }
     if (g_wasCustom) {
         PrepareVanilla(object);

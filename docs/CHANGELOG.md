@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — v17.2: lock-on, dodges and guard (Adventure)
+
+- **Lock-on**: hold LT / right mouse. Santa faces the creature nearest the middle of the view (15 m, in sight) and
+  the stick moves him around it at the same distance. The right stick switches creature; a defeated one hands over
+  to the next close by. With none near, the camera swings behind Santa. Works with 3D analog and classic movement.
+- **Dodges** while locked: jump + sideways is a side hop, jump + back a backflip. Short and quick, no harm during one.
+  With no floor at the landing point, or on moving boards, they happen on the spot; sidesteps stop at edges.
+- **Jump attack**: the sack button in the air while locked dives at the creature, 2 hits.
+- **Guard**: hold RT / Q. Creatures and snowballs from the front are stopped; fire and spikes are not. Slow walk.
+- The game's arrow marks the creature, with the hits it still takes; "LT Lock on" shows the first few times.
+- In Adventure the sack also hits creatures that stand still or move on fixed lines. They don't count for the rank.
+- In Adventure the triggers no longer walk Santa back and forward. Off in co-op, like the rest of the mode.
+
 ## Unreleased — v17.1: Adventure mode, pit rescue, Fun
 
 - **Adventure** (Play style → Game mode): hearts, a quick sack combo and exploring. Picking it applies the new

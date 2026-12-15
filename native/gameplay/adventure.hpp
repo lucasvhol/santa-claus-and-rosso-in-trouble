@@ -18,6 +18,9 @@ bool On();                                  // the mode is played right now
 bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3& source, bool dashing, bool& knock);
 // A creature was hit: true = defeated (the caller marks it), false = it is stunned and stays.
 bool Strike(uint8_t* elem, uint32_t behaviour, const game::Vec3& at, int damage);
+void Stun(uint8_t* elem, double seconds);   // v17.2: it can't hurt Santa for a moment
+bool Stunned(uint8_t* elem);
+void HitsLeft(uint8_t* elem, int& left, int& total);
 bool OnPit();                               // falling into a pit: true = a heart paid, bring him back
 
 void Frame(bool newLevel, int episode, int level);   // from modes::Frame, in a level

@@ -2,6 +2,7 @@
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
 #include "gameplay/adventure_math.hpp"
+#include "gameplay/lock_math.hpp"
 #include "gameplay/modes.hpp"
 #include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
@@ -518,6 +519,49 @@ int TestAdventureV171() {
     return 0;
 }
 
+// v17.2: lock-on rules.
+int TestLockOn() {
+    namespace k = scit::gameplay::lockm;
+    // Facing +z (heading 0): right is +x.
+    std::vector<k::Cand> list = { { 0, 0, 10.f }, { 1.f, 0, 4.f }, { 0, 0, -3.f }, { 0, 0, 16.f }, { 0, 5.f, 4.f }, { -3.f, 0, 5.f } };
+    auto o = k::Order(list, 0.f, 1.f);
+    CHECK(o.size() == 3 && o[0] == 1);                                 // behind, too far and too high are out
+    CHECK(k::Order({}, 0.f, 1.f).empty());
+    CHECK(k::Next(list, 0, 0.f, 1) == 1 && k::Next(list, 0, 0.f, -1) == 5);
+    CHECK(k::Next({ { 0, 0, 4.f } }, 0, 0.f, 1) == -1);
+    for (float h : { 0.f, 90.f, 200.f, -45.f }) {                      // the local axes turn with the heading
+        const float s = std::sin(h * k::kDeg), c = std::cos(h * k::kDeg);
+        const auto f = k::ToLocal(s, c, h), r = k::ToLocal(c, -s, h);
+        CHECK(std::fabs(f.y - 1.f) < 1e-4f && std::fabs(f.x) < 1e-4f && std::fabs(r.x - 1.f) < 1e-4f && std::fabs(r.y) < 1e-4f);
+        CHECK(k::Walk(f) == 1 && k::Walk(r) == 0 && k::Walk({ 0.f, -1.f }) == -1);
+        CHECK(k::Dodge(f) == 0 && k::Dodge(r) == 2 && k::Dodge({ -1.f, 0.2f }) == 1 && k::Dodge({ 0.1f, -1.f }) == 3 && k::Dodge({ 0.1f, 0.f }) == 0);
+    }
+    // Circling right around a creature 3 m ahead for 5 s keeps the distance.
+    float px = 0.f, pz = 0.f, circle = 0.f, worst = 0.f, travelled = 0.f;
+    for (int i = 0; i < 300; ++i) {
+        const float tx = 0.f - px, tz = 3.f - pz, h = std::atan2(tx, tz) / k::kDeg;
+        const float sx = std::cos(h * k::kDeg), sz = -std::sin(h * k::kDeg);
+        float vx = 0.f, vz = 0.f;
+        k::Velocity(sx, sz, k::ToLocal(sx, sz, h), 6.f, tx, tz, circle, vx, vz);
+        px += vx / 60.f; pz += vz / 60.f;
+        travelled += std::sqrt(vx * vx + vz * vz) / 60.f;
+        worst = std::max(worst, std::fabs(std::sqrt(px * px + (pz - 3.f) * (pz - 3.f)) - 3.f));
+    }
+    CHECK(worst < 0.5f && travelled > 15.f);
+    float vx = 1.f, vz = 1.f;
+    k::Velocity(0.1f, 0.f, { 0.1f, 0.f }, 6.f, 0.f, 3.f, circle, vx, vz);
+    CHECK(vx == 0.f && vz == 0.f && circle == 0.f);
+    // Dodges: never to a place without floor.
+    CHECK(k::SafeReach(2.4f, [](float) { return true; }) == 2.4f);
+    CHECK(k::SafeReach(2.4f, [](float m) { return m < 1.7f; }) == 1.2f);
+    CHECK(k::SafeReach(2.4f, [](float m) { return m < 1.3f; }) == 0.f);
+    CHECK(k::SafeReach(2.4f, [](float m) { return m < 1.0f || m > 2.0f; }) == 2.4f);   // a gap narrower than the hop
+    CHECK(k::SafeReach(2.4f, [](float) { return false; }) == 0.f);
+    CHECK(k::ArcTime(k::ArcOf(1)) < 0.5f && k::ArcTime(k::ArcOf(3)) < 0.8f);
+    CHECK(k::Blocks(0.f, 1.f, 0.f, 2.f) && k::Blocks(0.f, 1.f, 1.f, 1.f) && !k::Blocks(0.f, 1.f, 2.f, 0.f) && !k::Blocks(0.f, 1.f, 0.f, -1.f));
+    return 0;
+}
+
 // Experimental moves: pure helpers and config.
 int TestExperimental() {
     namespace ex = scit::gameplay::exp;
@@ -572,13 +616,24 @@ int TestMoveClips() {
     CHECK(santa_anim::Encode(idle) == idleB);   // exact round trip
     for (int id : { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
                     santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
-                    santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk }) {
+                    santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk,
+                    santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
+                    santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock }) {
         const santa_anim::Clip c = santa_anim::MakeMove(id, idle, bones);
         const bool ok = santa_anim::Validate(c, err);
         if (!ok) std::printf("  clip %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
         CHECK(ok && c.duration > 0.f && c.tracks.size() == idle.tracks.size());
     }
-    std::printf("  anim: 12 move clips built from Santa's rig\n");
+    std::printf("  anim: 20 move clips built from Santa's rig\n");
+    for (int side : { -1, 1 }) {   // v17.2: the sidesteps
+        santa_anim::Clip c = santa_anim::MakeSidestep(walk, side, idle, bones);
+        c.loop = 1;
+        const bool ok = santa_anim::Validate(c, err);
+        if (!ok) std::printf("  sidestep %d: %s\n", side, err.c_str());
+        const float mps = santa_anim::StanceSpeed(c, bones) * 1.5f;
+        std::printf("  sidestep %s: boots pass at %.2f m/s\n", side < 0 ? "left" : "right", double(mps));
+        CHECK(ok && c.tracks.size() == idle.tracks.size() && mps > 0.5f && mps < 15.f);
+    }
     // Developer: SCIT_CLIP_DUMP=<file.csv> writes joint positions (clip, phase, joint, parent, x, y, z) for a contact sheet.
     char dump[MAX_PATH] = {};
     if (GetEnvironmentVariableA("SCIT_CLIP_DUMP", dump, MAX_PATH) > 0) {
@@ -1036,6 +1091,7 @@ int main() {
     if (TestGameFont() != 0) return 1;
     if (TestMenuV17() != 0) return 1;
     if (TestAdventureV171() != 0) return 1;
+    if (TestLockOn() != 0) return 1;
     if (TestExperimental() != 0) return 1;
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;

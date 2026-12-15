@@ -3,6 +3,7 @@
 #include "gameplay/mode_math.hpp"
 #include "gameplay/adventure.hpp"
 #include "gameplay/fun.hpp"
+#include "gameplay/lock_on.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
 #include "gameplay/coop.hpp"
@@ -345,7 +346,7 @@ void Frame(const core::ModConfig& c, double dt) {
         Log("windows shown after the exit:%s", shown.empty() ? " none" : shown.c_str());
     }
     g_view.active = mode != 0 && !g_finished;
-    rendering::world_camera::SetWanted(mode == 3 && c.ta_ghost && !g_finished && ghost::Get().show);
+    rendering::world_camera::SetWanted((mode == 3 && c.ta_ghost && !g_finished && ghost::Get().show) || lock::WantsCamera());
 }
 
 void VoidRun() { g_voided = true; }
