@@ -1,5 +1,6 @@
 #include "rendering/world_camera.hpp"
 #include "rendering/partner_santa.hpp"
+#include "menu/menu_tour.hpp"
 #include "proxy/d3d9_wrappers.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -259,6 +260,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
         }
+        menu::tour::Capture(real_);   // v16: a requested menu screenshot (menu_tour)
     }
 
     const HRESULT hr = real_->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);

@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -35,6 +36,13 @@ using ReceiveFn = int(__cdecl*)(void*, int, void**, int);
 using SessionFn = bool(__cdecl*)(void*, const Identity*);
 using ReleaseFn = void(__cdecl*)(void*);
 using InitRelayFn = void(__cdecl*)(void*);
+// v16
+using OverlayConnectFn = void(__cdecl*)(void*, const char*);
+using InviteFn = bool(__cdecl*)(void*, uint64_t, const char*);
+using PersonaStateFn = int(__cdecl*)(void*, uint64_t);
+using OverlayEnabledFn = bool(__cdecl*)(void*);
+using LaunchCmdFn = int(__cdecl*)(void*, char*, int);
+using RegisterFn = void(__cdecl*)(void*, int);
 
 struct Api {
     void *friends = nullptr, *user = nullptr, *utils = nullptr, *msgs = nullptr, *netUtils = nullptr;
@@ -54,6 +62,14 @@ struct Api {
     SessionFn accept = nullptr, close = nullptr;
     ReleaseFn release = nullptr;
     InitRelayFn initRelay = nullptr;
+    // v16 (each optional: a missing one only hides its button)
+    void* apps = nullptr;
+    OverlayConnectFn overlayInvite = nullptr;
+    InviteFn invite = nullptr;
+    PersonaStateFn personaState = nullptr;
+    OverlayEnabledFn overlayEnabled = nullptr;
+    LaunchCmdFn launchCmd = nullptr;
+    RegisterFn registerCb = nullptr, unregisterCb = nullptr;
 };
 Api g;
 bool g_tried = false, g_ok = false;
@@ -109,7 +125,99 @@ int SafeSend(uint64_t to, const void* data, uint32_t size, int flags, int channe
 }
 void SafeRelease(void* m) { __try { g.release(m); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
 
+// ---- v16: Steam callbacks (dispatched by the game's own SteamAPI_RunCallbacks) ----
+// Laid out like the SDK's CCallbackBase (same compiler, same declarations, so the same vtable).
+class CallbackBase {
+public:
+    virtual void Run(void* param) = 0;
+    virtual void Run(void* param, bool ioFailure, uint64_t call) = 0;
+    virtual int GetCallbackSizeBytes() = 0;
+    uint8_t flags = 0;
+    int id = 0;
+};
+std::vector<uint64_t> g_joins;   // join requests not handed out yet
+bool g_loggedCallback = false;
+void QueueJoin(uint64_t host, const char* how) {
+    if (!host || host == g_me) return;
+    for (uint64_t h : g_joins) if (h == host) return;
+    g_joins.push_back(host);
+    char b[64];
+    std::snprintf(b, sizeof b, "%llu", static_cast<unsigned long long>(host));
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "coop", "Steam: join %s (%s)", b, how);
+}
+void ReadLaunchCommandLine(const char* how);
+
+// GameRichPresenceJoinRequested_t (337): CSteamID friend, char connect[256].
+class JoinRequested final : public CallbackBase {
+public:
+    void Run(void* param) override {
+        if (!param) return;
+        if (!g_loggedCallback) { g_loggedCallback = true; Log("Steam: callbacks arrive%s", ""); }
+        char connect[257] = {};
+        uint64_t from = 0;
+        if (!Copy(param, from, connect)) return;
+        const uint64_t host = ParseJoin(connect);
+        QueueJoin(host ? host : from, "Join Game / invite accepted");
+    }
+    static bool Copy(void* param, uint64_t& from, char* connect) {
+        __try {
+            std::memcpy(&from, param, 8);
+            std::memcpy(connect, static_cast<const char*>(param) + 8, 256);
+            return true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    void Run(void* param, bool, uint64_t) override { Run(param); }
+    int GetCallbackSizeBytes() override { return 8 + 256; }
+};
+// NewUrlLaunchParameters_t (1014): started again by an invite while running: read the new command line.
+class NewLaunch final : public CallbackBase {
+public:
+    void Run(void*) override { ReadLaunchCommandLine("new launch parameters"); }
+    void Run(void* param, bool, uint64_t) override { Run(param); }
+    int GetCallbackSizeBytes() override { return 1; }
+};
+JoinRequested g_cbJoin;
+NewLaunch g_cbLaunch;
+
+bool SafeLaunchCmd(char* buf, int n) {
+    __try { g.launchCmd(g.apps, buf, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void ReadLaunchCommandLine(const char* how) {
+    if (!g.launchCmd || !g.apps) return;
+    char buf[512] = {};
+    if (!SafeLaunchCmd(buf, int(sizeof buf - 1))) return;
+    if (const uint64_t host = ParseJoin(buf)) QueueJoin(host, how);
+}
+
+// Started by an invite: Steam puts the connect string on the command line.
+void ReadStartCommandLine() {
+    char cl[1024] = {};
+    WideCharToMultiByte(CP_UTF8, 0, GetCommandLineW(), -1, cl, int(sizeof cl - 1), nullptr, nullptr);
+    if (const uint64_t host = ParseJoin(cl)) QueueJoin(host, "started by an invite");
+    ReadLaunchCommandLine("started by an invite");
+}
+
+template <class F> void LoadOptional(HMODULE m, const char* name, F& out) {
+    out = reinterpret_cast<F>(GetProcAddress(m, name));
+    if (!out) Log("Steam: %s missing (its button stays hidden)", name);
+}
+
 } // namespace
+
+uint64_t ParseJoin(const std::string& text) {
+    const size_t at = text.find("+scit_join");
+    if (at == std::string::npos) return 0;
+    size_t p = at + 10;
+    while (p < text.size() && (text[p] == ' ' || text[p] == '=' || text[p] == '"')) ++p;
+    uint64_t v = 0;
+    int digits = 0;
+    while (p < text.size() && text[p] >= '0' && text[p] <= '9' && digits < 20) {
+        v = v * 10 + uint64_t(text[p] - '0');
+        ++p;
+        ++digits;
+    }
+    return digits >= 1 ? v : 0;
+}
 
 bool Init() {
     if (g_tried) return g_ok;
@@ -151,6 +259,24 @@ bool Init() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("Steam: interfaces failed"); return false; }
     if (!g.friends || !g.user || !g.utils || !g.msgs || !g_me || !g_app) { Log("Steam: not running or not signed in: co-op off"); return false; }
     g_ok = true;
+    // v16: invites.
+    GetIfaceFn appsV = nullptr;
+    LoadOptional(m, "SteamAPI_SteamApps_v008", appsV);
+    LoadOptional(m, "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialogConnectString", g.overlayInvite);
+    LoadOptional(m, "SteamAPI_ISteamFriends_InviteUserToGame", g.invite);
+    LoadOptional(m, "SteamAPI_ISteamFriends_GetFriendPersonaState", g.personaState);
+    LoadOptional(m, "SteamAPI_ISteamUtils_IsOverlayEnabled", g.overlayEnabled);
+    LoadOptional(m, "SteamAPI_ISteamApps_GetLaunchCommandLine", g.launchCmd);
+    LoadOptional(m, "SteamAPI_RegisterCallback", g.registerCb);
+    LoadOptional(m, "SteamAPI_UnregisterCallback", g.unregisterCb);
+    __try {
+        if (appsV) g.apps = appsV();
+        if (g.registerCb) {
+            g.registerCb(static_cast<CallbackBase*>(&g_cbJoin), 337);
+            g.registerCb(static_cast<CallbackBase*>(&g_cbLaunch), 1014);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log("Steam: registering the invite callbacks failed%s", ""); }
+    ReadStartCommandLine();
     char b[32];
     std::snprintf(b, sizeof b, "app %u", unsigned(g_app));
     Log("Steam ready (%s): co-op available", b);
@@ -224,6 +350,82 @@ void Close(uint64_t with) {
     if (!g_ok || !with) return;
     const Identity id = Id(with);
     __try { g.close(g.msgs, &id); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+} // namespace scit::net::steam
+
+namespace scit::net::steam {
+
+std::string ConnectString() { return g_ok ? "+scit_join " + std::to_string(g_me) : std::string(); }
+
+bool OverlayAvailable() {
+    if (!g_ok || !g.overlayInvite) return false;
+    if (!g.overlayEnabled) return true;
+    __try { return g.overlayEnabled(g.utils); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+namespace {
+bool SafeOverlay(const char* connect) {
+    __try { g.overlayInvite(g.friends, connect); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool SafeInvite(uint64_t id, const char* connect) {
+    __try { return g.invite(g.friends, id, connect); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+int SafePersonaState(uint64_t id) {
+    __try { return g.personaState(g.friends, id); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+std::vector<Friend> g_online;
+double g_onlineAt = -10.0;
+} // namespace
+
+bool OpenInviteOverlay() {
+    if (!OverlayAvailable()) return false;
+    const std::string c = ConnectString();
+    const bool ok = SafeOverlay(c.c_str());
+    Log(ok ? "Steam: invite overlay opened%s" : "Steam: the invite overlay failed%s", "");
+    return ok;
+}
+
+bool InviteToGame(uint64_t id) {
+    if (!g_ok || !g.invite || !id) return false;
+    const std::string c = ConnectString();
+    const bool ok = SafeInvite(id, c.c_str());
+    Log(ok ? "Steam: invite sent%s" : "Steam: the invite was refused%s", "");
+    return ok;
+}
+
+const std::vector<Friend>& OnlineFriends(double now) {
+    if (!g_ok || now - g_onlineAt < 1.0) return g_online;
+    g_onlineAt = now;
+    std::vector<Friend> playing, online;
+    const int n = SafeFriendCount();
+    for (int i = 0; i < n && i < 2000; ++i) {
+        const uint64_t id = SafeFriendByIndex(i);
+        if (!id) continue;
+        Friend f;
+        f.id = id;
+        f.in_game = InGame(id);
+        if (!f.in_game && (!g.personaState || SafePersonaState(id) == 0)) continue;   // 0: offline
+        f.name = NameOf(id);
+        if (f.in_game) {
+            const char* rp = SafeRich(id);
+            f.coop = rp ? rp : "";
+        }
+        (f.in_game ? playing : online).push_back(std::move(f));
+    }
+    auto byName = [](const Friend& a, const Friend& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; };
+    std::sort(playing.begin(), playing.end(), byName);
+    std::sort(online.begin(), online.end(), byName);
+    playing.insert(playing.end(), online.begin(), online.end());
+    g_online.swap(playing);
+    return g_online;
+}
+
+bool TakeJoinRequest(uint64_t& host) {
+    if (g_joins.empty()) return false;
+    host = g_joins.front();
+    g_joins.erase(g_joins.begin());
+    return true;
 }
 
 } // namespace scit::net::steam

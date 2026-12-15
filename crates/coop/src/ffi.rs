@@ -66,6 +66,7 @@ pub const CMD_SET_LIVES: u32 = 10;
 pub const CMD_SOUND: u32 = 11;
 pub const CMD_NOTIFY: u32 = 12;
 pub const CMD_LOG: u32 = 13;
+pub const CMD_WHO_IS: u32 = 14;
 
 /// One command. `data` / `len`: the bytes to send, or UTF-8 text (presence, notice, log, sound
 /// name), not NUL-terminated; valid until the next `scit_coop_next` call.
@@ -233,6 +234,20 @@ pub unsafe extern "C" fn scit_coop_join(h: *mut Handle, id: u64, name: *const c_
     with(h, (), |h| h.core.join(id, &name));
 }
 
+/// v16: may friends join me through Steam while I play alone (default yes).
+#[no_mangle]
+pub extern "C" fn scit_coop_set_open(h: *mut Handle, open: u8) {
+    with(h, (), |h| h.core.set_open(open != 0));
+}
+
+/// # Safety
+/// `name` is NUL-terminated UTF-8 (or null).
+#[no_mangle]
+pub unsafe extern "C" fn scit_coop_set_name(h: *mut Handle, id: u64, name: *const c_char) {
+    let name = text(name);
+    with(h, (), |h| h.core.set_name(id, &name));
+}
+
 #[no_mangle]
 pub extern "C" fn scit_coop_leave(h: *mut Handle) {
     with(h, (), |h| h.core.leave());
@@ -351,6 +366,10 @@ pub unsafe extern "C" fn scit_coop_next(h: *mut Handle, out: *mut ScCmd) -> i32 
                 c.kind = CMD_NOTIFY;
                 c.secs = secs;
                 h.data = text.into_bytes();
+            }
+            Cmd::WhoIs { id } => {
+                c.kind = CMD_WHO_IS;
+                c.peer = id;
             }
             Cmd::Log(s) => {
                 c.kind = CMD_LOG;

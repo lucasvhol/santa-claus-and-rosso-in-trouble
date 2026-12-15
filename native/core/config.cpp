@@ -280,6 +280,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "random_replay") res.config.random_replay = ParseBool(val, &ok);
             else if (key == "ta_ghost") res.config.ta_ghost = ParseBool(val, &ok);
             else if (key == "coop_loopback") res.config.coop_loopback = ParseBool(val, &ok);
+            else if (key == "menu_tour") res.config.menu_tour = ParseBool(val, &ok);
+            else if (key == "coop_open") res.config.coop_open = ParseBool(val, &ok);
             else if (key == "coop_local") res.config.coop_local = ParseBool(val, &ok);
             else if (key == "coop_partner_hue") res.config.coop_partner_hue = std::clamp(ParseFloat(val, &ok), 0.f, 360.f);
             else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
@@ -423,7 +425,9 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "random_replay = " << (cfg.random_replay ? "true" : "false") << "\n";
     out << "ta_ghost = " << (cfg.ta_ghost ? "true" : "false") << "\n";
     if (cfg.coop_loopback) out << "coop_loopback = true\n";
+    out << "coop_open = " << (cfg.coop_open ? "true" : "false") << "\n";
     if (cfg.coop_local) out << "coop_local = true\n";
+    if (cfg.menu_tour) out << "menu_tour = true\n";
     if (cfg.coop_partner_hue != 120.f) out << "coop_partner_hue = " << cfg.coop_partner_hue << "\n";
     out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
     out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";

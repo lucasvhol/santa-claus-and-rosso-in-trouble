@@ -29,6 +29,7 @@ struct ScElem { uint32_t index; uint8_t kind, had; ScVec3 pos; };
 enum : uint32_t {
     kScSend = 1, kScSetPresence = 2, kScAccept = 3, kScClose = 4, kScCollectPresent = 5, kScMarkElement = 6,
     kScSetRespawn = 7, kScStartLevel = 8, kScTeleport = 9, kScSetLives = 10, kScSound = 11, kScNotify = 12, kScLog = 13,
+    kScWhoIs = 14,   // v16: peer joined through Steam: answer with scit_coop_set_name
 };
 struct ScCmd {
     uint32_t kind, index;
@@ -74,6 +75,8 @@ void scit_coop_packet(ScCoop*, const uint8_t* data, uint32_t len);
 void scit_coop_invite(ScCoop*, uint64_t id, const char* name);
 void scit_coop_join(ScCoop*, uint64_t id, const char* name);
 void scit_coop_leave(ScCoop*);
+void scit_coop_set_open(ScCoop*, uint8_t open);
+void scit_coop_set_name(ScCoop*, uint64_t id, const char* name);
 void scit_coop_frame(ScCoop*, const ScFrameIn* in, const uint8_t* flags, uint32_t n);
 int32_t scit_coop_next(ScCoop*, ScCmd* out);
 void scit_coop_status(ScCoop*, ScStatus* out);

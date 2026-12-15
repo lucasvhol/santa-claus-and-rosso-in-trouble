@@ -102,6 +102,7 @@ add_library(scit_core STATIC
     native/gameplay/coop.cpp
     native/net/steam_link.cpp
     native/net/local_link.cpp
+    native/menu/menu_tour.cpp
     native/core/instance.cpp
     native/rendering/world_camera.cpp
     native/rendering/partner_santa.cpp
@@ -121,6 +122,8 @@ target_include_directories(scit_core PUBLIC
 target_link_libraries(scit_core PUBLIC
     scit_random
     scit_coop
+    windowscodecs
+    ole32
     user32
     gdi32
     advapi32

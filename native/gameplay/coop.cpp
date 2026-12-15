@@ -207,6 +207,7 @@ void Execute(const ScCmd& c) {
         Log("notice: %s", g_notice.c_str());
         break;
     case kScLog: Log("%s", Text(c).c_str()); break;
+    case kScWhoIs: scit_coop_set_name(g_core, c.peer, wire::NameOf(c.peer).c_str()); break;   // v16: joined through Steam
     default: break;
     }
 }
@@ -258,6 +259,26 @@ void Frame(const core::ModConfig& c, double now) {
     if (!g_loopback && !g_available) {
         if (!g_linkTried) { g_linkTried = true; g_available = wire::Init(); }
         if (!g_available) return;
+    }
+    // v16: Steam invites. "Join Game" / an accepted invite: join that friend. While I play alone (and let
+    // friends in), Steam's "connect" presence makes "Join Game" show on me.
+    if (!g_loopback && !g_local) {
+        scit_coop_set_open(g_core, uint8_t(c.coop_open));
+        uint64_t host = 0;
+        while (steam::TakeJoinRequest(host)) {
+            if (g_status.state == 3) { Log("a Steam join while playing together: ignored"); continue; }
+            const std::string name = steam::NameOf(host);
+            scit_coop_join(g_core, host, name.c_str());
+            g_notice = "Joining " + (name.empty() ? std::string("your friend") : name) + "...";
+            g_noticeUntil = now + 4.0;
+            Drain();
+        }
+        static std::string s_connect = "?";
+        const std::string want = (g_status.state == 0 && c.coop_open) ? steam::ConnectString() : std::string();
+        if (want != s_connect) {
+            s_connect = want;
+            steam::SetRichPresence("connect", want.c_str());
+        }
     }
     // Received packets go to the core; it handles them in this frame.
     if (!g_loopback) {
@@ -331,14 +352,23 @@ std::wstring StatusText() {
 }
 
 namespace {
+// v16: on Steam every online friend (those in this game first); locally the other copies.
 const std::vector<steam::Friend>& Friends() {
     static const std::vector<steam::Friend> none;
-    return g_available && !g_loopback ? wire::FriendsInGame(g_now) : none;
+    if (!g_available || g_loopback) return none;
+    return g_local ? wire::FriendsInGame(g_now) : steam::OnlineFriends(g_now);
+}
+std::vector<std::pair<uint64_t, double>> g_steamInvited;   // Steam invites sent (id, when)
+bool SteamInvitedRecently(uint64_t id) {
+    for (const auto& [who, at] : g_steamInvited) if (who == id && g_now - at < 120.0) return true;
+    return false;
 }
 bool InvitesMe(const steam::Friend& f) { return f.coop == "invite:" + std::to_string(wire::MyId()); }
 } // namespace
 
-int FriendCount() { return Active() ? 0 : std::min(5, int(Friends().size())); }
+// v16: four while an invite or join is pending (its Cancel row takes the eighth line).
+int FriendCount() { return Active() ? 0 : std::min(g_status.state == 0 ? 5 : 4, int(Friends().size())); }
+int SessionState() { return int(g_status.state); }
 std::wstring FriendName(int i) {
     const auto& f = Friends();
     if (i < 0 || size_t(i) >= f.size()) return std::wstring();
@@ -356,16 +386,39 @@ std::wstring FriendAction(int i) {
     const steam::Friend& f = fs[size_t(i)];
     if (g_status.partner == f.id && g_status.state == 1) return L"Invited - waiting";
     if (g_status.partner == f.id && g_status.state == 2) return L"Joining...";
-    if (InvitesMe(f)) return L"Wants to play - Join";
-    if (f.coop.rfind("with:", 0) == 0) return L"Playing with someone";
+    if (InvitesMe(f)) return L"Join";
+    if (f.coop.rfind("with:", 0) == 0) return L"Busy";
+    if (!f.in_game) return SteamInvitedRecently(f.id) ? L"Invite sent" : L"Invite";
     return L"Invite";
 }
+bool FriendInGame(int i) {
+    const auto& fs = Friends();
+    return i >= 0 && size_t(i) < fs.size() && fs[size_t(i)].in_game;
+}
+bool FriendInvitesMe(int i) {
+    const auto& fs = Friends();
+    return i >= 0 && size_t(i) < fs.size() && InvitesMe(fs[size_t(i)]);
+}
+bool CanSteamInvite() { return g_available && !g_loopback && !g_local && !Active() && steam::OverlayAvailable(); }
+void SteamInvite() {
+    if (!CanSteamInvite()) return;
+    if (!steam::OpenInviteOverlay()) {
+        g_notice = "The Steam overlay didn't open: invite a friend from the list instead";
+        g_noticeUntil = g_now + 6.0;
+    }
+}
+bool Local() { return g_local && !g_loopback; }
 void PickFriend(int i) {
     const auto& fs = Friends();
     if (i < 0 || size_t(i) >= fs.size() || !Core()) return;
     const steam::Friend f = fs[size_t(i)];
-    if (InvitesMe(f)) scit_coop_join(g_core, f.id, f.name.c_str());
-    else scit_coop_invite(g_core, f.id, f.name.c_str());
+    if (InvitesMe(f)) {
+        scit_coop_join(g_core, f.id, f.name.c_str());
+    } else {
+        scit_coop_invite(g_core, f.id, f.name.c_str());
+        // v16: also a real Steam invite: a message with "Join" that starts the game for them if needed.
+        if (!g_local && steam::InviteToGame(f.id)) g_steamInvited.push_back({ f.id, g_now });
+    }
     Drain();
 }
 bool CanLeave() { return g_status.state != 0 && !g_loopback; }

@@ -233,3 +233,31 @@ fn the_pose_travels_with_presence() {
     s.run(1.0);
     assert!(s.p[1].core.partner_at().is_none());
 }
+
+#[test]
+fn a_friend_joins_through_steam_while_i_play_a_level() {
+    let mut s = Sim::new(NetCfg::default());
+    s.p[0].load(test_level(L12));
+    s.p[1].levels.push(test_level(L12));
+    s.run(1.0);
+    // Bob picks "Join Game" on Alice in Steam: only his side starts anything.
+    let a = s.p[0].id;
+    s.p[1].core.join(a, "Alice");
+    assert!(s.run_until(5.0, |s| s.p[0].core.active() && s.p[1].core.active()));
+    let st = s.p[0].core.status();
+    assert!(st.leader && st.name == "Bob", "{st:?}");
+    assert!(s.run_until(1.0, |s| s.p[0].noticed("Bob joined you")));
+    // And he follows her into her level.
+    assert!(s.run_until(8.0, |s| s.p[1].level.as_ref().map(|l| l.at) == Some(L12)));
+}
+
+#[test]
+fn a_closed_game_refuses_a_join() {
+    let mut s = Sim::new(NetCfg::default());
+    s.p[0].core.set_open(false);
+    let a = s.p[0].id;
+    s.p[1].core.join(a, "Alice");
+    assert!(s.run_until(5.0, |s| s.p[1].core.state() == State::Idle));
+    assert_eq!(s.p[0].core.state(), State::Idle);
+    assert!(s.p[1].noticed("can't play with you now"));
+}

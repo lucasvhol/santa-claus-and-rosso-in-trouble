@@ -139,6 +139,8 @@ pub struct Player {
     pub started: Vec<Where>,
     /// The packed pose this player's Santa shows (sent with presence).
     pub pose: Vec<u8>,
+    /// v16: ids the core asked the name of (someone joined through Steam).
+    pub asked: Vec<u64>,
 }
 
 impl Player {
@@ -164,6 +166,7 @@ impl Player {
             presence: String::new(),
             started: Vec::new(),
             pose: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -271,6 +274,7 @@ impl Player {
             Cmd::Sound { .. } => {}
             Cmd::Notify { text, .. } => self.notices.push(text),
             Cmd::Log(s) => self.log.push(format!("{now:7.2}  {s}")),
+            Cmd::WhoIs { id } => self.asked.push(id),
         }
     }
 
@@ -300,6 +304,11 @@ impl Sim {
             self.p[i].core.frame(&inp, &flags);
             while let Some(c) = self.p[i].core.next_cmd() {
                 self.p[i].apply(c, self.now, &mut self.net, i);
+            }
+            // Like the proxy: a name asked for is answered at once (Steam's friend name).
+            for id in std::mem::take(&mut self.p[i].asked) {
+                let name = if id == self.p[1 - i].id { self.p[1 - i].name.clone() } else { "Stranger".into() };
+                self.p[i].core.set_name(id, &name);
             }
         }
     }

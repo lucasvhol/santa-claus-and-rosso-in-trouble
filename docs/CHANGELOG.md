@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — v16: Steam invites (menu overhaul to follow)
+
+- **Invite through Steam** (Mod Options → Co-op) opens Steam's own friend picker; the invite starts the
+  game for your friend and joins you. Picking a friend in the list also sends a real Steam invite.
+- **Join Game** on you in Steam's friend list works while you play alone (rich presence `connect` =
+  `+scit_join <id>`). "Friends can join" (`coop_open`) turns it off. A join while you already play together
+  is refused with a message.
+- The friend list shows every online Steam friend, those in the game first, "(in game)".
+- While an invite or join waits, a Cancel row shows.
+- The game's own Steam callbacks carry "Join Game" (337) and new launch parameters (1014); a game started
+  by an invite reads `+scit_join` from its command line.
+- `menu_tour = true`: Mod Options photographs every screen into `scit-shots` (F9 for extra shots), for
+  checking the layout.
+
 ## Unreleased — v15: local co-op (two copies on one PC)
 
 - `coop_local = true` in the toml: co-op between two copies of the game on this PC, over UDP 127.0.0.1

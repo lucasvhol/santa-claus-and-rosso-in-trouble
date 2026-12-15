@@ -125,3 +125,14 @@ a beacon a second (id, name, "scit_coop" presence) to the other ports, so the sa
 apart (mutex): the second one redirects save files to `*.p2` (CreateFileA/W IAT hooks), logs to
 `scit-enhanced.2.log` and never saves the toml. The local link has no resend: on one PC nothing is lost
 unless the 1 MB receive buffer overflows.
+
+## Steam invites (v16)
+- While co-op is available and I play alone with "Friends can join" on, rich presence `connect` is
+  `+scit_join <my id>`: Steam shows "Join Game" on me and its invites carry that string.
+- `steam_link` registers two callback objects (laid out as the SDK's CCallbackBase) with
+  `SteamAPI_RegisterCallback`; the game's own `SteamAPI_RunCallbacks` dispatches them:
+  GameRichPresenceJoinRequested_t (337) and NewUrlLaunchParameters_t (1014). A game started by an
+  invite finds `+scit_join` on its command line or in `GetLaunchCommandLine`.
+- The joiner calls the core's `join(host)`. The host's core, idle and open, takes a Hello from someone it
+  didn't choose as a join: it leads, asks the proxy for the name (`Cmd::WhoIs`) and greets "<name>
+  joined you". Busy or closed: it answers Bye, and the joiner is told.

@@ -17,6 +17,7 @@
 // frame; screen mode / vsync changes go through the game's own lost-device recovery), saved on close.
 #include "menu/native_menu.hpp"
 #include "menu/menu_files.hpp"
+#include "menu/menu_tour.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
@@ -466,24 +467,49 @@ std::vector<Page> BuildPages() {
     // -- Co-op (v11; v13: the Rust core): the Steam friends playing the game right now --
     {
         Page pg{ L"Co-op", {}, false, true };
-        pg.rows.push_back(Help(Row{ L"Together", [] { return gameplay::coop::StatusText(); }, [](int) {} },
-                               L"Whoever invites leads; the partner follows them into their level."));
-        for (int i = 0; i < 5; ++i) {   // at most 7 rows show at once
-            Row r{ L"", [i] { return gameplay::coop::FriendAction(i); }, [i](int) { gameplay::coop::PickFriend(i); },
-                   [i] { return i < gameplay::coop::FriendCount(); } };
-            r.dynLabel = [i] { return gameplay::coop::FriendName(i); };
-            pg.rows.push_back(Help(r, L"Invite this friend, or join if they invited you. Same mod version needed."));
+        namespace co = gameplay::coop;
+        pg.rows.push_back(HelpFn(Row{ L"Status", [] { return co::StatusText(); }, [](int) {} }, [] {
+            return std::wstring(co::Active() ? L"The one who invited leads; the other follows them into each level."
+                                             : L"Invite a friend, or let them join you. Both need this mod.");
+        }));
+        // v16: Steam's own friend picker.
+        Row steamInvite{ L"Invite through Steam", [] { return std::wstring(L"Open Steam"); }, [](int) { co::SteamInvite(); },
+                         [] { return co::CanSteamInvite(); } };
+        pg.rows.push_back(Help(steamInvite, L"Your friend gets a Steam invite. It starts the game for them and joins you."));
+        Row open = Toggle(L"Friends can join", c.coop_open);
+        open.visible = [] { return co::Available() && !co::Local() && !co::Active(); };
+        pg.rows.push_back(Help(open, L"Friends can pick Join Game on you in Steam while you play alone."));
+        for (int i = 0; i < 5; ++i) {
+            Row r{ L"", [i] { return co::FriendAction(i); }, [i](int) { co::PickFriend(i); }, [i] { return i < co::FriendCount(); } };
+            r.dynLabel = [i] { return co::FriendName(i) + (co::FriendInGame(i) && !co::Local() ? L"  (in game)" : L""); };
+            r.help = [i] {
+                if (co::Local()) return std::wstring(L"Another copy of the game on this PC.");
+                if (co::FriendInvitesMe(i)) return std::wstring(L"They invited you. Join to play in their game.");
+                return std::wstring(co::FriendInGame(i) ? L"Playing now. Invite them to play together."
+                                                        : L"Online. Sends a Steam invite that starts the game for them.");
+            };
+            pg.rows.push_back(r);
         }
-        Row none{ L"Friends in game", [] { return std::wstring(L"None right now"); }, [](int) {},
-                  [] { return !gameplay::coop::Active() && gameplay::coop::FriendCount() == 0 && gameplay::coop::Available(); } };
-        pg.rows.push_back(Help(none, L"Steam friends show here while they play the game."));
-        Row go{ L"Go to your partner", [] { return std::wstring(L"Travel now"); }, [](int) { gameplay::coop::GoToPartner(); },
-                [] { return gameplay::coop::CanGoToPartner(); } };
+        Row none{ L"Friends", [] { return std::wstring(L"None online"); }, [](int) {},
+                  [] { return !co::Active() && co::FriendCount() == 0 && co::Available(); } };
+        pg.rows.push_back(HelpFn(none, [] {
+            return std::wstring(co::Local() ? L"Start the game a second time to play together on this PC."
+                                            : L"Steam friends who are online show here.");
+        }));
+        Row go{ L"Go to your partner", [] { return std::wstring(L"Travel now"); }, [](int) { co::GoToPartner(); },
+                [] { return co::CanGoToPartner(); } };
         go.action = true;
         pg.rows.push_back(Help(go, L"Jump to where your partner is in this level."));
-        Row leave{ L"Stop playing together", [] { return std::wstring(L"Leave"); }, [](int) { gameplay::coop::Leave(); },
-                   [] { return gameplay::coop::CanLeave(); } };
-        pg.rows.push_back(Help(leave, L"End the session; you both keep playing on your own."));
+        Row leave{ L"Stop playing together", [] { return std::wstring(co::SessionState() == 3 ? L"Leave" : L"Cancel"); },
+                   [](int) { co::Leave(); }, [] { return co::CanLeave(); } };
+        leave.dynLabel = [] {
+            const int st = co::SessionState();
+            return std::wstring(st == 1 ? L"Invite pending" : st == 2 ? L"Joining" : L"Stop playing together");
+        };
+        leave.help = [] {
+            return std::wstring(co::SessionState() == 3 ? L"Ends the session; you both keep playing on your own." : L"Stops waiting for your friend.");
+        };
+        pg.rows.push_back(leave);
         p.push_back(std::move(pg));
     }
 
@@ -518,7 +544,7 @@ std::vector<Category>& Categories() {
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {} },
             { L"Screen & HUD", L"Window, frame rate and what shows on screen.", {} },
             { L"Sound", L"Soundtrack and volumes.", {} },
-            { L"Co-op", L"Play online with a Steam friend who has the game and this mod.", {} },
+            { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Play style" }, { L"Moves" }, { L"Helpers" }, { L"Extra moves" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op" } };
@@ -1020,6 +1046,84 @@ void RunRestart() {
     GameCommand(kCmdPlayLevel, (e << 8) | l);
 }
 
+// ---- v16 menu tour: every screen of the window photographed once (menu_tour = true) ----
+struct TourStep { int cat = -1, page = -1, row = 0; std::wstring name; };
+std::vector<TourStep> g_tour;
+int g_tourAt = -1, g_tourWait = 0;
+double g_tourMenuSince = 0;
+bool g_tourShots = false;   // F9 takes a shot any time once the tour key was on in this run
+
+std::wstring ShotName(int n, const std::wstring& what) {
+    std::wstring s;
+    for (wchar_t c : what) s += (iswalnum(c) ? c : L'-');
+    wchar_t b[16];
+    swprintf_s(b, L"%02d-", n);
+    return b + s;
+}
+
+void BuildTour() {
+    g_tour.clear();
+    int n = 0;
+    for (size_t k = 0; k < Categories().size(); ++k)
+        g_tour.push_back({ int(k), -1, 0, ShotName(n++, std::wstring(L"hub-") + Categories()[k].name) });
+    for (size_t k = 0; k < Categories().size(); ++k)
+        for (int pi : Categories()[k].pages) {
+            int shown = 0;
+            for (Row& r : Pages()[size_t(pi)].rows) shown += (!r.visible || r.visible()) ? 1 : 0;
+            shown = std::min(shown, kNativeRows);
+            for (int r = 0; r < shown; ++r)
+                g_tour.push_back({ int(k), pi, r, ShotName(n++, std::wstring(Pages()[size_t(pi)].name) + L"-row" + std::to_wstring(r + 1)) });
+        }
+}
+
+void RunTour() {
+    static bool wasF9 = false;
+    const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    if (g_tourShots && f9 && !wasF9 && !tour::Pending()) {
+        static int manual = 0;
+        tour::Request(ShotName(90 + manual++, L"manual"));
+    }
+    wasF9 = f9;
+    if (!Cfg().menu_tour) return;
+    g_tourShots = true;
+    if (g_tourAt < 0) {   // wait on the main menu for a few quiet seconds, then start
+        if (g_open || !game::WindowVisible(game::kDeskMainMenu) || game::InLevel()) { g_tourMenuSince = 0; return; }
+        if (g_tourMenuSince == 0) g_tourMenuSince = Now();
+        if (Now() - g_tourMenuSince < 3.0 || !Open(false)) return;
+        BuildTour();
+        g_tourAt = 0;
+        g_tourWait = -1;
+        Log("Menu tour: %s screens to photograph", std::to_string(g_tour.size()).c_str());
+        return;
+    }
+    if (!g_open) { g_tourAt = -1; Cfg().menu_tour = false; return; }   // closed by hand: stop
+    if (tour::Pending()) return;
+    if (g_tourWait < 0) {   // show the step
+        if (size_t(g_tourAt) >= g_tour.size()) {
+            Cfg().menu_tour = false;
+            Close(true);
+            g_tourAt = -1;
+            Log("Menu tour done: the shots are in scit-shots");
+            return;
+        }
+        const TourStep& s = g_tour[size_t(g_tourAt)];
+        if (s.page < 0) {
+            ShowHub(s.cat);
+        } else {
+            g_cat = s.cat;
+            ShowPage(s.page);
+            FocusElem(kValue0 + s.row);
+        }
+        g_helpFor = -2;
+        g_tourWait = 8;   // frames for the texts and help to settle
+        return;
+    }
+    if (g_tourWait > 0) { --g_tourWait; return; }
+    tour::Request(g_tour[size_t(g_tourAt)].name);
+    ++g_tourAt;
+    g_tourWait = -1;
+}
+
 } // namespace
 
 void Install(bool native_window) {
@@ -1091,6 +1195,7 @@ void OnFrame() {
     }
     wasPrev = prev;
     wasNext = next;
+    RunTour();
 }
 
 void UiSound(int id) { if (game::Desk()) PlayMenuSound(id); }

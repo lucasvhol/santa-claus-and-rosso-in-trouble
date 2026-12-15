@@ -33,6 +33,12 @@ int FriendCount();
 std::wstring FriendName(int i);
 std::wstring FriendAction(int i);   // "Invite", "Join", "Invited", ...
 void PickFriend(int i);
+bool FriendInGame(int i);        // v16: playing this game now (else only online on Steam)
+bool FriendInvitesMe(int i);
+bool CanSteamInvite();           // v16: Steam's friend picker (overlay) can open
+void SteamInvite();
+bool Local();                    // v15: two copies on this PC (no Steam)
+int SessionState();              // 0 alone, 1 inviting, 2 joining, 3 together
 bool CanLeave();
 void Leave();
 bool CanGoToPartner();   // in the same level

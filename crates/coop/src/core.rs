@@ -70,6 +70,8 @@ pub enum Cmd {
     Sound { name: &'static str, pos: [f32; 3] },
     Notify { text: String, secs: f32 },
     Log(String),
+    /// v16: someone joined through Steam: the proxy tells the core their name (`set_name`).
+    WhoIs { id: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +148,9 @@ pub struct Core {
     // level end
     exit_sent: bool,
     was_at_exit: bool,
+    // v16: friends may join me through Steam while I play alone
+    open: bool,
+    greet_when_named: bool,
 }
 
 impl Default for Core {
@@ -180,6 +185,8 @@ impl Core {
             pending_delta: 0,
             exit_sent: false,
             was_at_exit: false,
+            open: true,
+            greet_when_named: false,
         }
     }
 
@@ -236,6 +243,22 @@ impl Core {
             self.out.push_back(Cmd::Accept(id));
             self.presence(format!("joining:{id}"));
             self.log(format!("joining {}", self.name));
+        }
+    }
+
+    /// v16: whether a friend may join me ("Join Game" in Steam, or my Steam invite) while I play alone.
+    pub fn set_open(&mut self, open: bool) { self.open = open; }
+    pub fn is_open(&self) -> bool { self.open }
+
+    /// v16: the name of whoever joined me (answer to `Cmd::WhoIs`).
+    pub fn set_name(&mut self, id: u64, name: &str) {
+        if id != self.partner || id == 0 {
+            return;
+        }
+        self.name = plain_name(name);
+        if self.greet_when_named && self.state == State::Connected {
+            self.greet_when_named = false;
+            self.notify(format!("{} joined you - you lead", self.name), 6.0);
         }
     }
 
@@ -402,6 +425,7 @@ impl Core {
         self.state = State::Idle;
         self.partner = 0;
         self.leader = false;
+        self.greet_when_named = false;
         self.name.clear();
         self.trail.clear();
         self.seq_in = SeqFilter::default();
@@ -416,7 +440,25 @@ impl Core {
 
     fn handle(&mut self, m: Message) {
         let now = self.inp.now;
-        if let Body::Hello { game_stamp, hard_version, rules_version, reply, .. } = m.body {
+        if let Body::Hello { game_stamp, hard_version, rules_version, reply, leader: they_lead } = m.body {
+            // v16: someone joining me that I didn't choose: through Steam ("Join Game", or my Steam invite).
+            if !they_lead && !reply && m.sender != self.partner && m.sender != 0 && !self.inp.loopback {
+                if self.state == State::Idle && self.open {
+                    self.partner = m.sender;
+                    self.leader = true;
+                    self.name = String::new();
+                    self.greet_when_named = true;
+                    self.state = State::Inviting;
+                    self.out.push_back(Cmd::Accept(m.sender));
+                    self.out.push_back(Cmd::WhoIs { id: m.sender });
+                    self.log(format!("join request from {}: accepted", m.sender));
+                } else {
+                    self.log(format!("join request from {}: refused ({})", m.sender, if self.open { "busy" } else { "closed" }));
+                    let data = proto::encode(&Message { sender: self.inp.my_id, body: Body::Bye });
+                    self.out.push_back(Cmd::Send { to: m.sender, reliable: true, data });
+                    return;
+                }
+            }
             // Invites are seen through rich presence; a Hello only counts from the one we chose.
             if self.state == State::Idle || m.sender != self.partner {
                 return;
@@ -433,7 +475,11 @@ impl Core {
                 self.state = State::Connected;
                 self.presence(format!("with:{}", self.partner));
                 let who = if self.leader { "you lead" } else { "they lead" };
-                self.notify(format!("Playing together with {} - {who}", self.name), 6.0);
+                if self.name.is_empty() {
+                    self.greet_when_named = true; // "<name> joined you" once the name is known
+                } else {
+                    self.notify(format!("Playing together with {} - {who}", self.name), 6.0);
+                }
                 self.log(format!("connected to {} ({})", self.name, if self.leader { "leader" } else { "partner" }));
                 self.lives_seen = -1; // the pool starts from the leader's lives
                 if !reply {
@@ -448,7 +494,7 @@ impl Core {
         if self.state != State::Connected {
             // Still shaking hands: only a refusal counts (the other side found us incompatible).
             if m.body == Body::Bye {
-                self.notify(format!("{} can't play with you (different game or mod version)", self.name), 8.0);
+                self.notify(format!("{} can't play with you now (already playing, or a different version)", self.name), 8.0);
                 self.reset("refused by the partner");
             }
             return;
@@ -689,6 +735,37 @@ mod tests {
         assert_eq!(plain_name(""), "Friend");
         assert_eq!(plain_name("   "), "Friend");
         assert_eq!(plain_name("abcdefghijklmnopqrstuvwxyz").len(), 20);
+    }
+
+    // v16: a third friend joining while I play together is refused with a Bye, and nothing changes here.
+    #[test]
+    fn a_join_while_busy_is_refused() {
+        let mut c = Core::new();
+        let mut inp = FrameIn { now: 0.0, my_id: 10, in_menus: true, lives: -1, game_stamp: 1, hard_version: 2, ..FrameIn::default() };
+        c.frame(&inp, &[]);
+        c.invite(20, "Bob");
+        let hello = |from: u64, leader: bool, reply: bool| {
+            proto::encode(&Message {
+                sender: from,
+                body: Body::Hello { game_stamp: 1, hard_version: 2, rules_version: proto::RULES_VERSION, leader, reply },
+            })
+        };
+        c.packet(&hello(20, false, false));
+        inp.now = 0.1;
+        c.frame(&inp, &[]);
+        assert!(c.active());
+        while c.next_cmd().is_some() {}
+        c.packet(&hello(30, false, false));
+        inp.now = 0.2;
+        c.frame(&inp, &[]);
+        assert!(c.active() && c.status().partner == 20);
+        let mut refused = false;
+        while let Some(cmd) = c.next_cmd() {
+            if let Cmd::Send { to: 30, data, .. } = cmd {
+                refused |= proto::decode(&data).map(|m| m.body == Body::Bye).unwrap_or(false);
+            }
+        }
+        assert!(refused);
     }
 
     #[test]
