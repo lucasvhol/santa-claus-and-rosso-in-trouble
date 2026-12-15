@@ -7,6 +7,9 @@
 #include "game/scene_ray.hpp"
 #include "anim/anim_data.hpp"
 #include "gameplay/travel.hpp"
+#include "gameplay/adventure.hpp"
+#include "gameplay/adventure_math.hpp"
+#include "gameplay/pit_rescue.hpp"
 #include "menu/native_menu.hpp"
 
 #include <Xinput.h>
@@ -175,16 +178,21 @@ void SetExp(Exp e) {
 bool ExpOn() { const auto& c = Cfg(); return c.gameplay_enabled && c.experimental; }
 // v8: Creature Slayer / Hunt + Slay make the sack attack and bounce kills rules of the mode.
 bool SlayerMode() { const int m = Cfg().game_mode; return m == 1 || m == 2; }
-bool SackOn() { return SlayerMode() || (ExpOn() && Cfg().exp_sack_attack); }
-bool StompOn() { const auto& c = Cfg(); return SlayerMode() || (c.gameplay_enabled && c.stomp_kills); }
+bool SackOn() { return SlayerMode() || adventure::On() || (ExpOn() && Cfg().exp_sack_attack); }
+bool StompOn() { const auto& c = Cfg(); return SlayerMode() || adventure::On() || (c.gameplay_enabled && c.stomp_kills); }
 
 // ---- v8 sack attack: X / F. Ground: swipe (a second one chains), air: a spin. ----
-int g_atk = 0;                 // 0 none, 1 swipe, 2 second swipe, 3 spin
+int g_atk = 0;                 // 0 none, 1 swipe, 2 second swipe, 3 spin, 4 (v17.1 Adventure) the combo's wide last swing
+std::vector<uint8_t*> g_swingHit;   // v17.1: the creatures this swing has hit (they can take more than one)
+// v17.1 Adventure: pushed back by a hit, and the step a swing takes toward its creature.
+float g_knockLeft = 0.f, g_knockX = 0.f, g_knockZ = 0.f;
+float g_lungeLeft = 0.f, g_lungeX = 0.f, g_lungeZ = 0.f;
+constexpr float kKnockTime = 0.22f, kKnockSpeed = 7.f, kKnockUp = 3.5f, kLungeSpeed = 11.f;
 double g_atkAt = -1.0;
 float g_atkLen = 0.35f;
 bool g_atkQueued = false, g_atkHeldPrev = false, g_spinUsed = false;
 uint32_t g_atkLogs = 0;
-constexpr float kSwipeLen = 0.35f, kSpinLen = 0.45f;
+constexpr float kSwipeLen = 0.35f, kSpinLen = 0.45f, kQuickSwipeLen = 0.28f;
 bool Pounding() { return g_exp == Exp::PoundHover || g_exp == Exp::PoundSlam; }
 bool OnLedge() { return g_exp == Exp::Hang || g_exp == Exp::Climb; }
 
@@ -209,13 +217,20 @@ void ResetExp() {
     g_hopChain = 0;
     g_landAt = -1.0;
     g_poundLandAt = -1.0;
+}
+
+// v17.1 fix: the sack attack is not an extra move only (the Slayer modes and Adventure bring it), so it isn't
+// part of ResetExp: that one runs every input frame while Extra moves is off, and ended each swing at once.
+void ResetAttack() {
     g_atk = 0;
     g_atkQueued = false;
+    g_knockLeft = g_lungeLeft = 0.f;
 }
 
 void ResetMoves() {
     ResetDash();
     ResetExp();
+    ResetAttack();
 }
 
 void SetVy(float vy) {
@@ -257,11 +272,17 @@ bool PresentLive(const game::Element& e) { return e.behaviour == game::kBehaviou
 struct Lonely { uint8_t* elem; bool lonely; int variant; };
 std::vector<Lonely> g_lonely;
 void* g_lonelyLevel = nullptr;
+int g_lonelyEp = -1, g_lonelyLvl = -1;
 
 void BuildLonely() {
     void* first = nullptr;
-    if (!game::FirstElement(first) || first == g_lonelyLevel) return;
+    int ep = 0, lvl = 0;
+    if (!game::FirstElement(first)) return;
+    game::SessionLevel(ep, lvl);
+    if (first == g_lonelyLevel && ep == g_lonelyEp && lvl == g_lonelyLvl) return;
     g_lonelyLevel = first;
+    g_lonelyEp = ep;
+    g_lonelyLvl = lvl;
     g_lonely.clear();
     std::vector<game::Element> all;
     game::ForEachElement([&](const game::Element& e) {
@@ -553,7 +574,18 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         }
     }
 
-    if (g_exp == Exp::Hang) {
+    // v17.1 Adventure: never pushed or stepped over an edge (moving boards count as one: nothing static there).
+    auto floorAt = [&](float x, float z) {
+        game::ray::Hit fl;
+        return haveFeet && game::ray::Usable() && game::ray::Cast(self, x, feet.y + 0.6f, z, 0.f, -1.f, 0.f, 2.2f, fl) == 1;
+    };
+    if (g_lungeLeft > 0.f && (airborne || g_dash != DashState::None || g_exp != Exp::None)) g_lungeLeft = 0.f;
+    if (g_knockLeft > 0.f) {
+        g_knockLeft -= dt;
+        const bool floor = floorAt(feet.x + g_knockX * 0.8f, feet.z + g_knockZ * 0.8f);
+        d.x = floor ? g_knockX * kKnockSpeed * dt : 0.f;
+        d.z = floor ? g_knockZ * kKnockSpeed * dt : 0.f;
+    } else if (g_exp == Exp::Hang) {
         // Hanging from the ledge: held at the hanging height, still.
         g_dash = DashState::None;
         g_dashJump = false;
@@ -652,6 +684,15 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         if (!onSlope && (g_expTime >= kSlideTime || (!g_slideHeld && g_expTime >= 0.25f))) {
             g_exp = Exp::None;
             g_slideEndAt = Now();
+        }
+    } else if (g_lungeLeft > 0.f) {
+        const float step = std::min(g_lungeLeft, kLungeSpeed * dt);
+        g_lungeLeft -= step;
+        if (floorAt(feet.x + g_lungeX * (step + 0.4f), feet.z + g_lungeZ * (step + 0.4f))) {
+            d.x = g_lungeX * step;
+            d.z = g_lungeZ * step;
+        } else {
+            g_lungeLeft = 0.f;
         }
     } else if (!g_dashJump && AirTime() <= 0.f) {
         // 3D analog: a partly tilted stick walks.
@@ -819,6 +860,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         }
     }
     g_prevGround = ground;
+    if (ground && !board && haveFeet) pit::GroundStep(self, feet);   // v17.1
     return r;
 }
 
@@ -886,12 +928,38 @@ uint8_t* g_graceElem = nullptr;
 double g_graceUntil = 0.0;
 uint32_t g_stomps = 0;
 
+// A creature is hit: marked defeated, as the game marks a collected present. v17.1 Adventure: the tougher ones
+// take more and are only stunned until then. False = its memory couldn't be written.
+bool HitCreature(uint8_t* elem, uint32_t flags, const game::Vec3& at, int damage) {
+    if (adventure::On()) {
+        void* type = nullptr;
+        uint32_t behaviour = 0;
+        if (!game::ReadPtr(elem + game::kElemType, type) || !type ||
+            !game::ReadU32(static_cast<uint8_t*>(type) + game::kTypeBehaviour, behaviour)) return false;
+        if (!adventure::Strike(elem, behaviour, at, damage)) return true;
+    }
+    return game::WriteU32(elem + game::kElemFlags, flags | 1u);
+}
+
+// v17.1 Adventure: a hit that cost a heart pushes Santa away from what hit him.
+void StartKnock(const game::Vec3& feet, const game::Vec3& from) {
+    float dx = feet.x - from.x, dz = feet.z - from.z;
+    const float l = std::sqrt(dx * dx + dz * dz);
+    if (l > 0.05f) { dx /= l; dz /= l; }
+    else if (Facing(dx, dz)) { dx = -dx; dz = -dz; }
+    else { dx = 0.f; dz = 0.f; }
+    ResetMoves();
+    g_knockX = dx;
+    g_knockZ = dz;
+    g_knockLeft = kKnockTime;
+    game::SetVelocity(game::Vec3{ 0.f, kKnockUp, 0.f });
+}
+
 } // namespace
 
 extern "C" void* g_scitOrigHitTest = nullptr;
 
-// After a real hit: 1 turns it into a stomp (no damage), 0 lets the game hurt Santa.
-extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+static int StompDecide(uint8_t* type, const float* enemyPos) {
     const auto& c = Cfg();
     if (!StompOn() || !Playing()) return 0;
     uint32_t tflags = 0;
@@ -902,10 +970,10 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     // v7: a belly slide knocks creatures over (no bounce).
     if (g_exp == Exp::Slide) {
         uint32_t ef = 0;
-        if (!game::ReadU32(elem + game::kElemFlags, ef) || !game::WriteU32(elem + game::kElemFlags, ef | 1u)) return 0;
+        game::Vec3 at{ enemyPos[0], enemyPos[1], enemyPos[2] };
+        if (!game::ReadU32(elem + game::kElemFlags, ef) || !HitCreature(elem, ef, at, 2)) return 0;
         g_graceElem = elem;
         g_graceUntil = Now() + kStompGrace;
-        game::Vec3 at{ enemyPos[0], enemyPos[1], enemyPos[2] };
         game::SpawnPresentSparkle(at, 0);
         game::PlaySound("Jumper_Action", &at, 0.9f);
         ExpLog("slide knocked a creature over");
@@ -919,7 +987,8 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     if (!game::ReadF(enemyPos + 1, ey) || feet.y < ey + yoff) return 0;
 
     uint32_t ef = 0;
-    if (!game::ReadU32(elem + game::kElemFlags, ef) || !game::WriteU32(elem + game::kElemFlags, ef | 1u)) return 0;
+    if (!game::ReadU32(elem + game::kElemFlags, ef) ||
+        !HitCreature(elem, ef, game::Vec3{ enemyPos[0], ey + yoff, enemyPos[2] }, Pounding() ? 3 : 2)) return 0;
     float mul = g_jumpHeld ? 1.25f : 1.0f;
     if (ExpOn() && c.exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
     if (Pounding()) { g_exp = Exp::None; mul = std::max(mul, 1.4f); ExpLog("pound landed on a creature"); }
@@ -934,7 +1003,21 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     const game::Vec3 at{ enemyPos[0], ey + yoff, enemyPos[2] };
     game::SpawnPresentSparkle(at, 0);
     game::PlaySound("Jumper_Action", &feet, 1.0f);
-    if (++g_stomps <= 20) Log(LogLevel::Info, "stomp: creature defeated");
+    if (++g_stomps <= 20) Log(LogLevel::Info, "stomp: creature hit");
+    return 1;
+}
+
+// After a real hit: 1 = nothing happened to Santa (a stomp, or v17.1 Adventure took a heart instead), 0 lets the
+// game hurt him. Creatures, traps and shots all come through here.
+extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+    if (StompDecide(type, enemyPos)) return 1;
+    game::Vec3 feet{};
+    if (!adventure::On() || !Playing() || !game::GetPos(feet)) return 0;
+    uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
+    const game::Vec3 from{ enemyPos[0], enemyPos[1], enemyPos[2] };
+    bool knock = false;
+    if (!adventure::Absorb(elem, feet, from, g_dash != DashState::None, knock)) return 0;
+    if (knock) StartKnock(feet, from);
     return 1;
 }
 
@@ -1012,22 +1095,51 @@ void Install() {
 }
 
 namespace {
+// v17.1 Adventure, soft aim: the swing turns Santa to the nearest creature in front and steps him into reach.
+void SoftAim() {
+    game::Vec3 feet{};
+    float fx = 0.f, fz = 1.f;
+    uint8_t* pl = game::Player();
+    if (!pl || !game::GetPos(feet) || !Facing(fx, fz)) return;
+    std::vector<adv::Target> list;
+    game::ForEachElement([&](const game::Element& e) {
+        uint32_t tflags = 0;
+        if (!game::IsCreatureBehaviour(e.behaviour) || (e.flags & 3) || !game::ReadU32(e.type + game::kTypeFlags, tflags) ||
+            !(tflags & (1u << 28))) return true;
+        float yoff = 0.f;
+        game::ReadF(e.type + game::kTypeSphereYOff, yoff);
+        list.push_back({ e.pos.x - feet.x, e.pos.y + yoff - (feet.y + 0.8f), e.pos.z - feet.z });
+        return true;
+    });
+    const int i = adv::PickTarget(list, fx, fz);
+    if (i < 0) return;
+    const float d = std::sqrt(list[size_t(i)].dx * list[size_t(i)].dx + list[size_t(i)].dz * list[size_t(i)].dz);
+    if (d < 0.05f) return;
+    g_lungeX = list[size_t(i)].dx / d;
+    g_lungeZ = list[size_t(i)].dz / d;
+    g_lungeLeft = std::max(0.f, d - adv::kAimStop);
+    game::WriteF(pl + game::kPlayerYaw, exp::YawFacing(g_lungeX, g_lungeZ));
+    game::WriteF(pl + game::kPlayerYawVel, 0.f);
+}
+
 void StartAttack(int kind) {
     g_atk = kind;
     g_atkAt = Now();
-    g_atkLen = kind == 3 ? kSpinLen : kSwipeLen;
+    g_atkLen = kind >= 3 ? kSpinLen : adventure::On() ? kQuickSwipeLen : kSwipeLen;
+    g_swingHit.clear();
+    if (kind != 3 && adventure::On()) SoftAim();
     g_atkQueued = false;
     if (kind == 3) g_spinUsed = true;
     game::Vec3 feet{};
     if (game::GetPos(feet)) game::PlaySound("Player_Jump_2nd", &feet, 0.45f);
-    if (++g_atkLogs <= 20) diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "sack %s", kind == 3 ? "spin" : (kind == 2 ? "swipe 2" : "swipe"));
+    if (++g_atkLogs <= 20) diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "sack %s", kind == 4 ? "last swing" : kind == 3 ? "spin" : (kind == 2 ? "swipe 2" : "swipe"));
 }
 
 // The swing's hit window: creatures in reach are defeated (the same "consumed" bit the stomp sets, so the
 // game brings them back with a respawn as it does presents).
 void AttackHits() {
     const double t = Now() - g_atkAt;
-    const bool spin = g_atk == 3;
+    const bool spin = g_atk >= 3;      // all around
     if (t < (spin ? 0.08 : 0.10) || t > (spin ? 0.40 : 0.25)) return;
     game::Vec3 feet{};
     float fx = 0.f, fz = 1.f;
@@ -1042,13 +1154,15 @@ void AttackHits() {
         game::ReadF(e.type + game::kTypeSphereRadius, rad);
         const float dx = e.pos.x - feet.x, dz = e.pos.z - feet.z;
         const float hd = std::sqrt(dx * dx + dz * dz);
-        if (hd > 1.8f + std::clamp(rad, 0.f, 1.5f) * 0.5f) return true;
+        if (std::find(g_swingHit.begin(), g_swingHit.end(), e.elem) != g_swingHit.end()) return true;
+        if (hd > (g_atk == 4 ? 2.4f : 1.8f) + std::clamp(rad, 0.f, 1.5f) * 0.5f) return true;
         if (std::fabs(e.pos.y + yoff - (feet.y + 0.8f)) > 1.5f) return true;
         if (!spin && haveFacing && hd > 0.5f && (dx * fx + dz * fz) / hd < 0.5f) return true;   // 120 degrees in front
-        if (!game::WriteU32(e.elem + game::kElemFlags, e.flags | 1u)) return true;
+        const game::Vec3 at{ e.pos.x, e.pos.y + yoff, e.pos.z };
+        if (!HitCreature(e.elem, e.flags, at, g_atk == 4 ? 2 : 1)) return true;
+        g_swingHit.push_back(e.elem);
         g_graceElem = e.elem;
         g_graceUntil = Now() + kStompGrace;
-        const game::Vec3 at{ e.pos.x, e.pos.y + yoff, e.pos.z };
         game::SpawnPresentSparkle(at, 0);
         game::PlaySound("Jumper_Action", &at, 1.0f);
         if (g_atkLogs < 40) { ++g_atkLogs; diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "sack hit a creature (%.1f m)", double(hd)); }
@@ -1066,12 +1180,12 @@ void AttackFrame(bool held, bool airborne) {
     if (g_atk != 0) {
         if (blocked) { g_atk = 0; return; }
         const double t = Now() - g_atkAt;
-        if (press && g_atk == 1 && t > 0.35 * g_atkLen) g_atkQueued = true;
+        if (press && (g_atk == 1 || (g_atk == 2 && adventure::On())) && t > 0.35 * g_atkLen) g_atkQueued = true;
         AttackHits();
         if (t >= g_atkLen) {
-            const bool next = g_atkQueued && !airborne;
+            const int next = !g_atkQueued || airborne ? 0 : g_atk == 1 ? 2 : 4;
             g_atk = 0;
-            if (next) StartAttack(2);
+            if (next) StartAttack(next);
         }
         return;
     }
@@ -1121,6 +1235,8 @@ void OnSchemeInput(uint32_t* out) {
     if (c.gameplay_enabled && c.gift_finder && finderHeld && !g_finderHeldPrev) FinderPress();
     g_finderHeldPrev = finderHeld;
     FinderUpdate();
+
+    if (pit::Frame(AirTime() > 0.f)) ResetMoves();   // v17.1: caught above a pit
 
     // Dash
     const bool airborne = AirTime() > 0.f;
@@ -1246,7 +1362,7 @@ AnimRequest GetAnimRequest() {
         return r;
     };
     if (g_atk != 0 && SackOn()) {
-        const int clip = g_atk == 3 ? santa_anim::kMvSpinAtk : (g_atk == 2 ? santa_anim::kMvSwipe2 : santa_anim::kMvSwipe1);
+        const int clip = g_atk >= 3 ? santa_anim::kMvSpinAtk : (g_atk == 2 ? santa_anim::kMvSwipe2 : santa_anim::kMvSwipe1);
         return make(clip, g_atkAt, g_atkLen, false);
     }
     if (!ExpOn()) return {};
@@ -1286,6 +1402,13 @@ FinderView Finder() {
         return v;
     }
     return g_view;
+}
+void OffTrailPresents(std::vector<uint8_t*>& out) {
+    out.clear();
+    BuildLonely();
+    for (const auto& l : g_lonely) if (l.lonely) out.push_back(l.elem);
+    if (out.size() >= 4) return;
+    for (const auto& l : g_lonely) if (!l.lonely && l.variant == 2) out.push_back(l.elem);
 }
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
 

@@ -1,5 +1,5 @@
 #pragma once
-// v8 game modes on the game's own levels: Present Hunt (the game), Creature Slayer, Hunt + Slay and Time
+// v8 game modes (v17.1: + Adventure, see adventure.hpp) on the game's own levels: Present Hunt (the game), Creature Slayer, Hunt + Slay and Time
 // Attack, each ranked S-D at the level's exit, with a best per level and mode in scit-records.ini.
 // Game thread only (the frame update). Reads level elements and draws; it never changes the level.
 #include <string>
@@ -8,10 +8,10 @@ namespace scit::core { struct ModConfig; }
 
 namespace scit::gameplay::modes {
 
-constexpr int kModeCount = 4;
+constexpr int kModeCount = 5;
 const wchar_t* Name(int mode);
 const wchar_t* Goal(int mode);
-// Selecting a mode in the menu: Time Attack also applies the Speedrunner style once.
+// Selecting a mode in the menu: Time Attack also applies the Speedrunner style once, Adventure its own.
 void Select(core::ModConfig& c, int mode);
 
 struct View {

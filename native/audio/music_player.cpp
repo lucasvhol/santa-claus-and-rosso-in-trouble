@@ -34,6 +34,7 @@ constexpr const char* kCreateSound =
     "?createSound@System@FMOD@@QAG?AW4FMOD_RESULT@@PBDIPAUFMOD_CREATESOUNDEXINFO@@PAPAVSound@2@@Z";
 constexpr const char* kIsPlaying = "?isPlaying@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@PA_N@Z";
 constexpr const char* kSetMode = "?setMode@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@I@Z";
+constexpr const char* kSetPitch = "?setPitch@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@M@Z";
 constexpr const char* kSoundRelease = "?release@Sound@FMOD@@QAG?AW4FMOD_RESULT@@XZ";
 
 using PFN_PlaySound = int(__stdcall*)(void* system, void* sound, void* group, int paused, void** channel);
@@ -43,6 +44,7 @@ using PFN_CreateStream = int(__stdcall*)(void* system, const char* name, unsigne
 using PFN_IsPlaying = int(__stdcall*)(void* control, bool* playing);
 using PFN_SetMode = int(__stdcall*)(void* control, unsigned mode);
 using PFN_Release = int(__stdcall*)(void* sound);
+using PFN_SetPitch = int(__stdcall*)(void* control, float pitch);
 
 constexpr unsigned kLoopOff = 0x1, kLoopNormal = 0x2, k2D = 0x8, kCreateStreamFlag = 0x80, kAccurateTime = 0x4000;
 
@@ -59,6 +61,9 @@ PFN_CreateStream g_createStream = nullptr, g_createSound = nullptr;
 PFN_IsPlaying g_isPlaying = nullptr;
 PFN_SetMode g_setMode = nullptr;
 PFN_Release g_release = nullptr;
+PFN_SetPitch g_setPitch = nullptr;   // optional
+float g_armedPitch = 0.f;
+bool g_pitched = false;
 bool g_installed = false;
 
 struct Track {
@@ -280,7 +285,11 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
     // group), or anything played into the playlist group (0x514A90).
     const bool music = sound && !g_inPlayHook && sound != g_ourSound &&
                        (g_musicStreams.count(sound) || (playlist && group == playlist));
-    if (!music) return reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
+    if (!music) {
+        const int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
+        if (g_armedPitch > 0.f && r == 0 && channel && *channel && g_setPitch) g_pitched |= g_setPitch(*channel, g_armedPitch) == 0;
+        return r;
+    }
     g_system = system;
     g_group = group;
     if (g_logPlays < 6) {
@@ -400,6 +409,9 @@ bool ImportBound(const char* dll, const char* func) {
 
 } // namespace
 
+void ArmPitch(float pitch) { g_armedPitch = pitch; g_pitched = false; }
+bool DisarmPitch() { g_armedPitch = 0.f; return g_pitched; }
+
 std::wstring MusicFolder() { return GameDir() + L"\\scit-music"; }
 
 int TrackCount(int source) {
@@ -418,6 +430,7 @@ void InstallEarly() {
     g_isPlaying = reinterpret_cast<PFN_IsPlaying>(GetProcAddress(fmod, kIsPlaying));
     g_setMode = reinterpret_cast<PFN_SetMode>(GetProcAddress(fmod, kSetMode));
     g_release = reinterpret_cast<PFN_Release>(GetProcAddress(fmod, kSoundRelease));
+    g_setPitch = reinterpret_cast<PFN_SetPitch>(GetProcAddress(fmod, kSetPitch));
     if (!g_createStream || !g_isPlaying || !g_setMode || !g_release) return;
     auto& hm = hooks::HookManager::Instance();
     const uintptr_t exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));

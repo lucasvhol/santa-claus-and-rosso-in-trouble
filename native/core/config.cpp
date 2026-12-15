@@ -275,7 +275,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "exp_wall_run") res.config.exp_wall_run = ParseBool(val, &ok);
             else if (key == "move_anims") res.config.move_anims = ParseBool(val, &ok);
             else if (key == "exp_sack_attack") res.config.exp_sack_attack = ParseBool(val, &ok);
-            else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 4);
+            else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
+            else if (key == "suit_colour") res.config.suit_colour = std::clamp(ParseInt(val, &ok), 0, 4);
+            else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else if (key == "random_replay") res.config.random_replay = ParseBool(val, &ok);
             else if (key == "ta_ghost") res.config.ta_ghost = ParseBool(val, &ok);
@@ -421,6 +424,9 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "move_anims = " << (cfg.move_anims ? "true" : "false") << "\n";
     out << "exp_sack_attack = " << (cfg.exp_sack_attack ? "true" : "false") << "\n";
     out << "game_mode = " << cfg.game_mode << "\n";
+    out << "pit_rescue = " << (cfg.pit_rescue ? "true" : "false") << "\n";
+    out << "suit_colour = " << cfg.suit_colour << "\n";
+    out << "present_combo = " << (cfg.present_combo ? "true" : "false") << "\n";
     out << "ta_target_factor = " << cfg.ta_target_factor << "\n";
     out << "random_replay = " << (cfg.random_replay ? "true" : "false") << "\n";
     out << "ta_ghost = " << (cfg.ta_ghost ? "true" : "false") << "\n";

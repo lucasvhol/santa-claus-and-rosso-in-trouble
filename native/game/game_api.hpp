@@ -50,6 +50,7 @@ constexpr uint32_t kMgrJumpAlt    = 0x58;
 constexpr uint32_t kWorldPlayer   = 0x1B0;
 constexpr uint32_t kWorldCamera   = 0x1B4;
 constexpr uint32_t kWorldLevel    = 0x1B8;
+constexpr uint32_t kWorldKillHeight = 0x170; // Santa dies below it (0x426AA7)
 // player (XMas::CCharacter)
 constexpr uint32_t kPlayerFlags   = 0x008;   // bit 2: double jump spent
 constexpr uint32_t kPlayerGame    = 0x00C;   // -> +0x38 character settings, +0x48 effects, +0x58 sounds

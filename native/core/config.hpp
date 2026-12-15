@@ -100,7 +100,11 @@ struct ModConfig {
     bool exp_wall_run = false;     // run along a wall in the air for a moment
     bool move_anims = true;        // the moves play their own clips (Off: Santa's stock clips)
     bool exp_sack_attack = false;  // X / F: sack swipes on the ground, a spin in the air (defeat creatures)
-    // Game mode (Quick setup): 0 Present Hunt (the game), 1 Creature Slayer, 2 Hunt + Slay, 3 Time Attack.
+    bool pit_rescue = false;       // v17.1: back on the last safe ground instead of dying in a pit
+    int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
+    bool present_combo = false;    // v17.1 Fun: presents in quick succession count up, with sparkles and jingles
+    // Game mode (Quick setup): 0 Present Hunt (the game), 1 Creature Slayer, 2 Hunt + Slay, 3 Time Attack,
+    // 4 Adventure (v17.1).
     int game_mode = 0;
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).

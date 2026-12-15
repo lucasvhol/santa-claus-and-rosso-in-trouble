@@ -29,6 +29,10 @@ enum Source : int {
 void InstallEarly();
 void InstallLate();
 
+// v17.1: the next sound effect played between these two calls is pitched (1 = normal); Disarm says whether one was.
+void ArmPitch(float pitch);
+bool DisarmPitch();
+
 // For the menu: "Classic (3 tracks)" etc. and the number of files found per folder.
 int TrackCount(int source);
 std::wstring MusicFolder();

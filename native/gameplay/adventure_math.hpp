@@ -1,0 +1,100 @@
+#pragma once
+// v17.1: the rules of the Adventure mode, the present combo and the pit rescue (unit-tested; no game access).
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace scit::gameplay::adv {
+
+constexpr int kStartHearts = 3, kMaxHearts = 6, kPiecesPerHeart = 4;
+constexpr double kProtect = 1.2;       // s without harm after a hit
+constexpr double kStun = 0.8;          // s a creature that was hit can't hurt Santa
+constexpr float kAimRange = 3.5f;      // m
+constexpr float kAimCos = 0.342f;      // 70 degrees to either side
+constexpr float kAimStop = 1.2f;       // m in front of the creature where the step ends
+
+struct Hearts {
+    int now = kStartHearts, max = kStartHearts, pieces = 0;
+    // A hit: true = survived (a heart less). On the last heart false: the game's own death happens.
+    bool Hurt() {
+        if (now <= 1) { now = 0; return false; }
+        --now;
+        return true;
+    }
+    bool Heal() { if (now >= max) return false; ++now; return true; }
+    void Refill() { now = max; }
+    // A heart piece: true = it completed a new heart (which also fills up all of them).
+    bool AddPiece() {
+        if (max >= kMaxHearts) return false;
+        if (++pieces < kPiecesPerHeart) return false;
+        pieces = 0;
+        ++max;
+        now = max;
+        return true;
+    }
+};
+
+// Hits a creature takes, by the game's behaviour: the plain walker 1, the ones on a path and the shooters 2,
+// the ones that roll over Santa 3.
+inline int CreatureHits(uint32_t behaviour) { return behaviour == 18 ? 3 : behaviour == 13 || behaviour == 16 ? 2 : 1; }
+
+// A defeated creature leaves a heart about one time in four.
+inline bool DropsHeart(uint32_t& seed) {
+    seed = seed * 1664525u + 1013904223u;
+    return ((seed >> 16) & 3u) == 0;
+}
+
+// Soft aim: the creature a swing turns to (offsets from Santa on the ground plane, his facing a unit vector);
+// near and straight ahead wins. -1 = none.
+struct Target { float dx, dy, dz; };
+inline int PickTarget(const std::vector<Target>& list, float fx, float fz) {
+    int best = -1;
+    float bestScore = 1e30f;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const Target& t = list[i];
+        const float d = std::sqrt(t.dx * t.dx + t.dz * t.dz);
+        if (d > kAimRange || std::fabs(t.dy) > 1.5f) continue;
+        const float c = d > 0.05f ? (t.dx * fx + t.dz * fz) / d : 1.f;
+        if (c < kAimCos) continue;
+        const float score = d + (1.f - c) * 3.f;
+        if (score < bestScore) { bestScore = score; best = int(i); }
+    }
+    return best;
+}
+
+// Present combo: presents within kComboWindow of each other.
+constexpr double kComboWindow = 2.5;
+struct Combo {
+    int count = 0;
+    double last = -100.0;
+    void Add(int n, double now) {
+        if (n <= 0) return;
+        count = now - last <= kComboWindow ? count + n : n;
+        last = now;
+    }
+    bool Running(double now) const { return count >= 2 && now - last <= kComboWindow; }
+};
+inline const char* ComboCall(int n) {
+    return n >= 10 ? "HO HO HO!" : n >= 7 ? "Merry!" : n >= 5 ? "Jolly!" : n >= 3 ? "Nice!" : "";
+}
+// The jingle climbs the major scale, one step per present, up to an octave.
+inline float ComboPitch(int n) {
+    static const int scale[] = { 0, 2, 4, 5, 7, 9, 11, 12 };
+    return std::pow(2.f, float(scale[size_t(std::clamp(n - 1, 0, 7))]) / 12.f);
+}
+
+// Pit rescue: after three rescues within 5 s the fall is let through (a safe spot that isn't).
+struct RescueGuard {
+    double at[3] = { -100.0, -100.0, -100.0 };
+    bool Allow(double now) {
+        if (now - at[0] < 5.0) return false;   // the third last one
+        at[0] = at[1]; at[1] = at[2]; at[2] = now;
+        return true;
+    }
+};
+// Falling at vy (m/s, negative), how far above the kill height to catch Santa: three frames at 60 fps.
+inline float CatchMargin(float vy) { return std::clamp(0.2f - vy * 0.05f, 0.3f, 2.f); }
+
+} // namespace scit::gameplay::adv

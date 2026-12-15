@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — v17.1: Adventure mode, pit rescue, Fun
+
+- **Adventure** (Play style → Game mode): hearts, a quick sack combo and exploring. Picking it applies the new
+  "Adventure" style once.
+  - Three hearts (up to six). Creatures, traps and shots take one and push Santa back, then 1.2 s without harm;
+    on the last heart the game's own death happens. Hearts are full again after a respawn and in each level.
+  - Creatures take 1 hit (walkers), 2 (on a path, shooters) or 3 (rolling ones). A hit stuns for 0.8 s: a stunned
+    creature can't hurt. Three quick swings, the last one wide and worth 2; bounces are worth 2, a pound 3.
+    Dashing avoids harm. About one defeated creature in four gives a heart back.
+  - Soft aim: a swing turns Santa to the nearest creature in front (3.5 m) and steps him into reach, never over an edge.
+  - Heart pieces are the presents off the trails; four make a new heart, kept until the chapter ends.
+  - Ranked S-D on presents and creatures. Off in co-op.
+- **Pit rescue** (Helpers): falling into a pit puts Santa back on the last safe ground. Three rescues within 5 s
+  let the next fall happen. Off in Time Attack; on in the Explorer, Moon and Adventure styles. Restricts leaderboards.
+- **Fun** (new group, off by default; Classic turns it off): **Suit colour** (green, blue, gold, rainbow) and
+  **Present combo** (x2, x3, ... with sparkles, climbing jingles and "HO HO HO!"). Looks and sounds only.
+- **Fixed: the sack attack needed Extra moves to be on**, also in Creature Slayer and Hunt + Slay: without it every
+  swing was ended on the next input frame.
+
 ## Unreleased — v17: the menu works with a controller, and looks like the game's
 
 - **Fixed: Mod Options and the Hard list can be used with a controller** (and the arrow keys), OK included. The

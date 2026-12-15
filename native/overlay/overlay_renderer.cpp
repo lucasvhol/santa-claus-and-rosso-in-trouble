@@ -8,6 +8,10 @@
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
+#include "gameplay/adventure.hpp"
+#include "gameplay/adventure_math.hpp"
+#include "gameplay/fun.hpp"
+#include "gameplay/pit_rescue.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/travel.hpp"
@@ -1308,6 +1312,7 @@ bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open)
         const auto mv = gameplay::modes::Get();   // v8 mode HUD and rank card (v9 fix: drew only alongside other items)
         if (mv.active || mv.results) return true;
     }
+    if (gameplay::fun::Get().show || gameplay::pit::Fade() > 0.f) return true;   // v17.1
     if (!gameplay::random_chapter::Notice(GetTickCount64() / 1000.0).empty()) return true;   // v9
     {
         const auto& tv = gameplay::travel::Get();
@@ -1575,13 +1580,71 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         }
     }
     if (!overlay_open) DrawTravel(W, H);
+    if (const float f = gameplay::pit::Fade(); f > 0.f) Rect(0, 0, W, H, Argb(int(f * 255.f), 0, 0, 0));   // v17.1
     if (!overlay_open && skin_tex_) {
+        DrawHearts(W, H);
+        DrawCombo(W, H);
         DrawGhost(W, H);
         DrawPartner(W, H);
         DrawModeHud(W, H);
         DrawModeResults(W, H);
         DrawRandomNotice(W, H);
     }
+}
+
+// v17.1: a heart in the style of the game's counters (thick dark outline, a light spot); empty = dark.
+void OverlayRenderer::Heart(float cx, float cy, float s, bool full, D3DCOLOR line) {
+    auto shape = [&](float x, float y, D3DCOLOR c) {
+        Circle(x - 0.24f * s, y - 0.16f * s, 0.27f * s, c);
+        Circle(x + 0.24f * s, y - 0.16f * s, 0.27f * s, c);
+        Tri(x - 0.465f * s, y - 0.01f * s, x + 0.465f * s, y - 0.01f * s, x, y + 0.5f * s, c);
+        Tri(x - 0.24f * s, y - 0.16f * s, x + 0.24f * s, y - 0.16f * s, x, y + 0.2f * s, c);
+    };
+    const float o = std::max(1.5f, S(2.5f));
+    for (int i = 0; i < 8; ++i) {
+        const float a = float(i) * 0.785398f;
+        shape(cx + std::cos(a) * o, cy + std::sin(a) * o, line);
+    }
+    shape(cx, cy, full ? Argb(255, 214, 38, 30) : Argb(255, 96, 62, 54));
+    if (full) Circle(cx - 0.25f * s, cy - 0.21f * s, 0.085f * s, Argb(255, 255, 206, 190));
+}
+
+// v17.1 Adventure: the hearts under the game's lives and clock (top left), and the heart pieces.
+void OverlayRenderer::DrawHearts(float, float H) {
+    const auto v = gameplay::adventure::Get();
+    if (!v.show) return;
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
+    const float k = H / 768.f, kGS = S(16);
+    const float s = 30.f * k, step = 35.f * k;
+    const float x0 = 12.f * k, y = 160.f * k;
+    const float t = static_cast<float>(Now());
+    for (int i = 0; i < v.max; ++i) {
+        // The heart just lost shakes; the last one beats.
+        const float shake = i == v.hearts && v.hurt > 0.f ? std::sin(t * 60.f) * 3.f * k * v.hurt : 0.f;
+        const float beat = v.hearts == 1 && i == 0 ? 1.f + 0.1f * std::sin(t * 7.f) : 1.f;
+        Heart(x0 + s * 0.5f + step * float(i) + shake, y, s * beat, i < v.hearts, kLine);
+    }
+    const bool note = v.note_age < 2.5f && v.note[0];
+    const std::string line = note ? (std::strcmp(v.note, "Heart piece") == 0 ? Fmt("Heart piece  %d / %d", v.pieces, gameplay::adv::kPiecesPerHeart) : std::string(v.note))
+                                  : Fmt("%d / %d pieces", v.pieces, gameplay::adv::kPiecesPerHeart);
+    GameTextOutlined(kGS, x0, y + s * 0.72f, line, note ? kTagGold : kFill, kLine);
+}
+
+// v17.1 Fun: the present combo, under the gift finder's place.
+void OverlayRenderer::DrawCombo(float W, float H) {
+    const auto v = gameplay::fun::Get();
+    if (!v.show) return;
+    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
+    alpha_mul_ = std::clamp(v.fade, 0.f, 1.f);
+    const float pop = 1.f + 0.35f * std::clamp(1.f - v.age / 0.18f, 0.f, 1.f);
+    const float big = S(40) * pop, call = S(26) * pop;
+    const std::string n = Fmt("x%d", v.count);
+    const float ic = S(42) * pop, gap = S(6), w = ic + gap + GameMeasure(big, n);
+    const float x = std::round((W - w) * 0.5f), cy = std::round(H * 0.29f);
+    SkinSpriteOutlined(skin::kPresentRainbow, x, cy - ic * 0.5f, ic, ic, kLine);
+    GameTextOutlined(big, x + ic + gap, cy - GameH(big) * 0.5f, n, kFill, kLine);
+    if (v.call[0]) GameTextOutlined(call, std::round((W - GameMeasure(call, v.call)) * 0.5f), cy + S(24), v.call, kTagGold, kLine);
+    alpha_mul_ = 1.0f;
 }
 
 // v8 game modes, in the style of the game's present counter (outlined game font, the game's art, no panel):
@@ -1596,7 +1659,7 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
     const D3DCOLOR kLate = Argb(255, 255, 120, 96), kDone = Argb(255, 170, 240, 140);
     const float right = W - 24.f * k;
     float y = std::round(282.f * k);
-    if (v.mode == 1 || v.mode == 2) {
+    if (v.mode == 1 || v.mode == 2 || v.mode == 4) {
         const int left = v.creatures_total - v.creatures_defeated;
         const std::string n = left <= 0 ? std::string("All!") : Fmt("%d / %d", v.creatures_defeated, v.creatures_total);
         const float ic = S(40), gap = S(8);
@@ -1608,6 +1671,12 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
         const char* tag = left <= 0 ? "creatures defeated" : (left == 1 ? "1 creature left" : nullptr);
         const std::string t = tag ? std::string(tag) : Fmt("%d creatures left", left);
         GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, t)), y, t, kFill, kLine);
+        if (v.mode == 4) {   // v17.1 Adventure: the heart pieces still out there
+            const int p = gameplay::adventure::Get().pieces_left;
+            const std::string pt = p <= 0 ? std::string("no heart pieces left") : Fmt(p == 1 ? "%d heart piece left" : "%d heart pieces left", p);
+            y += GameH(kGS) + S(2);
+            GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, pt)), y, pt, p <= 0 ? kDone : kTagGold, kLine);
+        }
     } else if (v.mode == 3) {
         const bool late = v.time > v.target;
         const std::string tm = mm::FormatTime(v.time);
@@ -1699,8 +1768,8 @@ void OverlayRenderer::DrawModeResults(float W, float H) {
     const D3DCOLOR kLine = Argb(235, 74, 14, 6);
     const std::string title = Fmt("%ls  -  rank", gameplay::modes::Name(v.mode));
     std::string info;
-    if (v.mode == 0 || v.mode == 2) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
-    if (v.mode == 1 || v.mode == 2) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
+    if (v.mode == 0 || v.mode == 2 || v.mode == 4) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
+    if (v.mode == 1 || v.mode == 2 || v.mode == 4) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
     info += "Time " + mm::FormatTime(v.result_time);
     if (v.mode == 3) info += "  (S: " + mm::FormatTime(v.target) + ")";
     const std::string best = v.new_best ? std::string("New best!")

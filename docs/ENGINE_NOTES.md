@@ -201,3 +201,11 @@ part 1 (the body) = 8426 / 14796. Per part: the 32-byte vertices as in static me
 48 records of 64 bytes = a row-major 4x4 matrix with the parent index in [0][3], then the bone names).
 Textures: `textures/santa_claus_01_c.dds` (colour, 2048 x 2048), `textures/santa_claus_01_x.dds`,
 `textures/santa_claus_02_c.dds` (not used by the levels).
+
+## Hurting and pits (v17.1)
+- Everything that hurts by touch (creatures, traps, shots: type flag bit 14) goes through the one HitTest call at
+  0x427272 in the character's update; it is skipped for collected elements, player flag bit 3 and while dying.
+- Pits: 0x426AA7 compares Santa's y (+0x151C) with the world's kill height (world +0x170), starts the death timer
+  (+0x1554) and plays `Player_Dying`; after the delay at settings +0xAC, 0x44DF00 takes a life and Santa is put at +0x155C.
+- Sound names in the exe: Player_Hurt, Player_Extralife, Player_Respawn, Player_Dying, Player_LevelComplete,
+  Present_Collected, Present_A / B / C, Jumper_*. Effects go through the exe's import of FMOD System::playSound.

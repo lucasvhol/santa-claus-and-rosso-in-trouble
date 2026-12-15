@@ -81,6 +81,9 @@ private:
     void UseTex(IDirect3DTexture9* tex);   // vertices from here on use `tex` (one draw call per switch)
 
     // --- the game's menu art (overlay/game_skin.hpp); only when skin_tex_ is loaded
+    void Heart(float cx, float cy, float size, bool full, D3DCOLOR line);
+    void DrawHearts(float W, float H);
+    void DrawCombo(float W, float H);
     void EnsureSkin(IDirect3DDevice9* device);
     void StartSkin();
     bool SkinPending() const;

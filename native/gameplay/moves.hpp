@@ -16,6 +16,7 @@
 #include <Xinput.h>
 
 #include <cstdint>
+#include <vector>
 
 namespace scit::gameplay::moves {
 
@@ -46,6 +47,9 @@ struct FinderView {
     int variant = 0;          // the target present's kind (0 common .. 2 rare)
 };
 FinderView Finder();
+
+// v17.1 Adventure: the presents off the trails (its heart pieces); with fewer than four, the rare kind too.
+void OffTrailPresents(std::vector<uint8_t*>& out);
 
 struct DashView { bool dashing = false; bool air_dash_ready = true; };
 DashView Dash();

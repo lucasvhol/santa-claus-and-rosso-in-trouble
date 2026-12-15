@@ -108,6 +108,10 @@ add_library(scit_core STATIC
     native/rendering/partner_santa.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp
+    native/gameplay/adventure.cpp
+    native/gameplay/pit_rescue.cpp
+    native/gameplay/fun.cpp
+    native/rendering/suit.cpp
     native/overlay/overlay_renderer.cpp
     native/game/game_api.cpp
     native/menu/menu_files.cpp

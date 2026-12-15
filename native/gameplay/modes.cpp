@@ -1,6 +1,8 @@
 // v8 game modes. See modes.hpp.
 #include "gameplay/modes.hpp"
 #include "gameplay/mode_math.hpp"
+#include "gameplay/adventure.hpp"
+#include "gameplay/fun.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
 #include "gameplay/coop.hpp"
@@ -29,9 +31,10 @@ namespace {
 using diagnostics::LogLevel;
 namespace mm = modemath;
 
-const wchar_t* kNames[kModeCount] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack" };
+const wchar_t* kNames[kModeCount] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack", L"Adventure" };
 const wchar_t* kGoals[kModeCount] = { L"Find the presents (the game)", L"Defeat every creature (X/F sack)",
-                                      L"Presents and creatures", L"Reach the exit fast: S-D ranks" };
+                                      L"Presents and creatures", L"Reach the exit fast: S-D ranks",
+                                      L"Hearts, a sack combo, and heart pieces to find" };
 
 void Log(const char* fmt, ...) {
     char buf[256];
@@ -235,7 +238,8 @@ void Finish(int mode) {
     const float cs = v.creatures_total > 0 ? float(v.creatures_defeated) / float(v.creatures_total) : 1.f;
     switch (mode) {
     case 1: v.rank = mm::RankFromShare(cs); break;
-    case 2: v.rank = mm::RankFromBoth(ps, cs); break;
+    case 2:
+    case 4: v.rank = mm::RankFromBoth(ps, cs); break;
     case 3: v.rank = mm::RankFromTime(v.time, v.target); break;
     default: v.rank = mm::RankFromShare(ps); break;
     }
@@ -272,10 +276,12 @@ const wchar_t* Goal(int m) { return m >= 0 && m < kModeCount ? kGoals[m] : L""; 
 
 void Select(core::ModConfig& c, int mode) {
     c.game_mode = std::clamp(mode, 0, kModeCount - 1);
-    if (c.game_mode == 3) {
+    if (c.game_mode == 3 || c.game_mode == 4) {
+        const int m = c.game_mode;
+        const wchar_t* style = m == 3 ? L"Speedrunner" : L"Adventure";
         for (int i = 0; i < core::presets::Count(); ++i)
-            if (std::wstring(core::presets::Name(i)) == L"Speedrunner") core::presets::Apply(c, i);
-        c.game_mode = 3;
+            if (std::wstring(core::presets::Name(i)) == style) core::presets::Apply(c, i);
+        c.game_mode = m;
     }
 }
 
@@ -288,6 +294,8 @@ void Frame(const core::ModConfig& c, double dt) {
         g_ep = g_lvl = -1;
         g_levelPtr = nullptr;
         ghost::Clear();
+        adventure::Leave();
+        fun::Frame(c, false, 0);
         // The results stay up a while if the game leaves the level for its own results screen.
         const bool keep = g_view.results && GetTickCount64() / 1000.0 - g_finishAt < 20.0;
         if (!keep) g_view = View{};
@@ -299,7 +307,8 @@ void Frame(const core::ModConfig& c, double dt) {
     int e = 0, l = 0;
     void* lvl = game::Level();
     if (!game::SessionLevel(e, l)) return;
-    if (e != g_ep || l != g_lvl || lvl != g_levelPtr) {   // a new level, or the same one started again
+    const bool fresh = e != g_ep || l != g_lvl || lvl != g_levelPtr;
+    if (fresh) {   // a new level, or the same one started again
         g_ep = e;
         g_lvl = l;
         g_levelPtr = lvl;
@@ -319,6 +328,8 @@ void Frame(const core::ModConfig& c, double dt) {
         else ghost::Clear();
     }
     Count(g_view.presents_total, g_view.presents_found, g_view.creatures_total, g_view.creatures_defeated);
+    adventure::Frame(fresh, e, l);
+    fun::Frame(c, true, g_view.presents_found);
     const bool paused = game::Paused() || menu::IsOpen();
     if (!g_finished) {
         if (!paused && dt > 0.0 && dt < 1.0) g_view.time += dt;
@@ -344,14 +355,15 @@ View Get() {
     static const int preview = [] {
         char buf[32]{};
         if (!GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf)) return 0;
+        if (strstr(buf, "adventure")) return 3;
         return strstr(buf, "modehud") ? 1 : (strstr(buf, "results") ? 2 : 0);
     }();
     if (preview) {
         View v;
-        v.mode = preview == 1 ? 3 : 2;
-        v.active = preview == 1;
+        v.mode = preview == 1 ? 3 : preview == 3 ? 4 : 2;
+        v.active = preview == 1 || preview == 3;
         v.presents_total = 30; v.presents_found = 27;
-        v.creatures_total = 12; v.creatures_defeated = 12;
+        v.creatures_total = 12; v.creatures_defeated = preview == 3 ? 5 : 12;
         v.time = 74.3; v.target = 68.0;
         v.results = preview == 2;
         v.rank = 1; v.result_time = 101.6;

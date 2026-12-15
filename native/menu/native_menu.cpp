@@ -202,7 +202,7 @@ void NormalizeMasters(core::ModConfig& c) {
     c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
                          std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
                          c.dash_enabled || c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move ||
-                         c.practice_mode || c.infinite_lives || c.AnyExperimental();
+                         c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyExperimental();
     c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
                        std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;
     c.controls_enabled = std::fabs(c.left_stick_deadzone - 0.15f) > 0.001f || std::fabs(c.right_stick_deadzone - 0.15f) > 0.001f ||
@@ -317,6 +317,7 @@ std::vector<Page> BuildPages() {
         Page pg{ L"Helpers", {} };
         pg.rows.push_back(Help(FinderRow(c), L"Hold LB / Tab for an arrow to the next present."));
         pg.rows.push_back(Help(Toggle(L"Checkpoint travel", c.checkpoint_travel), L"At a checkpoint, press Y / E to travel to any checkpoint you have reached."));
+        pg.rows.push_back(Help(Toggle(L"Pit rescue", c.pit_rescue), L"Falling into a pit puts Santa back on the last safe ground. Off in Time Attack."));
         static const std::vector<int> buf = { 0, 80, 120, 160, 200 };
         pg.rows.push_back(Help(Choice(L"Jump buffer", { L"Off", L"80 ms", L"120 ms", L"160 ms", L"200 ms" },
                                       [&c] { return c.jump_buffering ? IndexOf(buf, c.jump_buffer_ms) : 0; },
@@ -334,6 +335,17 @@ std::vector<Page> BuildPages() {
                                       [&c] { return c.quick_restart_enabled ? IndexOf(keys, c.quick_restart_key) : 0; },
                                       [&c](int i) { c.quick_restart_enabled = i > 0; if (i > 0) c.quick_restart_key = keys[size_t(i)]; }),
                                L"A keyboard key that restarts the level at once."));
+        p.push_back(std::move(pg));
+    }
+
+    // -- Fun (v17.1): looks and sounds only --
+    {
+        Page pg{ L"Fun", {} };
+        pg.rows.push_back(Help(Choice(L"Suit colour", { L"Original", L"Green", L"Blue", L"Gold", L"Rainbow" },
+                                      [&c] { return c.suit_colour; }, [&c](int i) { c.suit_colour = i; }),
+                               L"The colour of your own Santa's suit. Rainbow changes slowly."));
+        pg.rows.push_back(Help(Toggle(L"Present combo", c.present_combo),
+                               L"Presents picked up quickly after each other count up, with sparkles and rising jingles."));
         p.push_back(std::move(pg));
     }
 
@@ -548,13 +560,14 @@ std::vector<Category>& Categories() {
             { L"Play style", L"Presets, game modes and restarting the level.", {} },
             { L"Moves", L"Santa's speed and dash, and extra moves: wall jumps, glide and more.", {} },
             { L"Helpers", L"Gift finder, checkpoint travel and other help.", {} },
+            { L"Fun", L"Suit colours and the present combo. Only for looks and laughs.", {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {} },
             { L"Screen & HUD", L"Window, frame rate and what shows on screen.", {} },
             { L"Sound", L"Soundtrack and volumes.", {} },
             { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op" } };
+            { L"Play style" }, { L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)

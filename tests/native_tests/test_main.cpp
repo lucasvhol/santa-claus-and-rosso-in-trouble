@@ -1,6 +1,8 @@
 #include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
+#include "gameplay/adventure_math.hpp"
+#include "gameplay/modes.hpp"
 #include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
@@ -455,6 +457,67 @@ int TestMenuV17() {
     return 0;
 }
 
+// v17.1: Adventure rules, present combo, pit rescue, the new settings.
+int TestAdventureV171() {
+    namespace a = scit::gameplay::adv;
+    a::Hearts h;
+    CHECK(h.now == 3 && h.Hurt() && h.Hurt() && h.now == 1 && !h.Hurt() && h.now == 0);   // the third hit is the game's death
+    h.Refill();
+    CHECK(h.now == 3 && !h.Heal());
+    CHECK(h.Hurt() && h.Heal() && h.now == 3);
+    h.Hurt();
+    CHECK(!h.AddPiece() && !h.AddPiece() && !h.AddPiece() && h.AddPiece() && h.max == 4 && h.now == 4 && h.pieces == 0);
+    for (int i = 0; i < 40; ++i) h.AddPiece();
+    CHECK(h.max == a::kMaxHearts && h.pieces == 0);
+    CHECK(a::CreatureHits(9) == 1 && a::CreatureHits(13) == 2 && a::CreatureHits(16) == 2 && a::CreatureHits(18) == 3);
+    uint32_t seed = 12345;
+    int drops = 0;
+    for (int i = 0; i < 4000; ++i) drops += a::DropsHeart(seed) ? 1 : 0;
+    CHECK(drops > 850 && drops < 1150);
+    // Soft aim, facing +z.
+    CHECK(a::PickTarget({}, 0.f, 1.f) == -1);
+    CHECK(a::PickTarget({ { 0, 0, -1.5f } }, 0.f, 1.f) == -1);                        // behind
+    CHECK(a::PickTarget({ { 0, 0, 4.f }, { 0, 3.f, 2.f } }, 0.f, 1.f) == -1);         // too far, too high
+    CHECK(a::PickTarget({ { 0, 0, 3.f }, { 0.3f, 0, 1.5f } }, 0.f, 1.f) == 1);        // the nearer one
+    CHECK(a::PickTarget({ { 2.f, 0, 1.f }, { 0, 0, 2.6f } }, 0.f, 1.f) == 1);         // straight ahead beats the side
+    a::Combo c;
+    c.Add(1, 10.0);
+    CHECK(c.count == 1 && !c.Running(10.0));
+    c.Add(1, 12.0);
+    CHECK(c.count == 2 && c.Running(14.4) && !c.Running(14.6));
+    c.Add(1, 20.0);
+    CHECK(c.count == 1);
+    CHECK(std::string(a::ComboCall(2)).empty() && std::string(a::ComboCall(12)) == "HO HO HO!");
+    CHECK(a::ComboPitch(1) == 1.f && a::ComboPitch(3) > a::ComboPitch(2) && std::fabs(a::ComboPitch(50) - 2.f) < 1e-4f);
+    a::RescueGuard g;
+    CHECK(g.Allow(100.0) && g.Allow(101.0) && g.Allow(102.0) && !g.Allow(103.0) && !g.Allow(104.9) && g.Allow(105.1));
+    CHECK(a::CatchMargin(-1.f) >= 0.25f && a::CatchMargin(-20.f) > 3 * 20.f / 60.f && a::CatchMargin(-100.f) <= 2.f);
+
+    scit::core::ModConfig m;
+    CHECK(!m.pit_rescue && m.suit_colour == 0 && !m.present_combo);
+    m.pit_rescue = true;
+    m.suit_colour = 4;
+    m.present_combo = true;
+    m.game_mode = 4;
+    const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(m)).config;
+    CHECK(back.pit_rescue && back.suit_colour == 4 && back.present_combo && back.game_mode == 4);
+    CHECK(!scit::core::EvaluateLeaderboardCompatibility(m).leaderboard_compatible);
+    namespace ps = scit::core::presets;
+    ps::Apply(m, 0);   // Classic = the original game, the Fun group too
+    CHECK(!m.pit_rescue && m.suit_colour == 0 && !m.present_combo && m.game_mode == 0 && ps::Detect(m) == 0);
+    m.suit_colour = 2;
+    CHECK(ps::Detect(m) != 0);
+    ps::Apply(m, 1);   // other styles leave the suit alone
+    CHECK(m.suit_colour == 2 && ps::Detect(m) == 1);
+    scit::core::ModConfig only;
+    only.suit_colour = 3;
+    only.present_combo = true;
+    CHECK(scit::core::EvaluateLeaderboardCompatibility(only).leaderboard_compatible);   // looks only
+    scit::gameplay::modes::Select(m, 4);
+    CHECK(m.game_mode == 4 && m.pit_rescue && m.dash_enabled && std::wstring(ps::Name(ps::Detect(m))) == L"Adventure");
+    return 0;
+}
+
 // Experimental moves: pure helpers and config.
 int TestExperimental() {
     namespace ex = scit::gameplay::exp;
@@ -542,7 +605,7 @@ int TestMoveClips() {
 int TestStylesV7() {
     namespace ps = scit::core::presets;
     namespace ex = scit::gameplay::exp;
-    CHECK(ps::Count() == 7);
+    CHECK(ps::Count() == 8);
     scit::core::ModConfig fresh;
     CHECK(ps::Detect(fresh) == 0);                                   // the defaults are the original game
     for (int i = 0; i < ps::Count(); ++i) {
@@ -602,7 +665,7 @@ int TestModesV8() {
     c.exp_sack_attack = true; c.ta_target_factor = 1.3f;
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
     CHECK(back.game_mode == 3 && back.exp_sack_attack && std::fabs(back.ta_target_factor - 1.3f) < 0.001f);
-    CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 3);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 4);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nta_target_factor = 7\n").config.ta_target_factor == 2.0f);
     // Classic resets the mode to Present Hunt; other styles keep it; Acrobat brings the sack.
     namespace ps = scit::core::presets;
@@ -972,6 +1035,7 @@ int main() {
     if (TestSkinAndConfigV5() != 0) return 1;
     if (TestGameFont() != 0) return 1;
     if (TestMenuV17() != 0) return 1;
+    if (TestAdventureV171() != 0) return 1;
     if (TestExperimental() != 0) return 1;
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;
