@@ -1,5 +1,6 @@
 #include "rendering/world_camera.hpp"
 #include "rendering/partner_santa.hpp"
+#include "rendering/foot_fit.hpp"
 #include "rendering/suit.hpp"
 #include "menu/menu_tour.hpp"
 #include "proxy/d3d9_wrappers.hpp"
@@ -391,7 +392,9 @@ float STDMETHODCALLTYPE WrappedD3D9Device::GetNPatchMode() { return real_->GetNP
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) { return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) {
     rendering::suit::BeforeDraw(real_, NumVertices, primCount);   // v17.1: your own suit colour
+    rendering::foot_fit::BeforeDraw(real_, NumVertices, primCount);   // v22.1
     const HRESULT hr = real_->DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+    rendering::foot_fit::AfterDraw(real_);
     rendering::suit::AfterDraw(real_);
     if (SUCCEEDED(hr)) rendering::partner_santa::AfterDraw(real_, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);   // v14
     return hr;

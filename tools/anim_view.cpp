@@ -6,6 +6,7 @@
 //   scit_anim_view <game dir> feet  <clip>                       numbers: slide, reach, boots crossing the floor
 // Clips: jump  oldjump  arc  go:<m/s>  back:<m/s>  stand:<StandClip>  move:<MoveClip>  old:<l|r>  side:<angle>[:<m/s>]  run  ready  (angle: travel from the facing, + = to his right)
 #include "anim/anim_data.hpp"
+#include "anim/foot_fit_math.hpp"
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
 
@@ -152,6 +153,51 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
     return true;
 }
 
+// v22.1: GROUND=slope:<degrees>:<direction, 0 ahead, 90 to his right> or GROUND=step:<left cm>:<right cm> fits his feet to it.
+// NOFIT=1 draws the ground and leaves the feet alone.
+struct Floor { bool on = false, steps = false; float n[3] = { 0, 1, 0 }, up[2] = {}; };
+const Floor& TheFloor() {
+    static const Floor f = [] {
+        Floor o;
+        const char* e = getenv("GROUND");
+        float a = 0, b = 0;
+        if (e && sscanf_s(e, "slope:%f:%f", &a, &b) == 2) {
+            o.on = true;
+            const float s = std::sin(a * kPi / 180), r = b * kPi / 180;
+            o.n[0] = s * std::sin(r); o.n[1] = std::cos(a * kPi / 180); o.n[2] = s * std::cos(r);
+        } else if (e && sscanf_s(e, "step:%f:%f", &a, &b) == 2) { o.on = o.steps = true; o.up[0] = a / 150.f; o.up[1] = b / 150.f; }
+        return o;
+    }();
+    return f;
+}
+namespace ff = scit::anim::footfit;
+// The pose as the shader gets it, fitted to the floor.
+std::vector<scit::anim::skin::Bone34> Fitted(const Model& mo, const std::vector<Vec4>& pos, const std::vector<Vec4>& rot) {
+    std::vector<scit::anim::skin::Bone34> m(mo.inv.size());
+    std::vector<std::array<float, 16>> inv = mo.inv;
+    for (size_t i = 0; i < m.size(); ++i) {
+        const Vec4& q = rot[i];
+        for (int j = 0; j < 4; ++j) {
+            const float* r = &inv[i][size_t(j) * 4];
+            const float cx = q[1] * r[2] - q[2] * r[1] + q[3] * r[0], cy = q[2] * r[0] - q[0] * r[2] + q[3] * r[1], cz = q[0] * r[1] - q[1] * r[0] + q[3] * r[2];
+            m[i].r[0][j] = r[0] + 2 * (q[1] * cz - q[2] * cy) + (j == 3 ? pos[i][0] : 0.f);
+            m[i].r[1][j] = r[1] + 2 * (q[2] * cx - q[0] * cz) + (j == 3 ? pos[i][1] : 0.f);
+            m[i].r[2][j] = r[2] + 2 * (q[0] * cy - q[1] * cx) + (j == 3 ? pos[i][2] : 0.f);
+        }
+    }
+    const Floor& f = TheFloor();
+    if (!f.on || getenv("NOFIT")) return m;
+    const ff::Bind bind = ff::BindPositions(inv);
+    ff::Ground g[2];
+    for (int s = 0; s < 2; ++s) {
+        const ff::Leg leg = ff::LegOf(m, bind, s);
+        if (f.steps) g[s].up = f.up[s];
+        else { g[s].n = { f.n[0], f.n[1], f.n[2] }; g[s].up = -(f.n[0] * leg.ankle[0] + f.n[2] * leg.ankle[2]) / f.n[1]; }
+    }
+    ff::Fit(m, bind, g);
+    return m;
+}
+
 struct Image { int w, h; std::vector<uint8_t> rgb; std::vector<float> z; };
 struct View { float yaw, pitch; };
 
@@ -190,7 +236,21 @@ void Draw(const Assets& a, const Shot& s, float phase, float moved, View view, I
             // The ray in model space.
             const float yy = ry, zz = -1.f, y = yy * cp + zz * sp, z = -yy * sp + zz * cp;
             const float dx = rx * cy + z * sy, dz = -rx * sy + z * cy, ey = dist * sp + eye, ez = dist * cp;
-            if (y > -1e-4f) continue;
+            if (y > -1e-4f && !TheFloor().on) continue;
+            if (TheFloor().on) {
+                const Floor& fl = TheFloor();
+                for (int half = 0; half < 2; ++half) {
+                    const float den = fl.n[0] * dx + fl.n[1] * y + fl.n[2] * dz, d0 = fl.n[0] * ez * sy + fl.n[1] * (ey - fl.up[half]) + fl.n[2] * ez * cy;
+                    const float t = -d0 / den, X = ez * sy + dx * t, Z = ez * cy + dz * t;
+                    if (t <= 0.f || t > 14.f || (fl.steps && (half == 0) != (X > 0.f))) { if (!fl.steps) break; continue; }
+                    const bool dark = (int(std::floor((X + tx * moved) * 4)) + int(std::floor((Z + tz * moved) * 4))) & 1;
+                    o[0] = dark ? 200 : 226; o[1] = dark ? 208 : 232; o[2] = dark ? 222 : 240;
+                    const size_t at = size_t(oy + py) * im.w + ox + px;
+                    if (t * 1.f < im.z[at]) im.z[at] = t;
+                    if (!fl.steps) break;
+                }
+                continue;
+            }
             const float t = ey / -y, x = ez * sy + dx * t + tx * moved, zw = ez * cy + dz * t + tz * moved;
             if (t > 14.f) continue;
             const bool dark = (int(std::floor(x * 4)) + int(std::floor(zw * 4))) & 1;
@@ -198,28 +258,17 @@ void Draw(const Assets& a, const Shot& s, float phase, float moved, View view, I
             o[0] = dark ? 200 : 226; o[1] = dark ? 208 : 232; o[2] = mark ? 170 : dark ? 222 : 240;
         }
     std::vector<std::array<float, 8>> out(a.model.v.size());
+    const auto bone = Fitted(a.model, pos, rot);
     for (size_t i = 0; i < a.model.v.size(); ++i) {
         const Vert& v = a.model.v[i];
         float p[3] = {}, n[3] = {};
         for (int k = 0; k < 4; ++k) {
             if (v.w[k] <= 0.f || v.b[k] >= a.bones.size()) continue;
-            const auto& m = a.model.inv[v.b[k]];
-            float l[3], ln[3];
+            const auto& m = bone[v.b[k]];
             for (int c = 0; c < 3; ++c) {
-                l[c] = v.p[0] * m[c] + v.p[1] * m[4 + c] + v.p[2] * m[8 + c] + m[12 + c];
-                ln[c] = v.n[0] * m[c] + v.n[1] * m[4 + c] + v.n[2] * m[8 + c];
+                p[c] += v.w[k] * (m.r[c][0] * v.p[0] + m.r[c][1] * v.p[1] + m.r[c][2] * v.p[2] + m.r[c][3]);
+                n[c] += v.w[k] * (m.r[c][0] * v.n[0] + m.r[c][1] * v.n[1] + m.r[c][2] * v.n[2]);
             }
-            const Vec4& q = rot[v.b[k]];
-            auto turn = [&](const float* r, float* o) {
-                const float cx = q[1] * r[2] - q[2] * r[1] + q[3] * r[0], cyy = q[2] * r[0] - q[0] * r[2] + q[3] * r[1], cz = q[0] * r[1] - q[1] * r[0] + q[3] * r[2];
-                o[0] = r[0] + 2 * (q[1] * cz - q[2] * cyy);
-                o[1] = r[1] + 2 * (q[2] * cx - q[0] * cz);
-                o[2] = r[2] + 2 * (q[0] * cyy - q[1] * cx);
-            };
-            float wl[3], wn[3];
-            turn(l, wl);
-            turn(ln, wn);
-            for (int c = 0; c < 3; ++c) { p[c] += v.w[k] * (wl[c] + pos[v.b[k]][c]); n[c] += v.w[k] * wn[c]; }
         }
         float o[3];
         cam(p, o);

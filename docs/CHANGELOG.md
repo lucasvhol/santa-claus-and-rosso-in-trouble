@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v22.1: feet on the ground
+
+- New row on the Santa page, **Feet on the ground** (on in every preset but Classic): on stairs one knee bends, on slopes the
+  boots lie on the ground and the hips go with it, on an edge the boot rests on the higher side. Looks only: movement, jumps
+  and collisions are the game's. Off while he jumps, dashes, hangs, climbs or slides; calmer when running over steps. Boots stay
+  flat on moving boards. A co-op partner is drawn without it.
+
 ## Unreleased — v22.0: new steps
 
 With Animations on Enhanced:

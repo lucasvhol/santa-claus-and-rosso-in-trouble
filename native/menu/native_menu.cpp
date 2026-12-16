@@ -390,6 +390,8 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.santa_anims; },
                                    { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle, and real steps. Looks only: he moves the same.",
                                      L"Enhanced as it was in v20, before the new steps. Here to compare." }));
+        pg.rows.push_back(HelpEach(Toggle(L"Feet on the ground", c.feet_ground), [&c] { return c.feet_ground ? 1 : 0; },
+                                   { L"Santa's boots stay level, as in the original game.", L"Santa's boots fit slopes and stairs. Looks only: he moves the same." }));
         pg.rows.push_back(HelpEach(Choice(L"Movement", { L"Original", L"3D analog" }, [&c] { return c.free_move ? 1 : 0; }, [&c](int i) { c.free_move = i == 1; }),
                                    [&c] { return c.free_move ? 1 : 0; },
                                    { L"As in the original game: left and right turn Santa, up runs.", L"Santa runs where the stick points, at any angle and any speed." }));

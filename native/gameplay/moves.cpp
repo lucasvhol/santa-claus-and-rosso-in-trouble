@@ -17,6 +17,7 @@
 #include "gameplay/ledge.hpp"
 #include "gameplay/team.hpp"
 #include "menu/native_menu.hpp"
+#include "rendering/foot_fit.hpp"
 
 #include <Xinput.h>
 
@@ -1150,6 +1151,11 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     g_prevGround = ground;
     if (g_dodge && ((ground && g_dodgeT > 0.08f) || g_dodgeT > 1.2f)) { g_dodge = 0; SetVy(-1.f); }
     if (ground && !board && haveFeet) pit::GroundStep(self, feet);   // v17.1
+    {   // v22.1: the floor under each boot
+        game::Vec3 at{};
+        const bool still = ground && g_exp == Exp::None && g_dash == DashState::None && !g_dodge && g_atk != 5 && !team::Down();
+        if (game::GetPos(at)) rendering::foot_fit::Step(self, at, g_groundSpeed, still, board, dt);
+    }
     return r;
 }
 

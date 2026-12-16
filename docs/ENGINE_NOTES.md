@@ -184,6 +184,12 @@ start function is 0x4897C0 (clip, loop, 1, blend, 0). Locomotion states: 0 idle,
 4 jump, 5 fall. Santa's rig: 48 bones in `assets/santa_claus_01.crf`; CAF clips alternate position / rotation
 tracks per bone.
 
+Feet on the ground (v22.1, `rendering/foot_fit.cpp`): Santa's draws take 47 skin matrices (model space, 3 registers each, from
+c11) that the game uploads again for every pass; the world matrix is at c0. The legs are fitted on a copy just before each draw
+and the game's values are put back. A joint is the bone's matrix times its place in the unposed model (chunk b8fa7643 holds the
+inverse). Thigh 38 / 43, calf 39 / 44, foot 40 / 45, toes 41 / 46. The shin is only 0.07 units of the leg's 0.31, so the knees
+alone make up for 0.2 m between the boots; the hips tilt for the rest.
+
 ## Camera
 Camera `[world+0x1B4]`, settings `[cam+0x1C]` (parsed global.txt, read every frame by Camera::Update 0x4241A0):
 CameraFOV +0xF8 (degrees), CameraTargetHeightOffset +0xFC, CameraPositionOffset +0x9C (vec3, 0 / 3 / -7).

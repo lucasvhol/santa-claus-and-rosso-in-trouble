@@ -201,7 +201,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     std::string line;
     std::string section;
     int lineNo = 0;
-    bool sawAnims = false, sawPreset = false, sawMoves = false;
+    bool sawFeet = false, sawAnims = false, sawPreset = false, sawMoves = false;
     OldMoves old;
 
     while (std::getline(iss, line)) {
@@ -317,6 +317,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
             else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 2); sawAnims = true; }
+            else if (key == "feet_ground") { res.config.feet_ground = ParseBool(val, &ok); sawFeet = true; }
             else if (key == "suit_colour") res.config.suit_colour = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
@@ -382,6 +383,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     // v19: a file from before the setting: Enhanced in every style but Classic.
     if (old.seen && !sawMoves) ConvertOldMoves(old, res.config);
     if (!sawAnims) res.config.santa_anims = presets::Detect(res.config) != 0 ? 1 : 0;
+    if (!sawFeet) res.config.feet_ground = res.config.santa_anims != 0;   // v22.1: a file from before: with the animations
     if (!sawPreset || presets::Find(res.config.preset) < 0) res.config.preset = presets::FileName(presets::Nearest(res.config));
 
     return res;
@@ -483,6 +485,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "game_mode = " << cfg.game_mode << "\n";
     out << "pit_rescue = " << (cfg.pit_rescue ? "true" : "false") << "\n";
     out << "santa_anims = " << cfg.santa_anims << "\n";
+    out << "feet_ground = " << (cfg.feet_ground ? "true" : "false") << "\n";
     out << "suit_colour = " << cfg.suit_colour << "\n";
     out << "present_combo = " << (cfg.present_combo ? "true" : "false") << "\n";
     out << "ta_target_factor = " << cfg.ta_target_factor << "\n";

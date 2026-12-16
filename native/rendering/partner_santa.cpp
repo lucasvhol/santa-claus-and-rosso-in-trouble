@@ -95,7 +95,8 @@ bool IsSanta(UINT numVertices, UINT primCount) {
 }
 
 // ---- my Santa ----
-bool g_haveMe = false;
+bool g_haveMe = false, g_facingKnown = false;
+float g_facing = 180.f;
 float g_feet[3] = {}, g_yaw = 0.f;
 bool g_captured = false;
 std::string g_myPose, g_myPoseNext;
@@ -269,6 +270,12 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
     const bool modelSpace = !worldSpace && dOrigin < 2.5f;
     WorldReg wr;
     if (modelSpace) wr = FindWorld(g_big.start, g_big.count);
+    if (wr.reg >= 0) {   // v22.1
+        sk::Bone34 w{};
+        sk::ReadBone(wr.layout, g_vs + size_t(wr.reg) * 4, w);
+        const float turn = std::atan2(w.r[0][2], w.r[2][2]) * 57.29578f - g_yaw;
+        if (std::fabs(w.r[0][0] - w.r[2][2]) < 0.05f) { g_facing = turn - 360.f * std::floor(turn / 360.f); g_facingKnown = true; }
+    }
     if (!g_loggedSpace) {
         g_loggedSpace = true;
         Log("bones in %s (centre %.2f m from the feet, %.2f m from the origin)%s", worldSpace ? "world space" : modelSpace ? "model space" : "an unknown space",
@@ -325,6 +332,14 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
     dev->SetVertexShaderConstantF(g_big.start, block, g_big.count);
     if (!worldSpace) dev->SetVertexShaderConstantF(UINT(wr.reg), g_vs + size_t(wr.reg) * 4, worldCount);
     g_drewNext = true;
+}
+
+bool IsSantaDraw(UINT numVertices, UINT primCount) { return IsSanta(numVertices, primCount); }
+bool Bones(BoneBlock& out) {
+    if (g_big.frame != g_frame) return false;
+    const float* regs = g_vs + size_t(g_big.start) * 4;
+    out = { sk::DetectLayout(regs, g_big.count), g_big.start, g_big.count, regs, g_facingKnown, g_facing };
+    return sk::RegsPerBone(out.layout) > 0;
 }
 
 void OnFrameEnd(const core::ModConfig& cfg) {

@@ -107,6 +107,7 @@ add_library(scit_core STATIC
     native/core/instance.cpp
     native/rendering/world_camera.cpp
     native/rendering/partner_santa.cpp
+    native/rendering/foot_fit.cpp
     native/gameplay/analog_move.cpp
     native/gameplay/travel.cpp
     native/gameplay/adventure.cpp

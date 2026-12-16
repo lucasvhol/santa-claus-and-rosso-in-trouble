@@ -10,6 +10,7 @@
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "gameplay/exp_math.hpp"
+#include "anim/foot_fit_math.hpp"
 #include "anim/loco_state.hpp"
 #include "anim/anim_data.hpp"
 #include "core/presets.hpp"
@@ -646,6 +647,8 @@ int TestExperimental() {
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
     CHECK(back.exp_bunny_hop == 2 && back.exp_wall_jump && back.exp_ground_pound && back.exp_super_bounce && back.exp_glide &&
           back.exp_low_gravity == 1 && back.exp_slide && back.exp_wall_run);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = true\n").config.feet_ground && !scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 0\n").config.feet_ground &&
+          !scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = 1\nfeet_ground = false\n").config.feet_ground);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = true\n").config.santa_anims == 1 && scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = 2\n").config.santa_anims == 2);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nexp_bunny_hop = 9\nexp_low_gravity = -3\n").config.exp_bunny_hop == 2);
     return 0;
@@ -833,6 +836,107 @@ int TestMoveClips() {
                     low = std::min(low, at[ball[s]][1]);
                 }
             }
+        }
+        {   // v22.1: the legs fitted to the floor, on Santa's own skeleton in every gait and standing
+            namespace ff = scit::anim::footfit;
+            namespace sk2 = scit::anim::skin;
+            std::vector<std::array<float, 16>> inverse;
+            std::string why2;
+            CHECK(sk2::ReadBindMatrices(crf, inverse, why2) && inverse.size() == 48);
+            const ff::Bind bind = ff::BindPositions(inverse);
+            const auto skin = [&](const santa_anim::Clip& c, float u) {
+                std::vector<santa_anim::Vec4> pos, rot;
+                santa_anim::JointPose(c, bones, u, pos, rot);
+                std::vector<sk2::Bone34> m(47);
+                for (size_t i = 0; i < m.size(); ++i) {
+                    const auto turn = [&](ff::V r) {
+                        const auto& q = rot[i];
+                        const float cx = q[1] * r[2] - q[2] * r[1] + q[3] * r[0], cy = q[2] * r[0] - q[0] * r[2] + q[3] * r[1], cz = q[0] * r[1] - q[1] * r[0] + q[3] * r[2];
+                        return ff::V{ r[0] + 2 * (q[1] * cz - q[2] * cy), r[1] + 2 * (q[2] * cx - q[0] * cz), r[2] + 2 * (q[0] * cy - q[1] * cx) };
+                    };
+                    for (size_t j = 0; j < 3; ++j) {
+                        const ff::V col = turn({ inverse[i][j * 4], inverse[i][j * 4 + 1], inverse[i][j * 4 + 2] });
+                        for (size_t k = 0; k < 3; ++k) m[i].r[k][j] = col[k];
+                    }
+                    const ff::V t = turn({ inverse[i][12], inverse[i][13], inverse[i][14] });
+                    for (size_t k = 0; k < 3; ++k) m[i].r[k][3] = t[k] + pos[i][k];
+                }
+                return m;
+            };
+            const santa_anim::Clip stand = santa_anim::MakeStand(idle, bones, santa_anim::kStBreathe);
+            std::vector<santa_anim::Clip> clips{ stand, santa_anim::MakeTurnSteps(idle, bones, true) };
+            for (const santa_anim::SideGait& g : { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() }) clips.push_back(santa_anim::MakeSideGait(walk, idle, bones, 0.f, g));
+            float offFlat = 0.f, missed = 0.f, longer = 0.f, jump = 0.f, tiltOff = 0.f;
+            float perScene[14] = {};
+            int worstScene = -1, wrongKnee = 0, short2 = 0, n2 = 0;
+            for (size_t ci = 0; ci < clips.size(); ++ci)
+                for (int scene = 0; scene < 14; ++scene) {
+                    std::vector<sk2::Bone34> last;
+                    for (int k = 0; k <= 60; ++k) {
+                        const auto was = skin(clips[ci], float(k) / 60.f * 0.9999f);
+                        CHECK(ff::IsSkeleton(was, bind));
+                        ff::Ground g[2];
+                        for (int s = 0; s < 2; ++s) {
+                            const ff::Leg leg = ff::LegOf(was, bind, s);
+                            if (scene >= 1 && scene <= 8) {   // slopes of 10, 18, 26, 35 degrees: ahead up, and up to his right
+                                const float a = float(10 + (scene - 1) / 2 * 8 + (scene >= 7 ? 1 : 0)) * 0.0174533f;
+                                g[s].n = scene % 2 ? ff::V{ 0, std::cos(a), std::sin(a) } : ff::V{ std::sin(a), std::cos(a), 0 };
+                                g[s].up = -(g[s].n[0] * leg.ankle[0] + g[s].n[2] * leg.ankle[2]) / g[s].n[1];
+                            } else if (scene >= 9) {          // steps: one boot up or down by 10 to 25 cm
+                                const float h[5][2] = { { 0.1f, 0.f }, { 0.f, 0.2f }, { -0.15f, 0.f }, { 0.f, -0.25f }, { 0.12f, -0.12f } };
+                                g[s].up = h[scene - 9][s] / 1.5f;
+                            }
+                        }
+                        auto m = was;
+                        ff::Fit(m, bind, g);
+                        if (scene == 0) for (size_t i = 0; i < m.size(); ++i) offFlat = std::max(offFlat, ff::Len(ff::At(m[i], bind[i]) - ff::At(was[i], bind[i])));
+                        CHECK(ff::IsSkeleton(m, bind));
+                        for (int s = 0; s < 2; ++s) {
+                            const ff::Leg a = ff::LegOf(was, bind, s), b = ff::LegOf(m, bind, s);
+                            CHECK(b.hip[1] < a.hip[1] + 0.06f);
+                            longer = std::max({ longer, std::fabs(ff::Len(b.knee - b.hip) - ff::Len(a.knee - a.hip)), std::fabs(ff::Len(b.ankle - b.knee) - ff::Len(a.ankle - a.knee)) });
+                            const bool down = std::min(a.ankle[1] - ff::kAnkleHigh, a.ball[1] - ff::kBallHigh) < 0.004f;
+                            if (down) {   // the ball of a planted boot lies on its floor
+                                ++n2;
+                                const float floor = g[s].up - (g[s].n[0] * (b.ball[0] - a.ankle[0]) + g[s].n[2] * (b.ball[2] - a.ankle[2])) / g[s].n[1];
+                                const float over = std::fabs((b.ball[1] - floor) * g[s].n[1] - a.ball[1]);
+                                if (ci == 0) { if (over > missed) { missed = over; worstScene = scene; } perScene[scene] = std::max(perScene[scene], over * 1500.f); }
+                                else if (over > 0.0067f) ++short2;
+                            }
+                            // The knee bends toward the boot's tip, unless the step itself had it elsewhere.
+                            const auto front = [](const ff::Leg& l) {
+                                const ff::V way = ff::Norm(l.ankle - l.hip), out = (l.knee - l.hip) - way * ff::Dot(l.knee - l.hip, way);
+                                return ff::Dot(out, ff::Norm(ff::V{ l.ball[0] - l.ankle[0], 0.f, l.ball[2] - l.ankle[2] }));
+                            };
+                            if (front(b) < -0.01f && front(a) > -0.005f) ++wrongKnee;
+                        }
+                        if (!last.empty() && ci == 0) for (size_t i = 0; i < m.size(); ++i) jump = std::max(jump, ff::Len(ff::At(m[i], bind[i]) - ff::At(last[i], bind[i])));
+                        last = m;
+                    }
+                }
+            (void)tiltOff;
+            if (missed > 0.0067f) { std::printf("  worst scene %d:", worstScene); for (float v : perScene) std::printf(" %.0f", double(v)); std::printf("\n"); }
+            std::printf("  anim: feet on the ground: flat floor changes %.2f mm; standing on slopes and steps the soles are %.1f mm off at most; moving, %d of %d planted boots out of reach; legs %.2f mm longer, %d knees the wrong way\n",
+                        double(offFlat * 1500.f), double(missed * 1500.f), short2, n2, double(longer * 1500.f), wrongKnee);
+            CHECK(offFlat < 0.0015f && longer < 1e-3f && wrongKnee == 0 && missed < 0.0067f && jump < 0.06f);
+            // From the rays: a slope is followed under the ankle, a step takes the higher tread, a hole or a wall changes nothing.
+            const float c20 = std::cos(0.349f), s20 = std::sin(0.349f);
+            const ff::V h0{ 0, 0, 0 }, b0{ 0, 0, 0.2f }, a0{ 0, 0, 0.06f };
+            ff::Ground r = ff::Choose({ true, 0.f, { 0, c20, -s20 } }, { true, 0.2f * s20 / c20, { 0, c20, -s20 } }, h0, b0, a0);
+            CHECK(std::fabs(r.up - 0.06f * s20 / c20) < 1e-4f && r.n[2] < -0.3f);
+            r = ff::Choose({ true, 0.f, { 0, 1, 0 } }, { true, 0.15f, { 0, 1, 0 } }, h0, b0, a0);
+            CHECK(r.up == 0.15f && r.n[1] == 1.f);
+            r = ff::Choose({ false }, { true, -0.9f, { 0, 1, 0 } }, h0, b0, a0);
+            CHECK(r.up == 0.f && r.n[1] == 1.f);
+            CHECK(ff::Choose({ true, 0.1f, { 1, 0.1f, 0 } }, { false }, h0, b0, a0).up == 0.f);
+            ff::Follow fo;
+            const ff::Ground step[2] = { { 0.2f, { 0, 1, 0 } }, {} }, none[2] = {};
+            CHECK(fo.Flat());
+            float before = 0.f;
+            for (int k = 0; k < 30; ++k) { fo.Step(step, 1.f / 60.f); CHECK(fo.now[0].up >= before && fo.now[0].up - before < 0.06f); before = fo.now[0].up; }
+            CHECK(!fo.Flat() && std::fabs(before - 0.2f) < 0.001f);
+            for (int k = 0; k < 60; ++k) fo.Step(none, 1.f / 60.f);
+            CHECK(fo.Flat());
         }
         for (int left = 0; left < 2; ++left) if (check(santa_anim::MakeStop(idle, bones, left == 1), "stop")) return 1;
         std::printf("  anim: new steps, a planted boot moves %.1f mm running, %.1f mm turning on the spot\n", double(go * 1500.f), double(spin * 1500.f));
@@ -1053,6 +1157,7 @@ int TestStylesV7() {
         if (i == 1) {   // Classic +: the original game but for those two
             c.free_move = false;
             c.santa_anims = 0;
+            c.feet_ground = false;
             CHECK(ps::Detect(c) == 0);
             ps::Apply(c, i);
         }

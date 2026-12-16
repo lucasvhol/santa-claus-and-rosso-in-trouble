@@ -37,4 +37,15 @@ void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim
 // The partner model was drawn in the last frame (the overlay then leaves out the arrow).
 bool DrewPartner();
 
+// v22.1: for the feet (foot_fit.cpp): is this a draw of Santa, and the bones the game just uploaded for it.
+struct BoneBlock {
+    anim::skin::Layout layout = anim::skin::Layout::None;
+    unsigned start = 0, count = 0;       // registers
+    const float* regs = nullptr;         // the game's own values
+    bool facingKnown = false;
+    float facing = 180.f;                // degrees from his yaw to the model's turn, read from the world matrix
+};
+bool IsSantaDraw(UINT numVertices, UINT primCount);
+bool Bones(BoneBlock& out);              // false: none this frame, or not understood
+
 } // namespace scit::rendering::partner_santa
