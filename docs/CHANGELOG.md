@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — v24: creatures that hear Santa, and the Fierce style
+
+- **Hearing.** Aggressive creatures notice Santa on every side when he is close: running at 60 % of the Sight distance,
+  dashing, sprinting, landing or swinging at 80 %, walking slowly only right next to them. Not through walls.
+- **Creatures page:** "Aggressive" is now **Fighting** (Calm / Normal / Fierce) and **Where** (In Adventure / Every mode).
+  Old files are converted. The Adventure preset sets Fierce, all others Normal.
+- **Fierce:** creatures on foot charge from up to 7.5 m after a warning (step aside; a wall makes them dizzy), strike two or
+  three times in a row, and are open for a moment after the last one. Hits hurt them but don't stop a strike.
+- **Parry with the swing** (Fierce, X / F): swing at the bright flash just before the blow. The creature is dizzy for 1.5 s and
+  the next hit counts double. Pressing again and again doesn't parry. The guard (RT / Q, Adventure) still blocks.
+
 ## Unreleased — v23: the dash
 
 - New row on the Santa page, **Dash style**. **Hop** (default): a dash from the ground is a jump as well, as it was before

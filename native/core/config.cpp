@@ -297,7 +297,13 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "adv_dash") { old.adv_dash = ParseBool(val, &ok); old.seen = true; }
             else if (key == "adv_ledge") { old.adv_ledge = ParseBool(val, &ok); old.seen = true; }
             else if (key == "adv_sack") { old.adv_sack = ParseBool(val, &ok); old.seen = true; }
-            else if (key == "creature_ai") res.config.creature_ai = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_ai") {   // before v24: 0 off, 1 in Adventure, 2 in every mode
+                const int was = std::clamp(ParseInt(val, &ok), 0, 2);
+                res.config.creature_fight = was ? 1 : 0;
+                res.config.creature_where = was == 2 ? 1 : 0;
+            }
+            else if (key == "creature_fight") res.config.creature_fight = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_where") res.config.creature_where = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "creature_speed") res.config.creature_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 1.75f);
             else if (key == "creature_sight") res.config.creature_sight = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_attackers") res.config.creature_attackers = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -470,7 +476,8 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "gift_finder = " << (cfg.gift_finder ? "true" : "false") << "\n";
     out << "gift_finder_mode = " << cfg.gift_finder_mode << "\n";
     out << "checkpoint_travel = " << (cfg.checkpoint_travel ? "true" : "false") << "\n";
-    out << "creature_ai = " << cfg.creature_ai << "\n";
+    out << "creature_fight = " << cfg.creature_fight << "\n";
+    out << "creature_where = " << cfg.creature_where << "\n";
     out << "creature_speed = " << cfg.creature_speed << "\n";
     out << "creature_sight = " << cfg.creature_sight << "\n";
     out << "creature_attackers = " << cfg.creature_attackers << "\n";

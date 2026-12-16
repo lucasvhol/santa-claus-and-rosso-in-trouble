@@ -335,7 +335,7 @@ std::wstring SantaNow(const core::ModConfig& c) {
     return List(v, 9);
 }
 std::wstring CreaturesNow(const core::ModConfig& c) {
-    std::vector<std::wstring> v{ c.creature_ai == 0 ? L"calm" : c.creature_ai == 1 ? L"aggressive in Adventure" : L"always aggressive" };
+    std::vector<std::wstring> v{ c.creature_fight == 0 ? L"calm" : std::wstring(c.creature_fight == 2 ? L"fierce" : L"normal") + (c.creature_where ? L" in every mode" : L" in Adventure") };
     if (c.creature_speed > 1.001f) v.push_back(L"speed " + Fmt(L"%.4gx", double(c.creature_speed)));
     if (c.creature_tough) v.push_back(L"+" + std::to_wstring(c.creature_tough) + (c.creature_tough == 1 ? L" hit" : L" hits"));
     if (c.stomp_kills) v.push_back(L"bounce kills");
@@ -424,12 +424,16 @@ std::vector<Page> BuildPages() {
     {
         Page pg{ L"Creatures", {} };
         pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
-        static const std::vector<int> ai = { 1, 2, 0 };
-        pg.rows.push_back(HelpFn(Choice(L"Aggressive", { L"In Adventure", L"Always", L"Off" }, [&c] { return IndexOf(ai, c.creature_ai); },
-                                        [&c](int i) { c.creature_ai = ai[size_t(i)]; }), [&c] {
-            return std::wstring(c.creature_ai == 0 ? L"Creatures keep to their own paths." :
-                                c.creature_ai == 1 ? L"In the Adventure mode the ones on foot chase Santa and strike after a warning."
-                                                   : L"In every mode the ones on foot chase Santa. Without hearts a touch costs a life."); }));
+        pg.rows.push_back(HelpFn(Choice(L"Fighting", { L"Calm", L"Normal", L"Fierce" }, [&c] { return c.creature_fight; }, [&c](int i) { c.creature_fight = i; }), [&c] {
+            return std::wstring(c.creature_fight == 0 ? L"Creatures keep to their own paths." :
+                                c.creature_fight == 1 ? L"The ones on foot chase Santa and strike once after a warning." :
+                                SackNow(c) ? L"They charge and strike in a row. Swing (X / F) at the bright flash to parry; the next hit counts double."
+                                           : L"They charge and strike in a row. Parrying needs the Sack: turn it on on the Santa page."); }));
+        Row where = HelpEach(Choice(L"Where", { L"In Adventure", L"Every mode" }, [&c] { return c.creature_where; }, [&c](int i) { c.creature_where = i; }),
+                             [&c] { return c.creature_where; },
+                             { L"Creatures fight only in the Adventure mode.", L"Creatures fight in every mode. Without hearts a touch costs a life. Not in online co-op." });
+        where.visible = [&c] { return c.creature_fight != 0; };
+        pg.rows.push_back(where);
         static const std::vector<float> speeds = { 1.f, 1.25f, 1.5f, 1.75f };
         pg.rows.push_back(Help(Choice(L"Speed", { L"Original", L"1.25x", L"1.5x", L"1.75x" },
                                       [&c] {
@@ -442,9 +446,9 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Choice(L"Toughness", { L"Original", L"+1 hit", L"+2 hits" }, [&c] { return IndexOf(tough, c.creature_tough); },
                                       [&c](int i) { c.creature_tough = i; }),
                                L"How many more hits it takes to defeat a creature, in every mode."));
-        const auto fights = [&c] { return c.creature_ai != 0; };
+        const auto fights = [&c] { return c.creature_fight != 0; };
         Row sight = Help(Choice(L"Sight", { L"Near (6 m)", L"Normal (9 m)", L"Far (13 m)" }, [&c] { return c.creature_sight; }, [&c](int i) { c.creature_sight = i; }),
-                         L"How far away aggressive creatures notice Santa.");
+                         L"How far they see ahead. Close by they also hear him on every side: walk slowly with the stick to be quiet.");
         sight.visible = fights;
         pg.rows.push_back(sight);
         static const std::vector<int> count = { 1, 2, 0 };
@@ -1585,7 +1589,8 @@ std::vector<MenuText> AllTexts() {
             for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); }
             Cfg().santa_anims = 2 - Cfg().santa_anims;
             Cfg().creature_speed = 1.75f;
-            Cfg().creature_ai = 2;
+            Cfg().creature_fight = 2;
+            Cfg().creature_where = 1;
             Cfg().creature_tough = 2;
             Cfg().santa_dash = 1;
             Cfg().santa_ledge = 1;

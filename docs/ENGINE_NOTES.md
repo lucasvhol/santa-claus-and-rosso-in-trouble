@@ -246,6 +246,11 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
 - Rolling penguins (18) compare +0x58 with type +0x10C / +0x120 every frame and restart the clip when it differs: scale the
   type, not only the creature.
 
+## Creatures, Fierce style (v24)
+- All numbers are at the top of `gameplay/creature_brain.hpp` (kCharge..., kNextWindup, kOpen, kSign, kParryWindow, kParryGap).
+- A charge runs from one ray-checked point to the next (2.6 m steps), so it never crosses an edge or a wall.
+- The swing is tested against the strike both in its own hit window and in the game's touch test, whichever comes first.
+
 ## Jump buttons (v19.4)
 - v23: the hop dash starts the game's own jump by reporting a fresh press (`GameplayQol::PressJump`): the key table's jump = 1
   for one call of the keyboard scheme, or A down for two polls of the pad. RB itself stays hidden from the game.

@@ -18,7 +18,7 @@ bool On();                                  // the mode is played right now
 bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3& source, bool dashing, bool& knock);
 // A creature was hit, in any mode: true = defeated (the caller marks it), false = it is stunned and stays. How many
 // hits it takes: brain::Hits (creature_brain.hpp).
-bool Strike(uint8_t* elem, const game::Vec3& at, int damage);
+bool Strike(uint8_t* elem, const game::Vec3& at, int damage, bool twice = false, bool stuns = true);
 void Stun(uint8_t* elem, double seconds);   // v17.2: it can't hurt Santa for a moment
 bool Stunned(uint8_t* elem);
 void HitsLeft(uint8_t* elem, int& left, int& total);

@@ -10,6 +10,7 @@
 #include "gameplay/travel.hpp"
 #include "gameplay/adventure.hpp"
 #include "gameplay/creature_ai.hpp"
+#include "gameplay/creature_brain.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/pit_rescue.hpp"
 #include "gameplay/gameplay_qol.hpp"
@@ -1245,7 +1246,7 @@ uint32_t g_stomps = 0;
 // A creature is hit: marked defeated, as the game marks a collected present. The ones that take more hits (Adventure,
 // v20 Toughness) are only stunned until then. False = its memory couldn't be written.
 bool HitCreature(uint8_t* elem, uint32_t flags, const game::Vec3& at, int damage) {
-    if (!adventure::Strike(elem, at, damage)) {
+    if (!adventure::Strike(elem, at, damage, creature_ai::TakeOpen(elem), !creature_ai::Fierce(elem))) {
         creature_ai::Hit(elem);   // v20: a walker staggers back
         return true;
     }
@@ -1265,6 +1266,33 @@ void Impact(const game::Vec3& at, bool strong) {
     audio::music::ArmPitch(strong ? 0.7f : 0.85f);
     game::PlaySound("Jumper_Action", &at, 0.8f);
     audio::music::DisarmPitch();
+}
+
+// v24 Fierce: a swing pressed just before the strike arrives turns it away.
+double g_swingPress = -1.0, g_swingBefore = -1.0;
+bool TrySwingParry(uint8_t* elem, float dx, float dz) {   // from Santa to the creature
+    if (g_atk < 1 || g_atk > 4 || !brain::Parries(Now(), g_swingPress, g_swingBefore)) return false;
+    float fx = 0.f, fz = 1.f;
+    const float l = std::sqrt(dx * dx + dz * dz);
+    if (g_atk < 3 && l > 0.3f && Facing(fx, fz) && (dx * fx + dz * fz) / l < 0.3f) return false;   // from behind
+    if (!creature_ai::SwingParry(elem)) return false;
+    game::Vec3 feet{};
+    if (game::GetPos(feet)) {
+        const float k = l > 0.05f ? std::min(1.f, l * 0.5f) / l : 0.f;
+        const game::Vec3 at{ feet.x + dx * k, feet.y + 1.f, feet.z + dz * k };
+        for (int i = 0; i < 6; ++i) {
+            const float a = float(i) * 1.0472f;
+            game::SpawnPresentSparkle({ at.x + std::cos(a) * 0.45f, at.y + 0.35f * std::sin(2.f * a), at.z + std::sin(a) * 0.45f }, i % 3);
+        }
+        audio::music::ArmPitch(1.9f);
+        game::PlaySound("Jumper_Action", &at, 1.0f);
+        audio::music::ArmPitch(1.3f);
+        game::PlaySound("Shoot_01", &at, 0.8f);
+        audio::music::DisarmPitch();
+    }
+    g_hitAt = Now();   // the hit stop
+    g_lungeLeft = 0.f;
+    return true;
 }
 
 // v17.1 Adventure: a hit that cost a heart pushes Santa away from what hit him.
@@ -1353,8 +1381,12 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     if (team::Protected()) return 1;
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
     if (creature_ai::Harmless(elem) || (!adventure::On() && adventure::Stunned(elem))) return 1;   // v20: staggered, or open after its strike
+    {   // v24
+        game::Vec3 me{};
+        if (game::GetPos(me) && TrySwingParry(elem, enemyPos[0] - me.x, enemyPos[2] - me.z)) return 1;
+    }
     // v19.3: he strikes first. The creature a swing is aimed at can't hurt him until the swing is through.
-    if (g_aimElem && (g_atk == 1 || g_atk == 2 || g_atk == 4) && SwingTime() <= adv::HitTo(g_atk) && elem == g_aimElem) return 1;
+    if (g_aimElem && !creature_ai::Unmoved(elem) && (g_atk == 1 || g_atk == 2 || g_atk == 4) && SwingTime() <= adv::HitTo(g_atk) && elem == g_aimElem) return 1;
     game::Vec3 feet{};
     if (team::BubbleAllowed() && Playing() && game::GetPos(feet)) {
         game::Vec3 safe = feet;
@@ -1587,6 +1619,7 @@ void AttackHits() {
         if (std::fabs(e.pos.y + yoff - (feet.y + 0.8f)) > 1.5f) return true;
         if (!spin && haveFacing && hd > 0.5f && (dx * fx + dz * fz) / hd < 0.5f) return true;   // 120 degrees in front
         const game::Vec3 at{ e.pos.x, e.pos.y + yoff, e.pos.z };
+        if (TrySwingParry(e.elem, dx, dz)) { g_swingHit.push_back(e.elem); return true; }   // v24: this swing turned it away, the next one hits
         if (!HitCreature(e.elem, e.flags, at, g_atk >= 4 ? 2 : 1)) return true;
         g_swingHit.push_back(e.elem);
         g_graceElem = e.elem;
@@ -1605,6 +1638,7 @@ void AttackHits() {
 void AttackFrame(bool held, bool airborne) {
     const bool press = held && !g_atkHeldPrev;
     g_atkHeldPrev = held;
+    if (press) { g_swingBefore = g_swingPress; g_swingPress = Now(); }
     if (!airborne) g_spinUsed = false;
     if (!SackOn()) { g_atk = 0; return; }
     const bool blocked = g_dodge || g_knockLeft > 0.f || OnLedge() || Pounding() || g_dash != DashState::None || g_exp == Exp::Slide || g_exp == Exp::WallRun;
@@ -1932,6 +1966,12 @@ AnimRequest GetAnimRequest() {
     return {};
 }
 
+int Noise() {
+    const double now = Now();
+    if (g_dash != DashState::None || g_atk != 0 || g_sprint.k > 1.2f || (g_landAt >= 0.0 && now - g_landAt < 0.3)) return 3;
+    if (!g_prevGround) return 2;
+    return g_groundSpeed < 0.3f ? 0 : g_groundSpeed < 0.42f * std::max(1.f, game::MoveSpeed()) ? 1 : 2;
+}
 Motion GetMotion() {
     return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
 }

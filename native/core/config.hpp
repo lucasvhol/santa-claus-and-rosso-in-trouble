@@ -91,7 +91,8 @@ struct ModConfig {
     int gift_finder_mode = 0;      // 0 hidden first (lonely presents away from the trails), 1 nearest
     bool checkpoint_travel = false; // Y / E at a reached checkpoint (or the level start): travel between them
     // v20 creatures (Creatures page).
-    int creature_ai = 1;           // 0 their own paths, 1 aggressive in Adventure, 2 in every mode
+    int creature_fight = 1;        // v24: 0 calm, 1 normal, 2 fierce (charges, combos, parried with a swing)
+    int creature_where = 0;        // 0 in Adventure, 1 in every mode
     float creature_speed = 1.0f;   // 1 .. 1.75 x, every mode
     int creature_sight = 1;        // 0 near, 1 normal, 2 far
     int creature_attackers = 1;    // at once: 1, 2, 0 = all

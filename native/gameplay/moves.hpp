@@ -39,6 +39,7 @@ AnimRequest GetAnimRequest();
 // v19: how Santa really moves now (the mod's own moves included), for the Enhanced animations.
 struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; };   // sprint: x the run speed
 Motion GetMotion();
+int Noise();                                // v24: 0 stands, 1 walks slowly, 2 runs, 3 dashes, sprints, lands or swings
 bool LedgeWall(float& x, float& z);          // v19.1 Adventure: on a ledge, the direction of its wall
 bool JumpHeld();
 void EndForBounce();                         // v18: a bounce off the partner ends a dash, a pound, a swing

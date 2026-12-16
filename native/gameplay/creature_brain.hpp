@@ -30,12 +30,30 @@ inline float Yaw(V d) {
 constexpr float kAlert = 0.4f, kWindup = 0.5f, kAim = 0.3f, kLunge = 0.4f, kRecover = 0.7f;
 constexpr float kLungeLen = 1.5f;
 constexpr float kHitStagger = 0.9f, kParryStagger = 1.2f;
+// v24 Fierce. All its numbers are here.
+constexpr float kChargeFrom = 7.5f, kChargeMin = 2.2f;         // m: from there down to this far out of reach
+constexpr float kChargeWarn = 0.6f, kChargeAim = 0.4f;         // s of warning, of them still turning
+constexpr float kChargeRest = 4.f, kChargePast = 1.5f;         // s between two; m it runs on past where he stood
+constexpr float kNextWindup = 0.42f;                           // the second and third strike of a combo
+constexpr float kOpen = 1.1f;                                  // after the last one
+constexpr float kSign = 0.15f;                                 // s before a strike starts: the sign to swing, from here it can be parried
+constexpr float kChargeSign = 0.35f;                           // ... before a charge arrives
+constexpr float kSwingStagger = 1.5f, kDizzy = 1.f, kFlinch = 0.4f, kFlinchRest = 2.f;
+constexpr float kParryWindow = 0.3f, kParryGap = 0.6f;         // s a swing parries for; s since the last press
 constexpr float kStep = 0.7f;                // m up or down between two points
 constexpr float kRest = 3.f;                 // s on its own path before it looks again
 
 // 1.4x its walk; the slow ones at least a threat, the fast ones no faster than they are.
 inline float ChaseSpeed(float walk) { return std::max(std::clamp(walk * 1.4f, 2.5f, 5.f), walk); }
 inline float LungeSpeed(float walk) { return std::clamp(ChaseSpeed(walk), 4.8f, 8.f); }
+inline float ChargeSpeed(float walk) { return std::clamp(ChaseSpeed(walk) * 1.9f, 6.5f, 9.5f); }
+// v24: how far Santa is heard, on every side, for how loud he is: 0 stands, 1 walks, 2 runs, 3 dashes, lands or swings.
+inline float HearAt(float sight, int noise, float reach) {
+    return std::max(reach + 1.f, noise <= 0 ? 0.f : noise == 1 ? reach + 1.2f : sight * (noise == 2 ? 0.6f : 0.8f));
+}
+// A press of the sack button parries only when the one before it is long enough ago.
+inline bool Parries(double now, double press, double before) { return press >= 0.0 && now - press <= kParryWindow && (before < 0.0 || press - before >= kParryGap); }
+inline int ComboOf(uint32_t id) { return id == 367 || id == 13 || id == 14 || id == 15 || id == 400 ? 3 : 2; }
 inline float SightOf(int setting) { return setting == 0 ? 6.f : setting == 2 ? 13.f : 9.f; }
 
 // Hits a creature takes in Adventure, by its id in elements.txt; everywhere else 1. `extra` = the Toughness setting.
@@ -63,11 +81,13 @@ struct Rules {
     bool on = true;
     float sight = 9.f;
     int attackers = 1;                       // at once; 0 = all
-    float Leash() const { return std::max(6.f, sight - 4.f); }   // m around its own path
+    int noise = -1;                          // HearAt; -1 = deaf
+    bool fierce = false;                     // v24: charges, combos, only a parry stops a strike
+    float Leash() const { return std::max(6.f, sight - 4.f) + (fierce ? 2.f : 0.f); }   // m around its own path
 };
 
-enum class St : uint8_t { Patrol, Alert, Chase, Windup, Lunge, Recover, Stagger, Return };
-enum class Cue : uint8_t { None, Notice, Warn, GaveUp, Home };
+enum class St : uint8_t { Patrol, Alert, Chase, Windup, Lunge, Recover, Stagger, Return, Charge };
+enum class Cue : uint8_t { None, Notice, Warn, GaveUp, Home, Charge, Strike, Wall };
 
 struct Body {
     St st = St::Patrol;
@@ -91,6 +111,11 @@ struct Body {
     V lungeTo;
     float staggerLen = 0.f, push = 0.f, knockT = 0.f;
     bool knocking = false;
+    int combo = 2, strikes = 0;              // v24: strikes in a row, and how many it has done
+    bool charging = false, signalled = false, open = false, wantWall = false;   // open: the next hit counts double
+    float chargeWait = 0.f, left = 0.f;      // s until it may charge again; m to go
+    float flinchWait = 0.f;                  // s until a hit makes it flinch again
+    V dir;
     V knockFrom, knockTo, away;
 };
 
@@ -107,10 +132,16 @@ struct Out {
 };
 
 inline bool Harmless(const Body& b) { return b.st == St::Stagger || b.st == St::Recover; }
-inline bool Danger(const Body& b) { return b.st == St::Windup || b.st == St::Lunge; }
+inline bool Danger(const Body& b) { return b.st == St::Windup || b.st == St::Lunge || b.st == St::Charge; }
+// v24: the moment a swing turns its strike away.
+inline bool Parryable(const Body& b) { return b.st == St::Lunge || ((b.st == St::Windup || b.st == St::Charge) && b.signalled); }
 
 inline void Set(Body& b, St st, int& active) {
-    const bool fights = st == St::Chase || st == St::Windup || st == St::Lunge;
+    const bool fights = st == St::Chase || st == St::Windup || st == St::Lunge || st == St::Charge;
+    if (!fights) b.strikes = 0;
+    if (st != St::Windup && st != St::Charge) b.charging = false;
+    if (st != St::Stagger) b.open = false;
+    b.signalled = false;
     if (b.token && !fights) { b.token = false; --active; }
     b.st = st;
     b.t = 0.f;
@@ -160,12 +191,22 @@ inline void Stagger(Body& b, V santa, float seconds, float push, int& active) {
     b.push = push;
 }
 
+// A hit it survived. Fierce: its strikes go on, and it flinches only now and then, so quick swings alone can't hold it.
+inline void TakeHit(Body& b, bool fierce, V santa, int& active) {
+    if (!fierce || b.st == St::Recover) { Stagger(b, santa, kHitStagger, 1.2f, active); return; }
+    if (Danger(b) || b.st == St::Stagger || b.flinchWait > 0.f) return;
+    b.flinchWait = kFlinchRest;
+    Stagger(b, santa, kFlinch, 0.6f, active);
+}
+
 // One frame. `reach` = the distance at which touching it hurts; `walk` = its own walking speed; prev / target / speed =
 // the game's values now (used when it leaves its path); `active` = how many attack at the moment.
 inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V prev, V target, float speed, int& active, float dt) {
     Out o;
     b.t += dt;
     b.rest = std::max(0.f, b.rest - dt);
+    b.chargeWait = std::max(0.f, b.chargeWait - dt);
+    b.flinchWait = std::max(0.f, b.flinchWait - dt);
     b.unseen = b.los ? 0.f : b.unseen + dt;
     const V to = HDir(b.pos, santa);
     const float d = HDist(b.pos, santa), dy = std::fabs(santa.y - b.pos.y);
@@ -191,7 +232,8 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
     case St::Patrol: {
         if (!r.on || b.rest > 0.f || !b.floorKnown || b.noFloor || !b.los || d > r.sight || dy > 2.5f) break;
         const V facing = HDir(prev, target);
-        const bool sees = HDist(prev, target) < 0.05f || facing.x * to.x + facing.z * to.z > 0.5f || d < reach + 1.f;
+        const bool sees = HDist(prev, target) < 0.05f || facing.x * to.x + facing.z * to.z > 0.5f || d < reach + 1.f ||
+                          (r.noise >= 0 && d < HearAt(r.sight, r.noise, reach));   // v24
         if (!sees || SegDist(santa, prev, target) > r.Leash() + 2.f || !Engage(b, prev, target, speed)) break;
         Set(b, St::Alert, active);
         hold(to, 0.5f);
@@ -211,12 +253,20 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
             break;
         }
         // A turn is taken from further out than where the others wait, or a lone one would wait for ever.
-        if (!b.token && d < reach + 2.6f && (r.attackers <= 0 || active < r.attackers)) { b.token = true; ++active; }
-        else if (b.token && d > reach + 4.f) { b.token = false; --active; }
+        if (!b.token && d < (r.fierce ? std::max(reach + 2.6f, kChargeFrom) : reach + 2.6f) && (r.attackers <= 0 || active < r.attackers)) { b.token = true; ++active; }
+        else if (b.token && d > (r.fierce ? std::max(reach + 4.f, kChargeFrom + 2.f) : reach + 4.f)) { b.token = false; --active; }
         if (b.token && d < reach + 0.9f && dy < 1.5f) {
             Set(b, St::Windup, active);
             hold(to, 2.2f);
             o.cue = Cue::Warn;
+            break;
+        }
+        if (r.fierce && b.token && b.chargeWait <= 0.f && b.los && d > reach + kChargeMin && d < kChargeFrom && dy < 1.f) {
+            Set(b, St::Windup, active);
+            b.charging = true;
+            b.chargeWait = kChargeRest;
+            hold(to, 2.6f);
+            o.cue = Cue::Charge;
             break;
         }
         if (b.hasWant && b.probed) {
@@ -234,13 +284,30 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         break;
     }
     case St::Windup: {
-        if (b.t < kAim) { hold(to, 2.2f); break; }
+        const float length = b.charging ? kChargeWarn : b.strikes > 0 ? kNextWindup : kWindup;
+        if (b.charging) {
+            if (b.t < kChargeAim) { hold(to, 2.6f); break; }
+            if (!b.hasWant) {
+                b.dir = to;
+                b.left = d + kChargePast;
+                Want(b, Add(b.pos, b.dir, 2.f));
+            }
+            hold(b.dir, 2.6f);
+            if (b.t < length) break;
+            const bool ok = b.probed && b.wantOk && onLeash(b.want);
+            const V go = b.want;
+            Set(b, ok ? St::Charge : St::Chase, active);
+            if (ok) { b.go = go; walkTo(b.go, ChargeSpeed(walk)); }
+            break;
+        }
+        if (r.fierce && !b.signalled && b.t >= length - kSign) { b.signalled = true; o.cue = Cue::Strike; }
+        if (b.t < length - (kWindup - kAim)) { hold(to, 2.2f); break; }
         if (!b.hasWant) {                    // from here the direction is fixed: step aside
             b.lungeTo = Add(b.pos, to, kLungeLen);
             Want(b, b.lungeTo);
         }
         hold(HDir(b.pos, b.lungeTo), 2.2f);
-        if (b.t < kWindup) break;
+        if (b.t < length) break;
         const bool ok = b.probed && b.wantOk && onLeash(b.want);
         const V go = b.want;
         Set(b, ok ? St::Lunge : St::Recover, active);
@@ -249,11 +316,41 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
     }
     case St::Lunge:
         walkTo(b.go, LungeSpeed(walk));
-        if (b.t >= kLunge || HDist(b.pos, b.go) < 0.1f) { Set(b, St::Recover, active); hold(to, 0.3f); }
+        if (b.t >= kLunge || HDist(b.pos, b.go) < 0.1f) {
+            const int done = b.strikes + 1;
+            if (r.fierce && done < b.combo && d < reach + 2.2f && dy < 1.5f) {   // v24: and again
+                Set(b, St::Windup, active);
+                b.strikes = done;
+                hold(to, 2.2f);
+                o.cue = Cue::Warn;
+            } else { Set(b, St::Recover, active); hold(to, 0.3f); }
+        }
         break;
+    case St::Charge: {   // v24: straight on, from one checked point to the next
+        const float v = ChargeSpeed(walk);
+        b.left -= v * dt;
+        const float ahead = (santa.x - b.pos.x) * b.dir.x + (santa.z - b.pos.z) * b.dir.z;
+        if (!b.signalled && ahead > 0.f && ahead - reach < v * kChargeSign) { b.signalled = true; o.cue = Cue::Strike; }
+        if (b.hasWant && b.probed) {
+            b.hasWant = false;
+            if (b.wantOk && onLeash(b.want)) b.go = b.want;
+            else if (HDist(b.pos, b.go) < 0.3f) {
+                const bool hitWall = b.wantWall;
+                if (hitWall) { Set(b, St::Stagger, active); b.away = { -b.dir.x, 0.f, -b.dir.z }; b.staggerLen = kDizzy; b.push = 0.f; o.cue = Cue::Wall; }
+                else Set(b, St::Recover, active);
+                hold(b.dir, 0.3f);
+                break;
+            }
+        }
+        if (b.left <= 0.f || b.t > 2.f) { Set(b, St::Recover, active); hold(b.dir, 0.3f); break; }
+        if (!b.hasWant && HDist(b.pos, b.go) < 1.6f) Want(b, Add(b.pos, b.dir, 2.6f));
+        if (HDist(b.pos, b.go) < 0.05f) hold(b.dir, 2.f);
+        else walkTo(b.go, v);
+        break;
+    }
     case St::Recover:
         hold(to, 0.3f);
-        if (b.t >= kRecover) Set(b, St::Chase, active);
+        if (b.t >= (r.fierce ? kOpen : kRecover)) Set(b, St::Chase, active);
         break;
     case St::Stagger:
         if (b.push > 0.f) {
@@ -313,7 +410,7 @@ template <class Ray> bool Probe(Body& b, V santa, float sight, Ray&& ray) {
     if (b.hasWant && !b.probed) {
         used = true;
         b.probed = true;
-        b.wantOk = false;
+        b.wantOk = b.wantWall = false;
         const V dir = HDir(b.pos, b.want);
         const float l = HDist(b.pos, b.want);
         float ground = b.pos.y - b.floorOff;
@@ -325,7 +422,7 @@ template <class Ray> bool Probe(Body& b, V santa, float sight, Ray&& ray) {
             if (std::fabs(y - ground) > kStep) return true;
             ground = y;
         }
-        if (l > 0.05f && ray(V{ b.pos.x, start + 0.9f, b.pos.z }, dir, l + 0.4f, hit) != 0) return true;   // a wall
+        if (l > 0.05f && ray(V{ b.pos.x, start + 0.9f, b.pos.z }, dir, l + 0.4f, hit) != 0) { b.wantWall = true; return true; }   // a wall
         b.wantOk = true;
         b.want.y = ground + b.floorOff;
     }

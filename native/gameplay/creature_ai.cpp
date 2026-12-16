@@ -1,6 +1,7 @@
 // See creature_ai.hpp.
 #include "gameplay/creature_ai.hpp"
 
+#include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
@@ -8,6 +9,7 @@
 #include "gameplay/adventure.hpp"
 #include "gameplay/coop.hpp"
 #include "gameplay/creature_brain.hpp"
+#include "gameplay/moves.hpp"
 
 #include <cmath>
 #include <cstdarg>
@@ -162,6 +164,28 @@ void Write(Slot& s, const brain::Out& o) {
         game::PlaySound("Goblin_Idle", &head, 0.9f);
         Log("%u warns at %.1f m (touch %.1f)", s.id, double(brain::HDist(s.b.pos, g_santa)), double(s.reach));
         break;
+    case brain::Cue::Charge:   // v24: a deeper call than a strike's
+        game::SpawnPresentSparkle(head, 2);
+        audio::music::ArmPitch(0.75f);
+        game::PlaySound("Goblin_Idle", &head, 1.0f);
+        audio::music::DisarmPitch();
+        Log("%u charges from %.1f m", s.id, double(brain::HDist(s.b.pos, g_santa)));
+        break;
+    case brain::Cue::Strike: {   // the sign to swing
+        game::SpawnPresentSparkle(head, 0);
+        game::SpawnPresentSparkle({ head.x, head.y + 0.3f, head.z }, 1);
+        audio::music::ArmPitch(1.6f);
+        game::PlaySound("Jumper_Action", &head, 0.9f);
+        audio::music::DisarmPitch();
+        break;
+    }
+    case brain::Cue::Wall:
+        game::SpawnPresentSparkle(head, 0);
+        audio::music::ArmPitch(0.5f);
+        game::PlaySound("Shoot_01", &head, 0.9f);
+        audio::music::DisarmPitch();
+        Log("%u ran into a wall", s.id);
+        break;
     case brain::Cue::GaveUp: Log("%u gives up", s.id); break;
     case brain::Cue::Home: Log("%u back on its path", s.id); break;
     default: break;
@@ -195,6 +219,7 @@ void Scan() {
         float rad = 1.f;
         game::ReadF(e.type + game::kTypeSphereRadius, rad);
         s.reach = std::clamp(rad + body, 0.6f, 4.5f);
+        s.b.combo = brain::ComboOf(id);
         s.b.pos = s.last = p;
         g_slots.push_back(s);
         return true;
@@ -221,7 +246,16 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_speedWait -= dtReal;
     ApplySpeed(together ? 1.f : std::clamp(c.creature_speed, 1.f, 1.75f), newLevel);
 
-    g_rules.on = !together && (c.creature_ai == 2 || (c.creature_ai == 1 && adventure::On()));
+    g_rules.on = !together && c.creature_fight != 0 && (c.creature_where == 1 || adventure::On());
+    g_rules.fierce = c.creature_fight == 2;
+    {   // v24: a loud moment is heard a little longer than it lasts
+        static int held = 0;
+        static double left = 0.0;
+        const int now = moves::Noise();
+        left -= dtReal;
+        if (now >= held || left <= 0.0) { held = now; left = 0.4; }
+        g_rules.noise = held;
+    }
     g_rules.sight = brain::SightOf(c.creature_sight);
     g_rules.attackers = c.creature_attackers;
     if (!g_rules.on && g_slots.empty()) return;
@@ -285,18 +319,37 @@ bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem));
 bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Harmless(s->b); }
 bool Danger(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Danger(s->b); }
 
+bool Fierce(uint8_t* elem) { return g_rules.on && g_rules.fierce && Find(elem); }
+bool Unmoved(uint8_t* elem) { const Slot* s = Find(elem); return s && g_rules.on && g_rules.fierce && brain::Danger(s->b); }
+bool TakeOpen(uint8_t* elem) {
+    Slot* s = Find(elem);
+    if (!s || s->b.st != brain::St::Stagger || !s->b.open) return false;
+    s->b.open = false;
+    return true;
+}
+bool SwingParry(uint8_t* elem) {
+    Slot* s = Find(elem);
+    if (!s || !g_rules.on || !g_rules.fierce || !brain::Parryable(s->b)) return false;
+    const bool charge = s->b.st == brain::St::Charge;
+    brain::Stagger(s->b, g_santa, brain::kSwingStagger, 0.8f, g_active);
+    s->b.open = true;
+    Log("%u parried with the sack%s", s->id, charge ? " out of its charge" : "");
+    return true;
+}
+
 bool Hit(uint8_t* elem) {
     Slot* s = Find(elem);
+    if (s && Unmoved(elem)) return true;   // v24: only a parry stops it
     V prev, target;
     float speed = 0.f;
     if (!s || !g_rules.on || !ReadV(elem + game::kElemPrev, prev) || !ReadV(elem + game::kElemTarget, target) || !game::ReadF(elem + game::kElemSpeed, speed) ||
         !brain::Engage(s->b, prev, target, speed)) return false;
-    brain::Stagger(s->b, g_santa, brain::kHitStagger, 1.2f, g_active);
+    brain::TakeHit(s->b, g_rules.fierce, g_santa, g_active);
     return true;
 }
 bool Parry(uint8_t* elem) {
     Slot* s = Find(elem);
-    if (!s || !(s->b.st == brain::St::Lunge || (s->b.st == brain::St::Windup && s->b.t > 0.35f))) return false;
+    if (!s || !(s->b.st == brain::St::Lunge || s->b.st == brain::St::Charge || (s->b.st == brain::St::Windup && !s->b.charging && s->b.t > 0.35f))) return false;
     brain::Stagger(s->b, g_santa, brain::kParryStagger, 0.8f, g_active);
     Log("%u parried", s->id);
     return true;

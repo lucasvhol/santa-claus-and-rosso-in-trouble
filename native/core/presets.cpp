@@ -47,6 +47,8 @@ bool Eq(float a, float b) { return std::fabs(a - b) < 0.005f; }
 
 } // namespace
 
+int Fight(int i) { return i == Find("Adventure") ? 2 : 1; }   // v24: Fierce
+
 int Count() { return kCount; }
 const wchar_t* Name(int i) { return i >= 0 && i < kCount ? kStyles[i].name : L"Custom"; }
 const wchar_t* Blurb(int i) { return i >= 0 && i < kCount ? kStyles[i].blurb : L"Your own mix"; }
@@ -96,7 +98,8 @@ void Apply(ModConfig& c, int i) {
     c.exp_low_gravity = s.lowGravity;
     c.exp_slide = s.slide;
     c.exp_wall_run = s.wallRun;
-    c.creature_ai = 1;   // v20: their own behaviour outside the Adventure mode
+    c.creature_fight = Fight(i);
+    c.creature_where = 0;   // v20: their own behaviour outside the Adventure mode
     c.creature_speed = 1.f;
     c.creature_sight = c.creature_attackers = 1;
     c.creature_tough = 0;
@@ -125,7 +128,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     is(c.exp_bunny_hop == s.hop && c.exp_wall_jump == s.wall && c.exp_ground_pound == s.pound && c.exp_super_bounce == s.superBounce &&
        c.exp_glide == s.glide && c.exp_low_gravity == s.lowGravity && c.exp_slide == s.slide && c.exp_wall_run == s.wallRun, L"Extra moves");
     is(c.stomp_kills == s.stomp, L"Bounce kills");
-    is(c.creature_ai == 1 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0, L"Creatures");
+    is(c.creature_fight == Fight(i) && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0, L"Creatures");
     is(c.gift_finder == (s.finder > 0) && (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)), L"Gift finder");
     is(c.checkpoint_travel == s.travel, L"Checkpoint travel");
     is(c.pit_rescue == s.pit, L"Pit rescue");

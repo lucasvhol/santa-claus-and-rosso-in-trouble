@@ -1252,8 +1252,8 @@ struct SimFoe {
     scit::gameplay::brain::Body b;
     scit::gameplay::brain::V pos, prev, target, way[2];
     float speed = 0.f, walk = 1.9f;
-    int warns = 0, lunges = 0;
-    float warnedAt = -1.f;
+    int warns = 0, lunges = 0, signs = 0, charges = 0, walls = 0;
+    float warnedAt = -1.f, signAt = -1.f, own = 0.f;
     scit::gameplay::brain::St last = scit::gameplay::brain::St::Patrol;
     void GameStep(float dt) {
         namespace br = scit::gameplay::brain;
@@ -1303,6 +1303,7 @@ int TestCreatures() {
     float clock = 0.f;
     const auto step = [&](SimFoe& f, const br::Rules& r, br::V santa) {
         f.GameStep(dt);
+        f.own += dt;
         f.b.pos = f.pos;
         const br::St before = f.b.st;
         const br::Out o = br::Tick(f.b, r, santa, reach, f.walk, f.prev, f.target, f.speed, active, dt);
@@ -1310,9 +1311,14 @@ int TestCreatures() {
         if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
         else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
         if (o.cue == br::Cue::Warn) { ++f.warns; f.warnedAt = clock; }
+        if (o.cue == br::Cue::Strike) { ++f.signs; f.signAt = f.own; }
+        if (o.cue == br::Cue::Charge) { ++f.charges; f.warnedAt = clock; }
+        if (o.cue == br::Cue::Wall) ++f.walls;
+        if (f.b.st == br::St::Charge && before != br::St::Charge && (before != br::St::Windup || clock - f.warnedAt < br::kChargeWarn - 0.05f)) bad = true;
         if (f.b.st == br::St::Lunge && before != br::St::Lunge) {
             ++f.lunges;
-            if (before != br::St::Windup || clock - f.warnedAt < br::kWindup - 0.05f) bad = true;   // never without its warning
+            if (before != br::St::Windup || clock - f.warnedAt < (r.fierce ? br::kNextWindup : br::kWindup) - 0.05f) bad = true;
+            if (r.fierce && f.own - f.signAt > br::kSign + 0.05f) bad = true;   // never without its warning
         }
         if (!floorAt(f.pos.x, f.pos.z) || std::fabs(f.pos.y) > 0.01f || (wall && f.pos.z > 3.9f)) bad = true;
         br::Probe(f.b, santa, r.sight, ray);
@@ -1388,21 +1394,149 @@ int TestCreatures() {
         CHECK(!bad);
         CHECK(limit == 0 ? most == 4 : most == limit);
     }
+    rules.attackers = 1;
+    {   // v24: heard from behind: it walks towards +x, he is at its back
+        CHECK(br::HearAt(9.f, 2, 1.9f) > 5.3f && br::HearAt(9.f, 3, 1.9f) > 7.1f && br::HearAt(9.f, 1, 1.9f) < 3.2f && br::HearAt(9.f, 0, 1.9f) < 3.f);
+        const auto notices = [&](float away, int noise, bool behindWall) {
+            SimFoe f = make(0.f, 1.9f);
+            br::Rules r;
+            r.noise = noise;
+            active = 0;
+            wall = behindWall;
+            const br::V at = behindWall ? br::V{ 0.3f, 0.f, 4.5f } : br::V{ f.pos.x - away, 0.f, 0.f };
+            bool seen = false;
+            for (int i = 0; i < 30; ++i) { step(f, r, at); seen = seen || f.b.engaged; }   // half a second: it doesn't turn round yet
+            wall = false;
+            return seen;
+        };
+        CHECK(!notices(4.5f, -1, false) && notices(4.5f, 2, false) && !notices(4.5f, 1, false) && !notices(4.5f, 0, false));
+        CHECK(!notices(6.3f, 2, false) && notices(6.3f, 3, false) && notices(3.f, 1, false) && !notices(0.f, 3, true));
+    }
+    {   // v24 Fierce
+        br::Rules fierce;
+        fierce.fierce = true;
+        CHECK(br::ComboOf(367) == 3 && br::ComboOf(14) == 3 && br::ComboOf(2) == 2);
+        for (float walk : { 1.2f, 1.9f, 6.f, 12.f }) {
+            SimFoe f = make(0.f, walk);
+            active = most = 0;
+            int row = 0, longest = 0, was = 0;
+            for (int i = 0; i < 1800; ++i) {
+                step(f, fierce, { 5.f, 0.f, 0.6f });
+                if (f.lunges > was) { was = f.lunges; longest = std::max(longest, ++row); }
+                if (f.b.st == br::St::Recover) row = 0;
+            }
+            CHECK(f.charges >= 1 && f.lunges >= 2 && longest == 2 && f.signs >= f.lunges && most == 1);
+            for (int i = 0; i < 2400; ++i) step(f, fierce, { 40.f, 0.f, 0.f });
+            CHECK(onPath(f) && active == 0);
+        }
+        CHECK(!bad);
+        // A charge: a step aside once it runs is enough, standing still is not.
+        for (int aside = 0; aside < 2; ++aside) {
+            SimFoe f = make(0.f, 1.9f);
+            active = 0;
+            br::V santa{ 6.5f, 0.f, 0.f };
+            float closest = 99.f;
+            bool ran = false;
+            for (int i = 0; i < 400 && !(ran && f.b.st != br::St::Charge); ++i) {
+                step(f, fierce, santa);
+                if (f.b.st != br::St::Charge) continue;
+                ran = true;
+                if (aside && santa.z < 3.f) santa.z += 6.9f * dt;
+                closest = std::min(closest, br::HDist(f.pos, santa));
+            }
+            CHECK(ran && (aside ? closest > reach : closest < reach));
+        }
+        // Into a wall it runs itself dizzy; over an edge never (`bad`).
+        {
+            SimFoe f = make(0.f, 1.9f);
+            active = 0;
+            br::V santa{ 0.f, 0.f, 3.8f };
+            wall = true;
+            fierce.noise = 3;
+            f.pos.z = f.prev.z = f.target.z = f.way[0].z = f.way[1].z = -2.f;
+            for (int i = 0; i < 600 && !f.walls; ++i) {
+                step(f, fierce, santa);
+                if (f.b.st == br::St::Charge) santa.x = 6.f;
+            }
+            CHECK(f.walls == 1 && f.b.st == br::St::Stagger && !bad);
+            wall = false;
+            fierce.noise = -1;
+        }
+        hole = true;
+        for (int run = 0; run < 12; ++run) {
+            SimFoe f = make(run % 3 == 0 ? 5.5f : run % 3 == 1 ? -5.5f : 0.f, run % 2 ? 1.9f : 6.f);
+            active = 0;
+            br::V santa{ 0.f, 0.f, 0.f };
+            for (int i = 0; i < 3000; ++i) {
+                if (i % 90 == 0) santa = { rnd(-11.f, 11.f), 0.f, rnd(-5.5f, 5.5f) };
+                step(f, fierce, santa);
+            }
+            CHECK(!bad);
+        }
+        hole = false;
+        for (int limit : { 1, 2 }) {
+            SimFoe f[4] = { make(0.f, 1.9f), make(1.f, 1.9f), make(-1.f, 1.9f), make(2.f, 1.9f) };
+            active = most = 0;
+            fierce.attackers = limit;
+            for (int i = 0; i < 1200; ++i) for (SimFoe& s : f) step(s, fierce, { 5.f, 0.f, 0.5f });
+            CHECK(!bad && most == limit);
+        }
+        fierce.attackers = 1;
+        for (int style = 0; style < 2; ++style) {   // hit every third of a second: Fierce strikes on, Normal can be held
+            SimFoe f = make(0.f, 1.9f);
+            fierce.fierce = style == 1;
+            active = 0;
+            for (int i = 0; i < 1200; ++i) {
+                step(f, fierce, { 5.f, 0.f, 0.6f });
+                if (i % 20 == 0 && f.b.engaged) br::TakeHit(f.b, fierce.fierce, { 5.f, 0.f, 0.6f }, active);
+            }
+            CHECK(style ? f.lunges >= 4 : f.lunges == 0);
+        }
+        // The parry: from the sign to the touch, not before and not after.
+        {
+            SimFoe f = make(0.f, 1.9f);
+            active = 0;
+            bool early = false, inTime = true, late = false;
+            for (int i = 0; i < 1200; ++i) {
+                step(f, fierce, { 5.f, 0.f, 0.6f });
+                const bool can = br::Parryable(f.b);
+                if (f.b.st == br::St::Windup && !f.b.signalled && can) early = true;
+                if (f.b.st == br::St::Lunge && !can) inTime = false;
+                if ((f.b.st == br::St::Recover || f.b.st == br::St::Chase || f.b.st == br::St::Stagger) && can) late = true;
+            }
+            CHECK(!early && inTime && !late);
+            CHECK(br::Parries(10.2, 10.0, 9.0) && !br::Parries(10.4, 10.0, 9.0) && !br::Parries(10.2, 10.0, 9.6) && br::Parries(10.1, 10.0, -1.0) && !br::Parries(10.0, -1.0, -1.0));
+            br::Set(f.b, br::St::Lunge, active);
+            br::Stagger(f.b, { 5.f, 0.f, 0.6f }, br::kSwingStagger, 0.8f, active);
+            f.b.open = true;
+            for (int i = 0; i < 80; ++i) step(f, fierce, { 5.f, 0.f, 0.6f });
+            CHECK(f.b.st == br::St::Stagger && f.b.open);
+            for (int i = 0; i < 20; ++i) step(f, fierce, { 5.f, 0.f, 0.6f });
+            CHECK(f.b.st != br::St::Stagger && !f.b.open);
+        }
+    }
+    {   // v24: older files
+        const auto file = [](int ai) { return scit::core::ParseConfigToml("[Gameplay]\ncreature_ai = " + std::to_string(ai) + "\n").config; };
+        CHECK(file(0).creature_fight == 0 && file(1).creature_fight == 1 && file(1).creature_where == 0 && file(2).creature_fight == 1 && file(2).creature_where == 1);
+        scit::core::ModConfig a;
+        scit::core::presets::Apply(a, scit::core::presets::Find("Adventure"));
+        CHECK(a.creature_fight == 2 && a.creature_where == 0 && a.santa_dash_style == 0);
+    }
     // Settings: saved, reset by every preset, counted by the guard.
     scit::core::ModConfig c;
-    CHECK(c.creature_ai == 1 && c.creature_speed == 1.f && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0);
-    c.creature_ai = 2; c.creature_speed = 1.75f; c.creature_sight = 2; c.creature_attackers = 0; c.creature_tough = 2;
+    CHECK(c.creature_fight == 1 && c.creature_where == 0 && c.creature_speed == 1.f && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0);
+    c.creature_fight = 2; c.creature_where = 1; c.creature_speed = 1.75f; c.creature_sight = 2; c.creature_attackers = 0; c.creature_tough = 2;
     c = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
-    CHECK(c.creature_ai == 2 && std::fabs(c.creature_speed - 1.75f) < 0.001f && c.creature_sight == 2 && c.creature_attackers == 0 && c.creature_tough == 2);
+    CHECK(c.creature_fight == 2 && c.creature_where == 1 && std::fabs(c.creature_speed - 1.75f) < 0.001f && c.creature_sight == 2 && c.creature_attackers == 0 && c.creature_tough == 2);
     scit::core::presets::Apply(c, 0);
-    CHECK(c.creature_ai == 1 && c.creature_speed == 1.f && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0);
+    CHECK(c.creature_fight == 1 && c.creature_where == 0 && c.creature_speed == 1.f && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0);
     CHECK(scit::core::presets::Detect(c) == 0);
     for (int k = 0; k < 3; ++k) {
         scit::core::ModConfig g;
         scit::core::presets::Apply(g, 0);
         g.gameplay_enabled = false;
         CHECK(scit::core::EvaluateLeaderboardCompatibility(g).leaderboard_compatible);
-        if (k == 0) g.creature_ai = 2; else if (k == 1) g.creature_speed = 1.25f; else g.creature_tough = 1;
+        if (k == 0) g.creature_where = 1; else if (k == 1) g.creature_speed = 1.25f; else g.creature_tough = 1;
         CHECK(!scit::core::EvaluateLeaderboardCompatibility(g).leaderboard_compatible && scit::core::presets::Detect(g) != 0);
     }
     return 0;

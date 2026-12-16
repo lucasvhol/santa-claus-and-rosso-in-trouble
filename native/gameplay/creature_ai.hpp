@@ -14,6 +14,11 @@ bool Harmless(uint8_t* elem);                        // staggered, or open after
 bool Danger(uint8_t* elem);                          // about to strike, or striking
 bool Hit(uint8_t* elem);                             // survived a hit: staggers. False = not a walker
 bool Parry(uint8_t* elem);                           // guarded against its strike
+// v24 Fierce
+bool Fierce(uint8_t* elem);                          // a walker in the Fierce style: no harmless moment after every hit
+bool Unmoved(uint8_t* elem);                         // its attack goes on when it is hit
+bool SwingParry(uint8_t* elem);                      // a well-timed swing: dizzy, the next hit counts double. False = not the moment
+bool TakeOpen(uint8_t* elem);                        // that next hit: true once
 void HurtSanta(uint8_t* elem);                       // it backs off for a moment
 
 } // namespace scit::gameplay::creature_ai

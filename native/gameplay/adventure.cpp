@@ -104,11 +104,11 @@ bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3&, bool dashi
     return true;
 }
 
-bool Strike(uint8_t* elem, const game::Vec3& at, int damage) {
+bool Strike(uint8_t* elem, const game::Vec3& at, int damage, bool twice, bool stuns) {
     Foe& f = g_foes[elem];
-    f.hits += On() ? damage : damage >= 3 ? 2 : 1;   // outside Adventure one hit is one hit (a ground pound two)
+    f.hits += (On() ? damage : damage >= 3 ? 2 : 1) * (twice ? 2 : 1);   // outside Adventure one hit is one hit (a ground pound two)
     if (f.hits < HitsOf(elem)) {
-        f.stunUntil = Now() + adv::kStun;
+        if (stuns) f.stunUntil = Now() + adv::kStun;
         return false;
     }
     g_foes.erase(elem);
