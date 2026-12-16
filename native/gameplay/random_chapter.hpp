@@ -18,6 +18,7 @@ namespace scit::gameplay::random_chapter {
 constexpr int kEpisode = 6;
 // v28: what a Hard chapter (1-5, 11-15) and its level (1-4) are called in the game's own windows.
 std::wstring HardChapterName(int id);
+std::string IdText(int id);   // for the log: "Hard chapter 2 (New)"
 std::wstring HardStageName(int id, int level);
 
 // Once at startup (exact build only): the renderer hook that gives each chapter's lightmap pages their own

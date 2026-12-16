@@ -529,6 +529,8 @@ std::wstring HardStatus(int c) {
 std::wstring HardThemeName(int c) { return scit::random::Theme(c, GameDir()).name; }
 std::wstring HardThemeBlurb(int c) { return scit::random::Theme(c, GameDir()).blurb; }
 
+std::string IdText(int id) { return HardName(id); }
+
 std::wstring HardChapterName(int id) {
     const std::string t = scit::random::HardChapterTitle(id);
     return t.empty() ? HardThemeName(id) : std::wstring(t.begin(), t.end());

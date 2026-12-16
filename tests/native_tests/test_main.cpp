@@ -1757,7 +1757,7 @@ int TestRandomV9() {
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }
-        CHECK(sr::HardChapterTitle(12) == "Ice" && sr::HardChapterTitle(2).empty());
+        CHECK(sr::HardChapterTitle(12) == "Frozen Wilds" && sr::HardChapterTitle(2).empty());
         CHECK(scit::core::ParseConfigToml("").config.chapter_levels == 0);
         c.chapter_levels = 2;
         CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == 2);

@@ -3,13 +3,15 @@
 ## Unreleased — v28: Hard chapters 2 to 5, and the chapter selection
 
 - **Sixteen new levels.** The Hard chapters are complete, each longer and busier than the one before:
-  - 2 **Ice**: The Frozen Falls, The Lake, Snowball Hill, The Carousel
-  - 3 **Lifts**: The Elevators, Two Ways, The Long Way Down, Four Floors
-  - 4 **Fortress**: The Outer Wall, The Long Bridge, The Courtyards, The Keep
-  - 5 **Trial**: The Machine, The Crater, Nothing Below, The Last Trial
+  - 2 **Frozen Wilds**: The Frozen Falls, The Lake, Snowball Hill, The Carousel
+  - 3 **Drifting Peaks**: The Elevators, Two Ways, The Long Way Down, Four Floors
+  - 4 **Winter Fortress**: The Outer Wall, The Long Bridge, The Courtyards, The Keep
+  - 5 **Fiery Trials**: The Machine, The Crater, Nothing Below, The Last Trial
 - **The chapter selection has the Hard levels in it.** The sixth row is now a switch, Levels: Original / Hard / Remix, and the
-  five chapters above it show and start that version. It remembers the choice.
-- **Stages go by their own names.** A Hard stage starts and ends with "The Lake" instead of "Hard" (Remix: "Blizzard").
+  five chapters above it show that version. Picking one opens the game's own Level 1 to 4 window for it, all four open.
+  It remembers the choice.
+- **Hard chapters have names like the original ones** (chapter 1 is Moonlit Towers) in the selection, the pause menu and the
+  level-completed window, instead of "Hard". The pause menu also names the level: "Level 2: The Lake".
 - Time Attack times of the new levels follow the real way, not the straight line. They were far too short on winding levels.
 
 ## Unreleased — v27: Hard levels of their own (chapter 1)

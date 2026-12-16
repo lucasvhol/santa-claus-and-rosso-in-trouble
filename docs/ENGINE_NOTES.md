@@ -159,8 +159,11 @@ Tools: `scit_level_tool plan <game> <chapter|file> <out|->`, `parts`, `dump`, an
 
 ## Texts and the chapter window (v28)
 The text table: desk->0x46E710(id at desk+0x298) gives it; +0x38 count, +0x60 `std::wstring[]` by string id (6-10 the chapters,
-11 our row, 89 "Level"). The stage-start window (0x43BBE0) and the stage-end window (0x43DB90) set text 0 to string 5 + episode;
-the calls at 0x43BCD3 and 0x43DC8F are redirected for the Hard stages' names. The chapter window (vtable 0x692764) names its
+11 our row, 89 "Level"). The pause menu (0x43BBE0) and the level-completed window (0x43DB90) set text 0 to string 5 + episode;
+the calls at 0x43BCD3 and 0x43DC8F are redirected for the Hard chapters' names, 0x43BD65 ("Level N", pause) for the level's.
+A chapter button (0xC) never reaches the desk: the chapter window's own OnCommand (vtable slot 1, 0x449100) locks itself and
+opens the level window at +0x78 (0x42B010(episode); names 2 title, 3-6 levels, 7-10 locks). A level there comes back to it as
+0xE (0-3), and it sends the desk 0xE with episode << 8 | level. The mod hooks that slot and opens the window as episode 6. The chapter window (vtable 0x692764) names its
 elements in order: 3-7 the chapters, 8-12 their locks, 13 our row; 0x448FA0 sets the locks from the savegame.
 
 ## Environment keys in level files (v12)

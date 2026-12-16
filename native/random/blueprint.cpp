@@ -988,7 +988,7 @@ unsigned HardFingerprint() {
 }
 
 std::string HardChapterTitle(int id) {
-    static const char* const names[] = { "Towers", "Ice", "Lifts", "Fortress", "Trial" };
+    static const char* const names[] = { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" };
     return id > kNewHard && id <= kNewHard + 5 && HardExists(id) ? names[id - kNewHard - 1] : "";
 }
 
