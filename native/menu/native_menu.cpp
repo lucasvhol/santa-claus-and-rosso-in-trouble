@@ -250,16 +250,22 @@ Row SpeedRow(core::ModConfig& c) {
                  c.santa_speed = k[size_t(std::clamp(i + dir, 0, int(k.size()) - 1))];
              } };
 }
-// v19.2: with the Adventure moves on, the rows they stand in for show On and keep the player's own choice for later.
-bool AdvMoves(const core::ModConfig& c) { return c.adventure_moves || c.game_mode == 4; }
-Row AdvCovers(const core::ModConfig& c, Row r) {
-    r.value = [&c, v = r.value] { return AdvMoves(c) ? OnOff(true) : v(); };
-    r.step = [&c, s = r.step](int dir) { if (!AdvMoves(c)) s(dir); };
+// v19.4: a part of the Adventure moves in force. The row it stands in for shows On and keeps the player's own choice.
+core::AdvParts AdvParts(const core::ModConfig& c) { return core::PartsOf(c, c.game_mode == 4); }
+Row AdvCovers(const core::ModConfig& c, bool core::AdvParts::*part, Row r) {
+    r.value = [&c, part, v = r.value] { return AdvParts(c).*part ? OnOff(true) : v(); };
+    r.step = [&c, part, s = r.step](int dir) { if (!(AdvParts(c).*part)) s(dir); };
+    return r;
+}
+Row AdvPart(const core::ModConfig& c, const wchar_t* label, bool& own, const wchar_t* on, const wchar_t* off) {
+    Row r{ label, [&c, &own] { return OnOff(own || c.game_mode == 4); }, [&c, &own](int) { if (c.game_mode != 4) own = !own; } };
+    r.visible = [&c] { return c.adventure_moves || c.game_mode == 4; };
+    r.help = [&c, &own, on, off] { return std::wstring(own || c.game_mode == 4 ? on : off); };
     return r;
 }
 Row MovementRow(core::ModConfig& c) {
-    return Choice(L"Movement", { L"Classic", L"3D analog" }, [&c] { return c.free_move || AdvMoves(c) ? 1 : 0; },
-                  [&c](int i) { if (!AdvMoves(c)) c.free_move = i == 1; });   // v19.1: Adventure always has it
+    return Choice(L"Movement", { L"Classic", L"3D analog" }, [&c] { return c.free_move || AdvParts(c).analog ? 1 : 0; },
+                  [&c](int i) { if (!AdvParts(c).analog) c.free_move = i == 1; });   // v19.1: Adventure always has it
 }
 Row FinderRow(core::ModConfig& c) {
     return Choice(L"Gift finder (LB/Tab)", { L"Off", L"Hidden first", L"Nearest" },
@@ -313,22 +319,28 @@ std::vector<Page> BuildPages() {
 
     // -- Moves --
     {
+        Page set{ L"Adventure moves", {} };   // v19.4: a page of its own, part by part
+        Row adv{ L"Adventure moves", [&c] { return OnOff(c.adventure_moves || c.game_mode == 4); }, [&c](int) {
+            if (c.game_mode == 4) return;
+            c.adventure_moves = !c.adventure_moves;
+            if (c.adventure_moves) c.santa_anims = true;   // they belong together; the Fun page can set them back
+        } };
+        set.rows.push_back(HelpFn(adv, [&c] {
+            return std::wstring(c.game_mode == 4 ? L"The Adventure mode always has all of them." : L"The moves of the Adventure mode in every other mode. Pick the parts below."); }));
+        set.rows.push_back(AdvPart(c, L"3D analog", c.adv_analog, L"Santa runs where the stick points.", L"Off: your own Movement setting counts."));
+        set.rows.push_back(AdvPart(c, L"Dash + sprint", c.adv_dash, L"Tap RB / Shift for a short dash, keep holding to sprint.", L"Off: your own Dash setting counts."));
+        set.rows.push_back(AdvPart(c, L"Ledge moves", c.adv_ledge, L"Hang, move along the edge, climb up and leap off.", L"Off: your own Ledge grab setting counts."));
+        set.rows.push_back(AdvPart(c, L"Sack swings + spin", c.adv_sack, L"X / F: three swings in a row, a spin in the air.", L"Off: your own Sack attack setting counts."));
+        p.push_back(std::move(set));
+    }
+    {
         Page pg{ L"Moves", {} };
-        {
-            Row adv{ L"Adventure moves", [&c] { return OnOff(AdvMoves(c)); }, [&c](int) {
-                if (c.game_mode == 4) return;
-                c.adventure_moves = !c.adventure_moves;
-                if (c.adventure_moves) c.santa_anims = true;   // they belong together; the Fun page can set them back
-            } };
-            pg.rows.push_back(HelpFn(adv, [&c] {
-                return std::wstring(c.game_mode == 4 ? L"The Adventure mode always has them." : L"The Adventure mode's running, dash, sprint, ledges and sack in every mode."); }));
-        }
         pg.rows.push_back(HelpFn(MovementRow(c), [&c] {
-            return std::wstring(AdvMoves(c) ? L"Adventure moves use 3D analog. Your own choice comes back without them."
-                                                 : L"Classic moves like the original game; 3D analog lets Santa walk at any angle."); }));
+            return std::wstring(AdvParts(c).analog ? L"Adventure moves use 3D analog. Your own choice comes back without it."
+                                                   : L"Classic moves like the original game; 3D analog lets Santa walk at any angle."); }));
         pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
-        pg.rows.push_back(HelpFn(AdvCovers(c, Toggle(L"Dash (RB/Shift)", c.dash_enabled)), [&c] {
-            return std::wstring(AdvMoves(c) ? L"Tap for a short dash, keep holding to sprint."
+        pg.rows.push_back(HelpFn(AdvCovers(c, &core::AdvParts::dash, Toggle(L"Dash (RB/Shift)", c.dash_enabled)), [&c] {
+            return std::wstring(AdvParts(c).dash ? L"Tap for a short dash, keep holding to sprint."
                                                  : L"A quick burst forward, on the ground and in the air."); }));
         pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
         p.push_back(std::move(pg));
@@ -389,12 +401,12 @@ std::vector<Page> BuildPages() {
         add(a, Help(Toggle(L"Glide (hold jump)", c.exp_glide), L"Hold jump while falling to float down slowly."), on);
         add(a, Help(Choice(L"Low gravity", { L"Off", L"Moon", L"Floaty" }, [&c] { return c.exp_low_gravity; }, [&c](int i) { c.exp_low_gravity = i; }),
                     L"Higher, longer jumps."), on);
-        add(a, Help(AdvCovers(c, Toggle(L"Ledge grab + climb", c.exp_ledge_grab)), L"Catch ledges you just miss and pull up."), on);
+        add(a, Help(AdvCovers(c, &core::AdvParts::ledge, Toggle(L"Ledge grab + climb", c.exp_ledge_grab)), L"Catch ledges you just miss and pull up."), on);
         p.push_back(std::move(a));
         Page b{ L"Extra moves", {} };
         add(b, Help(Toggle(L"Belly slide (B/Ctrl)", c.exp_slide), L"Slide on Santa's belly while running."), on);
         add(b, Help(Toggle(L"Wall run", c.exp_wall_run), L"Run along walls for a short way."), on);
-        add(b, Help(AdvCovers(c, Toggle(L"Sack attack (X/F)", c.exp_sack_attack)), L"Swing the sack to knock out creatures nearby."), on);
+        add(b, Help(AdvCovers(c, &core::AdvParts::sack, Toggle(L"Sack attack (X/F)", c.exp_sack_attack)), L"Swing the sack to knock out creatures nearby."), on);
         add(b, Help(Toggle(L"Move animations", c.move_anims), L"Animations made for the new moves."), on);
         p.push_back(std::move(b));
     }
@@ -489,7 +501,7 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Toggle(L"Presents left", c.present_tracker), L"How many presents are still hidden in the level."));
         Row cues = Toggle(L"Lock-on cues", c.lock_cues);
         cues.visible = [&c] { return c.game_mode == 4; };
-        pg.rows.push_back(Help(cues, L"Marks the creature to lock onto, rings the locked one and warns in red."));
+        pg.rows.push_back(Help(cues, L"Marks the creature you would lock onto, and the pointer warns in red."));
         pg.rows.push_back(Help(Toggle(L"Level timer", c.practice_mode), L"A clock for the current level."));
         pg.rows.push_back(Help(Toggle(L"FPS counter", c.show_fps_counter), L"Frames per second."));
         pg.rows.push_back(Help(Toggle(L"Frame time graph", c.show_frametime_graph), L"A small graph of how smoothly frames arrive."));
@@ -624,7 +636,7 @@ std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
             { L"Play style", L"Presets, game modes and restarting the level.", {} },
-            { L"Moves", L"Santa's speed and dash, and extra moves: wall jumps, glide and more.", {} },
+            { L"Moves", L"The Adventure moves for every mode, speed, dash and extra moves.", {} },
             { L"Helpers", L"Gift finder, checkpoint travel and other help.", {} },
             { L"Fun", L"Suit colours and the present combo. Only for looks and laughs.", {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {} },
@@ -633,7 +645,7 @@ std::vector<Category>& Categories() {
             { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op", L"Co-op style" } };
+            { L"Play style" }, { L"Adventure moves", L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op", L"Co-op style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1464,7 +1476,7 @@ std::vector<MenuText> AllTexts() {
         out.push_back({ MenuText::List, c.name });
         out.push_back({ MenuText::Help, c.blurb });
         for (int pi : c.pages)
-            out.push_back({ MenuText::Title, c.pages.size() > 1 ? std::wstring(Pages()[size_t(pi)].name) + L"  3/3" : std::wstring(Pages()[size_t(pi)].name) });
+            out.push_back({ MenuText::Title, c.pages.size() > 1 ? std::wstring(Pages()[size_t(pi)].name) + L"  4/4" : std::wstring(Pages()[size_t(pi)].name) });
     }
     for (bool pad : { false, true })
         for (bool flag : { false, true }) {

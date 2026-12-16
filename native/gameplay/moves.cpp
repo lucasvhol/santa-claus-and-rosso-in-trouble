@@ -100,6 +100,13 @@ bool g_dashHeldPrev = false, g_finderHeldPrev = false;
 bool g_jumpHeld = false;
 bool g_forwardHeld = false;
 
+// v19.4: the Adventure moves in force, part by part.
+core::AdvParts Parts() { return game::InLevel() ? core::PartsOf(Cfg(), adventure::On()) : core::AdvParts{}; }
+bool AdvDash() { return Parts().dash; }
+bool AdvLedge() { return Parts().ledge; }
+bool AdvSack() { return Parts().sack; }
+
+double g_jumpPressAt = -1.0;
 // ---- dash state ----------------------------------------------------------------------------------------
 enum class DashState { None, Ground, Air };
 DashState g_dash = DashState::None;
@@ -118,9 +125,9 @@ uint32_t g_dashes = 0;
 
 void EndDash(const char* why) {
     if (g_dash == DashState::None) return;
-    if (g_dashes <= 20) Log(LogLevel::Info, "dash end (%s) after %.2f s", why, double(g_dashTime));
+    if (g_dashes <= 20) Log(LogLevel::Info, "dash end (%s) after %.2f s%s", why, double(g_dashTime), Now() - g_jumpPressAt < 0.3 && g_jumpPressAt >= 0.0 ? ", jump pressed" : "");
     g_dash = DashState::None;
-    g_cooldown = AdventureMoves() ? adv::kDashWait : kDashCooldown;
+    g_cooldown = AdvDash() ? adv::kDashWait : kDashCooldown;
 }
 
 void ResetDash() {
@@ -175,7 +182,6 @@ int g_hopChain = 0;
 bool g_prevGround = true;
 float g_groundSpeed = 0.f;      // v19: m/s Santa is moved at, boards not counted
 double g_poundLandAt = -1.0;
-double g_jumpPressAt = -1.0;
 bool g_jumpHeldPrev = false, g_poundHeldPrev = false;
 uint32_t g_expLogs = 0;
 constexpr float kKickOut = 5.0f;           // m/s away from the wall
@@ -193,7 +199,7 @@ void SetExp(Exp e) {
     g_stateAt = Now();
 }
 
-core::ActiveMoves Active() { return core::ResolveMoves(Cfg(), AdventureMoves()); }
+core::ActiveMoves Active() { return core::ResolveMoves(Cfg(), Parts()); }
 bool ExpOn() { return Active().experimental; }
 // v8: Creature Slayer / Hunt + Slay make the sack attack and bounce kills rules of the mode.
 bool SlayerMode() { const int m = Cfg().game_mode; return m == 1 || m == 2; }
@@ -291,7 +297,7 @@ void StartDash(bool ground) {
     g_dashTime = 0.f;
     g_dashFloor = {};
     g_dashLimit = ground ? kDashMaxTime : kAirDashTime;
-    if (AdventureMoves()) g_dashLimit = adv::DashTime(game::MoveSpeed() * kDashSpeedMul);   // v19.1: always the same short way
+    if (AdvDash()) g_dashLimit = adv::DashTime(game::MoveSpeed() * kDashSpeedMul);   // v19.1: always the same short way
     g_sprint.Stop();
     g_dashReleased = false;
     g_dashX = g_dashZ = 0.f;
@@ -573,8 +579,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         if (!board) g_board.shape = nullptr;
         boardSnap = board && !(st.isMovingUp || disp->y > 0.f);
     }
-    const auto& c = Cfg();
-    const bool on = c.gameplay_enabled && c.dash_enabled;
+    const bool on = Active().dash_enabled;
     float fx = 0.f, fz = 0.f;
     const bool haveFacing = Facing(fx, fz);
     const float speed = game::MoveSpeed() * kDashSpeedMul;
@@ -615,16 +620,17 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             }
         }
     }
-    const bool advOn = AdventureMoves();
+    const bool advOn = AdvDash(), advLedge = AdvLedge();
     if (!advOn) g_sprint = {};
     else if (g_dash == DashState::None) g_sprint.Step(g_dashButton, g_forwardHeld, airborne, dt);
     const float stickK = analog::SpeedScale() * (g_guard ? lockm::kGuardSpeed : 1.f);
     // v19.1 Adventure, on the ground: up a low block he pushes against, and turning around to catch an edge he walks off.
-    if (advOn && rays && xc.exp_ledge_grab && !airborne && !board && g_exp == Exp::None && g_dash == DashState::None && g_sprint.k < 1.05f &&
+    if (advLedge && rays && xc.exp_ledge_grab && !airborne && !board && g_exp == Exp::None && g_dash == DashState::None && g_sprint.k < 1.05f &&
         g_atk == 0 && !g_dodge && !g_dodgeReq && g_knockLeft <= 0.f && g_lungeLeft <= 0.f && !lock::Held() && !team::Down() &&
         Now() >= g_ledgeCooldownUntil) {
         float sx = 0.f, sz = 0.f;
         analog::StickWorld(sx, sz);
+        if (!analog::Active()) { sx = fx; sz = fz; }   // v19.4: classic movement, "forward" is where he faces
         const bool ahead = g_forwardHeld && sx * fx + sz * fz > 0.2f;
         const float horiz = std::sqrt(d.x * d.x + d.z * d.z);
         ledge::Edge e;
@@ -773,7 +779,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         g_dashJump = false;
         d.x = d.z = 0.f;
         g_shimmyWay = 0;
-        if (advOn && rays) {   // v19.1: close to the wall, and along the edge while it goes on
+        if (advLedge && rays) {   // v19.1: close to the wall, and along the edge while it goes on
             ledge::Edge here, next;
             const float rightX = g_toWallZ, rightZ = -g_toWallX;
             const bool found = ledge::Find(self, feet.x, feet.y, feet.z, g_toWallX, g_toWallZ, { 1.f, 1.f, 2.4f }, here) &&
@@ -1524,9 +1530,9 @@ void StartAttack(int kind) {
     g_hitAt = -1.0;
     g_aimElem = nullptr;
     g_diveLanded = false;
-    g_atkLen = kind == 5 ? kDiveMax : kind >= 3 ? kSpinLen : AdventureMoves() ? adv::kSwingLen : kSwipeLen;
+    g_atkLen = kind == 5 ? kDiveMax : kind >= 3 ? kSpinLen : AdvSack() ? adv::kSwingLen : kSwipeLen;
     g_swingHit.clear();
-    if (kind != 3 && kind != 5 && AdventureMoves()) SoftAim();
+    if (kind != 3 && kind != 5 && AdvSack()) SoftAim();
     g_atkQueued = false;
     if (kind == 3 || kind == 5) g_spinUsed = true;
     game::Vec3 feet{};
@@ -1544,7 +1550,7 @@ void AttackHits() {
     float fx = 0.f, fz = 1.f;
     if (!game::GetPos(feet)) return;
     const bool haveFacing = Facing(fx, fz);
-    const float reach = adv::Reach(g_atk, AdventureMoves());
+    const float reach = adv::Reach(g_atk, AdvSack());
     game::ForEachElement([&](const game::Element& e) {
         if (!lock::IsTarget(e)) return true;
         float yoff = 0.f, rad = 0.5f;
@@ -1587,10 +1593,10 @@ void AttackFrame(bool held, bool airborne) {
             return;
         }
         const double t = SwingTime();
-        if (press && (g_atk == 1 || (g_atk == 2 && AdventureMoves())) && t > 0.35 * g_atkLen) g_atkQueued = true;
+        if (press && (g_atk == 1 || (g_atk == 2 && AdvSack())) && t > 0.35 * g_atkLen) g_atkQueued = true;
         AttackHits();
         // v19.3: the follow-through gives way to the next swing or a jump.
-        const bool cut = AdventureMoves() && g_atk != 3 && t >= double(adv::kSwingCut * g_atkLen) && (airborne || g_atkQueued);
+        const bool cut = AdvSack() && g_atk != 3 && t >= double(adv::kSwingCut * g_atkLen) && (airborne || g_atkQueued);
         if (t >= g_atkLen || cut) {
             const int next = !g_atkQueued || airborne ? 0 : g_atk == 1 ? 2 : 4;
             g_atk = 0;
@@ -1671,7 +1677,7 @@ void OnSchemeInput(uint32_t* out) {
     // Dash
     const bool airborne = AirTime() > 0.f;
     if (!airborne && g_wasAirborne) {
-        if (g_airDashUsed && dashHeld && AdventureMoves()) g_sprint.on = true;   // v19.1: held through the landing
+        if (g_airDashUsed && dashHeld && AdvDash()) g_sprint.on = true;   // v19.1: held through the landing
         g_airDashUsed = false;
         g_dashJump = false;
     }
@@ -1754,7 +1760,7 @@ bool OnJumpPress() {
     if (g_exp == Exp::Hang) {
         float sx = 0.f, sz = 0.f;
         analog::StickWorld(sx, sz);
-        if (AdventureMoves() && sx * g_toWallX + sz * g_toWallZ < -0.4f) {   // v19.1: away from the wall, a jump's height
+        if (AdvLedge() && sx * g_toWallX + sz * g_toWallZ < -0.4f) {   // v19.1: away from the wall, a jump's height
             g_ledgeCooldownUntil = Now() + 0.5;
             g_kickX = -g_toWallX;
             g_kickZ = -g_toWallZ;
@@ -1899,7 +1905,7 @@ Motion GetMotion() {
     return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
 }
 bool LedgeWall(float& x, float& z) {
-    if (!OnLedge() || !AdventureMoves()) return false;
+    if (!OnLedge() || !AdvLedge()) return false;
     x = g_toWallX;
     z = g_toWallZ;
     return true;
@@ -1936,6 +1942,11 @@ void OffTrailPresents(std::vector<uint8_t*>& out) {
 }
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
 
-bool AdventureMoves() { return adventure::On() || (Cfg().adventure_moves && game::InLevel()); }
+bool AdvAnalog() { return Parts().analog; }
+WORD HiddenPadButtons() {
+    if (!Playing()) return 0;
+    const auto m = Active();
+    return adv::HiddenJumpButtons(m.dash_enabled, m.exp_ground_pound || m.exp_slide || OnLedge(), Cfg().gameplay_enabled && Cfg().gift_finder);
+}
 
 } // namespace scit::gameplay::moves

@@ -45,6 +45,12 @@ inline float PushAlong(float px, float pz, float ax, float az, float bx, float b
 }
 
 // v19.1: the dash is a short dodge (the other modes keep theirs), holding the button goes on as a sprint.
+// v19.4: the game takes A, B, LB and RB as jump (its table at 0x6901F8). The ones a move of the mod is on are kept
+// from it, or every dash would be a jump as well. A always jumps. (XInput bits.)
+inline uint16_t HiddenJumpButtons(bool dash, bool pound, bool finder) {
+    return uint16_t((dash ? 0x0200 : 0) | (pound ? 0x2000 : 0) | (finder ? 0x0100 : 0));
+}
+
 constexpr float kDashDist = 3.f;       // m, on the ground and in the air
 constexpr float kDashSafe = 0.2f;      // s of it nothing hurts him
 constexpr float kDashWait = 0.5f;      // s before the next

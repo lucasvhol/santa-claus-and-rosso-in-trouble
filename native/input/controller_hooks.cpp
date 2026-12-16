@@ -75,7 +75,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             if (dwUserIndex == 0) gameplay::GameplayQol::Instance().FilterPad(pState->Gamepad.wButtons);
             // B that opened / closed the Mod Options window never reaches the game's own menus.
             if (menu::SwallowBack()) pState->Gamepad.wButtons &= ~XINPUT_GAMEPAD_B;
-            if (dwUserIndex == 0) pState->Gamepad.wButtons &= ~gameplay::travel::HiddenPadButtons();
+            if (dwUserIndex == 0) pState->Gamepad.wButtons &= ~(gameplay::travel::HiddenPadButtons() | gameplay::moves::HiddenPadButtons());
             // v17.2 Adventure: LT is lock-on and RT guard; the game would walk back / run forward with them.
             if (dwUserIndex == 0 && gameplay::adventure::On()) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
         }

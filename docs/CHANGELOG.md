@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — v19.4: the dash really fixed, Adventure moves part by part, a lock-on pointer
+
+- Fixed: on a controller a dash on the ground was also a jump, which ended it after 0.03 s. The game itself jumps with A, B,
+  LB and RB. In a level it no longer sees RB while the dash is on, B while ground pound or belly slide is on, and LB while the
+  gift finder is on. A always jumps; with the move off its button jumps as in the original.
+- Fixed: with Adventure moves on and the player's own dash off (Classic), a dash was stopped at once.
+- Moves: **Adventure moves** has its own page. The switch brings the whole set; 3D analog, Dash + sprint, Ledge moves and
+  Sack swings + spin can each be turned off, which brings back the player's own setting for it. The Adventure mode has all four.
+- Lock-on: a gold pointer of its own over the creature (red before it strikes) instead of the gift finder's arrow. The ring on
+  the floor is gone.
+
 ## Unreleased — v19.3: a better sack
 
 In Adventure and with Adventure moves on:
@@ -25,8 +36,8 @@ Wherever the sack is used:
 - Fixed: the lock-on arrow, ring and preview (and the ghost, partner and bubble markers) often never showed. The mod
   searched the game's shader uploads for the camera and found none; it now takes the camera from the game's renderer.
   The sparkles at the start of a level that came with the search are gone.
-- Fixed: a ground dash in Adventure broke off after 0.03 s when the floor contact was missed for one step. It ends early
-  only for a jump or after 0.1 s without floor, in every mode.
+- A ground dash ends early only for a jump or after 0.1 s without floor, in every mode. (This was meant to fix the dash that
+  broke off after 0.03 s, but did not: see v19.4.)
 - The creature count, heart pieces left and the Time Attack clock are one line at the top centre; the gift finder and the
   present combo make room. "Presents left" and "Level timer" use the game's font without the dark box.
 

@@ -87,6 +87,8 @@ struct ModConfig {
     int gift_finder_mode = 0;      // 0 hidden first (lonely presents away from the trails), 1 nearest
     bool checkpoint_travel = false; // Y / E at a reached checkpoint (or the level start): travel between them
     bool adventure_moves = false;  // v19.2: the Adventure mode's movement, dash, ledges and sack in every mode
+    // v19.4: the parts of that set, each with its own switch (only looked at while it is on).
+    bool adv_analog = true, adv_dash = true, adv_ledge = true, adv_sack = true;
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
     // Experimental moves (Experimental page). Nothing below runs unless `experimental` is on.
     bool experimental = false;
@@ -163,22 +165,34 @@ struct ModConfig {
     bool allow_unverified_fps = false;
 };
 
-// v19.2: the moves in force. `adventure`: the Adventure moves are on (the mode, or the setting) and stand in for
-// the player's own dash, ledge and sack switches, which stay as they are in the file.
+// v19.4: which Adventure moves are in force: all of them in the Adventure mode, elsewhere the ones switched on.
+struct AdvParts {
+    bool analog = false, dash = false, ledge = false, sack = false;
+    bool Any() const { return analog || dash || ledge || sack; }
+};
+inline AdvParts PartsOf(const ModConfig& c, bool adventureMode) {
+    if (adventureMode) return { true, true, true, true };
+    if (!c.adventure_moves) return {};
+    return { c.adv_analog, c.adv_dash, c.adv_ledge, c.adv_sack };
+}
+
+// v19.2: the moves in force. The Adventure parts stand in for the player's own dash, ledge and sack switches,
+// which stay as they are in the file.
 struct ActiveMoves {
     bool gameplay_enabled = false, dash_enabled = false, experimental = false;
     int exp_bunny_hop = 0, exp_low_gravity = 0;
     bool exp_wall_jump = false, exp_ground_pound = false, exp_super_bounce = false, exp_glide = false;
     bool exp_ledge_grab = false, exp_slide = false, exp_wall_run = false, exp_sack_attack = false;
 };
-inline ActiveMoves ResolveMoves(const ModConfig& c, bool adventure) {
+inline ActiveMoves ResolveMoves(const ModConfig& c, const AdvParts& adv) {
     ActiveMoves m;
     if (c.gameplay_enabled && c.experimental)
         m = { true, false, true, c.exp_bunny_hop, c.exp_low_gravity, c.exp_wall_jump, c.exp_ground_pound, c.exp_super_bounce,
               c.exp_glide, c.exp_ledge_grab, c.exp_slide, c.exp_wall_run, c.exp_sack_attack };
-    m.gameplay_enabled = c.gameplay_enabled || adventure;
-    m.dash_enabled = (c.gameplay_enabled && c.dash_enabled) || adventure;
-    if (adventure) m.experimental = m.exp_ledge_grab = m.exp_sack_attack = true;
+    m.gameplay_enabled = c.gameplay_enabled || adv.Any();
+    m.dash_enabled = (c.gameplay_enabled && c.dash_enabled) || adv.dash;
+    if (adv.ledge) m.experimental = m.exp_ledge_grab = true;
+    if (adv.sack) m.experimental = m.exp_sack_attack = true;
     return m;
 }
 

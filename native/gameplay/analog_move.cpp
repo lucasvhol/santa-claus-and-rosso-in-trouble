@@ -89,7 +89,8 @@ void Frame() {
     float yaw = 0.f, death = -1.f, air = 0.f;
     game::Vec3 p{};
     const bool locked = lock::Held();
-    const bool can = ((c.gameplay_enabled && c.free_move) || locked || moves::AdventureMoves()) && game::InLevel() && !game::Paused() && !menu::IsOpen() && pl &&
+    float ledgeX = 0.f, ledgeZ = 0.f;   // v19.4: on a ledge as well, its moves need to know where the stick points
+    const bool can = ((c.gameplay_enabled && c.free_move) || locked || moves::AdvAnalog() || moves::LedgeWall(ledgeX, ledgeZ)) && game::InLevel() && !game::Paused() && !menu::IsOpen() && pl &&
                      game::ReadF(pl + game::kPlayerYaw, yaw) && game::GetPos(p) && game::ReadF(pl + game::kPlayerDeath, death) && death < 0.f;
     g_forward = false;
     if (!can) {

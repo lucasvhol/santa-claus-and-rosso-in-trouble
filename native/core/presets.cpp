@@ -80,6 +80,7 @@ void Apply(ModConfig& c, int i) {
     c.exp_sack_attack = s.sack;
     c.experimental = s.hop || s.wall || s.pound || s.superBounce || s.glide || s.lowGravity || s.ledge || s.slide || s.wallRun || s.sack;
     c.santa_anims = i != 0;   // v19; not part of what makes a style (see Detect)
+    c.adv_analog = c.adv_dash = c.adv_ledge = c.adv_sack = true;   // v19.4: the whole set again
     // Classic is the original game in every way: tank controls, the game's soundtrack.
     if (i == 0) {
         c.free_move = false;

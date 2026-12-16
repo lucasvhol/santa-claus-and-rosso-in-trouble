@@ -30,9 +30,7 @@ struct View {
     int left = 0, total = 0;                  // hits
     bool danger = false;                      // it is about to strike
     bool next = false;                        // v19.1: not locked yet, the creature a press would take
-    bool ring = false;                        // a ring on the floor under it
-    game::Vec3 foot{};
-    float radius = 0.8f, age = 10.f;          // m; s since the lock (the ring closes in)
+    float age = 10.f;                         // s since the lock (the pointer drops in)
     float hint = 0.f;                         // "LT: lock on", 0..1
     bool pad = true;
 };

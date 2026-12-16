@@ -27,6 +27,7 @@
 #include "game/game_api.hpp"
 #include <string>
 #include <windows.h>
+#include <Xinput.h>
 #include <cmath>
 #include "core/aob_scanner.hpp"
 #include "core/config.hpp"
@@ -974,19 +975,42 @@ int TestStylesV7() {
     CHECK(std::wstring(ps::Blurb(-1)) == L"Your own mix");
     {   // v19.2: the Adventure moves in every mode
         using scit::core::ResolveMoves;
+        using scit::core::PartsOf;
         scit::core::ModConfig c;
-        auto m = ResolveMoves(c, false);
+        auto m = ResolveMoves(c, PartsOf(c, false));
         CHECK(!m.gameplay_enabled && !m.dash_enabled && !m.experimental && !m.exp_ledge_grab && !m.exp_sack_attack);
         CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
         c.adventure_moves = c.santa_anims = true;
         CHECK(ps::Detect(c) == 0 && !scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
         CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.adventure_moves);
         c.exp_glide = true;                                            // its page is off: stays off
-        m = ResolveMoves(c, true);
+        m = ResolveMoves(c, PartsOf(c, false));
         CHECK(m.dash_enabled && m.experimental && m.exp_ledge_grab && m.exp_sack_attack && !m.exp_glide && !m.exp_wall_jump);
         CHECK(!c.dash_enabled && !c.exp_ledge_grab && !c.exp_sack_attack && !c.free_move);   // the player's own are untouched
         c.gameplay_enabled = c.experimental = true;
-        CHECK(ResolveMoves(c, true).exp_glide && ResolveMoves(c, false).exp_glide && !ResolveMoves(c, false).dash_enabled);
+        CHECK(ResolveMoves(c, PartsOf(c, false)).exp_glide && ResolveMoves(c, {}).exp_glide && !ResolveMoves(c, {}).dash_enabled);
+        for (int bits = 0; bits < 32; ++bits) {   // v19.4: every mix of the parts, over the player's own switches off and on
+            scit::core::ModConfig k;
+            const bool own = (bits & 16) != 0;
+            k.gameplay_enabled = k.experimental = k.dash_enabled = k.exp_ledge_grab = k.exp_sack_attack = own;
+            k.adventure_moves = true;
+            k.adv_analog = bits & 1; k.adv_dash = bits & 2; k.adv_ledge = bits & 4; k.adv_sack = bits & 8;
+            k = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k)).config;
+            const auto p = PartsOf(k, false);
+            CHECK(p.analog == !!(bits & 1) && p.dash == !!(bits & 2) && p.ledge == !!(bits & 4) && p.sack == !!(bits & 8));
+            const auto r = ResolveMoves(k, p);
+            CHECK(r.dash_enabled == (own || p.dash) && r.exp_ledge_grab == (own || p.ledge) && r.exp_sack_attack == (own || p.sack) && !r.exp_slide);
+            const auto a = PartsOf(k, true);
+            CHECK(a.analog && a.dash && a.ledge && a.sack);   // the mode has them all
+            k.adventure_moves = false;
+            CHECK(!PartsOf(k, false).Any());
+            ps::Apply(k, 0);
+            CHECK(!k.adventure_moves && k.adv_analog && k.adv_dash && k.adv_ledge && k.adv_sack);
+        }
+        namespace av = scit::gameplay::adv;
+        CHECK(av::HiddenJumpButtons(false, false, false) == 0 && av::HiddenJumpButtons(true, true, true) == 0x2300);
+        CHECK(av::HiddenJumpButtons(true, false, false) == XINPUT_GAMEPAD_RIGHT_SHOULDER && av::HiddenJumpButtons(false, true, false) == XINPUT_GAMEPAD_B &&
+              av::HiddenJumpButtons(false, false, true) == XINPUT_GAMEPAD_LEFT_SHOULDER);
         ps::Apply(c, 0);
         CHECK(!c.adventure_moves && !c.santa_anims && ps::Detect(c) == 0);
         for (int i = 1; i < ps::Count(); ++i) { ps::Apply(c, i); c.adventure_moves = true; CHECK(ps::Detect(c) == i); }

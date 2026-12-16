@@ -229,6 +229,12 @@ special idles), +0xA98 counts down to idling, +0xA9C / +0xAA0 time the special i
 A clip lent to table entry 5 during the call is therefore started, blended and left again by the game itself; the entry
 is put back right after the call. Start (0x4897C0) blends exactly two clips, so quick changes in a row would pop.
 
+## Jump buttons (v19.4)
+- The pad scheme (0x42B740) jumps on any of four buttons, table at 0x6901F8: 0xC, 0xD, 0x10, 0x11. The game's numbering
+  (table at 0x689180, pairs of number and XInput mask) makes those A, B, LB and RB.
+- Keyboard: the manager keeps one counter per key from +0xC, in the order of the DirectInput codes at 0x686CC0. Jump reads
+  Space (+0xD4) and one letter (+0x58); Shift, Ctrl and Tab aren't jump keys.
+
 ## Lock-on input and creatures (v17.2)
 - The pad scheme (0x42B740) takes LT above 0x64 as "back" and RT as "forward"; the keyboard scheme (0x42BA60) takes
   the left mouse button as jump and the right one as forward. Adventure hides the triggers and overrides the mouse.

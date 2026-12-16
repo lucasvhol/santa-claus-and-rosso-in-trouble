@@ -43,12 +43,11 @@ bool g_everLocked = false, g_close = false, g_closePrev = false;
 int g_hints = 0;
 double g_hintAt = -100.0;
 uint32_t g_scan = 0;
-// v19.1 cues: the creature lock-on would take, and for that one or the locked one: its floor, and is it coming?
+// v19.1 cues: the creature lock-on would take, and for that one or the locked one: is it coming?
 uint8_t* g_next = nullptr;
 uint8_t* g_cueOf = nullptr;
-game::Vec3 g_cueHead{}, g_cueFoot{}, g_cuePrev{};
-bool g_cueFloor = false;
-float g_cueRadius = 0.6f, g_closing = 0.f;
+game::Vec3 g_cueHead{}, g_cuePrev{};
+float g_closing = 0.f;
 double g_cueAt = 0.0, g_seenAt = -10.0, g_lockAt = -10.0, g_dangerAt = -10.0;
 bool Cues() { return core::PluginMain::Instance().GetConfig().lock_cues; }
 double Fine() {
@@ -100,8 +99,8 @@ std::vector<int> PickOrder(const std::vector<lockm::Cand>& cands) {
         if (uint8_t* pl = game::Player()) game::ReadF(pl + game::kPlayerYaw, yaw);
     return lockm::Order(cands, std::sin(yaw * lockm::kDeg), std::cos(yaw * lockm::kDeg), lockm::kRange, lockm::kConeCos);
 }
-// v19.1: the marked creature's head, the floor under it, and whether it is coming at Santa.
-void Watch(void* controller, const game::Vec3& feet, uint8_t* elem) {
+// v19.1: the marked creature's head, and whether it is coming at Santa.
+void Watch(const game::Vec3& feet, uint8_t* elem) {
     game::Element e{};
     void* next = nullptr;
     if (!elem || !Cues() || !game::ReadElement(elem, e, next) || !e.type || !IsTarget(e)) { g_cueOf = nullptr; return; }
@@ -109,7 +108,6 @@ void Watch(void* controller, const game::Vec3& feet, uint8_t* elem) {
     float r = 0.8f;
     game::ReadF(e.type + game::kTypeSphereRadius, r);
     g_cueHead = { a.x, a.y + std::clamp(r, 0.4f, 3.f), a.z };
-    g_cueRadius = std::clamp(r, 0.45f, 2.f);
     const double now = Fine();
     const float dt = float(now - g_cueAt), dx = feet.x - a.x, dz = feet.z - a.z, dist = std::sqrt(dx * dx + dz * dz);
     if (elem != g_cueOf || dt > 0.3f) { g_closing = 0.f; g_cuePrev = a; g_cueAt = now; g_dangerAt = -10.0; }
@@ -124,9 +122,6 @@ void Watch(void* controller, const game::Vec3& feet, uint8_t* elem) {
     const bool stunned = adventure::Stunned(elem);
     if (lockm::Danger(dist, g_closing, stunned)) g_dangerAt = now;
     else if (stunned) g_dangerAt = -10.0;
-    game::ray::Hit h;
-    g_cueFloor = game::ray::Usable() && game::ray::Cast(controller, a.x, a.y + 0.2f, a.z, 0.f, -1.f, 0.f, 4.f, h) == 1;
-    if (g_cueFloor) g_cueFoot = { a.x, a.y + 0.2f - h.dist + 0.04f, a.z };
 }
 
 } // namespace
@@ -166,14 +161,14 @@ void Step(void* controller) {
     game::Vec3 feet{};
     if (!game::GetPos(feet)) return;
     if (!g_held) {
-        if ((++g_scan % 15) != 0) { Watch(controller, feet, g_next); return; }
+        if ((++g_scan % 15) != 0) { Watch(feet, g_next); return; }
         std::vector<Found> found;
         std::vector<lockm::Cand> cands;
         Collect(feet, found, cands);
         g_close = std::any_of(cands.begin(), cands.end(), [](const lockm::Cand& c) { return lockm::Reachable(c, 8.f); });
         const int i = Cues() ? FirstSeen(controller, feet, PickOrder(cands), cands) : -1;
         g_next = i < 0 ? nullptr : found[size_t(i)].elem;
-        Watch(controller, feet, g_next);
+        Watch(feet, g_next);
         return;
     }
     // Still there? A defeated one hands over to the next creature close by.
@@ -190,7 +185,7 @@ void Step(void* controller) {
             handOver = true;
         }
     }
-    if (!g_pick && !handOver && !(g_flick && g_elem)) { g_flick = 0; Watch(controller, feet, g_elem); return; }
+    if (!g_pick && !handOver && !(g_flick && g_elem)) { g_flick = 0; Watch(feet, g_elem); return; }
     std::vector<Found> found;
     std::vector<lockm::Cand> cands;
     Collect(feet, found, cands);
@@ -221,7 +216,7 @@ void Step(void* controller) {
     g_pick = false;
     g_flick = 0;
     g_next = nullptr;
-    Watch(controller, feet, g_elem);
+    Watch(feet, g_elem);
 }
 
 bool Held() { return g_held; }
@@ -247,7 +242,6 @@ View Get() {
         v.show = v.preview = true;
         v.next = which.find("lockon-next") != std::string::npos;
         v.danger = !v.next && which.find("lockon-calm") == std::string::npos;
-        v.ring = !v.next;
         v.left = 2;
         v.total = 3;
         v.hint = 1.f;
@@ -268,11 +262,8 @@ View Get() {
     v.head = g_head;
     if (cued && g_cueOf == g_elem) {
         v.danger = Fine() - g_dangerAt < 0.25;
-        v.ring = g_cueFloor;
-        v.foot = g_cueFoot;
-        v.radius = g_cueRadius;
-        v.age = float(std::min(10.0, Fine() - g_lockAt));
     }
+    v.age = float(std::min(10.0, Fine() - g_lockAt));
     adventure::HitsLeft(g_elem, v.left, v.total);
     return v;
 }
