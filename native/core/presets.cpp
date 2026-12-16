@@ -80,6 +80,7 @@ void Apply(ModConfig& c, int i) {
     c.feet_ground = i != 0;   // v22.1
     c.free_move = s.analog;
     c.santa_dash = s.dash;
+    c.santa_dash_style = 0;
     c.santa_ledge = s.ledge;
     c.santa_sack = s.sack;
     c.stomp_kills = s.stomp;
@@ -118,6 +119,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     is(c.free_move == s.analog, L"Movement");
     is(Eq(c.santa_speed, s.speed), L"Speed");
     is(c.santa_dash == s.dash, L"Dash");
+    is(c.santa_dash == 0 || c.santa_dash_style == 0, L"Dash style");
     is(c.santa_ledge == s.ledge, L"Ledges");
     is(c.santa_sack == s.sack, L"Sack");
     is(c.exp_bunny_hop == s.hop && c.exp_wall_jump == s.wall && c.exp_ground_pound == s.pound && c.exp_super_bounce == s.superBounce &&

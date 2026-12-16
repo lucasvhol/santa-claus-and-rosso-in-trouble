@@ -84,7 +84,6 @@ void Step(void* controller, const game::Vec3& feet, float speed, bool on, bool l
     ff::Ground to[2];
     if (want && !level) {
         ff::Probe probe[2][2];
-        bool flat = true;
         ff::V at[2][3];
         for (int s = 0; s < 2; ++s) {
             const ff::V ankle = ToLevel(g_boot[s].ankle * kScale, yaw), ball = ToLevel(g_boot[s].ball * kScale, yaw);
@@ -101,11 +100,11 @@ void Step(void* controller, const game::Vec3& feet, float speed, bool on, bool l
                 p.hit = r > 0;
                 p.up = 0.45f - h.dist - g_rest;
                 p.n = { h.nx, h.ny, h.nz };
-                flat = flat && p.hit && h.ny > 0.9985f && std::fabs(0.45f - h.dist) < 0.06f && std::fabs(p.up - probe[0][0].up) < 0.004f;
             }
         }
         // On an even floor the rays say how high he floats over it: that counts as no difference.
-        if (flat) g_rest += (probe[0][0].up) * (1.f - std::exp(-dt / 0.1f));
+        const bool flat = ff::Even(probe);
+        if (flat && std::fabs(probe[0][0].up + g_rest) < 0.06f) g_rest += (probe[0][0].up) * (1.f - std::exp(-dt / 0.1f));
         for (int s = 0; s < 2; ++s) {
             to[s] = flat ? ff::Ground{} : ff::Choose(probe[s][0], probe[s][1], at[s][0], at[s][1], at[s][2]);
             if (to[s].n[1] > 0.9985f) to[s].up *= 1.f - 0.65f * ff::Ease(3.5f, 8.f, speed);   // running over steps: calmer

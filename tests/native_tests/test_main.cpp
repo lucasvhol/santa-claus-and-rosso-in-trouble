@@ -675,13 +675,14 @@ int TestMoveClips() {
     for (int id : { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
                     santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
                     santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
-                    santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock }) {
+                    santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock,
+                    santa_anim::kMvGlide, santa_anim::kMvGlideR, santa_anim::kMvGlideL, santa_anim::kMvGlideB }) {
         const santa_anim::Clip c = santa_anim::MakeMove(id, idle, bones);
         const bool ok = santa_anim::Validate(c, err);
         if (!ok) std::printf("  clip %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
         CHECK(ok && c.duration > 0.f && c.tracks.size() == idle.tracks.size());
     }
-    std::printf("  anim: 17 move clips built from Santa's rig\n");
+    std::printf("  anim: 21 move clips built from Santa's rig\n");
     // v19.3: the swings. The sack sweeps the space in front of him, boots stay on the floor, the second goes on from the first.
     {
         auto joint = [&](const char* n) { for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == n) return i; return size_t(0); };
@@ -929,6 +930,15 @@ int TestMoveClips() {
             r = ff::Choose({ false }, { true, -0.9f, { 0, 1, 0 } }, h0, b0, a0);
             CHECK(r.up == 0.f && r.n[1] == 1.f);
             CHECK(ff::Choose({ true, 0.1f, { 1, 0.1f, 0 } }, { false }, h0, b0, a0).up == 0.f);
+            {   // one even floor, 10 cm lower than he is: nothing to fit
+                ff::Probe even[2][2];
+                for (auto& a : even) for (auto& q : a) q = { true, -0.1f, { 0, 1, 0 } };
+                CHECK(ff::Even(even));
+                even[1][0].up = -0.05f;
+                CHECK(!ff::Even(even));
+                even[1][0] = { false };
+                CHECK(!ff::Even(even));
+            }
             ff::Follow fo;
             const ff::Ground step[2] = { { 0.2f, { 0, 1, 0 } }, {} }, none[2] = {};
             CHECK(fo.Flat());
@@ -1217,6 +1227,12 @@ int TestStylesV7() {
                               "adventure_moves = false\nfree_move = false\nexperimental = false\nsanta_anims = true\n");
         CHECK(mine.preset == "Recommended" && mine.santa_dash == 2 && !mine.free_move && mine.santa_anims);
         namespace av = scit::gameplay::adv;
+        {   // v23: the glide goes its way, slowing down to the sprint
+            const float v0 = 6.9f * 2.2f, end = av::kSprint / 2.2f, T = av::GlideTime(v0, end);
+            float way = 0.f, last = 1e9f;
+            for (int k = 0; k < 1000; ++k) { const float v = v0 * av::GlideShare((float(k) + 0.5f) / 1000.f, end); CHECK(v <= last); last = v; way += v * T / 1000.f; }
+            CHECK(std::fabs(way - av::kGlideDist) < 0.01f && std::fabs(last - 6.9f * av::kSprint) < 0.05f && T > 0.24f && T < 0.32f);
+        }
         CHECK(av::HiddenJumpButtons(false, false, false) == 0 && av::HiddenJumpButtons(true, true, true) == 0x2300);
         CHECK(av::HiddenJumpButtons(true, false, false) == XINPUT_GAMEPAD_RIGHT_SHOULDER && av::HiddenJumpButtons(false, true, false) == XINPUT_GAMEPAD_B &&
               av::HiddenJumpButtons(false, false, true) == XINPUT_GAMEPAD_LEFT_SHOULDER);

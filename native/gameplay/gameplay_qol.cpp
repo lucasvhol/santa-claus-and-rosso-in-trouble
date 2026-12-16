@@ -34,7 +34,7 @@ const core::ModConfig& Cfg() { return core::PluginMain::Instance().GetConfig(); 
 // the frame Santa lands it is handed to the game again as a fresh press on the device it came from.
 std::atomic<double> g_bufferedAt{ -1.0 };
 std::atomic<bool> g_bufferedFromPad{ false };
-std::atomic<bool> g_injectKb{ false };
+std::atomic<bool> g_injectKb{ false }, g_pressKb{ false };
 std::atomic<int> g_padPhase{ 0 };          // 1 = report A up, 2/3 = report A down
 std::atomic<uint32_t> g_jumpsBuffered{ 0 };
 bool g_wasAirborne = false;
@@ -120,7 +120,8 @@ char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
         RememberPress(false);
     }
 
-    if (g_injectKb.exchange(false) && JumpBufferOn()) {
+    const bool buffered = g_injectKb.exchange(false) && JumpBufferOn();
+    if (g_pressKb.exchange(false) || buffered) {
         // A fresh press for this one call, then the real key state again.
         game::WriteI32(mgr + game::kMgrJump, 1);
         const char r = g_realKb(self, edx, ctx, dt, out);
@@ -154,6 +155,11 @@ void GameplayQol::InstallHooks() {
     log.Log(LogLevel::Info, "gameplay", "Control schemes hooked (jump buffer, level state)");
 }
 
+void GameplayQol::PressJump(bool pad) {
+    if (pad) g_padPhase = g_padADown ? 1 : 2;
+    else g_pressKb = true;
+}
+
 void GameplayQol::FilterPad(WORD& buttons) {
     const bool a = (buttons & XINPUT_GAMEPAD_A) != 0;
     static bool swallowA = false;   // a wall jump took this press: hide A from the game until it is released
@@ -183,6 +189,7 @@ void GameplayQol::OnLevelRestart() {
     g_bufferedAt = -1.0;
     g_padPhase = 0;
     g_injectKb = false;
+    g_pressKb = false;
 }
 
 // Character settings (character.txt, parsed): floats at (id+16)*4, vectors at (id*3+7)*4.

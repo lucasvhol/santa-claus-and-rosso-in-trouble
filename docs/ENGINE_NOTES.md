@@ -247,6 +247,8 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
   type, not only the creature.
 
 ## Jump buttons (v19.4)
+- v23: the hop dash starts the game's own jump by reporting a fresh press (`GameplayQol::PressJump`): the key table's jump = 1
+  for one call of the keyboard scheme, or A down for two polls of the pad. RB itself stays hidden from the game.
 - The pad scheme (0x42B740) jumps on any of four buttons, table at 0x6901F8: 0xC, 0xD, 0x10, 0x11. The game's numbering
   (table at 0x689180, pairs of number and XInput mask) makes those A, B, LB and RB.
 - Keyboard: the manager keeps one counter per key from +0xC, in the order of the DirectInput codes at 0x686CC0. Jump reads

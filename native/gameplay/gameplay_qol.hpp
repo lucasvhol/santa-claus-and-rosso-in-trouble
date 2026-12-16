@@ -38,6 +38,7 @@ public:
     // Once per frame (Present, game thread).
     void UpdateFrame(const core::ModConfig& cfg, double dt_sec);
     // XInput hook: raw-to-game pad buttons (after remapping); may add / clear A for the jump buffer.
+    void PressJump(bool pad);        // v23: the game's own jump, as if its button was pressed on that device
     void FilterPad(WORD& buttons);
 
     void OnLevelRestart();

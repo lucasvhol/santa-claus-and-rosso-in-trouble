@@ -821,7 +821,8 @@ const char* MoveClipName(int id) {
     static const char* names[kMvCount]={"crouch","jump2","jump3","longjump","backflip","sideflip_left","sideflip_right","wallkick",
                                         "pound_spin","pound_drop","pound_land","skid","ball","jumpup","land",
                                         "hang","climb","roll","sidehop_left","sidehop_right","guard","swipe1","swipe2","slam","spin_attack",
-                                        "jump_attack","jump_attack_land","knockback","ready","whirl","slide","flop","flop_land","jump_arc","settle","finish"};
+                                        "jump_attack","jump_attack_land","knockback","ready","whirl","slide","flop","flop_land","jump_arc","settle","finish",
+                                        "glide","glide_right","glide_left","glide_back"};
     return id>=0 && id<kMvCount ? names[id] : "none";
 }
 bool MoveClipLoops(int id) { return id==kMvBall; }
@@ -830,6 +831,10 @@ Clip MakeMove(int id,const Clip& idle,const std::vector<Bone>& bones) {
     switch(id) {
     case kMvJump3:     return Flip(idle,bones,0.f,1.f,0.6f);    // tucked forward somersault (phase = the rise)
     case kMvBack:      return Flip(idle,bones,0.f,-1.f,0.7f);   // backward
+    case kMvGlide:     return MakeGlide(idle,bones,0.f);
+    case kMvGlideR:    return MakeGlide(idle,bones,90.f);
+    case kMvGlideL:    return MakeGlide(idle,bones,-90.f);
+    case kMvGlideB:    return MakeGlide(idle,bones,180.f);
     case kMvSideL:     return Flip(idle,bones,-1.f,0.f,0.6f);   // cartwheel
     case kMvSideR:     return Flip(idle,bones,1.f,0.f,0.6f);
     case kMvPoundSpin: return Flip(idle,bones,0.f,1.f,0.25f);
@@ -1471,7 +1476,7 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
 // pose has them, so the knees do the work.
 namespace {
 struct Body { float down=0,ahead=0,right=0,pitch=0,roll=0,chest=0,headPitch=0,headYaw=0,arms=0,hat=0; };
-struct Foot { float ahead=0,up=0,about=0,heel=0; };   // moved from where it stands; turned about his middle (+ = right); heel up, degrees
+struct Foot { float ahead=0,up=0,about=0,heel=0,right=0; };   // moved from where it stands; turned about his middle (+ = right); heel up, degrees
 struct Planted { Foot operator()(float,int) const { return {}; } static constexpr bool still=true; };
 template<class F,class G=Planted> Clip Standing(const Clip& idle,const std::vector<Bone>& bones,uint32_t samples,float duration,bool cyclic,F pose,G boots={}) {
     const size_t iRoot=BoneAt(bones,root),iChest=BoneAt(bones,spine1),iHead=BoneAt(bones,head);
@@ -1512,7 +1517,7 @@ template<class F,class G=Planted> Clip Standing(const Clip& idle,const std::vect
                 const Vec4 pitch=About(Cross(Way(head0),up),-f.heel), toe=Turn(toe0,turn);
                 Vec4 foot=rest.p[leg[s][2]]; foot[0]-=rest.p[iRoot][0]; foot[2]-=rest.p[iRoot][2];
                 foot=Turn(foot,turn); foot[0]+=rest.p[iRoot][0]; foot[2]+=rest.p[iRoot][2];
-                foot=Add(foot,Way(0.f),f.ahead); foot[1]+=f.up;
+                foot=Add(Add(foot,Way(0.f),f.ahead),Way(90.f),f.right); foot[1]+=f.up;
                 foot=Sub(Add(foot,toe),Turn(toe,pitch));        // the heel comes up about the ball
                 PlantLeg(k,rest,leg[s],foot,Way(head0),1.1f);
                 k.SetWorld(leg[s][2],Mul(Mul(pitch,turn),rest.r[leg[s][2]]));
@@ -1569,6 +1574,34 @@ Clip MakeStop(const Clip& idle,const std::vector<Bone>& bones,bool leftAhead) {
         f.ahead=(front?0.11f:-0.12f)*(1.f-k); f.up=(front?0.022f:0.04f)*std::sin(pi*k); f.heel=front?0.f:34.f*(1.f-Smooth(0.f,0.75f,k));
         return f;
     });
+}
+
+// v23: a push off the boot behind, then low over the other one, which glides; the free arm, the sack and the hat trail.
+Clip MakeGlide(const Clip& idle,const std::vector<Bone>& bones,float way) {
+    const float F=std::cos(way*pi/180.f), R=std::sin(way*pi/180.f), fwd=std::max(0.f,F), back=std::max(0.f,-F), side=std::fabs(R);
+    Clip c=Standing(idle,bones,33,0.28f,false,[=](float u){
+        const float k=Smooth(0.f,0.22f,u), deep=Smooth(0.05f,0.35f,u)*(1.f-0.45f*Smooth(0.7f,1.f,u)), late=Smooth(0.1f,0.4f,u);
+        Body b;
+        b.down=0.04f*k+(0.045f+0.02f*fwd)*deep; b.ahead=(0.07f*fwd-0.03f*back)*k; b.right=0.03f*R*k;
+        b.pitch=(21.f*fwd-9.f*back+4.f*side)*k+16.f*fwd*deep; b.roll=15.f*R*k; b.chest=(9.f*fwd-4.f*back)*deep;
+        b.headPitch=5.f*fwd*k; b.headYaw=16.f*R*k; b.arms=(52.f*fwd+26.f*back+30.f*side)*late; b.hat=(-34.f*fwd+18.f*back-10.f*side)*late;
+        return b;
+    },[=](float u,int s) {
+        const float k=Smooth(0.f,0.25f,u), end=Smooth(0.75f,1.f,u);
+        Foot f;
+        if(side>0.5f) {   // the boot on that side reaches out, the other one drags behind
+            const bool lead=(s==1)==(R>0.f);
+            f.right=R*(lead?0.11f:-0.09f)*k; f.up=lead?0.03f*std::sin(pi*std::min(1.f,u/0.25f)):0.f; f.heel=lead?0.f:34.f*k;
+            return f;
+        }
+        const bool lead=(s==0)==(fwd>0.f);   // ahead on the left boot, as the run goes on from there; backwards on the right
+        const float far1=fwd>0.f?0.17f:0.10f, behind=fwd>0.f?0.27f:0.12f;
+        if(fwd>0.f) { f.ahead=lead?far1*k:-behind*k*(1.f-0.35f*end); f.heel=lead?0.f:66.f*k; f.up=lead?0.028f*std::sin(pi*std::min(1.f,u/0.25f)):0.008f*k+0.042f*k*end; }
+        else { f.ahead=lead?-far1*k:behind*k; f.heel=lead?18.f*k:0.f; }
+        return f;
+    });
+    c.loop=0;
+    return c;
 }
 
 Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id) {

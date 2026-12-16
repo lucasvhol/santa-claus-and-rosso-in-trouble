@@ -12,6 +12,7 @@
 #include "gameplay/creature_ai.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/pit_rescue.hpp"
+#include "gameplay/gameplay_qol.hpp"
 #include "gameplay/lock_math.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/ledge.hpp"
@@ -116,6 +117,9 @@ DashState g_dash = DashState::None;
 adv::DashFloor g_dashFloor;
 float g_dashTime = 0.f;          // s since the dash started (physics time)
 float g_dashLimit = 0.f;
+bool g_dashHop = false;          // v23: this dash started with a jump
+int g_dashClip = -1;             // ... or glides: its clip
+double g_dashAt = 0.0;
 bool g_dashReleased = false;
 bool g_dashJump = false;         // dash speed carried in the air until landing
 bool g_airDashUsed = false;
@@ -294,12 +298,18 @@ float GetVy() {
     return vy;
 }
 
-void StartDash(bool ground) {
+void StartDash(bool ground, bool pad) {
     g_dash = ground ? DashState::Ground : DashState::Air;
     g_dashTime = 0.f;
     g_dashFloor = {};
     g_dashLimit = ground ? kDashMaxTime : kAirDashTime;
     if (AdvDash()) g_dashLimit = adv::DashTime(game::MoveSpeed() * kDashSpeedMul);   // v19.1: always the same short way
+    // v23: from the ground a hop (the game's own jump, as RB did before v19.4) or a glide. Locked on it is a dodge and stays low.
+    g_dashHop = ground && Cfg().santa_dash_style == 0 && !lock::Held();
+    if (g_dashHop) GameplayQol::Instance().PressJump(pad);
+    else if (ground && AdvDash()) g_dashLimit = adv::GlideTime(game::MoveSpeed() * kDashSpeedMul, adv::kSprint / kDashSpeedMul);
+    g_dashAt = Now();
+    g_dashClip = ground ? santa_anim::kMvGlide : -1;
     g_sprint.Stop();
     g_dashReleased = false;
     g_dashX = g_dashZ = 0.f;
@@ -307,7 +317,15 @@ void StartDash(bool ground) {
         float sx = 0.f, sz = 0.f;
         analog::StickWorld(sx, sz);
         const float l = std::sqrt(sx * sx + sz * sz);
-        if (l > 0.3f) { g_dashX = sx / l; g_dashZ = sz / l; }
+        float fx = 0.f, fz = 1.f;
+        if (l > 0.3f) {
+            g_dashX = sx / l;
+            g_dashZ = sz / l;
+            if (ground && Facing(fx, fz)) {
+                const float ahead = g_dashX * fx + g_dashZ * fz, right = g_dashZ * fx - g_dashX * fz;
+                g_dashClip = ahead > 0.7f ? santa_anim::kMvGlide : ahead < -0.7f ? santa_anim::kMvGlideB : right > 0.f ? santa_anim::kMvGlideR : santa_anim::kMvGlideL;
+            }
+        }
     }
     if (!ground) { g_airDashUsed = true; g_dashJump = false; }
     ++g_dashes;
@@ -317,7 +335,7 @@ void StartDash(bool ground) {
         game::PlaySound("Player_Jump_2nd", &feet, 0.7f);
     }
     if (g_dashes <= 20)
-        Log(LogLevel::Info, "%s dash at %.1f m/s", ground ? "ground" : "air", double(game::MoveSpeed() * kDashSpeedMul));
+        Log(LogLevel::Info, "%s dash at %.1f m/s", !ground ? "air" : g_dashHop ? "hop" : "ground", double(game::MoveSpeed() * kDashSpeedMul));
 }
 
 // v19.1: turned to the wall of an edge, the start of a climb, the start of hanging.
@@ -879,8 +897,9 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     } else if (g_dash != DashState::None) {
         g_dashTime += dt;
         const bool steered = g_dashX != 0.f || g_dashZ != 0.f;   // v17.2: locked on
-        d.x = (steered ? g_dashX : fx) * speed * dt;
-        d.z = (steered ? g_dashZ : fz) * speed * dt;
+        const float v = speed * (g_dash == DashState::Ground && !g_dashHop && advOn ? adv::GlideShare(g_dashTime / std::max(0.01f, g_dashLimit), adv::kSprint / kDashSpeedMul) : 1.f);
+        d.x = (steered ? g_dashX : fx) * v * dt;
+        d.z = (steered ? g_dashZ : fz) * v * dt;
         if (g_dash == DashState::Air) {
             // Level flight: no gravity build-up while it lasts.
             d.y = 0.f;
@@ -1738,8 +1757,9 @@ void OnSchemeInput(uint32_t* out) {
     if (g_atk || g_guard || g_dodge || g_knockLeft > 0.f || lock::Held() || OnLedge() || Pounding() || g_exp == Exp::Slide) g_sprint.Stop();
     g_poundHeldPrev = poundHeld;
     if (on && dashHeld && !g_dashHeldPrev && g_dash == DashState::None && g_cooldown <= 0.f && !Pounding() && !OnLedge() && !g_dodge) {
-        if (!airborne) StartDash(true);
-        else if (!g_airDashUsed) StartDash(false);
+        const bool byPad = (pad & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
+        if (!airborne) StartDash(true, byPad);
+        else if (!g_airDashUsed) StartDash(false, byPad);
     }
     if (g_dash == DashState::Ground && !dashHeld) g_dashReleased = true;
     g_dashHeldPrev = dashHeld;
@@ -1840,6 +1860,12 @@ AnimRequest GetAnimRequest() {
     if (g_knockAt >= 0.0 && now - g_knockAt < 0.35) return make(santa_anim::kMvKnock, g_knockAt, 0.35f, false);
     if (g_dodge) return make(g_dodge == 3 ? santa_anim::kMvBack : g_dodge == 2 ? santa_anim::kMvSideHopR : santa_anim::kMvSideHopL, g_dodgeAt, g_dodgeLen, true);
     if (g_atk == 5) return g_diveLanded ? make(santa_anim::kMvJumpAtkLand, g_diveLandAt, kDiveLand, true) : make(santa_anim::kMvJumpAtk, g_atkAt, 0.2f, true);
+    // v23: the dash on the ground. A long one holds the glide; a hop that the game didn't take glides too.
+    if (g_dash == DashState::Ground && g_dashClip >= 0 && Cfg().santa_anims == 1 && (!g_dashHop || g_dashTime > 0.08f)) {
+        AnimRequest r = make(g_dashClip, g_dashAt, 0.28f, true);
+        r.phase = AdvDash() ? std::clamp(g_dashTime / std::max(0.01f, g_dashLimit), 0.f, 0.999f) : std::min(g_dashTime / 0.28f, 0.6f);
+        return r;
+    }
     if (g_guard) {
         AnimRequest r;
         r.clip = santa_anim::kMvGuard;

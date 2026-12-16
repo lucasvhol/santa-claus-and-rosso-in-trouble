@@ -400,6 +400,11 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.santa_dash; },
                                    { L"No dash, as in the original game.", L"Tap RB / Shift for a short dash, keep holding to sprint.",
                                      L"A long burst for as long as you hold RB / Shift. Works once in the air too." }));
+        Row style = HelpEach(Choice(L"Dash style", { L"Hop", L"Ground" }, [&c] { return c.santa_dash_style; }, [&c](int i) { c.santa_dash_style = i; }),
+                             [&c] { return c.santa_dash_style; },
+                             { L"A dash from the ground starts with a jump. In the air and locked on it stays level.", L"A dash from the ground glides along it. Jump yourself to take the speed along." });
+        style.visible = [&c] { return c.santa_dash != 0; };
+        pg.rows.push_back(style);
         pg.rows.push_back(HelpEach(Choice(L"Ledges", { L"Off", L"Grab + climb", L"Full" }, [&c] { return c.santa_ledge; }, [&c](int i) { c.santa_ledge = i; }),
                                    [&c] { return c.santa_ledge; },
                                    { L"Santa can't hold on to ledges, as in the original game.", L"Santa catches a ledge he just misses and pulls himself up.",

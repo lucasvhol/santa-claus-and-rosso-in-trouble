@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — v23: the dash
+
+- New row on the Santa page, **Dash style**. **Hop** (default): a dash from the ground is a jump as well, as it was before
+  v19.4, and now with Shift too. It is the game's own jump. In the air and while locked on the dash stays level.
+  **Ground**: it stays on the floor, starts fast and eases into the sprint (3.6 m in about 0.28 s), with its own animation:
+  a push off the back boot and one long gliding step; locked on, also to the sides and back.
+- Feet on the ground: on an even floor nothing is ever moved, whatever the height the rays find.
+
 ## Unreleased — v22.1: feet on the ground
 
 - New row on the Santa page, **Feet on the ground** (on in every preset but Classic): on stairs one knee bends, on slopes the

@@ -284,6 +284,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "santa_speed") res.config.santa_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 2.0f);
             else if (key == "santa_dash") { res.config.santa_dash = std::clamp(ParseInt(val, &ok), 0, 2); sawMoves = true; }
             else if (key == "santa_ledge") { res.config.santa_ledge = std::clamp(ParseInt(val, &ok), 0, 2); sawMoves = true; }
+            else if (key == "santa_dash_style") res.config.santa_dash_style = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "santa_sack") { res.config.santa_sack = std::clamp(ParseInt(val, &ok), 0, 2); sawMoves = true; }
             else if (key == "preset") { res.config.preset = uval; sawPreset = true; }
             else if (key == "dash_enabled") { old.dash_enabled = ParseBool(val, &ok); old.seen = true; }
@@ -463,6 +464,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "preset = \"" << cfg.preset << "\"\n";
     out << "santa_dash = " << cfg.santa_dash << "\n";
     out << "santa_ledge = " << cfg.santa_ledge << "\n";
+    out << "santa_dash_style = " << cfg.santa_dash_style << "\n";
     out << "santa_sack = " << cfg.santa_sack << "\n";
     out << "stomp_kills = " << (cfg.stomp_kills ? "true" : "false") << "\n";
     out << "gift_finder = " << (cfg.gift_finder ? "true" : "false") << "\n";

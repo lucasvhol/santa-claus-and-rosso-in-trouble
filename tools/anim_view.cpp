@@ -129,6 +129,12 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
         const int mv = atoi(rest.c_str());
         s.clip = IsSwing(mv) ? MakeSwing(mv, a.walk, a.idle, a.bones) : MakeMove(mv, a.idle, a.bones);
         s.mps = 0.f;
+    } else if (kind == "dash") {                   // v23: the run, the dash along the ground, the sprint
+        s.jump = 3;
+        s.parts = { MakeSideGait(a.walk, a.idle, a.bones, 0.f, StepRun()), MakeGlide(a.idle, a.bones, 0.f), MakeSideGait(a.walk, a.idle, a.bones, 0.f, StepSprint()) };
+        s.clip = s.parts[0];
+        s.clip.duration = 1.6f;
+        s.mps = 8.f;
     } else if (kind.rfind("ledge", 0) == 0) {   // ledge0 .. ledge5: LedgeClip
         s.clip = MakeLedge(a.walk, a.idle, a.bones, atoi(kind.c_str() + 5));
         s.mps = 0.f;
@@ -206,7 +212,17 @@ struct View { float yaw, pitch; };
 // One picture of the clip at `phase`; `moved` = how far he has travelled (model units).
 void Draw(const Assets& a, const Shot& s, float phase, float moved, View view, Image& im, int ox, int oy, int W, int H) {
     std::vector<Vec4> pos, rot;
-    if (s.jump) {
+    if (s.jump == 3) {
+        const float t = phase * s.clip.duration, at = 0.62f, len = 0.28f;
+        const auto loop = [&](const Clip& c, float from) { const float q = from / c.duration; return q - std::floor(q); };
+        const float left = PlantPhase(a.walk, a.bones, false);
+        const auto go = [&](float time, std::vector<Vec4>& p, std::vector<Vec4>& r) {
+            if (time < at) JointPose(s.parts[0], a.bones, loop(s.parts[0], time), p, r);
+            else if (time < at + len) JointPose(s.parts[1], a.bones, std::min(0.999f, (time - at) / len), p, r);
+            else JointPose(s.parts[2], a.bones, loop(s.parts[2], time - at - len + left * s.parts[2].duration), p, r);
+        };
+        go(t, pos, rot);
+    } else if (s.jump) {
         const float t = phase * 2.f - 0.3f, v0 = 5.5f, g = 9.2f, air = 2.f * v0 / g;
         if (t < 0.f) JointPose(s.parts[0], a.bones, 0.f, pos, rot);
         else if (t < air) {

@@ -158,6 +158,12 @@ inline Ground Choose(const Probe& heel, const Probe& ball, V heelAt, V ballAt, V
     const float up = p.up - (p.n[0] * (ankleAt[0] - at[0]) + p.n[2] * (ankleAt[2] - at[2])) / p.n[1];
     return { std::clamp(up, -0.26f, 0.24f), p.n };
 }
+// All four rays on one even floor: whatever its height, he stands as the game has him.
+inline bool Even(const Probe (&p)[2][2]) {
+    for (const auto& boot : p)
+        for (const Probe& q : boot) if (!q.hit || q.n[1] <= 0.9985f || std::fabs(q.up - p[0][0].up) > 0.008f) return false;
+    return true;
+}
 // Follows what the rays say, one boot each.
 struct Follow {
     Ground now[2];

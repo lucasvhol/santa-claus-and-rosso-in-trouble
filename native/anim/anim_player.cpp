@@ -89,7 +89,8 @@ bool LiveChannelsMatch(void* object) {
 const int kUsed[] = { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
                       santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
                       santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
-                      santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock };   // v17.2
+                      santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock,
+                      santa_anim::kMvGlide, santa_anim::kMvGlideR, santa_anim::kMvGlideL, santa_anim::kMvGlideB };   // v17.2
 // v18.1 lock-on: the sidestep, walking and running, in five directions a side (lockm::SideClip). All of them, and the
 // game's run, put the left boot down at the same phase, so one can take over from another in mid-step.
 namespace lockm = gameplay::lockm;

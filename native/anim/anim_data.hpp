@@ -170,6 +170,8 @@ inline SideGait StepSprint() {
 constexpr float kTurnSpeed = 150.f;        // degrees a second at playback rate 1
 Clip MakeTurnSteps(const Clip& idle, const std::vector<Bone>& bones, bool right);
 Clip MakeStop(const Clip& idle, const std::vector<Bone>& bones, bool leftAhead);
+// v23: one long gliding step (way: degrees from where he faces, + to his right). Starts and ends low, so it blends with the run.
+Clip MakeGlide(const Clip& idle, const std::vector<Bone>& bones, float way);
 inline SideGait BackWalk() {
     SideGait g = WalkSideGait(); g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = -1.f; g.land = 20.f; g.push = 6.f; g.tuck = 14.f; g.upper = 0.4f; g.trail = 0.f; return g;
 }
@@ -218,6 +220,7 @@ enum MoveClip { kMvNone = -1, kMvCrouch = 0, kMvJump2, kMvJump3, kMvLong, kMvBac
                 kMvJumpArc,  // v5.37 the Lively jump: take-off (0) -> rise -> top (0.5) -> fall (1); jumpanim drives the phase from vy
                 kMvSettle,   // v5.37 coming to a stop from a run: the weight rocks forward and back, arms and sack swing on
                 kMvFinish,   // v19.3 the third swing: a full turn on the ground with the sack at arm's length
+                kMvGlide, kMvGlideR, kMvGlideL, kMvGlideB,   // v23 the dash on the ground: ahead, to his right, left, back
                 kMvCount };
 const char* MoveClipName(int id);
 bool MoveClipLoops(int id);

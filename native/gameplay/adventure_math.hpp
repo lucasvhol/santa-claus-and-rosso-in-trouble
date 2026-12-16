@@ -55,6 +55,11 @@ constexpr float kDashDist = 3.f;       // m, on the ground and in the air
 constexpr float kDashSafe = 0.2f;      // s of it nothing hurts him
 constexpr float kDashWait = 0.5f;      // s before the next
 constexpr float kSprint = 1.35f;       // x the run speed
+// v23: the dash that stays on the ground: a fast start that eases into the sprint. `end` = the sprint's speed as a share
+// of the dash's, `part` = 0 .. 1 of its time.
+constexpr float kGlideDist = 3.6f, kGlideFrom = 0.25f;
+inline float GlideShare(float part, float end) { return 1.f - (1.f - end) * std::clamp((part - kGlideFrom) / (1.f - kGlideFrom), 0.f, 1.f); }
+inline float GlideTime(float speed, float end) { return kGlideDist / std::max(1.f, speed * (1.f - (1.f - end) * 0.5f * (1.f - kGlideFrom))); }
 inline float DashTime(float speed) { return kDashDist / std::max(1.f, speed); }
 inline bool DashSafe(float time) { return time < kDashSafe; }
 // v19.2: a ground dash leaves the floor by a jump, or after a moment without it: at this speed the contact is

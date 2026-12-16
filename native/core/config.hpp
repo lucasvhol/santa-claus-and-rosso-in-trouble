@@ -84,6 +84,7 @@ struct ModConfig {
     // v21: one choice a move, the same in every mode (the Santa page).
     int santa_dash = 0;            // RB / Left Shift: 0 off, 1 short + sprint while held, 2 long (as long as held)
     int santa_ledge = 0;           // 0 off, 1 grab + climb, 2 full (hang, along the edge, leap, low blocks)
+    int santa_dash_style = 0;      // v23: from the ground 0 a hop (a jump as well), 1 along the ground
     int santa_sack = 0;            // X / F: 0 off, 1 swipes, 2 three wide swings; both with the spin in the air
     bool stomp_kills = false;      // landing on a creature defeats it and bounces Santa
     bool gift_finder = false;      // LB / Tab: arrow + distance to an uncollected present
