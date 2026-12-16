@@ -1817,7 +1817,8 @@ std::vector<MenuText> AllTexts() {
     out.push_back({ MenuText::Title, L"Hard chapters" });
     for (int i = 0; i < 4; ++i) { out.push_back({ MenuText::List, LevelsRow(i) }); out.push_back({ MenuText::Line, LevelsInfo(i) }); }
     out.push_back({ MenuText::List, ChapterRow(0) });
-    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22 }) {
+    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {
+        if (!scit::random::HardExists(id)) continue;
         out.push_back({ MenuText::List, gameplay::random_chapter::HardChapterName(id) + L" (failed)" });
         for (int l = 1; l <= 4; ++l) {
             out.push_back({ MenuText::Title, gameplay::random_chapter::HardStageName(id, l) });

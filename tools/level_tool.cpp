@@ -701,6 +701,8 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
         if (!m) continue;
         if (camEnv) {
             static const struct { const char* part; float r, g, b; } kTints[] = {
+                { "Mushroom_Ice", 0.6f, 0.75f, 1.f }, { "Capsule_End", 0.9f, 0.97f, 1.f }, { "Capsule_Length", 0.9f, 0.97f, 1.f }, { "Capsule_", 1.f, 0.55f, 0.2f }, { "Hammer", 1.f, 0.3f, 0.6f },
+                { "Buffer", 1.f, 0.3f, 0.6f }, { "Pusher", 1.f, 0.3f, 0.6f }, { "Cogwheel", 0.75f, 0.6f, 0.3f }, { "DeadTree", 0.45f, 0.34f, 0.26f }, { "Hill_Vulcan", 0.6f, 0.4f, 0.38f }, { "IronWay", 0.6f, 0.62f, 0.7f },
                 { "Fir_Tree", 0.28f, 0.5f, 0.34f }, { "Grass_to_Snow", 0.8f, 0.95f, 0.72f }, { "Grass_", 0.5f, 0.8f, 0.35f }, { "Stump", 0.62f, 0.45f, 0.3f }, { "Tree_", 0.62f, 0.45f, 0.3f }, { "Mushroom", 0.95f, 0.35f, 0.3f }, { "Kamin", 0.72f, 0.42f, 0.36f },
                 { "Ice", 0.55f, 0.85f, 1.f }, { "BuildWall", 0.72f, 0.42f, 0.36f }, { "House", 0.8f, 0.62f, 0.45f }, { "Mover", 0.95f, 0.65f, 0.25f },
                 { "Jumper", 1.f, 0.9f, 0.2f }, { "Trap", 0.95f, 0.4f, 0.9f }, { "Present_A", 0.75f, 0.35f, 1.f }, { "Present_B", 1.f, 0.85f, 0.1f }, { "Present_C", 0.2f, 1.f, 0.3f }, { "Exit", 0.2f, 1.f, 0.4f },

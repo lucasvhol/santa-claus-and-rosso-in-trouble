@@ -75,6 +75,22 @@ struct Stock {
             auto [it, fresh] = byName.insert({ e.name, id });
             if (!fresh) it->second = std::min(it->second, id);
         }
+        // v32: the shapes of round pieces, for plans. Physics capsules lie along the mesh (levelwalk takes them as upright), and
+        // only the middle of a round top is good to stand on.
+        for (auto& [id, e] : el.info) {
+            const std::string& n = e.name;
+            const bool large = n.rfind("Capsule_Large_", 0) == 0;
+            if (large || n.rfind("Capsule_A_", 0) == 0 || n.rfind("Capsule_B_", 0) == 0) {
+                const char size = n[large ? 14 : 8];
+                const float r = large ? 3.05f : 1.55f, half = r + (size == 'A' ? 3.f : size == 'B' ? 6.f : 9.f) - (large ? 1.5f : 0.7f), wide = large ? 1.6f : 0.9f;
+                const bool x = n.size() > 2 && n.compare(n.size() - 2, 2, "_X") == 0;
+                e.boxes = { { 0, 0, x ? half : wide, x ? wide : half, -r, r } };
+            } else if (n == "Capsule_End" || n == "Capsule_Length_A" || n == "Capsule_Length_B" || n == "Capsule_Single") e.boxes = { { 0, 0, 1.5f, 1.5f, -2.8f, 0.f } };
+            else if (n == "Mushroom_Ice_A") e.boxes = { { 0, 0, 1.7f, 1.7f, 0.f, 3.1f } };
+            else if (n == "Mushroom_Ice_B") e.boxes = { { 0, 0, 2.7f, 2.7f, 0.f, 4.7f } };
+            else if (n == "Mushroom_Ice_C") e.boxes = { { 0, 0, 3.6f, 3.6f, 0.f, 6.4f } };
+            else if (n == "Mushroom_Ice_D") e.boxes = { { 0, 0, 6.f, 6.f, 0.f, 10.4f } };
+        }
         std::map<uint32_t, float> best;
         for (int n = 101; n <= 504; n = n % 100 == 4 ? n + 97 : n + 1) {
             const std::string base = "levels/" + std::to_string(n);
@@ -256,10 +272,10 @@ public:
         const std::string c = r.t[0];
         if (c == "side") side_ = true;
         else if (c == "look") {
-            static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard" };
+            static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard", "cave", "ridge", "works" };
             const std::string m = r.W();
-            for (look_ = 0; look_ < 6 && m != kLooks[look_];) ++look_;
-            if (look_ == 6) throw std::string("unknown look " + m);
+            for (look_ = 0; look_ < 9 && m != kLooks[look_];) ++look_;
+            if (look_ == 9) throw std::string("unknown look " + m);
             D.looks = true;
         } else if (c == "plat") {   // snowy slabs, 2.5 m each, towards +x or +z
             const float y = r.F(), x = r.F(), z = r.F();
@@ -312,6 +328,67 @@ public:
             q.b = q.a;
             Add(q);
             D.items.back().front = true;
+        }
+        else if (c == "cap") {   // an ice mushroom on a tile of its own (D: on four), its top at y
+            const std::string k = r.W();
+            const float top = k == "A" ? 3.1f : k == "B" ? 4.7f : k == "C" ? 6.4f : 10.4f;
+            while (r.Num()) {
+                const float x = r.F(), z = r.F(), y = r.F() - top;
+                if (k == "D") { for (int i = 0; i < 4; ++i) Tile(x + (i & 1 ? 0.5f : -0.5f), z + (i & 2 ? 0.5f : -0.5f), y, false, std::max(4.f, r.Deep())); }
+                else Tile(x, z, y, false, std::max(4.f, r.Deep()));
+                Record q;
+                q.element = Need("Mushroom_Ice_" + k);
+                q.a = q.b = { x * kCell, y, z * kCell };
+                q.rotation = uint8_t(turns_++ & 3);
+                Add(q);
+            }
+        } else if (c == "tube") {   // a frozen pipe, straight from one cell to the other
+            const float y = r.F(), x = r.F(), z = r.F(), tx = r.F(), tz = r.F();
+            const bool alongX = std::fabs(tx - x) > 0.01f;
+            const float from = alongX ? std::min(x, tx) : std::min(z, tz);
+            const int n = int(std::lround(std::fabs(alongX ? tx - x : tz - z)));
+            for (int i = 0; i <= n; ++i) {
+                Record q;
+                q.element = Need(i == 0 || i == n ? "Capsule_End" : i % 2 ? "Capsule_Length_A" : "Capsule_Length_B");
+                q.a = q.b = { (alongX ? from + float(i) : x) * kCell, y, (alongX ? z : from + float(i)) * kCell };
+                q.rotation = uint8_t((alongX ? 1 : 0) + (i == n ? 2 : 0));   // its round end lies to -z at turn 0, to -x at 1
+                Add(q);
+            }
+        } else if (c == "drum") {   // rolls under Santa's feet; lies north-south or east-west
+            const std::string way = r.W(), k = r.W();
+            const bool large = k == "L" || k == "XL", left = turns_++ % 2 == 0;
+            Record q;
+            q.element = Need(std::string("Capsule_") + (large ? "Large_" : "") + (k == "S" || k == "L" ? "A" : "B") + "_Rotating_" + (left ? large ? "L" : "Left" : large ? "R" : "Right") + (way == "e" ? "_X" : ""));
+            q.a = r.At();
+            q.a.y -= large ? 3.05f : 1.55f;   // y = its top
+            q.b = q.a;
+            Add(q);
+        } else if (c == "hammer") {   // hangs 18 m above the way and swings across it, as in the originals
+            const bool north = r.W() == "n";
+            Record q;
+            const bool one = turns_++ % 2 == 0;
+            q.element = Need(north ? one ? "Hammer_A1" : "Hammer_A2" : one ? "Hammer_B1" : "Hammer_B2");
+            q.a = r.At();
+            q.a.y += 18.f;
+            q.b = q.a;
+            Add(q);
+            D.items.back().front = true;
+            for (int k = -4; k <= 4; ++k) D.clear.push_back({ q.a.x + (north ? 2.5f * float(k) : 0.f), 0.f, q.a.z + (north ? 0.f : 2.5f * float(k)) });
+        } else if (c == "buffer" || c == "stamp") {   // a piston in a gap of the way | a block that stamps on a tile
+            const bool piston = c == "buffer";
+            Record q;
+            q.element = Need(piston ? "Buffer" : "Pusher_C");
+            const Vec3 at = r.At();
+            q.a = q.b = { at.x, at.y + (piston ? 8.f : 9.f), at.z };
+            Add(q);
+            D.items.back().front = true;
+            if (piston) {
+                q.element = Need("Buffer_Socket");
+                q.a = q.b = at;
+                Add(q);
+                D.items.back().front = true;
+            }
+            D.clear.push_back(at);
         }
         else if (c == "endside") side_ = false;
         else if (c == "floor") {
@@ -584,8 +661,9 @@ private:
             tmp.clear();
             levelwalk::BoxesAt(e, i.r, i.r.a, false, tmp);
             solid.insert(solid.end(), tmp.begin(), tmp.end());
-            const bool still = n.rfind("Platform_", 0) == 0 || n.rfind("SnowPlat", 0) == 0 || n.rfind("Tree_Top", 0) == 0 || (n.rfind("Stump", 0) == 0 && n != "Stump_End");
+            const bool still = n.rfind("Platform_", 0) == 0 || n.rfind("SnowPlat", 0) == 0 || n.rfind("Capsule_Length", 0) == 0 || n.rfind("Tree_Top", 0) == 0 || (n.rfind("Stump", 0) == 0 && n != "Stump_End");
             if (still && n != "Platform_Exit" && !i.side) spots.push_back(i.r.a);
+            if (n.rfind("Mushroom_Ice", 0) == 0 && !i.side) spots.push_back({ i.r.a.x, i.r.a.y + e.boxes[0].y1, i.r.a.z });
         }
         for (const Cell& c : D.cells) if (c.family >= 0 && !c.side) spots.push_back({ c.x * kCell, c.family == kIce ? c.y - 0.2f : c.y, c.z * kCell });
         taken.push_back({ 0.f, spots.empty() ? 0.f : spots[0].y + 1.f, 0.f });
@@ -625,7 +703,7 @@ private:
     const Stock& S;
     Draft& D;
     bool side_ = false, fill_ = false;
-    int look_ = 0;
+    int look_ = 0, turns_ = 0;
     int base_ = kStone;
     std::vector<Late> later_;
 
@@ -879,7 +957,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         const Record& r = lv.records[i];
         const auto& e = el.Get(r.element);
         if (!e.Phys() || e.name.rfind("DECO_", 0) == 0 || e.name == "Tree_Giant_Rotating" || (e.kind == levelwalk::kEnemy && e.name.find("FirePlace") == std::string::npos) ||
-            e.name.rfind("Propeller", 0) == 0 || e.name.rfind("Pusher", 0) == 0) continue;
+            e.name.rfind("Propeller", 0) == 0 || e.name.rfind("Pusher", 0) == 0 || e.name.rfind("Hammer", 0) == 0 || e.name.rfind("Buffer", 0) == 0 || e.name.rfind("Cogwheel", 0) == 0) continue;
         tmp.clear();
         for (int f = 0; f <= (e.Moves() ? 10 : 0); ++f) levelwalk::BoxesAt(e, r, between(r.a, r.b, 0.1f * float(f)), false, tmp);
         for (const Rect& b : tmp) solid.push_back({ b, int(i) });
@@ -898,11 +976,36 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             const std::string &ni = el.Get(ri.element).name, &nj = el.Get(rj.element).name;
             if (column && ni.rfind("Tree", 0) == 0 && nj.rfind("Tree", 0) == 0) continue;   // a stacked trunk
             if (ni.rfind("Stone_", 0) == 0 || nj.rfind("Stone_", 0) == 0 || ni.rfind("Mushroom_", 0) == 0 || nj.rfind("Mushroom_", 0) == 0) continue;   // half in the ground
+            if (column && (ni.rfind("Mushroom_Ice", 0) == 0 || nj.rfind("Mushroom_Ice", 0) == 0)) continue;   // stands on it
+            if (ni.rfind("Capsule_", 0) == 0 && nj.rfind("Capsule_", 0) == 0) continue;
             if (ni.rfind("SnowPlat", 0) == 0 && nj.rfind("SnowPlat", 0) == 0) continue;       // slabs overlap, as in the game
             if (!told.insert({ i, j }).second) continue;
             say(el.Get(lv.records[size_t(i)].element).name + " at " + Cells(lv.records[size_t(i)].a) + " cuts into " + el.Get(lv.records[size_t(j)].element).name + " at " +
                 Cells(lv.records[size_t(j)].a));
         }
+    // v32: a moment to get past each machine: floor to wait on before and after it, out of reach of the next one.
+    {
+        std::vector<std::pair<Vec3, std::string>> machines;
+        for (const Record& r : lv.records) {
+            const std::string& n = el.Get(r.element).name;
+            const float down = n.rfind("Hammer", 0) == 0 ? 18.f : n == "Buffer" ? 8.f : n == "Pusher_C" ? 9.f : 0.f;
+            if (down > 0.f) machines.push_back({ { r.a.x, r.a.y - down, r.a.z }, n });
+        }
+        for (size_t i = 0; i < machines.size(); ++i) {
+            const Vec3 m = machines[i].first;
+            int sides = 0;
+            for (int s = 0; s < 4; ++s)
+                for (const auto& [b, k] : solid) {
+                    const Vec3 p{ m.x + 3.f * float(kNx[s * 2]), m.y, m.z + 3.f * float(kNz[s * 2]) };
+                    if (p.x > b.x0 - 0.1f && p.x < b.x1 + 0.1f && p.z > b.z0 - 0.1f && p.z < b.z1 + 0.1f && std::fabs(p.y - b.y1) < 0.6f) { ++sides; break; }
+                }
+            if (sides < 2) say(machines[i].second + " at " + Cells(m) + " has no floor on both sides");
+            for (size_t j = i + 1; j < machines.size(); ++j)
+                if (std::hypot(machines[j].first.x - m.x, machines[j].first.z - m.z) < 5.5f && std::fabs(machines[j].first.y - m.y) < 6.f) say(machines[i].second + " at " + Cells(m) + " is too near the next machine");
+            for (const Record& s : lv.records)
+                if (el.Of(s.element) == levelwalk::kSave && std::hypot(s.a.x - m.x, s.a.z - m.z) < 4.f && std::fabs(s.a.y - m.y) < 6.f) say(machines[i].second + " at " + Cells(m) + " is on a checkpoint");
+        }
+    }
     // Creatures have a floor all along their way.
     const auto floorAt = [&](Vec3 p) {
         for (const auto& [b, i] : solid)
@@ -1067,7 +1170,7 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
 }
 
 std::string BlueprintOf(int id) {
-    static const std::vector<const char*> plans[7] = {
+    static const std::vector<const char*> plans[10] = {
         {
 #include "random/blueprints/chapter1.inc"
         },
@@ -1089,10 +1192,13 @@ std::string BlueprintOf(int id) {
         {
 #include "random/blueprints/town.inc"
         },
+        {
+#include "random/blueprints/caves.inc"
+        },
     };
     std::string s;
     const int c = HardChapterOf(id), at = IsHard2(id) ? 4 + c : c - 1;
-    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 7) for (const char* p : plans[at]) s += p;
+    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 10) for (const char* p : plans[at]) s += p;
     return s;
 }
 
@@ -1123,7 +1229,7 @@ unsigned HardFingerprint() {
 
 std::string HardChapterTitle(int id) {
     static const char* const names[2][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
-                                             { "Whispering Woods", "Lantern Town", "", "", "" } };
+                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "", "" } };
     return IsNewHard(id) && HardExists(id) ? names[IsHard2(id)][HardChapterOf(id) - 1] : "";
 }
 

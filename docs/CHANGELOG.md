@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — v32: the rest of the Journeys
+
+- 3 **Glimmer Caves**: The Frozen Gate, The Mushroom Hall, The Hammer Run, The Deep Lake. Ice mushrooms and frozen pipes to
+  cross, and hammers that swing over the way.
+
 ## Unreleased — v31: a clearer level select
 
 - **The level sets have names that say what they are**: Original, Towers (was Hard), Journeys (was Hard 2) and Remix, with a

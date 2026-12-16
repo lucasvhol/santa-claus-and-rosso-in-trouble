@@ -150,7 +150,7 @@ fronts below them, and for every record a lit donor of the same element, whose l
 with `fresh`: it computes all the light anew, because donors from different places would show as patches of brightness.
 The checks: checkpoints and the exit within 2.7 m up and 4.8 m across, presents reachable, 60 + 30 + 10 of them, no solids in
 each other, creatures on floors, and no checkpoint that the longest jumps can pass by. The native tests build every plan.
-Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New, 21-25 Hard 2 (v30; 21 and 22 exist); the folder under `bin_win32\hard`, the records and
+Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New, 21-25 Hard 2 (v30, v32); the folder under `bin_win32\hard`, the records and
 the co-op message carry it. A New chapter's version is a hash of its plan, so a changed plan is rebuilt by itself.
 v28: what is plain reach grows with the chapter (up 2.7 + 0.08 m, across 4.8 + 0.25 m for each). "too far" names the easiest
 missing jump, as if each one told were mended. Nothing to stand on above the start (0 0): the game may put Santa on top of it.
@@ -160,6 +160,11 @@ plans without one are built as before. Extra checks for these: 60% of the floor 
 walking creatures 5.5 m and standing ones 4 m from a checkpoint, and 2.5 m from where a jump of the way comes down. A change to
 the dressing needs `kPlanBuilder2` raised, a change to the rest of the builder `kPlanBuilder`, or ready chapters stay as they are.
 Tools: `scit_level_tool plan <game> <chapter|file> <out|->`, `parts`, `dump`, and `view` with `CAM="yaw pitch"`.
+
+v32, measured in the originals: a `Hammer_*` hangs 18 m above the way (A swings along x, B along z; 1 and 2 are half a period apart,
+4.2 s). `Capsule_*_Rotating*` lies along z, `_X` along x; its physics capsule does too, while `levelwalk` reads it as upright, so the plans
+use shapes of their own (`Stock::Load`). `Mushroom_Ice_A..D` are stood on at 3.1 / 4.7 / 6.4 / 10.4 m. `Buffer` is placed 8 m above the floor with
+`Buffer_Socket` in it, `Pusher_C` 9 m above; how far these two travel is not confirmed.
 
 ## Texts and the chapter window (v28)
 The text table: desk->0x46E710(id at desk+0x298) gives it; +0x38 count, +0x60 `std::wstring[]` by string id (6-10 the chapters,

@@ -138,7 +138,7 @@ struct Dresser {
 
     // What lay on a tile with the same edges in the originals, turned the same way.
     void OnTiles() {
-        static const float kOften[] = { 0.f, 0.55f, 0.9f, 0.4f, 0.45f, 0.5f };
+        static const float kOften[] = { 0.f, 0.55f, 0.9f, 0.4f, 0.45f, 0.5f, 0.6f, 0.7f, 0.35f };
         for (const Cell& c : D.cells) {
             if (c.family < 0 || !c.look || c.family == kIce || c.family == kStoneIce || c.family == kIron) continue;
             const int group = c.family == kGrass ? 0 : 1, m = Edges(c);
@@ -170,9 +170,9 @@ struct Dresser {
 
     // Fences in runs, and a lantern now and then, only along sides that lead nowhere.
     void Edging() {
-        static const float kFence[] = { 0.f, 0.22f, 0.f, 0.55f, 0.3f, 0.85f }, kLamp[] = { 0.f, 0.f, 0.f, 0.2f, 0.1f, 0.13f };
+        static const float kFence[] = { 0.f, 0.22f, 0.f, 0.55f, 0.3f, 0.85f, 0.12f, 0.2f, 0.6f }, kLamp[] = { 0.f, 0.f, 0.f, 0.2f, 0.1f, 0.13f, 0.f, 0.f, 0.2f };
         for (const Cell& c : D.cells) {
-            if (c.family < 0 || !c.look || c.side || c.family == kIron) continue;
+            if (c.family < 0 || !c.look || c.side || (c.family == kIron && c.look != 8)) continue;
             const int m = Edges(c);
             if (!m) continue;   // a single place to land on stays empty
             for (int s = 0; s < 4; ++s) {
@@ -180,7 +180,7 @@ struct Dresser {
                 const bool alongX = s == 1 || s == 3;
                 const float run = std::floor((alongX ? c.x : c.z) / 4.f), line = alongX ? c.z : c.x;
                 const uint32_t h = ((uint32_t(int(run * 131) + int(line * 8) * 17 + s * 7 + int(c.y * 3) * 5 + 90000) + D.woodSeed * 97u) * 2654435761u) >> 12;
-                if (float(h % 1000u) / 1000.f < kFence[c.look]) Add("DECO_Fence", { c.x * kCell, c.y, c.z * kCell }, (3 - s) & 3);
+                if (float(h % 1000u) / 1000.f < kFence[c.look]) Add(c.family == kIron ? "DECO_IronFence" : "DECO_Fence", { c.x * kCell, c.y, c.z * kCell }, ((c.family == kIron ? 0 : 3) - s) & 3);
                 if (Unit() >= kLamp[c.look]) continue;
                 const Vec3 d = Dir(s);
                 const Vec3 p{ c.x * kCell + d.x * 1.1f, c.y + 1.f, c.z * kCell + d.z * 1.1f };
@@ -233,6 +233,32 @@ struct Dresser {
         float y = top;
         for (int i = 0; i < 2; ++i, y -= kLong[size]) Add(kMid[size], { x, y, z }, 0);
         Add(kEnd[size], { x, y, z }, 0);
+    }
+
+    void Put(const char* name, float x, float z, float y, float half, float up, int turn) {   // v32: anything else that stands alone
+        x = std::round(x * 2) / 2;
+        z = std::round(z * 2) / 2;
+        y = std::round(y * 2) / 2;
+        const Rect own = Around(x, z, half, y - 3.f, y + up);
+        if (!Free(Around(x, z, half, 0, 0), 0.2f, y + up) || !Alone(own)) return;
+        put.push_back(own);
+        Add(name, { x, y, z }, turn);
+    }
+    void IceMushroom(float x, float z, float top) {   // on a snowy boulder
+        static const char* const kName[] = { "Mushroom_Ice_A", "Mushroom_Ice_B", "Mushroom_Ice_C" };
+        static const float kTop[] = { 3.1f, 4.7f, 6.4f }, kHalf[] = { 2.9f, 4.4f, 5.8f };
+        const int k = std::min(2, int(rng() % 6) / 2);
+        x = std::round(x);
+        z = std::round(z);
+        for (int k2 = 0; k2 < 2; ++k2)   // never a step from one part of the way up to another
+            for (const Cell& c : D.cells)
+                if (c.family >= 0 && std::hypot(c.x * kCell - x, c.z * kCell - z) < 22.f && c.y > top + 1.f && c.y < top + 6.f) top = c.y - 6.f;
+        const float y = std::round(top - kTop[k]);
+        const Rect own = Around(x, z, kHalf[k], y - 4.f, top + 1.f);
+        if (!Free(Around(x, z, kHalf[k], 0, 0), 0.4f) || !Alone(own)) return;
+        put.push_back(own);
+        Add(k ? "Platform_Snow_Large" : "Platform_Snow_Small", { x, y, z }, 0);
+        Add(kName[k], { x, y, z }, int(rng() & 3));
     }
 
     void Beside(float px, float pz, float y, float out, int s, int look) {
@@ -293,6 +319,36 @@ struct Dresser {
                 }
             }
             break;
+        case 6:   // cave: ice mushrooms on boulders beside the way, giant ones deep below
+            if (Unit() < 0.5f) { const auto [x, z] = place(out + 4.5f + 3.f * Unit(), Between(-2, 2)); IceMushroom(x, z, y - Between(0.f, 3.f)); }
+            if (Unit() < 0.3f) tree(1.2f, 2.f, 1.5f, 4.f, 2);
+            if (Unit() < 0.35f) { const auto [x, z] = place(out + 7.f + 5.f * Unit(), Between(-4, 4)); Put("Mushroom_Ice_Deco_Big", x, z, y - Between(10.f, 14.f), 4.8f, 6.8f, int(rng() & 3)); }
+            if (Unit() < 0.25f) { const auto [x, z] = place(out + 13.f + 8.f * Unit(), Between(-5, 5)); Put("Mushroom_Ice_Deco_Giant", x, z, y - Between(14.f, 19.f), 7.6f, 11.1f, int(rng() & 3)); }
+            break;
+        case 7:   // ridge: bare trees, a few firs, boulders and hills far down
+            if (Unit() < 0.65f) { const auto [x, z] = place(out + 1.8f + 3.f * Unit(), Between(-2, 2)); Put("Deco_DeadTree", x, z, y - Between(2.f, 6.f), 1.6f, 6.8f, int(rng() & 3)); }
+            if (Unit() < 0.5f) { const auto [x, z] = place(out + 3.5f + 5.f * Unit(), Between(-3, 3)); Put("Deco_DeadTree_Big", x, z, y - Between(5.f, 10.f), 2.4f, 10.2f, int(rng() & 3)); }
+            if (Unit() < 0.3f) tree(1.5f, 4.f, 2.f, 6.f, 3);
+            if (Unit() < 0.12f) { const auto [x, z] = place(out + 11.f + 6.f * Unit(), Between(-4, 4)); Put("Hill_01_Small", x, z, y - Between(17.f, 24.f), 8.5f, 14.f, int(rng() & 3)); }
+            break;
+        case 8: {   // works: wheels that turn beside the way, chimneys, the town's roofs below
+            const bool alongX = s == 1 || s == 3;   // the way runs along x there, and so does the wheel
+            if (Unit() < 0.22f) {
+                const bool big = Unit() < 0.6f, left = Unit() < 0.5f;
+                const float half = big ? 7.8f : 3.9f, thick = big ? 1.8f : 0.9f, mid = y - (big ? Between(4.f, 7.f) : Between(0.5f, 2.5f));
+                const auto [wx, wz] = place(out + thick + 1.6f + 1.5f * Unit(), Between(-1.5f, 1.5f));
+                const float x = std::round(wx * 2) / 2, z = std::round(wz * 2) / 2;
+                const Rect own{ x - (alongX ? half : thick), x + (alongX ? half : thick), z - (alongX ? thick : half), z + (alongX ? thick : half), mid - half, mid + half };
+                if ((big || alongX) && Free(own, 0.3f) && Alone(own)) {
+                    put.push_back(own);
+                    Add((std::string(big ? "Cogwheel_Vertical_" : "Cogwheel_Little_Vertical_") + (left ? "Left" : "Right") + (alongX ? "" : "_X")).c_str(), { x, mid, z }, 0);
+                }
+            }
+            if (Unit() < 0.55f) painted(2.5f, 7.f, 4.f, 7.f, 9.5f);
+            if (Unit() < 0.3f) painted(13.f, 9.f, 4.f, 8.f, 13.f);
+            if (Unit() < 0.2f) { const auto [x, z] = place(out + 1.8f + 1.5f * Unit(), Between(-1, 1)); Put("Kamin", x, z, y - Between(0.f, 2.f), 0.8f, 2.f, 0); }
+            break;
+        }
         default: break;
         }
     }
@@ -383,7 +439,7 @@ void Style(const Stock& S, const Draft& D, BlueprintReport& rep) {
     rep.narrow = n ? 100 * narrow / n : 0;
     for (const Item& i : D.items) {
         const std::string& e = S.el.Get(i.r.element).name;
-        if (e.rfind("DECO_", 0) != 0 && e.rfind("House", 0) != 0 && e.rfind("Tree", 0) != 0 && e.rfind("Hill", 0) != 0) continue;
+        if (e.rfind("DECO_", 0) != 0 && e.rfind("House", 0) != 0 && e.rfind("Tree", 0) != 0 && e.rfind("Hill", 0) != 0 && e.rfind("Deco_", 0) != 0 && e.rfind("Mushroom_Ice", 0) != 0 && e.rfind("Cogwheel", 0) != 0) continue;
         bool near = false;
         for (const Cell& c : D.cells) if (c.family >= 0 && std::hypot(c.x * kCell - i.r.a.x, c.z * kCell - i.r.a.z) < 10.f) { near = true; break; }
         for (size_t k = 0; k < D.items.size() && !near; ++k) near = D.items[k].look && std::hypot(D.items[k].r.a.x - i.r.a.x, D.items[k].r.a.z - i.r.a.z) < 10.f;

@@ -1781,9 +1781,9 @@ int TestRandomV9() {
         CHECK(sr::HardVersionOf(1) == sr::kHardVersion && sr::HardVersionOf(11) > 0 && sr::HardVersionOf(11) != sr::HardVersionOf(1));
         CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
         CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
-        CHECK(sr::HardExists(21) && sr::HardExists(22) && !sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
-        CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23).empty());
-        for (int id : { 11, 12, 13, 14, 15, 21, 22 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
+        CHECK(sr::HardExists(21) && sr::HardExists(22) && sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
+        CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23) == "Glimmer Caves");
+        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }
@@ -1793,7 +1793,7 @@ int TestRandomV9() {
             c.chapter_levels = which;
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == which);
         }
-        for (int ch : { 1, 2, 3, 4, 5, 21, 22 }) {   // every plan there is: no design problem left, the game's present counts
+        for (int ch : { 1, 2, 3, 4, 5, 21, 22, 23, 24, 25 }) {   // every plan there is: no design problem left, the game's present counts
             const std::string plan = sr::BlueprintOf(ch);
             if (plan.empty()) continue;
             levelgen::Chapter built;

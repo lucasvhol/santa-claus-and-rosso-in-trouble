@@ -30,10 +30,16 @@
 //   rail <n|e|s|w> x z n y                a fence of n tiles along that side
 //   sign <n|e|s|w> x z y
 //   side ... endside                      what is between is only for Santa's new moves (checked with their reach)
-//   look <bare|forest|clearing|street|roofs|yard>
+//   look <bare|forest|clearing|street|roofs|yard|cave|ridge|works>
 //                                         v30: what lies on and stands beside everything laid from here on, as in the originals.
 //                                         With it, the scenery of "woods" stands on the height of the way beside it.
 //   plat y x z n [e]                      n snowy slabs in a row, 2.5 m each and 4 m wide, going north (or east)
+//   cap <A|B|C|D> x z y ...               v32: ice mushrooms to stand on, their tops at y (5 / 8 / 10 / 18 m wide)
+//   tube y x z x z                        a frozen pipe, narrow and round, straight from one cell to the other
+//   drum <n|e> <S|M|L|XL> x z y           a drum lying north / east that rolls; y = its top (9 / 15 m thin, 12 / 18 m thick)
+//   hammer <n|e> x z y                    swings across a way that runs north / east over this floor
+//   buffer x z y                          a piston that shoots up in a gap of the way
+//   stamp x z y                           a block that stamps on this tile
 //   woods <seed> <trees> <houses> <y> [hills <n>] [vulcan <n>] [giants <n>]   scenery around it all, on a ground at height y
 #include "random/levelgen.hpp"
 
