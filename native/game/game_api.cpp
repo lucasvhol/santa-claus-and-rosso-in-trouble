@@ -97,6 +97,20 @@ bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk) {
 
 void SetDesk(void* desk) { g_desk = desk; }
 void* Desk() { return g_desk; }
+float HudScale(float backbufferHeight) {
+    auto* desk = static_cast<uint8_t*>(Desk());
+    if (!desk) return 1.f;
+    short r[4] = {};   // left, top, right, bottom
+    __try { memcpy(r, desk + 0x0C, sizeof r); } __except (EXCEPTION_EXECUTE_HANDLER) { return 1.f; }
+    const int h = r[3] - r[1];
+    const float k = h > 0 ? backbufferHeight / float(h) : 1.f;
+    static int logged = 0;
+    if (h != logged) {
+        logged = h;
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "hud", "interface %d x %d on a picture %.0f high: scale %.2f", int(r[2] - r[0]), h, double(backbufferHeight), double(k));
+    }
+    return k > 0.25f && k < 4.f ? k : 1.f;
+}
 void SetWorld(void* world) { g_world = world; }
 void* World() { return g_world; }
 

@@ -1,4 +1,5 @@
 #include "overlay/game_font.hpp"
+#include "overlay/hud_art.hpp"
 
 #include "diagnostics/logger.hpp"
 #include "menu/menu_files.hpp"
@@ -42,7 +43,7 @@ int Font::Kern(const Glyph& g, uint32_t next) const {
     return 0;
 }
 
-bool ParseJff(const std::string& d, Font& out) {
+bool ParseJff(const std::string& d, Font& out, size_t* end) {
     if (d.size() < 0x24 || memcmp(d.data(), "ffdj", 4) != 0) return false;
     Font f;
     f.size = U16(d, 0x12);
@@ -75,8 +76,23 @@ bool ParseJff(const std::string& d, Font& out) {
     if (pos + entries * 2 > d.size()) return false;
     f.index.resize(entries);
     for (size_t i = 0; i < entries; ++i) f.index[i] = U16(d, pos + i * 2);
+    if (end) *end = pos + entries * 2;
     out = std::move(f);
     return true;
+}
+
+bool ParseJffSize(const std::string& d, int size, Font& out) {
+    if (d.size() < 0x24) return false;
+    const std::string head = d.substr(0, 0x10);
+    std::string rest = d;
+    for (int i = 0; i < 8; ++i) {
+        Font f;
+        size_t end = 0;
+        if (!ParseJff(rest, f, &end)) return false;
+        if (f.size == size) { out = std::move(f); return true; }
+        rest = head + rest.substr(end);
+    }
+    return false;
 }
 
 skin::Image BuildAtlas(Font& font, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
@@ -132,6 +148,10 @@ void Load(const std::wstring& dataPak, const std::wstring& texturePak) {
         log.Log(diagnostics::LogLevel::Warn, "font", "FntInika_dc_dm_00.dds missing or unreadable; using the bundled Inika");
         g_state = 3;
         return;
+    }
+    {
+        Font big;   // v25: the size of the game's own counters
+        if (ParseJffSize(jff, 50, big)) hudart::SetDigits(big, rgba, w, h);
     }
     g_atlas = BuildAtlas(font, rgba, w, h);
     g_font = std::move(font);

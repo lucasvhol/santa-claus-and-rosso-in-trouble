@@ -86,6 +86,7 @@ add_library(scit_core STATIC
     native/audio/music_player.cpp
     native/overlay/game_skin.cpp
     native/overlay/game_font.cpp
+    native/overlay/hud_art.cpp
     native/core/presets.cpp
     native/anim/anim_data.cpp
     native/anim/anim_player.cpp

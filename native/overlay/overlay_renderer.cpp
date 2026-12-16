@@ -262,6 +262,10 @@ void OverlayRenderer::Shutdown() {
         font_tex_->Release();
         font_tex_ = nullptr;
     }
+    if (hud_tex_) {
+        hud_tex_->Release();
+        hud_tex_ = nullptr;
+    }
 }
 
 void OverlayRenderer::ReleaseAtlas() {
@@ -931,6 +935,10 @@ void OverlayRenderer::EnsureSkin(IDirect3DDevice9* device) {
     }
     skin::ReleaseCpuCopy();
     // The game's font is loaded before the atlas is marked ready (same thread).
+    if (const skin::Image* himg = hudart::Loaded()) {   // v25
+        hud_tex_ = UploadImage(device, *himg);
+        hudart::ReleaseCpuCopy();
+    }
     if (const skin::Image* fimg = gamefont::LoadedAtlas()) {
         font_tex_ = UploadImage(device, *fimg);
         gamefont::ReleaseCpuAtlas();
@@ -1208,7 +1216,7 @@ void OverlayRenderer::Flush(IDirect3DDevice9* device) {
         if (to <= from) return;
         device->SetTexture(0, tex);
         // The skin atlas has mips (it's drawn much smaller than 2048 px); the font atlas has one level.
-        device->SetSamplerState(0, D3DSAMP_MIPFILTER, tex && (tex == skin_tex_ || tex == font_tex_) ? D3DTEXF_LINEAR : D3DTEXF_NONE);
+        device->SetSamplerState(0, D3DSAMP_MIPFILTER, tex && (tex == skin_tex_ || tex == font_tex_ || tex == hud_tex_) ? D3DTEXF_LINEAR : D3DTEXF_NONE);
         for (size_t off = from; off < to; off += kMaxVertsPerCall) {
             const size_t n = std::min(kMaxVertsPerCall, to - off);
             device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(n / 3), verts_.data() + off, sizeof(Vertex));
@@ -1637,25 +1645,56 @@ void OverlayRenderer::Heart(float cx, float cy, float s, bool full, D3DCOLOR lin
     if (full) Circle(cx - 0.25f * s, cy - 0.21f * s, 0.085f * s, Argb(255, 255, 206, 190));
 }
 
-// v17.1 Adventure: the hearts under the game's lives and clock (top left), and the heart pieces.
+// v25: the mod's counters as two more rows of the game's present counter (IngameRightUpper: a block 213 wide in the top
+// right corner, rows 80 apart, the number centred in 56..128, the icon around 160, the check over its left side).
+void OverlayRenderer::HudIcon(hudart::Icon icon, float cx, float cy, float w, float h) {
+    hudart::Sprite s;
+    if (!hud_tex_ || !hudart::IconOf(icon, s)) return;
+    UseTex(hud_tex_);
+    QuadRaw(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, s.u0, s.v0, s.u1, s.v1, 0xFFFFFFFF, 0xFFFFFFFF);
+}
+void OverlayRenderer::HudNumber(hudart::Style style, std::string_view s, float x, float y, float hk) {
+    if (!hud_tex_) return;
+    UseTex(hud_tex_);
+    for (char c : s) {
+        hudart::Digit d;
+        if (!hudart::DigitOf(style, c, d)) continue;
+        const float x0 = std::round(x + d.x * hk), y0 = std::round(y + d.y * hk);
+        QuadRaw(x0, y0, x0 + d.s.w * hk, y0 + d.s.h * hk, d.s.u0, d.s.v0, d.s.u1, d.s.v1, 0xFFFFFFFF, 0xFFFFFFFF);
+        x += d.advance * hk;
+    }
+}
+void OverlayRenderer::HudRow(float W, float H, int row, hudart::Icon icon, int count, bool done) {
+    const float hk = game::HudScale(H), left = W - 213.f * hk, top = float(row) * 80.f * hk;
+    const std::string n = Fmt("%d", count);
+    HudNumber(hudart::kGreen, n, left + (56.f + 36.f) * hk - hudart::Measure(n) * 0.5f * hk, top + 18.f * hk, hk);
+    hudart::Sprite s;
+    if (!hudart::IconOf(icon, s)) return;
+    const float k = std::min(92.f / s.w, 86.f / s.h) * (icon == hudart::kDanger ? 1.f : 0.96f) * hk;
+    HudIcon(icon, left + 160.f * hk, top + 56.f * hk, s.w * k, s.h * k);
+    if (done) SkinSprite(skin::kCheck, left + 98.f * hk, top + 30.f * hk, 69.f * hk, 68.f * hk);
+}
+
+// v17.1 Adventure, redrawn in v25: the health under the game's lives and clock (top left), and the next heart, which
+// fills up by quarters.
 void OverlayRenderer::DrawHearts(float, float H) {
     const auto v = gameplay::adventure::Get();
     if (!v.show) return;
-    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
-    const float k = H / 768.f, kGS = S(16);
-    const float s = 30.f * k, step = 35.f * k;
-    const float x0 = 12.f * k, y = 160.f * k;
+    const D3DCOLOR kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
+    const float hk = game::HudScale(H), size = 62.f * hk, step = 47.f * hk, x0 = 33.f * hk, y = 222.f * hk;
     const float t = static_cast<float>(Now());
     for (int i = 0; i < v.max; ++i) {
         // The heart just lost shakes; the last one beats.
-        const float shake = i == v.hearts && v.hurt > 0.f ? std::sin(t * 60.f) * 3.f * k * v.hurt : 0.f;
+        const float shake = i == v.hearts && v.hurt > 0.f ? std::sin(t * 60.f) * 4.f * hk * v.hurt : 0.f;
         const float beat = v.hearts == 1 && i == 0 ? 1.f + 0.1f * std::sin(t * 7.f) : 1.f;
-        Heart(x0 + s * 0.5f + step * float(i) + shake, y, s * beat, i < v.hearts, kLine);
+        HudIcon(i < v.hearts ? hudart::kHeart : hudart::kHeartLost, x0 + step * float(i) + shake, y, size * beat, size * beat);
     }
     const bool note = v.note_age < 2.5f && v.note[0];
-    const std::string line = note ? (std::strcmp(v.note, "Heart piece") == 0 ? Fmt("Heart piece  %d / %d", v.pieces, gameplay::adv::kPiecesPerHeart) : std::string(v.note))
-                                  : Fmt("%d / %d pieces", v.pieces, gameplay::adv::kPiecesPerHeart);
-    GameTextOutlined(kGS, x0, y + s * 0.72f, line, note ? kTagGold : kFill, kLine);
+    if (v.max < gameplay::adv::kMaxHearts) {
+        const float pop = note ? 1.f + 0.25f * std::max(0.f, 1.f - v.note_age / 0.35f) : 1.f;
+        HudIcon(hudart::Icon(hudart::kNext0 + std::clamp(v.pieces, 0, 3)), x0 + step * float(v.max) + 3.f * hk, y, size * 0.88f * pop, size * 0.88f * pop);
+    }
+    if (note) GameTextOutlined(22.f * hk, 12.f * hk, y + 30.f * hk, v.note, kTagGold, kLine);
 }
 
 // v17.2 lock-on: a pointer over the creature (red when it is about to strike) with the hits it still takes.
@@ -1732,40 +1771,34 @@ void OverlayRenderer::DrawCombo(float W, float H) {
 float OverlayRenderer::ModeHudBottom() const {   // where the next thing at the top centre may start (0 = nothing there)
     const auto v = gameplay::modes::Get();
     if (!v.active || v.mode == 0 || !skin_tex_) return 0.f;
-    return v.mode == 3 ? S(8) + GameH(S(30)) + S(2) + GameH(S(16)) : S(10) + S(34);
+    return v.mode == 3 ? S(8) + std::max(46.f, GameH(S(30)) + S(2)) + GameH(S(16)) : 0.f;
 }
-void OverlayRenderer::DrawModeHud(float W, float) {
+void OverlayRenderer::DrawModeHud(float W, float H) {
     const auto v = gameplay::modes::Get();
     if (!v.active) return;
     namespace mm = gameplay::modemath;
-    const float kBig = S(28), kClock = S(30), kGS = S(16);
+    const float kClock = S(30), kGS = S(16);
     const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
-    const D3DCOLOR kLate = Argb(255, 255, 120, 96), kDone = Argb(255, 170, 240, 140);
+    const D3DCOLOR kLate = Argb(255, 255, 120, 96);
     if (v.mode == 1 || v.mode == 2 || v.mode == 4) {
-        const int left = v.creatures_total - v.creatures_defeated;
-        const std::string n = left <= 0 ? std::string("All!") : Fmt("%d / %d", v.creatures_defeated, v.creatures_total);
-        const bool hearts = v.mode == 4;   // v17.1 Adventure: the heart pieces still out there
-        const int p = hearts ? gameplay::adventure::Get().pieces_left : 0;
-        const std::string pn = p > 0 ? Fmt("%d left", p) : std::string("All!");
-        const float ic = S(34), gap = S(7), apart = S(30), top = S(10), hs = S(27);
-        const float w = ic + gap + GameMeasure(kBig, n) + (hearts ? apart + hs + gap + GameMeasure(kBig, pn) : 0.f);
-        float x = std::round((W - w) * 0.5f);
-        const float ty = top + (ic - GameH(kBig)) * 0.5f;
-        SkinSpriteOutlined(skin::kDangerSign, x, top, ic, ic, kLine);
-        x += ic + gap;
-        GameTextOutlined(kBig, x, ty, n, left <= 0 ? kDone : kFill, kLine);
-        if (hearts) {
-            x += GameMeasure(kBig, n) + apart;
-            Heart(x + hs * 0.5f, top + ic * 0.5f, hs, true, kLine);
-            GameTextOutlined(kBig, x + hs + gap, ty, pn, p <= 0 ? kDone : kFill, kLine);
-        }
+        if (!hud_tex_) return;
+        int row = 3;   // under the game's three kinds of presents
+        if (v.creatures_total > 0) HudRow(W, H, row++, hudart::kDanger, v.creatures_defeated, v.creatures_defeated >= v.creatures_total);
+        const auto a = gameplay::adventure::Get();
+        if (v.mode == 4 && a.pieces_total > 0) HudRow(W, H, row++, hudart::kPiece, a.pieces_total - a.pieces_left, a.pieces_left <= 0);
     } else if (v.mode == 3) {
         const bool late = v.time > v.target;
         const std::string tm = mm::FormatTime(v.time);
         // Centred by the width of a fixed text, so it doesn't jitter as the digits run.
         float y = S(8);
-        GameTextOutlined(kClock, std::round((W - GameMeasure(kClock, v.time >= 600.0 ? "00:00.0" : "0:00.0")) * 0.5f), y, tm, late ? kLate : kFill, kLine);
-        y += GameH(kClock) + S(2);
+        if (hud_tex_) {   // v25: the clock's own digits, red once the target time has passed
+            const float hk = game::HudScale(H);
+            HudNumber(late ? hudart::kRed : hudart::kGrey, tm, std::round((W - hudart::Measure(v.time >= 600.0 ? "00:00.0" : "0:00.0") * hk) * 0.5f), y, hk);
+            y += 46.f * hk;
+        } else {
+            GameTextOutlined(kClock, std::round((W - GameMeasure(kClock, v.time >= 600.0 ? "00:00.0" : "0:00.0")) * 0.5f), y, tm, late ? kLate : kFill, kLine);
+            y += GameH(kClock) + S(2);
+        }
         // The next rank still in reach.
         static const double kBand[] = { 1.0, 1.2, 1.5, 2.0 };
         int r = 0;

@@ -195,8 +195,12 @@ View Get() {
     View v;
     if (preview) {
         v.show = true;
-        v.hearts = 3; v.max = 5; v.pieces = 2; v.pieces_left = 4;
-        v.note = "Heart piece"; v.note_age = 0.6f;
+        v.hearts = 3; v.max = 5; v.pieces = 2; v.pieces_left = 4; v.pieces_total = 6;
+        char buf[64]{};
+        GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf);
+        if (strstr(buf, "full")) { v.hearts = v.max = 6; v.pieces = 0; v.pieces_left = 0; }
+        if (strstr(buf, "low")) { v.hearts = 1; v.max = 3; v.pieces = 0; v.pieces_left = 6; }
+        if (strstr(buf, "three")) { v.hearts = v.max = 5; v.pieces = 3; v.note = "Heart piece"; v.note_age = 1.f; }
         return v;
     }
     if (!On()) return v;
@@ -205,6 +209,7 @@ View Get() {
     v.hearts = g_hearts.now;
     v.max = g_hearts.max;
     v.pieces = g_hearts.pieces;
+    v.pieces_total = int(g_pieces.size());
     for (const Piece& p : g_pieces) v.pieces_left += g_taken.count(p.key) ? 0 : 1;
     v.hurt = float(std::fmax(0.0, 1.0 - (now - g_hurtAt) / 0.6));
     v.note = g_note;

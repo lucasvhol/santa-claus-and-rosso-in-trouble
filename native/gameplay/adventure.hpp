@@ -31,6 +31,7 @@ struct View {
     bool show = false;
     int hearts = 0, max = 0, pieces = 0;
     int pieces_left = 0;                    // heart pieces still in the level
+    int pieces_total = 0;                   // v25: and all of them
     float hurt = 0.f;                       // 1 right after losing a heart .. 0
     const char* note = "";                  // "Heart piece", "New heart!", ...
     float note_age = 100.f;                 // s

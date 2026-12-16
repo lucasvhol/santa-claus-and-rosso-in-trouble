@@ -42,7 +42,9 @@ struct Font {
 };
 
 // Pure parser (unit-tested). False if the data doesn't look like a JFF font.
-bool ParseJff(const std::string& data, Font& out);
+bool ParseJff(const std::string& data, Font& out, size_t* end = nullptr);
+// The file holds one font after another, the same glyphs at 22, 30, 38, 50 and 18 px.
+bool ParseJffSize(const std::string& data, int size, Font& out);
 
 // Copies the glyphs for ASCII and a few typographic symbols out of the game's atlas (RGBA8 as DecodeDds returns
 // it, i.e. byte 0 = R) into a white + alpha atlas with mips, and fills each glyph's u/v.

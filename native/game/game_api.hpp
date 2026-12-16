@@ -123,6 +123,7 @@ bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk);   // an E8 ca
 // Captured by hooks.
 void  SetDesk(void* desk);       // CDesktop::OnCommand hook
 void* Desk();
+float HudScale(float backbuffer_height);   // v25: pixels per unit of the game's interface (it never scales it: 1 in practice)
 void  SetWorld(void* world);     // ControlScheme::GetInput hooks
 void* World();
 

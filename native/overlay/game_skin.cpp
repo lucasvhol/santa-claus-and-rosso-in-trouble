@@ -1,5 +1,6 @@
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
+#include "overlay/hud_art.hpp"
 
 #include "diagnostics/logger.hpp"
 #include "menu/menu_files.hpp"
@@ -67,6 +68,7 @@ void LoadThread(std::wstring gameDir) {
         g_state = 3;
         return;
     }
+    if (!hudart::Build(rgba, w, h)) log.Log(diagnostics::LogLevel::Warn, "skin", "no art for the counters; the plain ones stay");
     g_image = BuildMips(rgba, w, h);
     log.Log(diagnostics::LogLevel::Info, "skin", "game menu atlas decoded (%ux%u, %zu levels, %.0f ms)", w, h,
             g_image.levels.size(), double(GetTickCount64()) - t0);

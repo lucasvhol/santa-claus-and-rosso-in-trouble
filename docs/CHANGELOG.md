@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v25: the counters in the game's own style
+
+- **Creatures and heart pieces** are two more rows under the presents (top right): the game's digits with their edge and shine,
+  icons with its white glow, and its green check when complete. The top centre is free, except for the Time Attack clock.
+- **Health** (Adventure) is redrawn: painted hearts with snow. The next heart fills up by quarters instead of "3 / 4 pieces".
+- The art is made at start from the player's own game files; nothing of the game is shipped.
+
 ## Unreleased — v24: creatures that hear Santa, and the Fierce style
 
 - **Hearing.** Aggressive creatures notice Santa on every side when he is close: running at 60 % of the Sight distance,

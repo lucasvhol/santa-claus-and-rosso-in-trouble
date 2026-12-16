@@ -379,7 +379,7 @@ View Get() {
         v.mode = preview == 1 ? 3 : preview == 3 ? 4 : 2;
         v.active = preview == 1 || preview == 3;
         v.presents_total = 30; v.presents_found = 27;
-        v.creatures_total = 12; v.creatures_defeated = preview == 3 ? 5 : 12;
+        v.creatures_total = 12; v.creatures_defeated = preview == 3 && !strstr(GetCommandLineA(), "hudfull") ? 5 : 12;
         v.time = 74.3; v.target = 68.0;
         v.results = preview == 2;
         v.rank = 1; v.result_time = 101.6;

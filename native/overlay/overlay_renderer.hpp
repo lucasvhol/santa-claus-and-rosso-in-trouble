@@ -1,4 +1,5 @@
 #pragma once
+#include "overlay/hud_art.hpp"
 
 #include "core/config.hpp"
 
@@ -83,6 +84,10 @@ private:
     // --- the game's menu art (overlay/game_skin.hpp); only when skin_tex_ is loaded
     void Heart(float cx, float cy, float size, bool full, D3DCOLOR line);
     void DrawHearts(float W, float H);
+    // v25: the game's own counter style (overlay/hud_art.hpp); `hk` = pixels per HUD unit
+    void HudIcon(hudart::Icon icon, float cx, float cy, float w, float h);
+    void HudNumber(hudart::Style style, std::string_view s, float x, float y, float hk);
+    void HudRow(float W, float H, int row, hudart::Icon icon, int count, bool done);
     void DrawCombo(float W, float H);
     void DrawLockOn(float W, float H);
     void Bubble(float cx, float cy, float r);
@@ -146,6 +151,7 @@ private:
     IDirect3DTexture9* atlas_ = nullptr;
     IDirect3DTexture9* skin_tex_ = nullptr;   // the game's menu atlas (managed pool)
     IDirect3DTexture9* font_tex_ = nullptr;   // the game's menu font, repacked (managed pool)
+    IDirect3DTexture9* hud_tex_ = nullptr;
     bool skin_upload_failed_ = false;
     IDirect3DTexture9* cur_tex_ = nullptr;
     std::vector<std::pair<size_t, IDirect3DTexture9*>> segs_;   // texture switches: first vertex, texture

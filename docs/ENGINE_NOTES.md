@@ -246,6 +246,14 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
 - Rolling penguins (18) compare +0x58 with type +0x10C / +0x120 every frame and restart the clip when it differs: scale the
   type, not only the creature.
 
+## The counters in a level (v25)
+- `ui/interface.cui`: IngameRightUpper (class CIngameOverlayRightUpperCorner, 213 x 316 at 0x68E35C, in the top right corner) and
+  IngameLeftUpper. Rectangles are u16 x, y, w, h after the 12-byte name. Rows are 80 apart: number 56,24 72x42 (centred),
+  present 116,12 88x90, check 98,30 69x68. Life count 84,26; clock 4,148 140x42. The game never scales them: 1 unit = 1 pixel of
+  the desk rectangle (desk +0x0C: s16 left, top, right, bottom).
+- `FntInika.jff` holds five fonts one after another (22, 30, 38, 50, 18 px); the counters use the 50 px one. The edge and the
+  shine are effects of the interface style; `overlay/hud_art.cpp` rebuilds them.
+
 ## Creatures, Fierce style (v24)
 - All numbers are at the top of `gameplay/creature_brain.hpp` (kCharge..., kNextWindup, kOpen, kSign, kParryWindow, kParryGap).
 - A charge runs from one ray-checked point to the next (2.6 m steps), so it never crosses an edge or a wall.
