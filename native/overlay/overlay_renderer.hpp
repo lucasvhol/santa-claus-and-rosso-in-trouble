@@ -105,7 +105,8 @@ private:
     FontId GameFallback(float px) const;
     void DrawGiftFinderSkin(float W);
     void DrawTravelSkin(float W, float H);
-    void DrawModeHud(float W, float H);       // v8 game modes: creatures left / Time Attack timer
+    void DrawModeHud(float W, float H);
+    float ModeHudBottom() const;       // v8 game modes: creatures left / Time Attack timer
     void DrawModeResults(float W, float H);   // v8: the rank card at the exit
     void DrawRandomNotice(float W, float H);  // v9: Random chapter notices
     void DrawGhost(float W, float H);

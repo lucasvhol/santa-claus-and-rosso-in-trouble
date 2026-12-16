@@ -20,6 +20,7 @@
 
 namespace scit::gameplay::moves {
 
+bool AdventureMoves();                       // v19.2: the Adventure mode, or its moves switched on for the others
 void Install();                              // startup, known build only
 void OnPad(const XINPUT_GAMEPAD& raw);       // XInput hook, raw state (game thread)
 XINPUT_GAMEPAD PadRaw();

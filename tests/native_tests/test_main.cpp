@@ -20,7 +20,7 @@
 #include "random/tiles.hpp"
 #include "random/levelgen.hpp"
 #include "gameplay/ghost.hpp"
-#include "rendering/world_camera.hpp"
+#include "rendering/camera_math.hpp"
 #include "net/scit_coop.h"
 #include "net/local_link.hpp"
 #include "anim/santa_skin.hpp"
@@ -927,6 +927,25 @@ int TestStylesV7() {
         CHECK(ps::Detect(c) == -1 || ps::Detect(c) != i);
     }
     CHECK(std::wstring(ps::Blurb(-1)) == L"Your own mix");
+    {   // v19.2: the Adventure moves in every mode
+        using scit::core::ResolveMoves;
+        scit::core::ModConfig c;
+        auto m = ResolveMoves(c, false);
+        CHECK(!m.gameplay_enabled && !m.dash_enabled && !m.experimental && !m.exp_ledge_grab && !m.exp_sack_attack);
+        CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
+        c.adventure_moves = c.santa_anims = true;
+        CHECK(ps::Detect(c) == 0 && !scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.adventure_moves);
+        c.exp_glide = true;                                            // its page is off: stays off
+        m = ResolveMoves(c, true);
+        CHECK(m.dash_enabled && m.experimental && m.exp_ledge_grab && m.exp_sack_attack && !m.exp_glide && !m.exp_wall_jump);
+        CHECK(!c.dash_enabled && !c.exp_ledge_grab && !c.exp_sack_attack && !c.free_move);   // the player's own are untouched
+        c.gameplay_enabled = c.experimental = true;
+        CHECK(ResolveMoves(c, true).exp_glide && ResolveMoves(c, false).exp_glide && !ResolveMoves(c, false).dash_enabled);
+        ps::Apply(c, 0);
+        CHECK(!c.adventure_moves && !c.santa_anims && ps::Detect(c) == 0);
+        for (int i = 1; i < ps::Count(); ++i) { ps::Apply(c, i); c.adventure_moves = true; CHECK(ps::Detect(c) == i); }
+    }
 
     CHECK(ex::LedgeKind(0.5f) == 0 && ex::LedgeKind(1.0f) == 1 && ex::LedgeKind(1.8f) == 2 && ex::LedgeKind(2.5f) == 0);
     // A 30-degree slope falling toward +x: normal (sin30, cos30, 0).
@@ -1259,28 +1278,6 @@ int TestRandomV9() {
         lo::CloseEndpoint(a);
         lo::CloseEndpoint(b);
     }
-    // v10.1 camera: a view x projection uploaded transposed (as a shader takes it) gives back the projection.
-    {
-        const float eye[3] = { 3.f, 5.f, -8.f }, tgt[3] = { 1.f, 2.f, 4.f };
-        // D3DXMatrixLookAtLH and D3DXMatrixPerspectiveFovLH (fov y 1.1, aspect 16:9, near 0.5, far 900), row-vector.
-        float zx = tgt[0] - eye[0], zy = tgt[1] - eye[1], zz = tgt[2] - eye[2];
-        const float zl = std::sqrt(zx * zx + zy * zy + zz * zz); zx /= zl; zy /= zl; zz /= zl;
-        float xx = zz, xz = -zx; const float xl = std::sqrt(xx * xx + xz * xz); xx /= xl; xz /= xl;
-        const float xy = 0.f, yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
-        const float V[16] = { xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * eye[0] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
-                              -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1 };
-        const float ys = 1.f / std::tan(0.55f), xs = ys / (16.f / 9.f), zf = 900.f / (900.f - 0.5f);
-        const float P[16] = { xs, 0, 0, 0, 0, ys, 0, 0, 0, 0, zf, 1, 0, 0, -0.5f * zf, 0 };
-        float VP[16], up[16], got[16];
-        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) { float t = 0; for (int k = 0; k < 4; ++k) t += V[i * 4 + k] * P[k * 4 + j]; VP[i * 4 + j] = t; }
-        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) up[i * 4 + j] = VP[j * 4 + i];
-        CHECK(scit::rendering::world_camera::MeasureProjection(eye, tgt, up, got));
-        bool same = true;
-        for (int i = 0; i < 16; ++i) same &= std::fabs(got[i] - P[i]) < 1e-3f;
-        CHECK(same);
-        const float other[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1 };   // an object's world matrix: refused
-        CHECK(!scit::rendering::world_camera::MeasureProjection(eye, tgt, other, got));
-    }
     // v10 Hard chapters: the same files every time, every level walkable, longer than its original,
     // fewer checkpoints, one origin per record.
     {
@@ -1323,6 +1320,43 @@ int TestHardThemesV12() {
     return 0;
 }
 
+// v19.2: the camera as the game builds it, and the dash that a missed floor contact doesn't end.
+int TestCameraV192() {
+    using namespace scit::rendering::cammath;
+    const float eye[3] = { 3.f, 5.f, -8.f }, at[3] = { 1.f, 2.f, 4.f };
+    float place[12];
+    CHECK(LookAt(eye, at, place));
+    const Mat v = View(place);
+    const float fov = 100.f * 3.14159265f / 180.f;
+    for (float W : { 1920.f, 2560.f, 1440.f }) {   // 16:9, 21:9, 4:3
+        const float H = 1080.f;
+        const Mat vp = Mul(v, Projection(fov, W / H));
+        float x = 0, y = 0, x2 = 0, y2 = 0;
+        bool on = false;
+        CHECK(ToScreen(vp, at, W, H, x, y, &on) && on && std::fabs(x - W / 2) < 0.1f && std::fabs(y - H / 2) < 0.1f);
+        // 1 m up and 1 m to the right at distance d: H/2 / tan(25 degrees) / d pixels, the same both ways.
+        const float d = std::sqrt(4.f + 9.f + 144.f), px = H / 2 / std::tan(25.f * 3.14159265f / 180.f) / d;
+        const float up[3] = { at[0] + place[3], at[1] + place[4], at[2] + place[5] }, right[3] = { at[0] + place[0], at[1] + place[1], at[2] + place[2] };
+        CHECK(ToScreen(vp, up, W, H, x2, y2, &on) && std::fabs(y - y2 - px) < 0.1f && std::fabs(x2 - x) < 0.1f);
+        CHECK(ToScreen(vp, right, W, H, x2, y2, &on) && std::fabs(x2 - x - px) < 0.1f && std::fabs(y2 - y) < 0.1f);
+        const float behind[3] = { 2 * eye[0] - at[0], 2 * eye[1] - at[1], 2 * eye[2] - at[2] };
+        CHECK(!ToScreen(vp, behind, W, H, x2, y2, &on));
+    }
+    CHECK(!LookAt(eye, eye, place));
+    const float above[3] = { 3.f, 9.f, -8.f };
+    CHECK(!LookAt(eye, above, place));
+
+    namespace adv = scit::gameplay::adv;
+    adv::DashFloor f;
+    CHECK(!f.Left(true, 0.f, 0.016f) && !f.Left(false, -0.2f, 0.016f) && !f.Left(true, 0.f, 0.016f));   // the contact missed for a step
+    CHECK(f.Left(false, 6.f, 0.016f));                                                                   // a jump
+    f = {};
+    int steps = 0;
+    while (!f.Left(false, -1.f, 1.f / 60.f)) CHECK(++steps < 20);                                        // off an edge
+    CHECK(steps >= 5 && steps <= 7);
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -1336,6 +1370,7 @@ int main() {
     if (TestMenuV17() != 0) return 1;
     if (TestAdventureV171() != 0) return 1;
     if (TestLockOn() != 0) return 1;
+    if (TestCameraV192() != 0) return 1;
     if (TestTeam() != 0) return 1;
     if (TestExperimental() != 0) return 1;
     if (TestMoveClips() != 0) return 1;

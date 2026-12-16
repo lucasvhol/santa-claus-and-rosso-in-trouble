@@ -255,7 +255,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         input::InputManager::Instance().PollHotkeyAsync();
         auto& cfg = plugin.GetConfig();
         const bool open = input::InputManager::Instance().IsOverlayOpen();
-        rendering::world_camera::OnFrameEnd(cfg);   // v10: the camera of the frame just drawn (ghost marker)
+        rendering::world_camera::OnFrameEnd();   // v10: the camera of the frame just drawn (ghost marker)
         rendering::partner_santa::OnFrameEnd(cfg);  // v14: my pose of this frame, for co-op
         auto& overlayR = overlay::OverlayRenderer::Instance();
         if (real_->TestCooperativeLevel() == D3D_OK) {
@@ -338,7 +338,6 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTransform(D3DTRANSFORMSTATETYPE 
         // The game draws with shaders and never sends a fixed-function projection, so the field of view is
         // set in the camera's own settings instead (gameplay/camera_control.cpp).
     }
-    rendering::world_camera::OnSetTransform(State, pMatrix);
     return real_->SetTransform(State, pMatrix);
 }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMatrix) { return real_->GetTransform(State, pMatrix); }
@@ -409,7 +408,6 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexShader(CONST DWORD* pFu
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShader(IDirect3DVertexShader9* pShader) { return real_->SetVertexShader(pShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShader(IDirect3DVertexShader9** ppShader) { return real_->GetVertexShader(ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) {
-    rendering::world_camera::OnSetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
     rendering::partner_santa::OnSetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);   // v14
     return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
 }

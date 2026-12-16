@@ -276,6 +276,5 @@ View Get() {
     adventure::HitsLeft(g_elem, v.left, v.total);
     return v;
 }
-bool WantsCamera() { return adventure::On() && (g_held || g_close || g_next); }
 
 } // namespace scit::gameplay::lock

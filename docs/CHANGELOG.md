@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — v19.2: Adventure moves in every mode, visible lock-on
+
+- Moves page: **Adventure moves, Off / On** (off by default). 3D analog, the short dash with the sprint, all ledge moves,
+  the sack swings and the air spin in every game mode, as in Adventure. Lock-on, guard, hearts and the safe start of the dash
+  stay in Adventure. Movement, Dash, Ledge grab and Sack attack keep your own choice for when it is off. Switching it on
+  also turns on the Enhanced animations. Picking Classic turns it off, switching it on later shows "Classic +"; the leaderboard guard counts it as gameplay.
+- Fixed: the lock-on arrow, ring and preview (and the ghost, partner and bubble markers) often never showed. The mod
+  searched the game's shader uploads for the camera and found none; it now takes the camera from the game's renderer.
+  The sparkles at the start of a level that came with the search are gone.
+- Fixed: a ground dash in Adventure broke off after 0.03 s when the floor contact was missed for one step. It ends early
+  only for a jump or after 0.1 s without floor, in every mode.
+- The creature count, heart pieces left and the Time Attack clock are one line at the top centre; the gift finder and the
+  present combo make room. "Presents left" and "Level timer" use the game's font without the dark box.
+
 ## Unreleased — v19.1: Adventure moves more like an adventure
 
 Adventure only, except for the first line.

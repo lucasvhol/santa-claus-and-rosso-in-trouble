@@ -17,6 +17,8 @@ constexpr uint32_t kRvaSetVelocity   = 0x8DDD0;   // thiscall CCharacterControll
 constexpr uint32_t kRvaPlaySound     = 0x50BB0;   // thiscall SoundMgr::Play(std::string*, const vec3*, int, float vol) ret 0x10
 constexpr uint32_t kRvaStrCtor       = 0x1DBE0;   // thiscall std::string::string(const char*) ret 4
 constexpr uint32_t kRvaStrDtor       = 0x1B120;   // thiscall std::string::~string()
+constexpr uint32_t kRvaSetCamera     = 0xB7D90;   // v19.2: thiscall Renderer::SetCamera(const float place[12], float fov) ret 8; projection then at this+0x34
+constexpr uint32_t kRvaSetCameraCall = 0x22F7F;   // its only call
 constexpr uint32_t kRvaHitTestCall   = 0x27272;   // E8 rel32 -> HitTest, in the character's enemy loop
 constexpr uint32_t kRvaPickupTestCall = 0x26E60;  // v18: E8 rel32 -> HitTest, in the character's pickup loop
 constexpr uint32_t kRvaHitTest       = 0x38130;   // thiscall ElementType::HitTest(const vec3* santa, const vec3* pos), radius in xmm3, ret 8
@@ -107,6 +109,7 @@ bool WriteF(void* p, float v);
 bool WriteU32(void* p, uint32_t v);
 bool WriteI32(void* p, int32_t v);
 bool PatchPointer(void** slot, void* value);   // VirtualProtect + write
+bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk);   // an E8 call to targetRva goes to thunk; false if it differs
 
 // Captured by hooks.
 void  SetDesk(void* desk);       // CDesktop::OnCommand hook

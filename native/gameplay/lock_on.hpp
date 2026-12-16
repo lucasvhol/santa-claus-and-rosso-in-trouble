@@ -37,6 +37,6 @@ struct View {
     bool pad = true;
 };
 View Get();
-bool WantsCamera();
+
 
 } // namespace scit::gameplay::lock

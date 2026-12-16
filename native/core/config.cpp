@@ -264,6 +264,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "gift_finder") res.config.gift_finder = ParseBool(val, &ok);
             else if (key == "gift_finder_mode") res.config.gift_finder_mode = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "checkpoint_travel") res.config.checkpoint_travel = ParseBool(val, &ok);
+            else if (key == "adventure_moves") res.config.adventure_moves = ParseBool(val, &ok);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
             else if (key == "experimental") res.config.experimental = ParseBool(val, &ok);
             else if (key == "exp_bunny_hop") res.config.exp_bunny_hop = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -424,6 +425,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "gift_finder = " << (cfg.gift_finder ? "true" : "false") << "\n";
     out << "gift_finder_mode = " << cfg.gift_finder_mode << "\n";
     out << "checkpoint_travel = " << (cfg.checkpoint_travel ? "true" : "false") << "\n";
+    out << "adventure_moves = " << (cfg.adventure_moves ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
     out << "experimental = " << (cfg.experimental ? "true" : "false") << "\n";
     out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";

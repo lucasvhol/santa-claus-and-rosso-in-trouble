@@ -202,7 +202,7 @@ void NormalizeMasters(core::ModConfig& c) {
     c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
                          std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
                          c.dash_enabled || c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move ||
-                         c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyExperimental();
+                         c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyExperimental() || c.adventure_moves;
     c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
                        std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;
     c.controls_enabled = std::fabs(c.left_stick_deadzone - 0.15f) > 0.001f || std::fabs(c.right_stick_deadzone - 0.15f) > 0.001f ||
@@ -250,9 +250,16 @@ Row SpeedRow(core::ModConfig& c) {
                  c.santa_speed = k[size_t(std::clamp(i + dir, 0, int(k.size()) - 1))];
              } };
 }
+// v19.2: with the Adventure moves on, the rows they stand in for show On and keep the player's own choice for later.
+bool AdvMoves(const core::ModConfig& c) { return c.adventure_moves || c.game_mode == 4; }
+Row AdvCovers(const core::ModConfig& c, Row r) {
+    r.value = [&c, v = r.value] { return AdvMoves(c) ? OnOff(true) : v(); };
+    r.step = [&c, s = r.step](int dir) { if (!AdvMoves(c)) s(dir); };
+    return r;
+}
 Row MovementRow(core::ModConfig& c) {
-    return Choice(L"Movement", { L"Classic", L"3D analog" }, [&c] { return c.free_move || c.game_mode == 4 ? 1 : 0; },
-                  [&c](int i) { if (c.game_mode != 4) c.free_move = i == 1; });   // v19.1: Adventure always has it
+    return Choice(L"Movement", { L"Classic", L"3D analog" }, [&c] { return c.free_move || AdvMoves(c) ? 1 : 0; },
+                  [&c](int i) { if (!AdvMoves(c)) c.free_move = i == 1; });   // v19.1: Adventure always has it
 }
 Row FinderRow(core::ModConfig& c) {
     return Choice(L"Gift finder (LB/Tab)", { L"Off", L"Hidden first", L"Nearest" },
@@ -285,8 +292,10 @@ std::vector<Page> BuildPages() {
         Page pg{ L"Play style", {} };
         std::vector<std::wstring> names;
         for (int i = 0; i < core::presets::Count(); ++i) names.push_back(core::presets::Name(i));
-        pg.rows.push_back(HelpFn(Choice(L"Preset", names, [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); }),
-                                 [&c] { return std::wstring(core::presets::Blurb(DetectPreset(c))) + L"  Picking one resets the gameplay settings."; }));
+        Row preset = Choice(L"Preset", names, [&c] { return DetectPreset(c); }, [&c](int i) { ApplyPreset(c, i); });
+        preset.value = [&c, v = preset.value] { return v() + (c.adventure_moves && c.game_mode != 4 ? L" +" : L""); };
+        pg.rows.push_back(HelpFn(preset,
+                                 [&c] { return std::wstring(core::presets::Blurb(DetectPreset(c))) + (c.adventure_moves && c.game_mode != 4 ? L" + Adventure moves" : L"") + L".  Picking one resets the gameplay settings."; }));
         std::vector<std::wstring> modes;
         for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
         pg.rows.push_back(HelpFn(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }),
@@ -305,12 +314,21 @@ std::vector<Page> BuildPages() {
     // -- Moves --
     {
         Page pg{ L"Moves", {} };
+        {
+            Row adv{ L"Adventure moves", [&c] { return OnOff(AdvMoves(c)); }, [&c](int) {
+                if (c.game_mode == 4) return;
+                c.adventure_moves = !c.adventure_moves;
+                if (c.adventure_moves) c.santa_anims = true;   // they belong together; the Fun page can set them back
+            } };
+            pg.rows.push_back(HelpFn(adv, [&c] {
+                return std::wstring(c.game_mode == 4 ? L"The Adventure mode always has them." : L"The Adventure mode's running, dash, sprint, ledges and sack in every mode."); }));
+        }
         pg.rows.push_back(HelpFn(MovementRow(c), [&c] {
-            return std::wstring(c.game_mode == 4 ? L"Adventure always uses 3D analog. Your choice comes back in the other modes."
+            return std::wstring(AdvMoves(c) ? L"Adventure moves use 3D analog. Your own choice comes back without them."
                                                  : L"Classic moves like the original game; 3D analog lets Santa walk at any angle."); }));
         pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
-        pg.rows.push_back(HelpFn(Toggle(L"Dash (RB/Shift)", c.dash_enabled), [&c] {
-            return std::wstring(c.game_mode == 4 ? L"Tap for a short dash, keep holding to sprint."
+        pg.rows.push_back(HelpFn(AdvCovers(c, Toggle(L"Dash (RB/Shift)", c.dash_enabled)), [&c] {
+            return std::wstring(AdvMoves(c) ? L"Tap for a short dash, keep holding to sprint."
                                                  : L"A quick burst forward, on the ground and in the air."); }));
         pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
         p.push_back(std::move(pg));
@@ -371,12 +389,12 @@ std::vector<Page> BuildPages() {
         add(a, Help(Toggle(L"Glide (hold jump)", c.exp_glide), L"Hold jump while falling to float down slowly."), on);
         add(a, Help(Choice(L"Low gravity", { L"Off", L"Moon", L"Floaty" }, [&c] { return c.exp_low_gravity; }, [&c](int i) { c.exp_low_gravity = i; }),
                     L"Higher, longer jumps."), on);
-        add(a, Help(Toggle(L"Ledge grab + climb", c.exp_ledge_grab), L"Catch ledges you just miss and pull up."), on);
+        add(a, Help(AdvCovers(c, Toggle(L"Ledge grab + climb", c.exp_ledge_grab)), L"Catch ledges you just miss and pull up."), on);
         p.push_back(std::move(a));
         Page b{ L"Extra moves", {} };
         add(b, Help(Toggle(L"Belly slide (B/Ctrl)", c.exp_slide), L"Slide on Santa's belly while running."), on);
         add(b, Help(Toggle(L"Wall run", c.exp_wall_run), L"Run along walls for a short way."), on);
-        add(b, Help(Toggle(L"Sack attack (X/F)", c.exp_sack_attack), L"Swing the sack to knock out creatures nearby."), on);
+        add(b, Help(AdvCovers(c, Toggle(L"Sack attack (X/F)", c.exp_sack_attack)), L"Swing the sack to knock out creatures nearby."), on);
         add(b, Help(Toggle(L"Move animations", c.move_anims), L"Animations made for the new moves."), on);
         p.push_back(std::move(b));
     }
@@ -1463,11 +1481,14 @@ std::vector<MenuText> AllTexts() {
                 continue;
             }
             out.push_back({ MenuText::Label, LabelOf(r) });
+            for (bool adv : { false, true }) {   // v19.2: the Adventure moves change some rows
+            Cfg().adventure_moves = adv;
             for (int i = 0; i < 24; ++i) {
                 out.push_back({ MenuText::Value, r.value() });
                 if (r.help) out.push_back({ MenuText::Help, r.help() });
                 if (r.action) break;
                 r.step(i < 12 ? 1 : -1);
+            }
             }
             Cfg() = saved;
         }

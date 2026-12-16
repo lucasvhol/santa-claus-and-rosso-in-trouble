@@ -1082,7 +1082,7 @@ void OverlayRenderer::DrawGiftFinderSkin(float W) {
     const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
     const auto v = gameplay::moves::Finder();
     alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
-    const float top = S(16), cx = std::round(W * 0.5f);
+    const float top = std::max(S(16), ModeHudBottom() + S(8)), cx = std::round(W * 0.5f);   // v19.2: under the mode's line
     if (v.none_left) {
         const char* msg = "All presents found!";
         const float ic = S(40), w = ic + S(10) + GameMeasure(kBig, msg);
@@ -1468,6 +1468,7 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
 // ============================================================================
 
 void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open) {
+    const D3DCOLOR kHudFill = Argb(255, 255, 246, 230), kHudLine = Argb(235, 74, 14, 6), kHudGold = Argb(255, 255, 214, 96), kHudDone = Argb(255, 170, 240, 140);
     if (!overlay_open) DrawGiftFinder(W);
     const auto& telem = performance::FrameLimiter::Instance().GetTelemetry();
     const float m = S(14);
@@ -1536,6 +1537,17 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
             const int left = qst.presents_total - qst.presents_collected;
             const std::string big = Fmt("%d", left);
             const std::string sub = left == 0 ? "ALL PRESENTS FOUND" : Fmt("OF %d PRESENTS LEFT", qst.presents_total);
+            if (skin_tex_) {   // v19.2: as the game's own counters
+                const float ic = S(26), kN = S(24), kT = S(16);
+                const std::string t = left == 0 ? std::string("all presents found") : std::string("presents left");
+                const std::string num = left == 0 ? std::string() : big;
+                const float nw = left == 0 ? 0.f : GameMeasure(kN, num) + S(7);
+                float gx = 0.f, gy = 0.f;
+                Place(ic + S(7) + nw + GameMeasure(kT, t), ic, gx, gy);
+                SkinSpriteOutlined(skin::kPresentRainbow, gx, gy, ic, ic, kHudLine);
+                if (left != 0) GameTextOutlined(kN, gx + ic + S(7), gy + (ic - GameH(kN)) * 0.5f, num, kHudFill, kHudLine);
+                GameTextOutlined(kT, gx + ic + S(7) + nw, gy + (ic - GameH(kT)) * 0.5f, t, left == 0 ? kHudDone : kHudFill, kHudLine);
+            } else {
             const float w = pad * 2 + Measure(FontId::Heading, big) + S(8) + Measure(FontId::Small, sub);
             float bx = 0.f, by = 0.f;
             Place(w, pillH, bx, by);
@@ -1543,6 +1555,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
             RoundRect(bx, by, w, pillH, r, Argb(200, 14, 19, 29));
             const float bw = Text(FontId::Heading, bx + pad, by + (pillH - FontH(FontId::Heading)) * 0.5f, big, left == 0 ? kGreen : kGold);
             Text(FontId::Small, bx + pad + bw + S(8), by + (pillH - FontH(FontId::Small)) * 0.5f + S(1), sub, kTextMuted);
+            }
         }
     }
 
@@ -1553,6 +1566,14 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         const int mins = static_cast<int>(t / 60.0);
         const double secs = t - mins * 60.0;
         const std::string tm = Fmt("%02d:%05.2f", mins, secs);
+        if (skin_tex_) {   // v19.2: the game's font, no box; gold while it runs
+            const float kN = S(24), kT = S(16);
+            const float nw = GameMeasure(kN, "00:00.00") + S(8);
+            float gx = 0.f, gy = 0.f;
+            Place(nw + GameMeasure(kT, "timer"), GameH(kN), gx, gy);
+            GameTextOutlined(kN, gx, gy, tm, qst.practice_timer_running ? kHudGold : kHudFill, kHudLine);
+            GameTextOutlined(kT, gx + nw, gy + (GameH(kN) - GameH(kT)) * 0.5f, "timer", kHudFill, kHudLine);
+        } else {
         const char* lbl = "TIMER";
         const float w = pad * 2 + S(14) + Measure(FontId::Small, lbl) + S(8) + Measure(FontId::Heading, "00:00.00");
         float bx = 0.f, by = 0.f;
@@ -1563,6 +1584,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         const float lx = bx + pad + S(14);
         const float lw = Text(FontId::Small, lx, by + (pillH - FontH(FontId::Small)) * 0.5f + S(1), lbl, kTextMuted);
         Text(FontId::Heading, lx + lw + S(8), by + (pillH - FontH(FontId::Heading)) * 0.5f, tm, kGold);
+        }
     }
 
     if (!overlay_open && cfg.show_f10_hint && !menu_ever_opened_ && first_frame_time_ >= 0.0 && !menu::Available()) {
@@ -1716,55 +1738,59 @@ void OverlayRenderer::DrawCombo(float W, float H) {
     const float big = S(40) * pop, call = S(26) * pop;
     const std::string n = Fmt("x%d", v.count);
     const float ic = S(42) * pop, gap = S(6), w = ic + gap + GameMeasure(big, n);
-    const float x = std::round((W - w) * 0.5f), cy = std::round(H * 0.29f);
+    const float x = std::round((W - w) * 0.5f), cy = std::round(std::max(H * 0.29f, gameplay::moves::Finder().visible ? std::max(S(16), ModeHudBottom() + S(8)) + S(176) : 0.f));   // clear of the finder
     SkinSpriteOutlined(skin::kPresentRainbow, x, cy - ic * 0.5f, ic, ic, kLine);
     GameTextOutlined(big, x + ic + gap, cy - GameH(big) * 0.5f, n, kFill, kLine);
     if (v.call[0]) GameTextOutlined(call, std::round((W - GameMeasure(call, v.call)) * 0.5f), cy + S(24), v.call, kTagGold, kLine);
     alpha_mul_ = 1.0f;
 }
 
-// v8 game modes, in the style of the game's present counter (outlined game font, the game's art, no panel):
-// under the game's counters at the top right.
-void OverlayRenderer::DrawModeHud(float W, float H) {
+// v8 game modes, in the style of the game's present counter (outlined game font, the game's art, no panel).
+// v19.2: one line at the top centre, between the game's lives and its present counter.
+float OverlayRenderer::ModeHudBottom() const {   // where the next thing at the top centre may start (0 = nothing there)
+    const auto v = gameplay::modes::Get();
+    if (!v.active || v.mode == 0 || !skin_tex_) return 0.f;
+    return v.mode == 3 ? S(8) + GameH(S(30)) + S(2) + GameH(S(16)) : S(10) + S(34);
+}
+void OverlayRenderer::DrawModeHud(float W, float) {
     const auto v = gameplay::modes::Get();
     if (!v.active) return;
     namespace mm = gameplay::modemath;
-    const float k = H / 768.f;
-    const float kBig = S(34), kGS = S(16);
+    const float kBig = S(28), kClock = S(30), kGS = S(16);
     const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
     const D3DCOLOR kLate = Argb(255, 255, 120, 96), kDone = Argb(255, 170, 240, 140);
-    const float right = W - 24.f * k;
-    float y = std::round(282.f * k);
     if (v.mode == 1 || v.mode == 2 || v.mode == 4) {
         const int left = v.creatures_total - v.creatures_defeated;
         const std::string n = left <= 0 ? std::string("All!") : Fmt("%d / %d", v.creatures_defeated, v.creatures_total);
-        const float ic = S(40), gap = S(8);
-        const float w = ic + gap + GameMeasure(kBig, n);
-        const float x = std::round(right - w);
-        SkinSpriteOutlined(skin::kDangerSign, x, y, ic, ic, kLine);
-        GameTextOutlined(kBig, x + ic + gap, y + (ic - GameH(kBig)) * 0.5f, n, left <= 0 ? kDone : kFill, kLine);
-        y += ic + S(2);
-        const char* tag = left <= 0 ? "creatures defeated" : (left == 1 ? "1 creature left" : nullptr);
-        const std::string t = tag ? std::string(tag) : Fmt("%d creatures left", left);
-        GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, t)), y, t, kFill, kLine);
-        if (v.mode == 4) {   // v17.1 Adventure: the heart pieces still out there
-            const int p = gameplay::adventure::Get().pieces_left;
-            const std::string pt = p <= 0 ? std::string("no heart pieces left") : Fmt(p == 1 ? "%d heart piece left" : "%d heart pieces left", p);
-            y += GameH(kGS) + S(2);
-            GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, pt)), y, pt, p <= 0 ? kDone : kTagGold, kLine);
+        const bool hearts = v.mode == 4;   // v17.1 Adventure: the heart pieces still out there
+        const int p = hearts ? gameplay::adventure::Get().pieces_left : 0;
+        const std::string pn = p > 0 ? Fmt("%d left", p) : std::string("All!");
+        const float ic = S(34), gap = S(7), apart = S(30), top = S(10), hs = S(27);
+        const float w = ic + gap + GameMeasure(kBig, n) + (hearts ? apart + hs + gap + GameMeasure(kBig, pn) : 0.f);
+        float x = std::round((W - w) * 0.5f);
+        const float ty = top + (ic - GameH(kBig)) * 0.5f;
+        SkinSpriteOutlined(skin::kDangerSign, x, top, ic, ic, kLine);
+        x += ic + gap;
+        GameTextOutlined(kBig, x, ty, n, left <= 0 ? kDone : kFill, kLine);
+        if (hearts) {
+            x += GameMeasure(kBig, n) + apart;
+            Heart(x + hs * 0.5f, top + ic * 0.5f, hs, true, kLine);
+            GameTextOutlined(kBig, x + hs + gap, ty, pn, p <= 0 ? kDone : kFill, kLine);
         }
     } else if (v.mode == 3) {
         const bool late = v.time > v.target;
         const std::string tm = mm::FormatTime(v.time);
-        GameTextOutlined(kBig, std::round(right - GameMeasure(kBig, tm)), y, tm, late ? kLate : kFill, kLine);
-        y += GameH(kBig) + S(2);
+        // Centred by the width of a fixed text, so it doesn't jitter as the digits run.
+        float y = S(8);
+        GameTextOutlined(kClock, std::round((W - GameMeasure(kClock, v.time >= 600.0 ? "00:00.0" : "0:00.0")) * 0.5f), y, tm, late ? kLate : kFill, kLine);
+        y += GameH(kClock) + S(2);
         // The next rank still in reach.
         static const double kBand[] = { 1.0, 1.2, 1.5, 2.0 };
         int r = 0;
         while (r < 4 && v.time > v.target * kBand[r]) ++r;
         const std::string t = r < 4 ? Fmt("%s under %s", mm::RankLetter(r), mm::FormatTime(v.target * kBand[r]).c_str())
                                     : std::string("D - keep going!");
-        GameTextOutlined(kGS, std::round(right - GameMeasure(kGS, t)), y, t, r == 0 ? kTagGold : kFill, kLine);
+        GameTextOutlined(kGS, std::round((W - GameMeasure(kGS, t)) * 0.5f), y, t, r == 0 ? kTagGold : kFill, kLine);
     }
 }
 

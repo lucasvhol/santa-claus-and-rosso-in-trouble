@@ -81,6 +81,20 @@ bool PatchPointer(void** slot, void* value) {
     return true;
 }
 
+bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk) {
+    uint8_t* call = Rva<uint8_t>(callRva);
+    int32_t rel = 0;
+    memcpy(&rel, call + 1, 4);
+    if (call[0] != 0xE8 || call + 5 + rel != Rva<uint8_t>(targetRva)) return false;
+    const int32_t newRel = int32_t(static_cast<uint8_t*>(thunk) - (call + 5));
+    DWORD old = 0;
+    if (!VirtualProtect(call + 1, 4, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(call + 1, &newRel, 4);
+    VirtualProtect(call + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), call, 5);
+    return true;
+}
+
 void SetDesk(void* desk) { g_desk = desk; }
 void* Desk() { return g_desk; }
 void SetWorld(void* world) { g_world = world; }

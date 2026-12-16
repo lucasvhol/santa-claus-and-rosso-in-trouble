@@ -27,7 +27,7 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
          cfg.dash_enabled || cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move || cfg.pit_rescue ||
          cfg.practice_mode ||
          cfg.infinite_lives || cfg.AnyExperimental()) ||
-        cfg.game_mode == 1 || cfg.game_mode == 2 || cfg.game_mode == 4;   // v8: the Slayer modes (v17.1: and
+        cfg.adventure_moves || cfg.game_mode == 1 || cfg.game_mode == 2 || cfg.game_mode == 4;   // v8: the Slayer modes (v17.1: and
                                                     // Adventure) bring bounce kills and the sack attack
                                                     // (Time Attack only times the run; its style counts on its own)
     // v9: Random chapter levels are episode 6 (601-604), which the game's own records and boards don't have;

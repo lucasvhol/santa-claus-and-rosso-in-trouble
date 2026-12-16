@@ -102,6 +102,7 @@ bool g_forwardHeld = false;
 // ---- dash state ----------------------------------------------------------------------------------------
 enum class DashState { None, Ground, Air };
 DashState g_dash = DashState::None;
+adv::DashFloor g_dashFloor;
 float g_dashTime = 0.f;          // s since the dash started (physics time)
 float g_dashLimit = 0.f;
 bool g_dashReleased = false;
@@ -118,7 +119,7 @@ void EndDash(const char* why) {
     if (g_dash == DashState::None) return;
     if (g_dashes <= 20) Log(LogLevel::Info, "dash end (%s) after %.2f s", why, double(g_dashTime));
     g_dash = DashState::None;
-    g_cooldown = adventure::On() ? adv::kDashWait : kDashCooldown;
+    g_cooldown = AdventureMoves() ? adv::kDashWait : kDashCooldown;
 }
 
 void ResetDash() {
@@ -191,10 +192,11 @@ void SetExp(Exp e) {
     g_stateAt = Now();
 }
 
-bool ExpOn() { const auto& c = Cfg(); return c.gameplay_enabled && c.experimental; }
+core::ActiveMoves Active() { return core::ResolveMoves(Cfg(), AdventureMoves()); }
+bool ExpOn() { return Active().experimental; }
 // v8: Creature Slayer / Hunt + Slay make the sack attack and bounce kills rules of the mode.
 bool SlayerMode() { const int m = Cfg().game_mode; return m == 1 || m == 2; }
-bool SackOn() { return SlayerMode() || adventure::On() || (ExpOn() && Cfg().exp_sack_attack); }
+bool SackOn() { return SlayerMode() || Active().exp_sack_attack; }
 bool StompOn() { const auto& c = Cfg(); return SlayerMode() || adventure::On() || (c.gameplay_enabled && c.stomp_kills); }
 
 // ---- v8 sack attack: X / F. Ground: swipe (a second one chains), air: a spin. ----
@@ -278,8 +280,9 @@ float GetVy() {
 void StartDash(bool ground) {
     g_dash = ground ? DashState::Ground : DashState::Air;
     g_dashTime = 0.f;
+    g_dashFloor = {};
     g_dashLimit = ground ? kDashMaxTime : kAirDashTime;
-    if (adventure::On()) g_dashLimit = adv::DashTime(game::MoveSpeed() * kDashSpeedMul);   // v19.1: always the same short way
+    if (AdventureMoves()) g_dashLimit = adv::DashTime(game::MoveSpeed() * kDashSpeedMul);   // v19.1: always the same short way
     g_sprint.Stop();
     g_dashReleased = false;
     g_dashX = g_dashZ = 0.f;
@@ -568,7 +571,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     const float speed = game::MoveSpeed() * kDashSpeedMul;
     if (!on || !haveFacing) { g_dash = DashState::None; g_dashJump = false; }
 
-    const auto& xc = Cfg();
+    const auto xc = Active();
     const bool xon = ExpOn() && haveFacing;
     if (!xon && g_exp != Exp::None) g_exp = Exp::None;
     const bool airborne = AirTime() > 0.f || !g_prevGround;
@@ -603,7 +606,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             }
         }
     }
-    const bool advOn = adventure::On();
+    const bool advOn = AdventureMoves();
     if (!advOn) g_sprint = {};
     else if (g_dash == DashState::None) g_sprint.Step(g_dashButton, g_forwardHeld, airborne, dt);
     const float stickK = analog::SpeedScale() * (g_guard ? lockm::kGuardSpeed : 1.f);
@@ -1038,9 +1041,10 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     g_sideBlocked = (bits & eCOLLISION_SIDES) != 0;
 
     if (g_dash != DashState::None) {
+        const bool leftFloor = g_dashFloor.Left((bits & eCOLLISION_DOWN) || AirTime() <= 0.f, GetVy(), dt);
         const bool done = g_dashTime >= g_dashLimit || (!advOn && g_dash == DashState::Ground && g_dashReleased && g_dashTime >= kDashMinTime);
         if (bits & eCOLLISION_SIDES) EndDash("wall");
-        else if (g_dash == DashState::Ground && !(bits & eCOLLISION_DOWN) && AirTime() > 0.f) {
+        else if (g_dash == DashState::Ground && leftFloor) {
             // Jumped or ran off a ledge mid-dash: the speed carries (dash-jump).
             if (advOn) g_sprint.Start();
             else g_dashJump = true;
@@ -1228,7 +1232,6 @@ void StartKnock(const game::Vec3& feet, const game::Vec3& from) {
 extern "C" void* g_scitOrigHitTest = nullptr;
 
 static int StompDecide(uint8_t* type, const float* enemyPos) {
-    const auto& c = Cfg();
     if (!StompOn() || !Playing()) return 0;
     uint32_t tflags = 0;
     if (!game::ReadU32(type + game::kTypeFlags, tflags) || !(tflags & (1u << 28))) return 0;   // hazards still hurt
@@ -1271,7 +1274,7 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
     if (!game::ReadU32(elem + game::kElemFlags, ef) ||
         !HitCreature(elem, ef, game::Vec3{ enemyPos[0], ey + yoff, enemyPos[2] }, Pounding() ? 3 : 2)) return 0;
     float mul = g_jumpHeld ? 1.25f : 1.0f;
-    if (ExpOn() && c.exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
+    if (ExpOn() && Active().exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
     if (Pounding()) { g_exp = Exp::None; mul = std::max(mul, 1.4f); ExpLog("pound landed on a creature"); }
     if (mul >= 1.6f) ExpLog("super bounce");
     vel.y = game::JumpForce() * mul;
@@ -1388,21 +1391,6 @@ extern "C" __declspec(naked) void ScitPickupThunk() {
     }
 }
 
-namespace {
-bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk) {
-    uint8_t* call = game::Rva<uint8_t>(callRva);
-    int32_t rel = 0;
-    memcpy(&rel, call + 1, 4);
-    if (call[0] != 0xE8 || call + 5 + rel != game::Rva<uint8_t>(targetRva)) return false;
-    const int32_t newRel = int32_t(static_cast<uint8_t*>(thunk) - (call + 5));
-    DWORD old = 0;
-    if (!VirtualProtect(call + 1, 4, PAGE_EXECUTE_READWRITE, &old)) return false;
-    memcpy(call + 1, &newRel, 4);
-    VirtualProtect(call + 1, 4, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), call, 5);
-    return true;
-}
-} // namespace
 
 void Install() {
     if (!game::Ready()) return;
@@ -1425,11 +1413,11 @@ void Install() {
         }
     }
     g_scitOrigHitTest = game::Rva(game::kRvaHitTest);
-    if (PatchCall(game::kRvaHitTestCall, game::kRvaHitTest, reinterpret_cast<void*>(&ScitStompThunk)))
+    if (game::PatchCall(game::kRvaHitTestCall, game::kRvaHitTest, reinterpret_cast<void*>(&ScitStompThunk)))
         Log(LogLevel::Info, "Enemy hit test hooked (bounce kills)");
     else
         Log(LogLevel::Warn, "Enemy hit test call differs: bounce kills unavailable");
-    if (PatchCall(game::kRvaPickupTestCall, game::kRvaHitTest, reinterpret_cast<void*>(&ScitPickupThunk)))
+    if (game::PatchCall(game::kRvaPickupTestCall, game::kRvaHitTest, reinterpret_cast<void*>(&ScitPickupThunk)))
         Log(LogLevel::Info, "Pickup test hooked (twin presents)");
     else
         Log(LogLevel::Warn, "Pickup test call differs: twin presents open for one");
@@ -1471,9 +1459,9 @@ void StartAttack(int kind) {
     g_atk = kind;
     g_atkAt = Now();
     g_diveLanded = false;
-    g_atkLen = kind == 5 ? kDiveMax : kind >= 3 ? kSpinLen : adventure::On() ? kQuickSwipeLen : kSwipeLen;
+    g_atkLen = kind == 5 ? kDiveMax : kind >= 3 ? kSpinLen : AdventureMoves() ? kQuickSwipeLen : kSwipeLen;
     g_swingHit.clear();
-    if (kind != 3 && kind != 5 && adventure::On()) SoftAim();
+    if (kind != 3 && kind != 5 && AdventureMoves()) SoftAim();
     g_atkQueued = false;
     if (kind == 3 || kind == 5) g_spinUsed = true;
     game::Vec3 feet{};
@@ -1530,7 +1518,7 @@ void AttackFrame(bool held, bool airborne) {
             return;
         }
         const double t = Now() - g_atkAt;
-        if (press && (g_atk == 1 || (g_atk == 2 && adventure::On())) && t > 0.35 * g_atkLen) g_atkQueued = true;
+        if (press && (g_atk == 1 || (g_atk == 2 && AdventureMoves())) && t > 0.35 * g_atkLen) g_atkQueued = true;
         AttackHits();
         if (t >= g_atkLen) {
             const int next = !g_atkQueued || airborne ? 0 : g_atk == 1 ? 2 : 4;
@@ -1612,13 +1600,13 @@ void OnSchemeInput(uint32_t* out) {
     // Dash
     const bool airborne = AirTime() > 0.f;
     if (!airborne && g_wasAirborne) {
-        if (g_airDashUsed && dashHeld && adventure::On()) g_sprint.on = true;   // v19.1: held through the landing
+        if (g_airDashUsed && dashHeld && AdventureMoves()) g_sprint.on = true;   // v19.1: held through the landing
         g_airDashUsed = false;
         g_dashJump = false;
     }
     g_wasAirborne = airborne;
     if (g_cooldown > 0.f) g_cooldown -= dt;
-    const bool on = c.gameplay_enabled && c.dash_enabled;
+    const bool on = Active().dash_enabled;
     if (!on) ResetDash();
     // Experimental. B / Left Ctrl: hanging = let go, in the air = ground pound, on the ground = belly slide.
     const bool poundPress = poundHeld && !g_poundHeldPrev;
@@ -1636,7 +1624,7 @@ void OnSchemeInput(uint32_t* out) {
             ClimbFromHang();
         }
         out[0] &= ~(2u | 4u);   // the game must not walk or turn Santa off the ledge
-    } else if (Cfg().exp_ground_pound && poundPress && airborne && AirTime() > 0.1f && !Pounding() && !OnLedge() && !g_dodge) {
+    } else if (Active().exp_ground_pound && poundPress && airborne && AirTime() > 0.1f && !Pounding() && !OnLedge() && !g_dodge) {
         if (g_dash != DashState::None) EndDash("pound");
         g_dashJump = false;
         g_hopActive = false;
@@ -1645,7 +1633,7 @@ void OnSchemeInput(uint32_t* out) {
         game::Vec3 feet{};
         if (game::GetPos(feet)) game::PlaySound("Player_Jump_2nd", &feet, 0.8f);
         ExpLog("pound start");
-    } else if (Cfg().exp_slide && poundPress && !airborne && g_exp == Exp::None && g_dash == DashState::None && !g_dodge) {
+    } else if (Active().exp_slide && poundPress && !airborne && g_exp == Exp::None && g_dash == DashState::None && !g_dodge) {
         game::Vec3 v{};
         float fx = 0.f, fz = 0.f;
         const float run = std::max(1.f, game::MoveSpeed());
@@ -1679,7 +1667,6 @@ void OnSchemeInput(uint32_t* out) {
 }
 
 bool OnJumpPress() {
-    const auto& c = Cfg();
     if (team::Down()) return true;   // v18
     // v17.2: locked on, a jump sideways or back is a dodge.
     if (g_dodge || g_dodgeReq) return Playing();
@@ -1695,7 +1682,7 @@ bool OnJumpPress() {
     if (g_exp == Exp::Hang) {
         float sx = 0.f, sz = 0.f;
         analog::StickWorld(sx, sz);
-        if (adventure::On() && sx * g_toWallX + sz * g_toWallZ < -0.4f) {   // v19.1: away from the wall, a jump's height
+        if (AdventureMoves() && sx * g_toWallX + sz * g_toWallZ < -0.4f) {   // v19.1: away from the wall, a jump's height
             g_ledgeCooldownUntil = Now() + 0.5;
             g_kickX = -g_toWallX;
             g_kickZ = -g_toWallZ;
@@ -1723,7 +1710,7 @@ bool OnJumpPress() {
         g_wallNZ = g_runNZ;
         g_exp = Exp::None;
         g_wallRunCooldownUntil = Now() + 0.3;
-    } else if (!c.exp_wall_jump) {
+    } else if (!Active().exp_wall_jump) {
         return false;
     }
     if (AirTime() <= 0.05f || g_wallAt < 0.0 || Now() - g_wallAt > 0.15 || g_wallJumps >= 3) return false;
@@ -1838,7 +1825,7 @@ Motion GetMotion() {
     return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
 }
 bool LedgeWall(float& x, float& z) {
-    if (!OnLedge() || !adventure::On()) return false;
+    if (!OnLedge() || !AdventureMoves()) return false;
     x = g_toWallX;
     z = g_toWallZ;
     return true;
@@ -1874,5 +1861,7 @@ void OffTrailPresents(std::vector<uint8_t*>& out) {
     for (const auto& l : g_lonely) if (!l.lonely && l.variant == 2) out.push_back(l.elem);
 }
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
+
+bool AdventureMoves() { return adventure::On() || (Cfg().adventure_moves && game::InLevel()); }
 
 } // namespace scit::gameplay::moves

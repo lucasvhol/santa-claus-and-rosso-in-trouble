@@ -44,9 +44,11 @@ Lost-device recovery at 0x4D8B54: Present → D3DERR_DEVICELOST → TestCooperat
 The game draws with vertex shaders and never sends a fixed-function view or projection. Camera::Update
 (0x4241A0, ecx = camera) ends with the look-at 0x4765E0 on the sub-object at cam+0x20 (args: wanted eye,
 target): target at cam+0x34, yaw +0x40, pitch +0x44, distance +0x48 (capped by +0x4C), eye at cam+0x28;
-cam+0x24 is the FOV in radians. `rendering/world_camera` (v10.1) builds the view from eye / target and
-measures the projection as (view)^-1 x an uploaded matrix that comes out projection-shaped (v10 guessed the
-whole camera from uploads and was unsteady).
+cam+0x24 is the FOV in radians. Each frame the level renderer hands the camera's place (right, up, ahead, position: 12
+floats, from the sub-object's vtable +0) and that FOV to Renderer::SetCamera (0x4B7D90, thiscall, ret 8; only call
+0x422F7F). It keeps width / height at +0x2C / +0x30 and the projection at +0x34, built by 0x50FF30: y scale =
+1 / tan(FOV / 4) (so the value is twice the vertical angle), x scale = that / aspect, w = z. `rendering/world_camera`
+(v19.2) hooks that call. v10 to v19.1 looked for the matrix among the shader uploads, which often found nothing.
 
 ## Audio
 Sound categories (config `volume` table 0x6734D8): Interface 0, FX 1, Ambient 2, Music 3, Voices 4.

@@ -19,6 +19,7 @@
 #include "input/input_manager.hpp"
 #include "overlay/overlay_renderer.hpp"
 #include "performance/frame_limiter.hpp"
+#include "rendering/world_camera.hpp"
 
 #include <sstream>
 
@@ -111,6 +112,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         gameplay::GameplayQol::Instance().InstallHooks();
         gameplay::CameraControl::Instance().InstallHook();
         gameplay::moves::Install();
+        rendering::world_camera::Install();
         anim::Install();
         gameplay::travel::Install();
         gameplay::random_chapter::Install();

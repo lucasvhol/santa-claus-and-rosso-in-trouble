@@ -9,7 +9,6 @@
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
 #include "gameplay/coop.hpp"
-#include "rendering/world_camera.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
 #include "diagnostics/logger.hpp"
@@ -323,7 +322,6 @@ void Frame(const core::ModConfig& c, double dt) {
         if (!keep) g_view = View{};
         g_view.mode = mode;
         g_view.active = false;
-        rendering::world_camera::SetWanted(false);
         return;
     }
     int e = 0, l = 0;
@@ -367,7 +365,6 @@ void Frame(const core::ModConfig& c, double dt) {
         Log("windows shown after the exit:%s", shown.empty() ? " none" : shown.c_str());
     }
     g_view.active = mode != 0 && !g_finished;
-    rendering::world_camera::SetWanted((mode == 3 && c.ta_ghost && !g_finished && ghost::Get().show) || lock::WantsCamera());
 }
 
 void VoidRun() { g_voided = true; }

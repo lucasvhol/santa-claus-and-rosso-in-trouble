@@ -22,6 +22,15 @@ constexpr float kDashWait = 0.5f;      // s before the next
 constexpr float kSprint = 1.35f;       // x the run speed
 inline float DashTime(float speed) { return kDashDist / std::max(1.f, speed); }
 inline bool DashSafe(float time) { return time < kDashSafe; }
+// v19.2: a ground dash leaves the floor by a jump, or after a moment without it: at this speed the contact is
+// often missed for a single step, which used to end nearly every dash at once.
+struct DashFloor {
+    float off = 0.f;                   // s without contact
+    bool Left(bool contact, float vy, float dt) {
+        off = contact ? 0.f : off + dt;
+        return !contact && (vy > 2.f || off > 0.1f);
+    }
+};
 struct Sprint {
     bool on = false;
     float k = 1.f;                     // x the run speed now

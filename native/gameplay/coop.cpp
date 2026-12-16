@@ -15,7 +15,6 @@
 #include "net/steam_link.hpp"
 #include "random/hard_version.hpp"
 #include "rendering/partner_santa.hpp"
-#include "rendering/world_camera.hpp"
 
 #include <windows.h>
 
@@ -352,7 +351,6 @@ void Frame(const core::ModConfig& c, double now) {
     scit_coop_frame(g_core, &in, g_flags.data(), uint32_t(g_flags.size()));
     Drain();
     UpdatePartnerModel();
-    if (Get().show) rendering::world_camera::SetWanted(true);
 }
 
 bool Available() { return g_core && (g_available || g_loopback); }
