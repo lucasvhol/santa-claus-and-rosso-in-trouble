@@ -39,6 +39,7 @@
 #include "rendering/render_manager.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -479,8 +480,20 @@ int TestAdventureV171() {
     CHECK(drops > 850 && drops < 1150);
     // Soft aim, facing +z.
     CHECK(a::PickTarget({}, 0.f, 1.f) == -1);
+    // v19.3: from anywhere in aim range the step brings the creature into reach before the swing is through.
+    for (float d = 0.f; d <= a::kAimRange; d += 0.1f) {
+        const float s = a::StepTo(d);
+        CHECK(s >= 0.f && s <= a::kAimStep && d - s <= a::Reach(1, true) && (d <= a::kAimStop || d - s >= a::kAimStop - 0.001f));
+        CHECK(std::max(0.f, d - a::Reach(1, true)) / a::kLungeSpeed < a::HitTo(1));
+    }
+    CHECK(a::Reach(1, false) == 1.8f && a::Reach(3, false) == 1.8f && a::Reach(4, false) == 2.4f);   // the other modes as before
+    CHECK(a::HitTo(1) <= a::kSwingLen * a::kSwingCut + 0.01);
+    CHECK(std::fabs(a::SwingTime(1.2, 1.0, -1.0) - 0.2) < 1e-9 && std::fabs(a::SwingTime(1.13, 1.0, 1.1) - 0.1) < 1e-9 && std::fabs(a::SwingTime(1.3, 1.0, 1.1) - 0.25) < 1e-9);
+    CHECK(std::fabs(a::PushAlong(5, 0, 0, 0, 10, 0, 1, 0, 0.8f) - 0.8f) < 1e-4f && std::fabs(a::PushAlong(5, 0, 0, 0, 10, 0, -1, 0, 0.8f) + 0.8f) < 1e-4f);
+    CHECK(std::fabs(a::PushAlong(9.5f, 0, 0, 0, 10, 0, 1, 0, 0.8f) - 0.4f) < 1e-4f);   // never onto the waypoint
+    CHECK(a::PushAlong(5, 0, 0, 0, 10, 0, 0, 1, 0.8f) == 0.f && a::PushAlong(5, 1, 0, 0, 10, 0, 1, 0, 0.8f) == 0.f && a::PushAlong(0, 0, 0, 0, 0, 0, 1, 0, 0.8f) == 0.f);
     CHECK(a::PickTarget({ { 0, 0, -1.5f } }, 0.f, 1.f) == -1);                        // behind
-    CHECK(a::PickTarget({ { 0, 0, 4.f }, { 0, 3.f, 2.f } }, 0.f, 1.f) == -1);         // too far, too high
+    CHECK(a::PickTarget({ { 0, 0, 5.5f }, { 0, 3.f, 2.f } }, 0.f, 1.f) == -1);         // too far, too high
     CHECK(a::PickTarget({ { 0, 0, 3.f }, { 0.3f, 0, 1.5f } }, 0.f, 1.f) == 1);        // the nearer one
     CHECK(a::PickTarget({ { 2.f, 0, 1.f }, { 0, 0, 2.6f } }, 0.f, 1.f) == 1);         // straight ahead beats the side
     a::Combo c;
@@ -659,7 +672,6 @@ int TestMoveClips() {
     CHECK(santa_anim::Encode(idle) == idleB);   // exact round trip
     for (int id : { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
                     santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
-                    santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk,
                     santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
                     santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock }) {
         const santa_anim::Clip c = santa_anim::MakeMove(id, idle, bones);
@@ -667,7 +679,40 @@ int TestMoveClips() {
         if (!ok) std::printf("  clip %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
         CHECK(ok && c.duration > 0.f && c.tracks.size() == idle.tracks.size());
     }
-    std::printf("  anim: 20 move clips built from Santa's rig\n");
+    std::printf("  anim: 17 move clips built from Santa's rig\n");
+    // v19.3: the swings. The sack sweeps the space in front of him, boots stay on the floor, the second goes on from the first.
+    {
+        auto joint = [&](const char* n) { for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == n) return i; return size_t(0); };
+        const size_t tip = joint("Box28"), root0 = joint("Bip01"), toe[2] = { joint("Bip01LToe0"), joint("Bip01RToe0") };
+        std::array<float, 4> last{};
+        for (int id : { santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvFinish, santa_anim::kMvSpinAtk }) {
+            const santa_anim::Clip c = santa_anim::MakeSwing(id, walk, idle, bones);
+            const bool ok = santa_anim::Validate(c, err);
+            if (!ok) std::printf("  swing %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
+            CHECK(ok && c.loop == 0 && c.tracks.size() == idle.tracks.size());
+            float ahead = 0.f, slide = 0.f;
+            std::array<float, 4> first[2]{};
+            for (int k = 0; k <= 80; ++k) {
+                const float u = float(k) / 80.f * 0.999f;
+                const auto p = santa_anim::JointPositions(c, bones, u);
+                ahead = std::max(ahead, p[root0][2] - p[tip][2]);
+                for (const auto& q : p) CHECK(std::isfinite(q[0]) && std::fabs(q[0]) < 1.8f && std::fabs(q[2]) < 1.8f && q[1] > -0.3f && q[1] < 2.4f);
+                if (id != santa_anim::kMvSpinAtk) for (int s = 0; s < 2; ++s) CHECK(p[toe[s]][1] > -0.02f);
+                if (id == santa_anim::kMvSwipe1 || id == santa_anim::kMvSwipe2)
+                    if (u > 0.3f && u < 0.76f) for (int s = 0; s < 2; ++s) {   // through the blow both boots hold their place
+                        if (first[s][3] == 0.f) { first[s] = { p[toe[s]][0], 0.f, p[toe[s]][2], 1.f }; continue; }
+                        slide = std::max(slide, std::hypot(p[toe[s]][0] - first[s][0], p[toe[s]][2] - first[s][2]));
+                    }
+                if (id == santa_anim::kMvSwipe2 && k == 0) CHECK(std::hypot(p[tip][0] - last[0], p[tip][1] - last[1], p[tip][2] - last[2]) < 0.15f);
+                if (id == santa_anim::kMvSwipe1 && k == 62) last = { p[tip][0], p[tip][1], p[tip][2], 1.f };
+            }
+            std::printf("  anim: %s, the sack %.2f m out ahead", santa_anim::MoveClipName(id), double(ahead * 1.5f));
+            if (slide > 0.f) std::printf(", a planted boot moves %.0f mm", double(slide * 1500.f));
+            std::printf("\n");
+            CHECK(ahead * 1.5f > 1.1f);
+            CHECK(slide < 0.06f);
+        }
+    }
     // v18.1: the sidesteps. A planted boot stays on its spot of the floor, the legs reach it, the two sides are alike,
     // and the loop closes.
     const float plant = santa_anim::PlantPhase(walk, bones, false);

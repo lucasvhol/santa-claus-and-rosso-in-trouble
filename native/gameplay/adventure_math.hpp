@@ -11,9 +11,38 @@ namespace scit::gameplay::adv {
 constexpr int kStartHearts = 3, kMaxHearts = 6, kPiecesPerHeart = 4;
 constexpr double kProtect = 1.2;       // s without harm after a hit
 constexpr double kStun = 0.8;          // s a creature that was hit can't hurt Santa
-constexpr float kAimRange = 3.5f;      // m
+constexpr float kAimRange = 5.f;       // m (v19.3: was 3.5)
 constexpr float kAimCos = 0.342f;      // 70 degrees to either side
-constexpr float kAimStop = 1.2f;       // m in front of the creature where the step ends
+constexpr float kAimStop = 1.6f;       // m in front of the creature where the step ends
+constexpr float kAimStep = 3.f;        // m, the longest step
+constexpr float kLungeSpeed = 14.f;    // m/s
+constexpr float kDiveStop = 1.2f;      // m, the jump attack
+
+// v19.3: the sack. Swings: 1 and 2 left and right, 3 the spin in the air, 4 the wide last one, 5 the jump attack.
+constexpr float kSwingLen = 0.40f;     // s
+constexpr float kSwingCut = 0.62f;     // of it: from here the next swing or a jump takes over
+constexpr double kHitStop = 0.05;      // s he holds still on contact
+constexpr float kPush = 0.8f, kPushTime = 0.15f;   // m, s: a creature that stays up
+inline float Reach(int swing, bool adventure) {
+    if (!adventure) return swing >= 4 ? 2.4f : 1.8f;
+    return swing == 4 ? 3.2f : swing == 3 ? 2.8f : swing == 5 ? 2.4f : 2.6f;
+}
+inline double HitFrom(int swing) { return swing >= 3 ? 0.08 : 0.10; }
+inline double HitTo(int swing) { return swing >= 3 ? 0.40 : 0.25; }
+inline float StepTo(float distance) { return std::clamp(distance - kAimStop, 0.f, kAimStep); }
+// Time into a swing, without the moment he held still (hit < 0: nothing hit yet).
+inline double SwingTime(double now, double start, double hit) {
+    return now - start - (hit < 0.0 ? 0.0 : std::clamp(now - hit, 0.0, kHitStop));
+}
+// A creature walks from waypoint a to b and picks the next one on arrival, so it is only ever pushed along that line
+// and never onto either end. Metres along a -> b for a push of `by` towards (dx, dz); 0 = it isn't walking there.
+inline float PushAlong(float px, float pz, float ax, float az, float bx, float bz, float dx, float dz, float by) {
+    const float lx = bx - ax, lz = bz - az, l = std::sqrt(lx * lx + lz * lz);
+    if (!(l > 0.5f) || l > 200.f) return 0.f;
+    const float ux = lx / l, uz = lz / l, at = (px - ax) * ux + (pz - az) * uz, side = (px - ax) * uz - (pz - az) * ux, c = dx * ux + dz * uz;
+    if (std::fabs(side) > 0.3f || std::fabs(c) < 0.3f || at < 0.1f || at > l - 0.1f) return 0.f;
+    return std::clamp(at + (c > 0.f ? by : -by), 0.1f, l - 0.1f) - at;
+}
 
 // v19.1: the dash is a short dodge (the other modes keep theirs), holding the button goes on as a sprint.
 constexpr float kDashDist = 3.f;       // m, on the ground and in the air

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — v19.3: a better sack
+
+In Adventure and with Adventure moves on:
+
+- Reach: a swing 2.6 m (was 1.8), the last swing 3.2 m (2.4), the air spin 2.8 m (1.8).
+- A swing turns Santa to a creature within 5 m (was 3.5) and steps up to 3 m towards it, quicker, ending 1.6 m away.
+- The creature he swings at can't hurt him until the swing's blow is over. Others still can.
+- The follow-through gives way to the next swing or a jump, so the three swings flow into each other.
+
+Wherever the sack is used:
+
+- New clips for both swings, the last swing (its own clip now) and the air spin: a wind-up, a step onto a planted boot, the
+  sack flying out at arm's length, a held follow-through. The second swing starts where the first one ends.
+- A hit stops Santa for 0.05 s, with a bigger burst of sparkles and a thump under the boing.
+- Adventure: a walking creature that survives a hit is pushed back up to 0.8 m along its own path.
+
 ## Unreleased — v19.2: Adventure moves in every mode, visible lock-on
 
 - Moves page: **Adventure moves, Off / On** (off by default). 3D analog, the short dash with the sprint, all ledge moves,

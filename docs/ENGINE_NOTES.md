@@ -237,6 +237,10 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
 - Creature movement: 0x42F910, called only from 0x43370C, moves along normalize(target +0x30 - previous point +0x24)
   x speed +0x58 and snaps onto the target; the next waypoint is picked on an exact match. Moving one by hand means
   writing both points and restoring both. Current yaw +0x5C, wanted yaw +0x64 (degrees, 180 - atan2(dx, dz)).
+- Pushing a creature (v19.3) changes only its position (+0x18), along the line previous -> target and short of both ends:
+  off that line it would never match its waypoint exactly again.
+- Sounds are played by the set names in sound_sets.txt; the footstep files are no sets and can't be. The mod's FMOD hook
+  can pitch the next one (`audio::music::ArmPitch`).
 - Creature clips: 0x436C70 on [element +0x0C]; 0 Walk, 1 Idle, 2 Attack, 3 Hit, 4 Dying.
 
 ## Hurting and pits (v17.1)

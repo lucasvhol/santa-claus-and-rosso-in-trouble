@@ -112,7 +112,8 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
         s.clip = MakeStand(a.idle, a.bones, atoi(rest.c_str()));
         s.mps = 0.f;
     } else if (kind == "move") {                   // move:<MoveClip>
-        s.clip = MakeMove(atoi(rest.c_str()), a.idle, a.bones);
+        const int mv = atoi(rest.c_str());
+        s.clip = IsSwing(mv) ? MakeSwing(mv, a.walk, a.idle, a.bones) : MakeMove(mv, a.idle, a.bones);
         s.mps = 0.f;
     } else if (kind.rfind("ledge", 0) == 0) {   // ledge0 .. ledge5: LedgeClip
         s.clip = MakeLedge(a.walk, a.idle, a.bones, atoi(kind.c_str() + 5));

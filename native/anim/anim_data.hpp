@@ -194,10 +194,15 @@ enum MoveClip { kMvNone = -1, kMvCrouch = 0, kMvJump2, kMvJump3, kMvLong, kMvBac
                 kMvWhirl, kMvSlide, kMvFlop, kMvFlopLand,   // v5.36 Whirlwind: the spin, the slide, the belly flop drop + landing
                 kMvJumpArc,  // v5.37 the Lively jump: take-off (0) -> rise -> top (0.5) -> fall (1); jumpanim drives the phase from vy
                 kMvSettle,   // v5.37 coming to a stop from a run: the weight rocks forward and back, arms and sack swing on
+                kMvFinish,   // v19.3 the third swing: a full turn on the ground with the sack at arm's length
                 kMvCount };
 const char* MoveClipName(int id);
 bool MoveClipLoops(int id);
 Clip MakeMove(int id, const Clip& idle, const std::vector<Bone>& bones);
+// v19.3: the sack swings (kMvSwipe1, kMvSwipe2, kMvFinish, kMvSpinAtk): the sack flies out from his hand, a boot steps
+// in and stays planted. 0 ahead of him the hit passes at about a third of the clip.
+bool IsSwing(int id);
+Clip MakeSwing(int id, const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);
 // The Speed set's high-speed run: the lively run leaning hard into the speed, quieter arms.
 inline RunStyle SpeedRunStyle() {
     // v5.26: the sprint: a strong lean, the arms quiet and low, the elbows a little bent.

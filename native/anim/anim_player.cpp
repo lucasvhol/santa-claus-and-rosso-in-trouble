@@ -88,7 +88,6 @@ bool LiveChannelsMatch(void* object) {
 // The clips the moves use (see moves::AnimRequest).
 const int kUsed[] = { santa_anim::kMvKick, santa_anim::kMvPoundSpin, santa_anim::kMvPoundDrop, santa_anim::kMvPoundLand,
                       santa_anim::kMvHang, santa_anim::kMvClimb, santa_anim::kMvSlide, santa_anim::kMvLong, santa_anim::kMvLand,
-                      santa_anim::kMvSwipe1, santa_anim::kMvSwipe2, santa_anim::kMvSpinAtk,
                       santa_anim::kMvReady, santa_anim::kMvSideHopL, santa_anim::kMvSideHopR, santa_anim::kMvBack, santa_anim::kMvGuard,
                       santa_anim::kMvJumpAtk, santa_anim::kMvJumpAtkLand, santa_anim::kMvKnock };   // v17.2
 // v18.1 lock-on: the sidestep, walking and running, in five directions a side (lockm::SideClip). All of them, and the
@@ -142,6 +141,13 @@ bool EnsureClips(void* object) {
         }
         santa_anim::Clip walk;
         if (menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", bytes) && santa_anim::Decode(bytes, walk, err)) {
+            for (int id = 0; id < santa_anim::kMvCount; ++id) {   // v19.3
+                if (!santa_anim::IsSwing(id)) continue;
+                g_move[id].clip = santa_anim::MakeSwing(id, walk, g_idle, g_bones);
+                g_built[id] = santa_anim::Validate(g_move[id].clip, err);
+                if (g_built[id]) g_move[id].Bind("mod_move");
+                else Log(LogLevel::Warn, "clip %s rejected (%s)", santa_anim::MoveClipName(id), err.c_str());
+            }
             g_leftPlant = santa_anim::PlantPhase(walk, g_bones, false);
             g_sideBuilt = true;
             for (int gait = 0; gait < 2; ++gait) {

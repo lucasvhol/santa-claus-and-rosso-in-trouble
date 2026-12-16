@@ -821,7 +821,7 @@ const char* MoveClipName(int id) {
     static const char* names[kMvCount]={"crouch","jump2","jump3","longjump","backflip","sideflip_left","sideflip_right","wallkick",
                                         "pound_spin","pound_drop","pound_land","skid","ball","jumpup","land",
                                         "hang","climb","roll","sidehop_left","sidehop_right","guard","swipe1","swipe2","slam","spin_attack",
-                                        "jump_attack","jump_attack_land","knockback","ready","whirl","slide","flop","flop_land","jump_arc","settle"};
+                                        "jump_attack","jump_attack_land","knockback","ready","whirl","slide","flop","flop_land","jump_arc","settle","finish"};
     return id>=0 && id<kMvCount ? names[id] : "none";
 }
 bool MoveClipLoops(int id) { return id==kMvBall; }
@@ -1804,5 +1804,155 @@ Clip MakeLedge(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,
         b.legAhead[1]=-0.12f*tuck-0.17f*push-0.04f*Smooth(0.5f,1.f,u); b.legDown[1]=0.16f*tuck+0.28f*(1.f-tuck); b.heel[1]=34.f+40.f*push;
         return b;
     });
+}
+// v19.3: the sack swings. Directions are degrees from where he faces, + to his right; heights and lengths in model units.
+namespace {
+struct SwingKey {
+    float u, w;                        // time, how far out of the idle pose
+    float hips,chest,pitch,down,forth; // turned to, leaning, lower, ahead
+    float hand,reach,high;             // the right wrist around him
+    float sack,rise,whip,stretch,grip; // where the sack flies, its tip behind by `whip`, how much it is swung (not carried)
+    float left,leftReach,leftHigh;     // the free hand
+    float stepL,liftL,stepR,heelR;     // boots
+    float hat;
+};
+constexpr int kSwingFields=sizeof(SwingKey)/sizeof(float);
+// A smooth curve through the keys, at rest at both ends.
+SwingKey At(const std::vector<SwingKey>& keys,float u) {
+    size_t i=0;
+    while(i+2<keys.size() && u>keys[i+1].u) ++i;
+    const float *a=&keys[i].u,*b=&keys[i+1].u,*before=i?&keys[i-1].u:nullptr,*after=i+2<keys.size()?&keys[i+2].u:nullptr;
+    const float h=b[0]-a[0],t=std::clamp((u-a[0])/h,0.f,1.f),t2=t*t,t3=t2*t;
+    SwingKey out{}; float* o=&out.u;
+    auto slope=[](float l,float r) { return l*r<=0.f?0.f:2.f*l*r/(l+r); };   // no overshoot
+    for(int f=0;f<kSwingFields;++f) {
+        const float now=(b[f]-a[f])/h;
+        const float m0=before?slope((a[f]-before[f])/(a[0]-before[0]),now):0.f, m1=after?slope(now,(after[f]-b[f])/(after[0]-b[0])):0.f;
+        o[f]=(2*t3-3*t2+1)*a[f]+(t3-2*t2+t)*h*m0+(3*t2-2*t3)*b[f]+(t3-t2)*h*m1;
+    }
+    out.u=u;
+    return out;
+}
+}
+
+bool IsSwing(int id) { return id==kMvSwipe1 || id==kMvSwipe2 || id==kMvFinish || id==kMvSpinAtk; }
+
+Clip MakeSwing(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>& bones) {
+    auto named=[&](const char* n) { for(size_t i=0;i<bones.size();++i) if(bones[i].name==n) return i; throw std::runtime_error("swing bones not found"); };
+    const size_t iRoot=named("Bip01"),iChest=named("Bip01Spine1"),iHead=named("Bip01Head");
+    const size_t leg[2][4]={{named("Bip01LThigh"),named("Bip01LCalf"),named("Bip01LFoot"),named("Bip01LToe0")},
+                            {named("Bip01RThigh"),named("Bip01RCalf"),named("Bip01RFoot"),named("Bip01RToe0")}};
+    const size_t arm[2][3]={{named("Bip01LUpperArm"),named("Bip01LForearm"),named("Bip01LHand")},{named("Bip01RUpperArm"),named("Bip01RForearm"),named("Bip01RHand")}};
+    const size_t sack[4]={named("Box25"),named("Box26"),named("Box27"),named("Box28")};
+    const bool turning=id==kMvFinish || id==kMvSpinAtk, air=id==kMvSpinAtk;
+    std::vector<SwingKey> keys;
+    //       u    w   hips chest pitch down forth  hand reach high   sack rise whip str grip  left reach high   stepL lift stepR heel  hat
+    if(id==kMvSwipe1) keys={   // from his right across to his left
+        {0.00f,0.f,   0,   0,   0,0.00f, 0.00f,   40,0.30f,0.80f,  150,  10,  0,1.00f,0.f,  -60,0.32f,0.55f,  0.00f,0.00f, 0.00f, 0,   0},
+        {0.17f,1.f,  38,  62,  -4,0.05f,-0.04f,  118,0.50f,0.80f,  165,   5, 20,1.05f,1.f,  -25,0.36f,0.66f,  0.07f,0.07f, 0.00f, 0,  10},
+        {0.28f,1.f,   8,  25,   6,0.08f, 0.04f,   70,0.58f,0.72f,   98,   0, 35,1.25f,1.f,  -60,0.40f,0.66f,  0.18f,0.00f, 0.00f, 8,  18},
+        {0.38f,1.f, -22, -22,  10,0.09f, 0.08f,    8,0.58f,0.66f,   14,  -2, 25,1.35f,1.f, -100,0.40f,0.62f,  0.18f,0.00f, 0.00f,22,  22},
+        {0.50f,1.f, -38, -55,   8,0.08f, 0.08f,  -52,0.54f,0.68f,  -70,   4, 18,1.25f,1.f, -125,0.38f,0.56f,  0.18f,0.00f, 0.00f,30,  -4},
+        {0.64f,1.f, -44, -68,   5,0.07f, 0.07f,  -74,0.46f,0.74f, -122,  12,  8,1.08f,1.f, -135,0.36f,0.54f,  0.18f,0.00f, 0.00f,32, -16},
+        {0.78f,1.f, -42, -64,   4,0.06f, 0.06f,  -70,0.45f,0.75f, -126,   8,  0,1.00f,1.f, -130,0.36f,0.54f,  0.18f,0.00f, 0.00f,30,  -6},
+        {0.89f,0.5f,-18, -26,   2,0.03f, 0.03f,  -25,0.40f,0.88f,  -70,  40,  0,1.00f,0.6f,-95,0.34f,0.55f,  0.09f,0.05f, 0.00f, 8,  -2},
+        {1.00f,0.f,   0,   0,   0,0.00f, 0.00f,   20,0.34f,1.00f,    0,  70,  0,1.00f,0.f,  -60,0.32f,0.55f,  0.00f,0.00f, 0.00f, 0,   0}};
+    else if(id==kMvSwipe2) keys={   // back from where the first one ended, rising
+        {0.00f,1.f, -42, -64,   4,0.06f, 0.06f,  -70,0.45f,0.72f, -126,   4,  0,1.00f,1.f, -130,0.36f,0.54f,  0.18f,0.00f, 0.00f,30,  -6},
+        {0.14f,1.f, -50, -78,   8,0.10f, 0.03f,  -84,0.44f,0.62f, -142,  -4,-15,1.02f,1.f, -120,0.34f,0.58f,  0.18f,0.00f, 0.00f,34, -10},
+        {0.27f,1.f, -18, -30,   9,0.11f, 0.07f,  -48,0.56f,0.60f,  -86,  -6,-35,1.25f,1.f,  -80,0.38f,0.64f,  0.18f,0.00f, 0.00f,22, -20},
+        {0.38f,1.f,  12,  18,   6,0.08f, 0.09f,   12,0.60f,0.68f,   -2,   4,-25,1.35f,1.f,  -70,0.42f,0.70f,  0.18f,0.00f, 0.00f,10, -24},
+        {0.50f,1.f,  30,  52,   2,0.05f, 0.08f,   72,0.58f,0.80f,   84,  16,-18,1.25f,1.f,  -60,0.44f,0.74f,  0.18f,0.00f, 0.00f, 2,   4},
+        {0.64f,1.f,  36,  64,   0,0.04f, 0.06f,   98,0.52f,0.88f,  130,  26, -6,1.10f,1.f,  -55,0.42f,0.72f,  0.18f,0.00f, 0.00f, 0,  16},
+        {0.78f,1.f,  32,  56,   0,0.04f, 0.04f,   92,0.48f,0.88f,  140,  22,  0,1.00f,1.f,  -55,0.40f,0.68f,  0.18f,0.00f, 0.00f, 0,   6},
+        {0.89f,0.5f, 14,  25,   0,0.02f, 0.02f,   66,0.39f,0.87f,  156,  21,  0,1.00f,0.6f,-58,0.36f,0.61f,  0.09f,0.05f, 0.00f, 0,   2},
+        {1.00f,0.f,   0,   0,   0,0.00f, 0.00f,   40,0.30f,0.85f,  170,  20,  0,1.00f,0.f,  -60,0.32f,0.55f,  0.00f,0.00f, 0.00f, 0,   0}};
+    else keys={   // a full turn to his left around the near boot, the sack at arm's length
+        {0.00f,air?0.f:1.f,0,0, 0,0.00f, 0.00f,   60,0.40f,0.84f,  150,  15,  0,1.00f,air?0.f:1.f,-60,0.34f,0.60f, 0.00f,0.00f,0.00f,0, 0},
+        {0.14f,1.f,  18,  36,  -2,0.09f, 0.00f,   92,0.52f,0.74f,  128,   2, 18,1.15f,1.f,  -80,0.38f,0.66f,  0.04f,0.00f, 0.00f, 0,  14},
+        {0.30f,1.f,   0,   8,   7,0.11f, 0.02f,   74,0.62f,0.68f,   90,  -3, 24,1.38f,1.f, -100,0.42f,0.72f,  0.05f,0.00f,-0.04f,18,  26},
+        {0.60f,1.f,   0,   4,   7,0.10f, 0.02f,   70,0.62f,0.70f,   86,  -1, 20,1.38f,1.f, -100,0.42f,0.74f,  0.05f,0.00f,-0.04f,18,  24},
+        {0.78f,1.f,  -6, -10,   3,0.07f, 0.03f,   58,0.56f,0.76f,   66,   8, -6,1.18f,1.f,  -90,0.40f,0.70f,  0.06f,0.00f,-0.02f,10,  -8},
+        {1.00f,0.f,   0,   0,   0,0.00f, 0.00f,   40,0.30f,0.85f,  150,  15,  0,1.00f,0.f,  -60,0.32f,0.55f,  0.00f,0.00f, 0.00f, 0,   0}};
+    const uint32_t samples=49;
+    const float duration=turning?0.45f:0.40f;
+    const Means mean=TrackMeans(walk);
+    Rig rest{bones,{},{},{},{}},run=rest;
+    for(const Bone& b:bones) {
+        const Track *pt=Find(idle,b.hash,0),*rt=Find(idle,b.hash,1),*wp=Find(walk,b.hash,0),*wr=Find(walk,b.hash,1);
+        rest.lp.push_back(pt?Sample(idle,*pt,0.f):Vec4{0,0,0,1});
+        rest.lr.push_back(rt?Inverse(Unit(Sample(idle,*rt,0.f))):Vec4{0,0,0,1});
+        run.lp.push_back(wp?Sample(walk,*wp,0.f):Vec4{0,0,0,1});
+        run.lr.push_back(wr?Inverse(Unit(mean.v[TrackIndex(walk,*wr)])):Vec4{0,0,0,1});
+    }
+    rest.Solve(); run.Solve();
+    const Vec4 up{0,1,0,0}, tip=Cross(up,Way(0.f)), heelAxis=Cross(Way(0.f),up);
+    auto out=[&](float way,float rise) { const float e=rise*pi/180.f; const Vec4 f=Way(way); return Vec4{f[0]*std::cos(e),std::sin(e),f[2]*std::cos(e),0}; };
+    std::vector<Rig> made(samples,rest);
+    for(uint32_t j=0;j<samples;++j) {
+        Rig& k=made[j];
+        const float u=float(j)/float(samples-1);
+        const SwingKey b=At(keys,u);
+        const float w=b.w;
+        Vec4 at=Add(rest.p[iRoot],Way(0.f),b.forth);
+        at[1]-=b.down*(air?0.3f:1.f);
+        k.lp[iRoot]=at;
+        const Vec4 lean=Mul(YawTo(b.hips),About(tip,b.pitch));
+        k.lr[iRoot]=Mul(lean,rest.r[iRoot]);
+        k.Solve();
+        k.SetWorld(iChest,Nlerp(Mul(lean,rest.r[iChest]),Mul(Mul(YawTo(b.chest),About(tip,b.pitch*1.4f)),run.r[iChest]),w,true));
+        k.SetWorld(iHead,Nlerp(Mul(lean,rest.r[iHead]),Mul(Mul(YawTo(0.22f*b.chest),About(tip,0.3f*b.pitch)),run.r[iHead]),w,true));   // eyes on the target
+        int depth=0;
+        for(size_t i=0;i<bones.size();++i) if(bones[i].name.find("Ponytail")!=std::string::npos) { k.lr[i]=Inverse(Mul(Inverse(k.lr[i]),Axis(1,b.hat/float(1+depth)))); ++depth; }
+        k.Solve();
+        for(int s=0;s<2;++s) {
+            const size_t fo=leg[s][2],to=leg[s][3];
+            const float way=Heading(Sub(rest.p[to],rest.p[fo]))*(1.f-0.5f*w)+(s?0.35f*b.hips*w:0.f);
+            Vec4 ankle=Add(rest.p[fo],Way(0.f),s?b.stepR:b.stepL);
+            ankle[1]+=(s?0.f:b.liftL);
+            float heel=s?b.heelR:0.f;
+            if(heel>0.f) ankle[1]+=0.10f*std::sin(heel*pi/180.f);
+            if(air) {   // knees up, boots together behind
+                Vec4 hang=Add(k.p[leg[s][0]],Way(0.f),s?-0.10f:0.03f); hang[1]-=s?0.27f:0.24f;
+                ankle=Add(ankle,Sub(hang,ankle),w); heel=(s?46.f:24.f)*w;
+            }
+            PlantLeg(k,rest,leg[s],ankle,Way(way),1.08f);
+            const Vec4 foot=Mul(Mul(YawTo(way-Heading(Sub(rest.p[to],rest.p[fo]))),About(heelAxis,-heel)),Vec4{0,0,0,1});
+            k.SetWorld(fo,Mul(foot,rest.r[fo]));
+            k.SetWorld(to,Mul(air?foot:YawTo(way-Heading(Sub(rest.p[to],rest.p[fo]))),rest.r[to]));
+        }
+        auto around=[&](float way,float reach,float high) { Vec4 v=Add(Vec4{k.p[iRoot][0],0,k.p[iRoot][2],0},Way(way),reach); v[1]=high-0.6f*b.down; return v; };
+        PlaceArm(k,rest,arm[0],around(b.left,b.leftReach,b.leftHigh),Norm3(Add(Way(b.left-70.f),up,-0.8f)),w);
+        const float g=b.grip;
+        PlaceArm(k,rest,arm[1],around(b.hand,b.reach,b.high),Norm3(Add(Way(b.chest+100.f),up,-0.9f)),g);
+        // The hand turns with the sack, the sack stretches out from it, its tip a little behind.
+        const Vec4 restOut=Norm3(Sub(rest.p[sack[2]],rest.p[sack[0]])),restSide=Way(270.f),keep=k.lr[arm[1][2]];
+        k.SetWorld(arm[1][2],Mul(FrameTurn(restOut,restSide,out(b.sack,b.rise),Way(b.sack+90.f)),rest.r[arm[1][2]]));
+        k.lr[arm[1][2]]=Nlerp(keep,k.lr[arm[1][2]],g,true);
+        k.Solve();
+        for(int i=0;i<4;++i) {
+            const size_t me=sack[i],par=size_t(bones[me].parent);
+            const float way=b.sack+b.whip*float(i)/3.f;
+            const Vec4 restDir=Norm3(i<3?Sub(rest.p[sack[i+1]],rest.p[me]):Sub(rest.p[me],rest.p[sack[2]])), dir=out(way,b.rise);
+            if(i) {
+                const Vec4 want=Add(k.p[par],out(b.sack+b.whip*float(i-1)/3.f,b.rise),Len(rest.lp[me])*b.stretch);
+                const Vec4 to=Add(k.p[me],Sub(want,k.p[me]),g);
+                k.lp[me]=Turn(Sub(to,k.p[par]),Inverse(k.r[par])); k.lp[me][3]=1.f;
+                k.Solve(me);
+            }
+            k.SetWorld(me,Nlerp(k.r[me],Mul(FrameTurn(restDir,restSide,dir,Way(way+90.f)),rest.r[me]),g*(i?1.f:0.5f),true));
+        }
+        if(turning) { k.lr[iRoot]=Mul(YawTo(-360.f*Smooth(0.08f,0.80f,u)),k.lr[iRoot]); k.Solve(); }
+    }
+    Clip c=Bake(idle,samples,duration,false,[&](const Track& t,float u,Vec4 p){
+        const size_t i=BoneAt(bones,t.bone);
+        if(i>=bones.size()) return p;
+        const Rig& k=made[std::min(samples-1,uint32_t(u*float(samples-1)+0.5f))];
+        if(t.kind==0) { for(int q=0;q<3;++q) p[q]=k.lp[i][q]; return p; }
+        return Unit(Inverse(k.lr[i]));
+    });
+    c.loop=0;
+    if(turning) CloseFullTurn(c,root);
+    return c;
 }
 }
