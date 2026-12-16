@@ -101,11 +101,12 @@ bool g_dashHeldPrev = false, g_finderHeldPrev = false;
 bool g_jumpHeld = false;
 bool g_forwardHeld = false;
 
-// v19.4: the Adventure moves in force, part by part.
-core::AdvParts Parts() { return game::InLevel() ? core::PartsOf(Cfg(), adventure::On()) : core::AdvParts{}; }
-bool AdvDash() { return Parts().dash; }
-bool AdvLedge() { return Parts().ledge; }
-bool AdvSack() { return Parts().sack; }
+// v21: the same in every mode. Adv...: the forms first made for the Adventure mode (short dash + sprint, all the ledge
+// moves, the three wide swings).
+core::ActiveMoves Active() { return core::ResolveMoves(Cfg()); }
+bool AdvDash() { return Active().dash == 1; }
+bool AdvLedge() { return Active().ledge == 2; }
+bool AdvSack() { return Active().sack == 2; }
 
 double g_jumpPressAt = -1.0;
 // ---- dash state ----------------------------------------------------------------------------------------
@@ -200,11 +201,10 @@ void SetExp(Exp e) {
     g_stateAt = Now();
 }
 
-core::ActiveMoves Active() { return core::ResolveMoves(Cfg(), Parts()); }
 bool ExpOn() { return Active().experimental; }
 // v8: Creature Slayer / Hunt + Slay make the sack attack and bounce kills rules of the mode.
 bool SlayerMode() { const int m = Cfg().game_mode; return m == 1 || m == 2; }
-bool SackOn() { return SlayerMode() || Active().exp_sack_attack; }
+bool SackOn() { return SlayerMode() || Active().sack; }
 bool StompOn() { const auto& c = Cfg(); return SlayerMode() || adventure::On() || (c.gameplay_enabled && c.stomp_kills); }
 
 // ---- v8 sack attack: X / F. Ground: swipe (a second one chains), air: a spin. ----
@@ -580,7 +580,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         if (!board) g_board.shape = nullptr;
         boardSnap = board && !(st.isMovingUp || disp->y > 0.f);
     }
-    const bool on = Active().dash_enabled;
+    const bool on = Active().dash != 0;
     float fx = 0.f, fz = 0.f;
     const bool haveFacing = Facing(fx, fz);
     const float speed = game::MoveSpeed() * kDashSpeedMul;
@@ -599,7 +599,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     const float run = std::max(1.f, game::MoveSpeed());
 
     // v7: ledge grab (in the air, moving toward a wall, not rising fast). Rays on every 2nd step only.
-    if (rays && xc.exp_ledge_grab && airborne && g_exp == Exp::None && g_dash == DashState::None && g_forwardHeld &&
+    if (rays && xc.ledge && airborne && g_exp == Exp::None && g_dash == DashState::None && g_forwardHeld &&
         vyBefore < 3.f && AirTime() > 0.1f && Now() >= g_ledgeCooldownUntil && (++g_rayStep & 1) == 0) {
         ledge::Edge e;
         if (ledge::Find(self, feet.x, feet.y, feet.z, fx, fz, {}, e)) {
@@ -626,7 +626,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     else if (g_dash == DashState::None) g_sprint.Step(g_dashButton, g_forwardHeld, airborne, dt);
     const float stickK = analog::SpeedScale() * (g_guard ? lockm::kGuardSpeed : 1.f);
     // v19.1 Adventure, on the ground: up a low block he pushes against, and turning around to catch an edge he walks off.
-    if (advLedge && rays && xc.exp_ledge_grab && !airborne && !board && g_exp == Exp::None && g_dash == DashState::None && g_sprint.k < 1.05f &&
+    if (advLedge && rays && !airborne && !board && g_exp == Exp::None && g_dash == DashState::None && g_sprint.k < 1.05f &&
         g_atk == 0 && !g_dodge && !g_dodgeReq && g_knockLeft <= 0.f && g_lungeLeft <= 0.f && !lock::Held() && !team::Down() &&
         Now() >= g_ledgeCooldownUntil) {
         float sx = 0.f, sz = 0.f;
@@ -1682,7 +1682,7 @@ void OnSchemeInput(uint32_t* out) {
     }
     g_wasAirborne = airborne;
     if (g_cooldown > 0.f) g_cooldown -= dt;
-    const bool on = Active().dash_enabled;
+    const bool on = Active().dash != 0;
     if (!on) ResetDash();
     // Experimental. B / Left Ctrl: hanging = let go, in the air = ground pound, on the ground = belly slide.
     const bool poundPress = poundHeld && !g_poundHeldPrev;
@@ -1941,11 +1941,10 @@ void OffTrailPresents(std::vector<uint8_t*>& out) {
 }
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
 
-bool AdvAnalog() { return Parts().analog; }
 WORD HiddenPadButtons() {
     if (!Playing()) return 0;
     const auto m = Active();
-    return adv::HiddenJumpButtons(m.dash_enabled, m.exp_ground_pound || m.exp_slide || OnLedge(), Cfg().gameplay_enabled && Cfg().gift_finder);
+    return adv::HiddenJumpButtons(m.dash != 0, m.exp_ground_pound || m.exp_slide || OnLedge(), Cfg().gameplay_enabled && Cfg().gift_finder);
 }
 
 } // namespace scit::gameplay::moves

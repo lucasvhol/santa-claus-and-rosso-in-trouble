@@ -81,14 +81,14 @@ struct ModConfig {
     int coyote_time_ms = 100; // Vanilla character.txt = 0.1s (100ms)
     float air_control_scale = 1.0f;
     float santa_speed = 1.0f;      // Santa-only turbo: run, turn, jump momentum (jump height unchanged)
-    bool dash_enabled = false;     // RB / Left Shift: Mega Man X style dash, dash-jump, one air dash
+    // v21: one choice a move, the same in every mode (the Santa page).
+    int santa_dash = 0;            // RB / Left Shift: 0 off, 1 short + sprint while held, 2 long (as long as held)
+    int santa_ledge = 0;           // 0 off, 1 grab + climb, 2 full (hang, along the edge, leap, low blocks)
+    int santa_sack = 0;            // X / F: 0 off, 1 swipes, 2 three wide swings; both with the spin in the air
     bool stomp_kills = false;      // landing on a creature defeats it and bounces Santa
     bool gift_finder = false;      // LB / Tab: arrow + distance to an uncollected present
     int gift_finder_mode = 0;      // 0 hidden first (lonely presents away from the trails), 1 nearest
     bool checkpoint_travel = false; // Y / E at a reached checkpoint (or the level start): travel between them
-    bool adventure_moves = false;  // v19.2: the Adventure mode's movement, dash, ledges and sack in every mode
-    // v19.4: the parts of that set, each with its own switch (only looked at while it is on).
-    bool adv_analog = true, adv_dash = true, adv_ledge = true, adv_sack = true;
     // v20 creatures (Creatures page).
     int creature_ai = 1;           // 0 their own paths, 1 aggressive in Adventure, 2 in every mode
     float creature_speed = 1.0f;   // 1 .. 1.75 x, every mode
@@ -96,19 +96,15 @@ struct ModConfig {
     int creature_attackers = 1;    // at once: 1, 2, 0 = all
     int creature_tough = 0;        // more hits to defeat one, 0 .. 2
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
-    // Experimental moves (Experimental page). Nothing below runs unless `experimental` is on.
-    bool experimental = false;
+    // Extra moves.
     int exp_bunny_hop = 0;         // 0 off, 1 keep speed, 2 build speed
     bool exp_wall_jump = false;    // wall jump + wall slide
     bool exp_ground_pound = false; // B / Left Ctrl in the air
     bool exp_super_bounce = false; // bounce kills: a timed jump bounces higher
     bool exp_glide = false;        // hold jump while falling after the double jump
     int exp_low_gravity = 0;       // 0 off, 1 moon (0.6x), 2 floaty (0.8x)
-    bool exp_ledge_grab = false;   // grab ledges in the air, climb / vault (scene rays)
     bool exp_slide = false;        // B / Left Ctrl on the ground: belly slide, faster down slopes, long jump
     bool exp_wall_run = false;     // run along a wall in the air for a moment
-    bool move_anims = true;        // the moves play their own clips (Off: Santa's stock clips)
-    bool exp_sack_attack = false;  // X / F: sack swipes on the ground, a spin in the air (defeat creatures)
     bool pit_rescue = false;       // v17.1: back on the last safe ground instead of dying in a pit
     bool santa_anims = false;      // v19 Fun: Enhanced animations for Santa's own run, jump, idle... (off = the game's)
     int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
@@ -131,10 +127,12 @@ struct ModConfig {
     bool coop_local = false;       // v15: co-op between two copies of the game on this PC (developer test)
     float coop_partner_hue = 120.f; // v14: the partner Santa's suit, degrees from red (120 green, 240 blue)
     bool ta_ghost = true;          // v10: Time Attack shows the level's best run as a ghost marker
-    bool AnyExperimental() const {
-        return experimental && (exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide ||
-                                exp_low_gravity || exp_ledge_grab || exp_slide || exp_wall_run || exp_sack_attack);
+    std::string preset = "Classic"; // v21: the preset picked last; the menu shows what differs from it
+    bool AnyExtraMove() const {
+        return exp_bunny_hop || exp_wall_jump || exp_ground_pound || exp_super_bounce || exp_glide || exp_low_gravity ||
+               exp_slide || exp_wall_run;
     }
+    bool AnyMove() const { return santa_dash || santa_ledge || santa_sack || AnyExtraMove(); }
     bool present_tracker = false;
     bool lock_cues = true;         // v19.1 Adventure: the marker, ring and warning of the lock-on
     bool quick_restart_enabled = false;
@@ -171,35 +169,18 @@ struct ModConfig {
     bool allow_unverified_fps = false;
 };
 
-// v19.4: which Adventure moves are in force: all of them in the Adventure mode, elsewhere the ones switched on.
-struct AdvParts {
-    bool analog = false, dash = false, ledge = false, sack = false;
-    bool Any() const { return analog || dash || ledge || sack; }
-};
-inline AdvParts PartsOf(const ModConfig& c, bool adventureMode) {
-    if (adventureMode) return { true, true, true, true };
-    if (!c.adventure_moves) return {};
-    return { c.adv_analog, c.adv_dash, c.adv_ledge, c.adv_sack };
-}
-
-// v19.2: the moves in force. The Adventure parts stand in for the player's own dash, ledge and sack switches,
-// which stay as they are in the file.
+// The moves in force (none while the gameplay features are off).
 struct ActiveMoves {
-    bool gameplay_enabled = false, dash_enabled = false, experimental = false;
+    int dash = 0, ledge = 0, sack = 0;
+    bool experimental = false;           // any move that needs the extra-move code
     int exp_bunny_hop = 0, exp_low_gravity = 0;
     bool exp_wall_jump = false, exp_ground_pound = false, exp_super_bounce = false, exp_glide = false;
-    bool exp_ledge_grab = false, exp_slide = false, exp_wall_run = false, exp_sack_attack = false;
+    bool exp_slide = false, exp_wall_run = false;
 };
-inline ActiveMoves ResolveMoves(const ModConfig& c, const AdvParts& adv) {
-    ActiveMoves m;
-    if (c.gameplay_enabled && c.experimental)
-        m = { true, false, true, c.exp_bunny_hop, c.exp_low_gravity, c.exp_wall_jump, c.exp_ground_pound, c.exp_super_bounce,
-              c.exp_glide, c.exp_ledge_grab, c.exp_slide, c.exp_wall_run, c.exp_sack_attack };
-    m.gameplay_enabled = c.gameplay_enabled || adv.Any();
-    m.dash_enabled = (c.gameplay_enabled && c.dash_enabled) || adv.dash;
-    if (adv.ledge) m.experimental = m.exp_ledge_grab = true;
-    if (adv.sack) m.experimental = m.exp_sack_attack = true;
-    return m;
+inline ActiveMoves ResolveMoves(const ModConfig& c) {
+    if (!c.gameplay_enabled) return {};
+    return { c.santa_dash, c.santa_ledge, c.santa_sack, c.santa_ledge || c.santa_sack || c.AnyExtraMove(), c.exp_bunny_hop, c.exp_low_gravity,
+             c.exp_wall_jump, c.exp_ground_pound, c.exp_super_bounce, c.exp_glide, c.exp_slide, c.exp_wall_run };
 }
 
 struct ConfigLoadResult {

@@ -20,7 +20,6 @@
 
 namespace scit::gameplay::moves {
 
-bool AdvAnalog();                            // v19.4: the parts of the Adventure moves in force now
 WORD HiddenPadButtons();                     // v19.4: jump buttons of the game that carry a move of the mod
 void Install();                              // startup, known build only
 void OnPad(const XINPUT_GAMEPAD& raw);       // XInput hook, raw state (game thread)

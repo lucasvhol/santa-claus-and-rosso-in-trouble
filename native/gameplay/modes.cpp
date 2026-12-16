@@ -37,7 +37,7 @@ namespace mm = modemath;
 const wchar_t* kNames[kModeCount] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack", L"Adventure" };
 const wchar_t* kGoals[kModeCount] = { L"Find the presents (the game)", L"Defeat every creature (X/F sack)",
                                       L"Presents and creatures", L"Reach the exit fast: S-D ranks",
-                                      L"Hearts, a sack combo, and heart pieces to find" };
+                                      L"Hearts, lock-on and heart pieces to find" };
 
 void Log(const char* fmt, ...) {
     char buf[256];
@@ -296,15 +296,9 @@ bool AtExitNow(const float feet[3], float exitPos[3]) { return ExitNear(feet, ex
 const wchar_t* Name(int m) { return m >= 0 && m < kModeCount ? kNames[m] : L"?"; }
 const wchar_t* Goal(int m) { return m >= 0 && m < kModeCount ? kGoals[m] : L""; }
 
+// v21: the goal and its rules only; the player's moves, animations and helpers stay as they are.
 void Select(core::ModConfig& c, int mode) {
     c.game_mode = std::clamp(mode, 0, kModeCount - 1);
-    if (c.game_mode == 3 || c.game_mode == 4) {
-        const int m = c.game_mode;
-        const wchar_t* style = m == 3 ? L"Speedrunner" : L"Adventure";
-        for (int i = 0; i < core::presets::Count(); ++i)
-            if (std::wstring(core::presets::Name(i)) == style) core::presets::Apply(c, i);
-        c.game_mode = m;
-    }
 }
 
 void Frame(const core::ModConfig& c, double dt) {

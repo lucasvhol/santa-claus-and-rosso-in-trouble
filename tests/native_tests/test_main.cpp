@@ -524,14 +524,16 @@ int TestAdventureV171() {
     CHECK(!m.pit_rescue && m.suit_colour == 0 && !m.present_combo && m.game_mode == 0 && ps::Detect(m) == 0);
     m.suit_colour = 2;
     CHECK(ps::Detect(m) != 0);
-    ps::Apply(m, 1);   // other styles leave the suit alone
-    CHECK(m.suit_colour == 2 && ps::Detect(m) == 1);
+    ps::Apply(m, 2);   // other styles leave the suit alone
+    CHECK(m.suit_colour == 2 && ps::Detect(m) == 2);
+    ps::Apply(m, 1);   // Classic + is the original game there too
+    CHECK(m.suit_colour == 0 && ps::Detect(m) == 1);
     scit::core::ModConfig only;
     only.suit_colour = 3;
     only.present_combo = true;
     CHECK(scit::core::EvaluateLeaderboardCompatibility(only).leaderboard_compatible);   // looks only
     scit::gameplay::modes::Select(m, 4);
-    CHECK(m.game_mode == 4 && m.pit_rescue && m.dash_enabled && std::wstring(ps::Name(ps::Detect(m))) == L"Adventure");
+    CHECK(m.game_mode == 4 && std::wstring(ps::Name(ps::Detect(m))) == L"Classic +" && m.santa_dash == 0);   // v21: a mode keeps the settings
     return 0;
 }
 
@@ -567,7 +569,7 @@ int TestTeam() {
     c.coop_style = 1;
     c.coop_bubble = 0;
     c.coop_twins = false;
-    scit::core::presets::Apply(c, 1);
+    scit::core::presets::Apply(c, 2);
     CHECK(c.coop_style == 1 && c.coop_bubble == 0 && !c.coop_twins);
     scit::core::presets::Apply(c, 0);
     CHECK(c.coop_style == 0 && !c.coop_twins && scit::core::presets::Detect(c) == 0);
@@ -637,18 +639,13 @@ int TestExperimental() {
     CHECK(std::fabs(ex::LowGravityLift(1, 9.2f, 0.5f) - 1.84f) < 1e-4f && ex::LowGravityLift(0, 9.2f, 1.f) == 0.f);
 
     scit::core::ModConfig c;
-    CHECK(!c.experimental && !c.AnyExperimental());
-    c.experimental = true;
-    CHECK(!c.AnyExperimental());                                         // the master alone changes nothing
+    CHECK(!c.AnyExtraMove() && !c.AnyMove());
     c.exp_bunny_hop = 2; c.exp_wall_jump = true; c.exp_ground_pound = true; c.exp_super_bounce = true;
-    c.exp_glide = true; c.exp_low_gravity = 1;
-    CHECK(c.AnyExperimental());
+    c.exp_glide = true; c.exp_low_gravity = 1; c.exp_slide = true; c.exp_wall_run = true;
+    CHECK(c.AnyExtraMove() && c.AnyMove());
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
-    CHECK(back.experimental && back.exp_bunny_hop == 2 && back.exp_wall_jump && back.exp_ground_pound &&
-          back.exp_super_bounce && back.exp_glide && back.exp_low_gravity == 1);
-    c.exp_ledge_grab = true; c.exp_slide = true; c.exp_wall_run = true; c.move_anims = false;
-    const auto back7 = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
-    CHECK(back7.exp_ledge_grab && back7.exp_slide && back7.exp_wall_run && !back7.move_anims);
+    CHECK(back.exp_bunny_hop == 2 && back.exp_wall_jump && back.exp_ground_pound && back.exp_super_bounce && back.exp_glide &&
+          back.exp_low_gravity == 1 && back.exp_slide && back.exp_wall_run);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nexp_bunny_hop = 9\nexp_low_gravity = -3\n").config.exp_bunny_hop == 2);
     return 0;
 }
@@ -912,7 +909,7 @@ int TestMoveClips() {
         scit::core::presets::Apply(cf, 1);
         CHECK(cf.santa_anims);
         cf.santa_anims = false;
-        CHECK(scit::core::presets::Detect(cf) == 1);
+        CHECK(scit::core::presets::Detect(cf) == -1 && scit::core::presets::Base(cf) == 1);
         scit::core::presets::Apply(cf, 0);
         CHECK(!cf.santa_anims && scit::core::presets::Detect(cf) == 0);
     }
@@ -950,70 +947,89 @@ int TestMoveClips() {
 int TestStylesV7() {
     namespace ps = scit::core::presets;
     namespace ex = scit::gameplay::exp;
-    CHECK(ps::Count() == 8);
+    CHECK(ps::Count() == 9);
     scit::core::ModConfig fresh;
     CHECK(ps::Detect(fresh) == 0);                                   // the defaults are the original game
     for (int i = 0; i < ps::Count(); ++i) {
         scit::core::ModConfig c;
         // Start from another style: a preset must reset everything it covers.
         ps::Apply(c, (i + 3) % ps::Count());
-        c.free_move = true;
+        c.free_move = !c.free_move;
+        c.santa_anims = !c.santa_anims;
+        c.santa_dash = (c.santa_dash + 1) % 3;
+        c.creature_speed = 1.5f;
         c.music_source = 2;
         ps::Apply(c, i);
         const int got = ps::Detect(c);
         if (got != i) std::printf("  preset %ls detected as %d\n", ps::Name(i), got);
-        CHECK(got == i);
+        CHECK(got == i && ps::Base(c) == i && ps::Find(c.preset) == i);
         CHECK(!c.exp_super_bounce || c.stomp_kills);                 // super bounce needs bounce kills
-        CHECK(c.experimental == c.AnyExperimental() || !c.experimental);
-        if (i == 0) CHECK(!c.free_move && c.music_source == 0 && !c.AnyExperimental() && !c.dash_enabled);
-        else CHECK(c.free_move);                                       // the movement style stays the player's
-        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
-        CHECK(ps::Detect(back) == i);
-        c.santa_speed += 0.25f;                                       // any change = custom
-        CHECK(ps::Detect(c) == -1 || ps::Detect(c) != i);
+        if (i == 0) CHECK(!c.free_move && !c.santa_anims && c.music_source == 0 && !c.AnyMove());
+        else CHECK(c.free_move && c.santa_anims);
+        if (i == 1) {   // Classic +: the original game but for those two
+            c.free_move = c.santa_anims = false;
+            CHECK(ps::Detect(c) == 0);
+            ps::Apply(c, i);
+        }
+        const auto parsed = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c));
+        CHECK(ps::Detect(parsed.config) == i && parsed.warnings.empty());
+        c.santa_speed += 0.25f;                                       // a change keeps the preset's name and is told
+        const auto d = ps::Differences(c, i);
+        CHECK(ps::Detect(c) == -1 && ps::Base(c) == i && d.size() == 1 && std::wstring(d[0]) == L"Speed");
+        CHECK(ps::Base(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config) == i);
+        for (int mode = 0; mode < 5; ++mode) {                        // v21: a mode changes the mode and nothing else
+            auto k = c;
+            scit::gameplay::modes::Select(k, mode);
+            CHECK(k.game_mode == mode);
+            k.game_mode = c.game_mode;
+            CHECK(scit::core::SerializeConfigToml(k) == scit::core::SerializeConfigToml(c));
+        }
     }
     CHECK(std::wstring(ps::Blurb(-1)) == L"Your own mix");
-    {   // v19.2: the Adventure moves in every mode
+    {   // v21: one value a move, the same in every mode
         using scit::core::ResolveMoves;
-        using scit::core::PartsOf;
         scit::core::ModConfig c;
-        auto m = ResolveMoves(c, PartsOf(c, false));
-        CHECK(!m.gameplay_enabled && !m.dash_enabled && !m.experimental && !m.exp_ledge_grab && !m.exp_sack_attack);
+        auto m = ResolveMoves(c);
+        CHECK(!m.dash && !m.ledge && !m.sack && !m.experimental);
         CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
-        c.adventure_moves = c.santa_anims = true;
-        CHECK(ps::Detect(c) == 0 && !scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
-        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.adventure_moves);
-        c.exp_glide = true;                                            // its page is off: stays off
-        m = ResolveMoves(c, PartsOf(c, false));
-        CHECK(m.dash_enabled && m.experimental && m.exp_ledge_grab && m.exp_sack_attack && !m.exp_glide && !m.exp_wall_jump);
-        CHECK(!c.dash_enabled && !c.exp_ledge_grab && !c.exp_sack_attack && !c.free_move);   // the player's own are untouched
-        c.gameplay_enabled = c.experimental = true;
-        CHECK(ResolveMoves(c, PartsOf(c, false)).exp_glide && ResolveMoves(c, {}).exp_glide && !ResolveMoves(c, {}).dash_enabled);
-        for (int bits = 0; bits < 32; ++bits) {   // v19.4: every mix of the parts, over the player's own switches off and on
-            scit::core::ModConfig k;
-            const bool own = (bits & 16) != 0;
-            k.gameplay_enabled = k.experimental = k.dash_enabled = k.exp_ledge_grab = k.exp_sack_attack = own;
-            k.adventure_moves = true;
-            k.adv_analog = bits & 1; k.adv_dash = bits & 2; k.adv_ledge = bits & 4; k.adv_sack = bits & 8;
-            k = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k)).config;
-            const auto p = PartsOf(k, false);
-            CHECK(p.analog == !!(bits & 1) && p.dash == !!(bits & 2) && p.ledge == !!(bits & 4) && p.sack == !!(bits & 8));
-            const auto r = ResolveMoves(k, p);
-            CHECK(r.dash_enabled == (own || p.dash) && r.exp_ledge_grab == (own || p.ledge) && r.exp_sack_attack == (own || p.sack) && !r.exp_slide);
-            const auto a = PartsOf(k, true);
-            CHECK(a.analog && a.dash && a.ledge && a.sack);   // the mode has them all
-            k.adventure_moves = false;
-            CHECK(!PartsOf(k, false).Any());
-            ps::Apply(k, 0);
-            CHECK(!k.adventure_moves && k.adv_analog && k.adv_dash && k.adv_ledge && k.adv_sack);
+        for (int k = 0; k < 27 * 5; ++k) {
+            scit::core::ModConfig v;
+            v.gameplay_enabled = true;
+            v.santa_dash = k % 3; v.santa_ledge = k / 3 % 3; v.santa_sack = k / 9 % 3; v.game_mode = k / 27;
+            v = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(v)).config;
+            m = ResolveMoves(v);
+            CHECK(m.dash == k % 3 && m.ledge == k / 3 % 3 && m.sack == k / 9 % 3 && m.experimental == (m.ledge || m.sack) && !m.exp_glide);
+            if (v.AnyMove()) CHECK(!scit::core::EvaluateLeaderboardCompatibility(v).leaderboard_compatible);
+            v.gameplay_enabled = false;
+            CHECK(!ResolveMoves(v).dash && !ResolveMoves(v).experimental);
         }
+        // Files from before: what was in force stays in force.
+        const auto old = [](const std::string& keys) { return scit::core::ParseConfigToml("[Gameplay]\nenabled = true\n" + keys).config; };
+        for (int bits = 0; bits < 256; ++bits) {
+            const auto b = [&](int k) { return (bits >> k & 1) != 0; };
+            const auto is = [&](const char* key, bool on) { return std::string(key) + (on ? " = true\n" : " = false\n"); };
+            const bool own = b(4), set = b(5), mode = b(6), master = b(7);
+            const auto r = old(is("dash_enabled", own) + is("adventure_moves", set) + is("adv_analog", b(0)) + is("adv_dash", b(1)) + is("adv_ledge", b(2)) +
+                               is("adv_sack", b(3)) + is("free_move", own) + is("experimental", master) + is("exp_ledge_grab", own) + is("exp_sack_attack", own) +
+                               is("exp_glide", true) + is("move_anims", true) + "game_mode = " + (mode ? "4" : "0") + "\n");
+            const auto part = [&](int k) { return mode || (set && b(k)); };
+            CHECK(r.free_move == (own || part(0)));
+            CHECK(r.santa_dash == (part(1) ? 1 : own ? 2 : 0));
+            CHECK(r.santa_ledge == (part(2) ? 2 : own && master ? 1 : 0));
+            CHECK(r.santa_sack == (part(3) ? 2 : own && master ? 1 : 0));
+            CHECK(r.exp_glide == master && r.game_mode == (mode ? 4 : 0));
+            const auto again = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(r));
+            CHECK(again.warnings.empty() && scit::core::SerializeConfigToml(again.config) == scit::core::SerializeConfigToml(r));
+        }
+        // The installed v20 file: Recommended with classic movement.
+        const auto mine = old("jump_buffering = true\njump_buffer_ms = 120\ncoyote_time_override = true\ncoyote_time_ms = 150\nair_control_scale = 1.25\n"
+                              "santa_speed = 1.15\ndash_enabled = true\nstomp_kills = true\ngift_finder = true\ngift_finder_mode = 0\ncheckpoint_travel = true\n"
+                              "adventure_moves = false\nfree_move = false\nexperimental = false\nsanta_anims = true\n");
+        CHECK(mine.preset == "Recommended" && mine.santa_dash == 2 && !mine.free_move && mine.santa_anims);
         namespace av = scit::gameplay::adv;
         CHECK(av::HiddenJumpButtons(false, false, false) == 0 && av::HiddenJumpButtons(true, true, true) == 0x2300);
         CHECK(av::HiddenJumpButtons(true, false, false) == XINPUT_GAMEPAD_RIGHT_SHOULDER && av::HiddenJumpButtons(false, true, false) == XINPUT_GAMEPAD_B &&
               av::HiddenJumpButtons(false, false, true) == XINPUT_GAMEPAD_LEFT_SHOULDER);
-        ps::Apply(c, 0);
-        CHECK(!c.adventure_moves && !c.santa_anims && ps::Detect(c) == 0);
-        for (int i = 1; i < ps::Count(); ++i) { ps::Apply(c, i); c.adventure_moves = true; CHECK(ps::Detect(c) == i); }
     }
 
     CHECK(ex::LedgeKind(0.5f) == 0 && ex::LedgeKind(1.0f) == 1 && ex::LedgeKind(1.8f) == 2 && ex::LedgeKind(2.5f) == 0);
@@ -1204,15 +1220,15 @@ int TestModesV8() {
     CHECK(std::string(mm::RankLetter(0)) == "S" && std::string(mm::RankLetter(9)) == "-");
 
     scit::core::ModConfig c;
-    CHECK(c.game_mode == 0 && !c.exp_sack_attack);
+    CHECK(c.game_mode == 0 && !c.santa_sack);
     CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
     c.game_mode = 1;
     CHECK(!scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);   // Slayer brings mod moves
     c.game_mode = 3;
     CHECK(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);    // a timer alone changes nothing
-    c.exp_sack_attack = true; c.ta_target_factor = 1.3f;
+    c.santa_sack = 1; c.ta_target_factor = 1.3f;
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
-    CHECK(back.game_mode == 3 && back.exp_sack_attack && std::fabs(back.ta_target_factor - 1.3f) < 0.001f);
+    CHECK(back.game_mode == 3 && back.santa_sack == 1 && std::fabs(back.ta_target_factor - 1.3f) < 0.001f);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 4);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nta_target_factor = 7\n").config.ta_target_factor == 2.0f);
     // Classic resets the mode to Present Hunt; other styles keep it; Acrobat brings the sack.
@@ -1223,11 +1239,9 @@ int TestModesV8() {
     CHECK(m.game_mode == 2 && ps::Detect(m) == 1);
     ps::Apply(m, 0);
     CHECK(m.game_mode == 0 && ps::Detect(m) == 0);
-    m.game_mode = 1;
-    CHECK(ps::Detect(m) != 0);                                        // a mode is not the original game
     for (int i = 0; i < ps::Count(); ++i) {
         ps::Apply(m, i);
-        CHECK(m.exp_sack_attack == (std::wstring(ps::Name(i)) == L"Acrobat"));
+        CHECK(m.santa_sack == (std::wstring(ps::Name(i)) == L"Acrobat" ? 1 : std::wstring(ps::Name(i)) == L"Adventure" ? 2 : 0));
     }
     return 0;
 }

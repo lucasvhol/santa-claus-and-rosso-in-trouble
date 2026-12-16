@@ -12,31 +12,34 @@ struct Style {
     float speed; int bufferMs; int coyoteMs; float air; bool lives;
     // camera
     float fov, dist, height, smooth;
-    // moves
-    bool dash, stomp; int finder; bool travel;   // finder: 0 off, 1 hidden first, 2 nearest
-    // experimental
-    int hop; bool wall, pound, superBounce, glide; int lowGravity; bool ledge, slide, wallRun, sack;
+    // Santa (v21: the numbers of ModConfig::santa_dash / santa_ledge / santa_sack)
+    bool anims, analog; int dash, ledge, sack;
+    bool stomp; int finder; bool travel;   // finder: 0 off, 1 hidden first, 2 nearest
+    // extra moves
+    int hop; bool wall, pound, superBounce, glide; int lowGravity; bool slide, wallRun;
     bool pit;   // v17.1 pit rescue
 };
 
-//                     speed  buf  coy  air   lives  fov   dist  hgt  smooth dash  stomp fnd trav  hop wall  pound super glide lowg ledge slide wrun sack  pit
 const Style kStyles[] = {
+    //  speed  buf  coy  air   lives  fov   dist  hgt  smooth  anims  3D    dash ledge sack  stomp fnd trav   hop wall  pound  super  glide lowg slide  wrun   pit
     { L"Classic", L"The original game, 1:1",
-                       1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, false, false, 0, false, 0, false, false, false, false, 0, false, false, false, false, false },
-    { L"Recommended", L"Forgiving jumps, dash, finder",
-                       1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  1, true,  0, false, false, false, false, 0, false, false, false, false, false },
-    { L"Turbo", L"Recommended, faster, wider view",
-                       1.30f, 160, 200, 1.25f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  1, true,  0, false, false, false, false, 0, false, false, false, false, false },
-    { L"Explorer", L"Relaxed: lives, glide, ledges",
-                       1.00f, 200, 250, 1.50f, true,  100.f, 1.0f, 1.f, 0.66f, false, false, 1, true,  0, false, false, false, true,  0, true,  false, false, false, true },
-    { L"Acrobat", L"Wall jumps, ledges, pound, sack",
-                       1.00f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, false, true,  0, false, 0, true,  true,  true,  false, 0, true,  true,  false, true, false },
-    { L"Speedrunner", L"Hops, wall runs, slides, dash",
-                       1.30f, 160, 200, 1.50f, false, 110.f, 1.1f, 1.f, 0.33f, true,  false, 0, true,  2, true,  false, false, false, 0, false, true,  true, false, false },
-    { L"Moon", L"Low gravity, glide, super bounce",
-                       1.00f, 120, 150, 1.50f, true,  100.f, 1.0f, 1.f, 0.33f, false, true,  1, false, 0, false, false, true,  true,  1, false, false, false, false, true },
-    { L"Adventure", L"Dash, ledges, pound, pit rescue",
-                       1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  1, true,  0, false, true,  false, false, 0, true,  false, false, false, true },
+        1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, false, false, 0, 0, 0,   false, 0, false,  0, false, false, false, false, 0, false, false, false },
+    { L"Classic +", L"The original game with Enhanced animations and 3D movement",
+        1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, true,  true,  0, 0, 0,   false, 0, false,  0, false, false, false, false, 0, false, false, false },
+    { L"Recommended", L"Forgiving jumps, a long dash, bounce kills and the gift finder",
+        1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  2, 0, 0,   true,  1, true,   0, false, false, false, false, 0, false, false, false },
+    { L"Turbo", L"Recommended, but faster and with a wider view",
+        1.30f, 160, 200, 1.25f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  2, 0, 0,   true,  1, true,   0, false, false, false, false, 0, false, false, false },
+    { L"Explorer", L"Relaxed: infinite lives, gliding, ledges and pit rescue",
+        1.00f, 200, 250, 1.50f, true,  100.f, 1.0f, 1.f, 0.66f, true,  true,  0, 1, 0,   false, 1, true,   0, false, false, false, true,  0, false, false, true },
+    { L"Acrobat", L"Wall jumps, ledges, ground pound and the sack",
+        1.00f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  0, 1, 1,   true,  0, false,  0, true,  true,  true,  false, 0, true,  false, false },
+    { L"Speedrunner", L"Bunny hops, wall runs, slides and a long dash",
+        1.30f, 160, 200, 1.50f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  2, 0, 0,   false, 0, true,   2, true,  false, false, false, 0, true,  true,  false },
+    { L"Moon", L"Low gravity, gliding and super bounces",
+        1.00f, 120, 150, 1.50f, true,  100.f, 1.0f, 1.f, 0.33f, true,  true,  0, 0, 0,   true,  1, false,  0, false, false, true,  true,  1, false, false, true },
+    { L"Adventure", L"Short dash + sprint, every ledge move, wide sack swings, pit rescue",
+        1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  1, 2, 2,   true,  1, true,   0, false, true,  false, false, 0, false, false, true },
 };
 constexpr int kCount = int(sizeof kStyles / sizeof kStyles[0]);
 
@@ -48,9 +51,20 @@ int Count() { return kCount; }
 const wchar_t* Name(int i) { return i >= 0 && i < kCount ? kStyles[i].name : L"Custom"; }
 const wchar_t* Blurb(int i) { return i >= 0 && i < kCount ? kStyles[i].blurb : L"Your own mix"; }
 
+std::string FileName(int i) {
+    std::string s;
+    for (const wchar_t* p = Name(i); *p; ++p) s += char(*p);   // plain ASCII names
+    return s;
+}
+int Find(const std::string& fileName) {
+    for (int i = 0; i < kCount; ++i) if (FileName(i) == fileName) return i;
+    return -1;
+}
+
 void Apply(ModConfig& c, int i) {
     if (i < 0 || i >= kCount) return;
     const Style& s = kStyles[i];
+    c.preset = FileName(i);
     c.santa_speed = s.speed;
     c.jump_buffering = s.bufferMs > 0;
     if (s.bufferMs > 0) c.jump_buffer_ms = s.bufferMs;
@@ -62,7 +76,11 @@ void Apply(ModConfig& c, int i) {
     c.camera_distance = s.dist;
     c.camera_height = s.height;
     c.camera_smoothing = s.smooth;
-    c.dash_enabled = s.dash;
+    c.santa_anims = s.anims;
+    c.free_move = s.analog;
+    c.santa_dash = s.dash;
+    c.santa_ledge = s.ledge;
+    c.santa_sack = s.sack;
     c.stomp_kills = s.stomp;
     c.gift_finder = s.finder > 0;
     c.gift_finder_mode = s.finder == 2 ? 1 : 0;
@@ -74,50 +92,70 @@ void Apply(ModConfig& c, int i) {
     c.exp_super_bounce = s.superBounce;
     c.exp_glide = s.glide;
     c.exp_low_gravity = s.lowGravity;
-    c.exp_ledge_grab = s.ledge;
     c.exp_slide = s.slide;
     c.exp_wall_run = s.wallRun;
-    c.exp_sack_attack = s.sack;
-    c.experimental = s.hop || s.wall || s.pound || s.superBounce || s.glide || s.lowGravity || s.ledge || s.slide || s.wallRun || s.sack;
-    c.santa_anims = i != 0;   // v19; not part of what makes a style (see Detect)
-    c.adv_analog = c.adv_dash = c.adv_ledge = c.adv_sack = true;   // v19.4: the whole set again
     c.creature_ai = 1;   // v20: their own behaviour outside the Adventure mode
     c.creature_speed = 1.f;
     c.creature_sight = c.creature_attackers = 1;
     c.creature_tough = 0;
-    // Classic is the original game in every way: tank controls, the game's soundtrack.
-    if (i == 0) {
-        c.free_move = false;
-        c.adventure_moves = false;
+    if (i <= kClassicPlus) {   // the original game in everything else too
         c.music_source = 0;
-        c.game_mode = 0;   // Present Hunt: the game's own goal
         c.suit_colour = 0;
         c.present_combo = false;
-        c.coop_style = 0;   // v18: Standard co-op
+        c.coop_style = 0;      // v18: Standard co-op
     }
+    if (i == 0) c.game_mode = 0;   // Present Hunt: the game's own goal
+}
+
+std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
+    std::vector<const wchar_t*> d;
+    if (i < 0 || i >= kCount) return d;
+    const Style& s = kStyles[i];
+    const auto is = [&d](bool same, const wchar_t* what) { if (!same) d.push_back(what); };
+    is(c.santa_anims == s.anims, L"Animations");
+    is(c.free_move == s.analog, L"Movement");
+    is(Eq(c.santa_speed, s.speed), L"Speed");
+    is(c.santa_dash == s.dash, L"Dash");
+    is(c.santa_ledge == s.ledge, L"Ledges");
+    is(c.santa_sack == s.sack, L"Sack");
+    is(c.exp_bunny_hop == s.hop && c.exp_wall_jump == s.wall && c.exp_ground_pound == s.pound && c.exp_super_bounce == s.superBounce &&
+       c.exp_glide == s.glide && c.exp_low_gravity == s.lowGravity && c.exp_slide == s.slide && c.exp_wall_run == s.wallRun, L"Extra moves");
+    is(c.stomp_kills == s.stomp, L"Bounce kills");
+    is(c.creature_ai == 1 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0, L"Creatures");
+    is(c.gift_finder == (s.finder > 0) && (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)), L"Gift finder");
+    is(c.checkpoint_travel == s.travel, L"Checkpoint travel");
+    is(c.pit_rescue == s.pit, L"Pit rescue");
+    is(c.jump_buffering == (s.bufferMs > 0) && (s.bufferMs == 0 || c.jump_buffer_ms == s.bufferMs), L"Jump buffer");
+    is(c.coyote_time_override == (s.coyoteMs > 0) && (s.coyoteMs == 0 || c.coyote_time_ms == s.coyoteMs), L"Ledge jump time");
+    is(Eq(c.air_control_scale, s.air), L"Air control");
+    is(c.infinite_lives == s.lives, L"Infinite lives");
+    is(Eq(c.fov_degrees, s.fov) && Eq(c.camera_distance, s.dist) && Eq(c.camera_height, s.height) && Eq(c.camera_smoothing, s.smooth), L"Camera");
+    if (i <= kClassicPlus) {
+        is(c.suit_colour == 0, L"Suit colour");
+        is(!c.present_combo, L"Present combo");
+        is(c.coop_style == 0, L"Co-op style");
+    }
+    return d;
 }
 
 int Detect(const ModConfig& c) {
-    for (int i = 0; i < kCount; ++i) {
-        const Style& s = kStyles[i];
-        const bool exp = c.experimental;
-        const bool match =
-            Eq(c.santa_speed, s.speed) && c.jump_buffering == (s.bufferMs > 0) && (s.bufferMs == 0 || c.jump_buffer_ms == s.bufferMs) &&
-            c.coyote_time_override == (s.coyoteMs > 0) && (s.coyoteMs == 0 || c.coyote_time_ms == s.coyoteMs) &&
-            Eq(c.air_control_scale, s.air) && c.infinite_lives == s.lives && Eq(c.fov_degrees, s.fov) &&
-            Eq(c.camera_distance, s.dist) && Eq(c.camera_height, s.height) && Eq(c.camera_smoothing, s.smooth) &&
-            c.dash_enabled == s.dash && c.stomp_kills == s.stomp && c.gift_finder == (s.finder > 0) &&
-            (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)) && c.checkpoint_travel == s.travel && c.pit_rescue == s.pit &&
-            (exp ? c.exp_bunny_hop : 0) == s.hop && (exp && c.exp_wall_jump) == s.wall && (exp && c.exp_ground_pound) == s.pound &&
-            (exp && c.exp_super_bounce) == s.superBounce && (exp && c.exp_glide) == s.glide &&
-            (exp ? c.exp_low_gravity : 0) == s.lowGravity && (exp && c.exp_ledge_grab) == s.ledge && (exp && c.exp_slide) == s.slide &&
-            (exp && c.exp_wall_run) == s.wallRun && (exp && c.exp_sack_attack) == s.sack &&
-            c.creature_ai != 2 && Eq(c.creature_speed, 1.f) && c.creature_tough == 0 &&   // v20
-            (i != 0 || (!c.free_move && c.game_mode == 0 && c.suit_colour == 0 && !c.present_combo && c.coop_style == 0 &&
-                        (c.adventure_moves || !c.santa_anims)));   // v19.2: "Classic + Adventure moves" comes with the animations
-        if (match) return i;
-    }
+    for (int i = 0; i < kCount; ++i) if (Differences(c, i).empty()) return i;
     return -1;
+}
+int Nearest(const ModConfig& c) {
+    int best = 0;
+    size_t least = ~size_t(0);
+    for (int i = 0; i < kCount; ++i) {
+        const size_t n = Differences(c, i).size();
+        if (n < least) { least = n; best = i; }
+    }
+    return best;
+}
+int Base(const ModConfig& c) {
+    const int exact = Detect(c);
+    if (exact >= 0) return exact;
+    const int picked = Find(c.preset);
+    return picked >= 0 ? picked : Nearest(c);
 }
 
 } // namespace scit::core::presets

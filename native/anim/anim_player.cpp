@@ -362,8 +362,8 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
     const auto& c = core::PluginMain::Instance().GetConfig();
     gameplay::moves::AnimRequest req;
     const bool playing = g_safe && alive && game::InLevel() && !game::Paused() && !menu::IsOpen() && state != kLocoKeep;
-    if (playing && (c.move_anims || c.santa_anims)) {
-        if (c.move_anims) req = gameplay::moves::GetAnimRequest();
+    if (playing) {
+        req = gameplay::moves::GetAnimRequest();
         // Build the clips once a level runs (not in the middle of a move; the log says how long it took).
         if (!g_tried) EnsureClips(object);
     }

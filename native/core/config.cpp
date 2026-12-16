@@ -173,13 +173,36 @@ FramePacingMode ParseFramePacing(const std::string& s, bool* ok) {
     return FramePacingMode::Hybrid;
 }
 
+namespace {
+// v21: files from before had a main switch for the Adventure moves with parts, and the player's own dash, ledge grab and sack.
+struct OldMoves {
+    bool seen = false, dash_enabled = false, adventure_moves = false, exp_ledge_grab = false, exp_sack_attack = false, experimental = true;
+    bool adv_analog = true, adv_dash = true, adv_ledge = true, adv_sack = true;
+};
+void ConvertOldMoves(const OldMoves& o, ModConfig& c) {
+    const bool mode = c.game_mode == 4, set = mode || o.adventure_moves;   // the Adventure mode had every part
+    const auto part = [&](bool on) { return set && (mode || on); };
+    c.santa_dash = part(o.adv_dash) ? 1 : o.dash_enabled ? 2 : 0;
+    c.santa_ledge = part(o.adv_ledge) ? 2 : o.experimental && o.exp_ledge_grab ? 1 : 0;
+    c.santa_sack = part(o.adv_sack) ? 2 : o.experimental && o.exp_sack_attack ? 1 : 0;
+    if (part(o.adv_analog)) c.free_move = true;
+    if (!o.experimental) {   // their main switch was off
+        c.exp_bunny_hop = c.exp_low_gravity = 0;
+        c.exp_wall_jump = c.exp_ground_pound = c.exp_super_bounce = c.exp_glide = c.exp_slide = c.exp_wall_run = false;
+    }
+    if (set) c.gameplay_enabled = true;
+}
+
+} // namespace
+
 ConfigLoadResult ParseConfigToml(const std::string& text) {
     ConfigLoadResult res;
     std::istringstream iss(text);
     std::string line;
     std::string section;
     int lineNo = 0;
-    bool sawAnims = false;
+    bool sawAnims = false, sawPreset = false, sawMoves = false;
+    OldMoves old;
 
     while (std::getline(iss, line)) {
         ++lineNo;
@@ -259,34 +282,38 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "coyote_time_ms") res.config.coyote_time_ms = std::clamp(ParseInt(val, &ok), 0, 400);
             else if (key == "air_control_scale") res.config.air_control_scale = std::clamp(ParseFloat(val, &ok), 0.5f, 2.5f);
             else if (key == "santa_speed") res.config.santa_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 2.0f);
-            else if (key == "dash_enabled") res.config.dash_enabled = ParseBool(val, &ok);
+            else if (key == "santa_dash") { res.config.santa_dash = std::clamp(ParseInt(val, &ok), 0, 2); sawMoves = true; }
+            else if (key == "santa_ledge") { res.config.santa_ledge = std::clamp(ParseInt(val, &ok), 0, 2); sawMoves = true; }
+            else if (key == "santa_sack") { res.config.santa_sack = std::clamp(ParseInt(val, &ok), 0, 2); sawMoves = true; }
+            else if (key == "preset") { res.config.preset = uval; sawPreset = true; }
+            else if (key == "dash_enabled") { old.dash_enabled = ParseBool(val, &ok); old.seen = true; }
             else if (key == "stomp_kills") res.config.stomp_kills = ParseBool(val, &ok);
             else if (key == "gift_finder") res.config.gift_finder = ParseBool(val, &ok);
             else if (key == "gift_finder_mode") res.config.gift_finder_mode = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "checkpoint_travel") res.config.checkpoint_travel = ParseBool(val, &ok);
-            else if (key == "adventure_moves") res.config.adventure_moves = ParseBool(val, &ok);
-            else if (key == "adv_analog") res.config.adv_analog = ParseBool(val, &ok);
-            else if (key == "adv_dash") res.config.adv_dash = ParseBool(val, &ok);
-            else if (key == "adv_ledge") res.config.adv_ledge = ParseBool(val, &ok);
-            else if (key == "adv_sack") res.config.adv_sack = ParseBool(val, &ok);
+            else if (key == "adventure_moves") { old.adventure_moves = ParseBool(val, &ok); old.seen = true; }
+            else if (key == "adv_analog") { old.adv_analog = ParseBool(val, &ok); old.seen = true; }
+            else if (key == "adv_dash") { old.adv_dash = ParseBool(val, &ok); old.seen = true; }
+            else if (key == "adv_ledge") { old.adv_ledge = ParseBool(val, &ok); old.seen = true; }
+            else if (key == "adv_sack") { old.adv_sack = ParseBool(val, &ok); old.seen = true; }
             else if (key == "creature_ai") res.config.creature_ai = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_speed") res.config.creature_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 1.75f);
             else if (key == "creature_sight") res.config.creature_sight = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_attackers") res.config.creature_attackers = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_tough") res.config.creature_tough = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
-            else if (key == "experimental") res.config.experimental = ParseBool(val, &ok);
+            else if (key == "experimental") { old.experimental = ParseBool(val, &ok); old.seen = true; }
             else if (key == "exp_bunny_hop") res.config.exp_bunny_hop = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "exp_wall_jump") res.config.exp_wall_jump = ParseBool(val, &ok);
             else if (key == "exp_ground_pound") res.config.exp_ground_pound = ParseBool(val, &ok);
             else if (key == "exp_super_bounce") res.config.exp_super_bounce = ParseBool(val, &ok);
             else if (key == "exp_glide") res.config.exp_glide = ParseBool(val, &ok);
             else if (key == "exp_low_gravity") res.config.exp_low_gravity = std::clamp(ParseInt(val, &ok), 0, 2);
-            else if (key == "exp_ledge_grab") res.config.exp_ledge_grab = ParseBool(val, &ok);
+            else if (key == "exp_ledge_grab") { old.exp_ledge_grab = ParseBool(val, &ok); old.seen = true; }
             else if (key == "exp_slide") res.config.exp_slide = ParseBool(val, &ok);
             else if (key == "exp_wall_run") res.config.exp_wall_run = ParseBool(val, &ok);
-            else if (key == "move_anims") res.config.move_anims = ParseBool(val, &ok);
-            else if (key == "exp_sack_attack") res.config.exp_sack_attack = ParseBool(val, &ok);
+            else if (key == "move_anims") ParseBool(val, &ok);   // gone in v21: the moves always have their animations
+            else if (key == "exp_sack_attack") { old.exp_sack_attack = ParseBool(val, &ok); old.seen = true; }
             else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
             else if (key == "santa_anims") { res.config.santa_anims = ParseBool(val, &ok); sawAnims = true; }
@@ -353,7 +380,9 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
         }
     }
     // v19: a file from before the setting: Enhanced in every style but Classic.
+    if (old.seen && !sawMoves) ConvertOldMoves(old, res.config);
     if (!sawAnims) res.config.santa_anims = presets::Detect(res.config) != 0;
+    if (!sawPreset || presets::Find(res.config.preset) < 0) res.config.preset = presets::FileName(presets::Nearest(res.config));
 
     return res;
 }
@@ -429,34 +458,28 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "coyote_time_ms = " << cfg.coyote_time_ms << "\n";
     out << "air_control_scale = " << cfg.air_control_scale << "\n";
     out << "santa_speed = " << cfg.santa_speed << "\n";
-    out << "dash_enabled = " << (cfg.dash_enabled ? "true" : "false") << "\n";
+    out << "preset = \"" << cfg.preset << "\"\n";
+    out << "santa_dash = " << cfg.santa_dash << "\n";
+    out << "santa_ledge = " << cfg.santa_ledge << "\n";
+    out << "santa_sack = " << cfg.santa_sack << "\n";
     out << "stomp_kills = " << (cfg.stomp_kills ? "true" : "false") << "\n";
     out << "gift_finder = " << (cfg.gift_finder ? "true" : "false") << "\n";
     out << "gift_finder_mode = " << cfg.gift_finder_mode << "\n";
     out << "checkpoint_travel = " << (cfg.checkpoint_travel ? "true" : "false") << "\n";
-    out << "adventure_moves = " << (cfg.adventure_moves ? "true" : "false") << "\n";
-    out << "adv_analog = " << (cfg.adv_analog ? "true" : "false") << "\n";
-    out << "adv_dash = " << (cfg.adv_dash ? "true" : "false") << "\n";
-    out << "adv_ledge = " << (cfg.adv_ledge ? "true" : "false") << "\n";
-    out << "adv_sack = " << (cfg.adv_sack ? "true" : "false") << "\n";
     out << "creature_ai = " << cfg.creature_ai << "\n";
     out << "creature_speed = " << cfg.creature_speed << "\n";
     out << "creature_sight = " << cfg.creature_sight << "\n";
     out << "creature_attackers = " << cfg.creature_attackers << "\n";
     out << "creature_tough = " << cfg.creature_tough << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
-    out << "experimental = " << (cfg.experimental ? "true" : "false") << "\n";
     out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";
     out << "exp_wall_jump = " << (cfg.exp_wall_jump ? "true" : "false") << "\n";
     out << "exp_ground_pound = " << (cfg.exp_ground_pound ? "true" : "false") << "\n";
     out << "exp_super_bounce = " << (cfg.exp_super_bounce ? "true" : "false") << "\n";
     out << "exp_glide = " << (cfg.exp_glide ? "true" : "false") << "\n";
     out << "exp_low_gravity = " << cfg.exp_low_gravity << "\n";
-    out << "exp_ledge_grab = " << (cfg.exp_ledge_grab ? "true" : "false") << "\n";
     out << "exp_slide = " << (cfg.exp_slide ? "true" : "false") << "\n";
     out << "exp_wall_run = " << (cfg.exp_wall_run ? "true" : "false") << "\n";
-    out << "move_anims = " << (cfg.move_anims ? "true" : "false") << "\n";
-    out << "exp_sack_attack = " << (cfg.exp_sack_attack ? "true" : "false") << "\n";
     out << "game_mode = " << cfg.game_mode << "\n";
     out << "pit_rescue = " << (cfg.pit_rescue ? "true" : "false") << "\n";
     out << "santa_anims = " << (cfg.santa_anims ? "true" : "false") << "\n";

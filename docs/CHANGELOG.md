@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — v21: one Santa page, Classic +, modes that keep your settings
+
+- New Mod Options group **Santa** with one row a thing: Animations, Movement, Speed, Dash (Off / Short + sprint / Long), Ledges
+  (Off / Grab + climb / Full) and Sack (Off / Swipes / Swings + spin), and the page Extra moves behind it. The Adventure moves
+  switch, its parts, the second dash, ledge and sack rows, the Extra moves switch and the Move animations row are gone.
+- Every row works, and can be changed, in every mode. The Adventure mode no longer forces the moves on.
+- New preset **Classic +**: the original game with the Enhanced animations and 3D analog movement.
+- A preset now sets the animations, the movement and the moves too. After a change the menu keeps its name, says "(changed)" and
+  lists what differs; the first press goes back to the preset itself.
+- Picking a **game mode** changes the goal and its rules only. It used to apply the Adventure or Speedrunner preset. The Slayer
+  modes still always have the sack.
+- Stepping through the presets past Classic no longer loses the game mode, the suit colour and the soundtrack.
+- The list of groups says how each of them is set, and help texts describe the choice that is set.
+- Settings files from before are converted when they are read; what was in force stays in force.
+
 ## Unreleased — v20: creatures that fight back
 
 - New Mod Options group **Creatures** (Bounce kills moved there). To make room, Sound is now a page of "Screen & sound".
