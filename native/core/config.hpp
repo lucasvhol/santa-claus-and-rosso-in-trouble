@@ -101,6 +101,7 @@ struct ModConfig {
     bool move_anims = true;        // the moves play their own clips (Off: Santa's stock clips)
     bool exp_sack_attack = false;  // X / F: sack swipes on the ground, a spin in the air (defeat creatures)
     bool pit_rescue = false;       // v17.1: back on the last safe ground instead of dying in a pit
+    bool santa_anims = false;      // v19 Fun: Enhanced animations for Santa's own run, jump, idle... (off = the game's)
     int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
     bool present_combo = false;    // v17.1 Fun: presents in quick succession count up, with sparkles and jingles
     // Game mode (Quick setup): 0 Present Hunt (the game), 1 Creature Slayer, 2 Hunt + Slay, 3 Time Attack,

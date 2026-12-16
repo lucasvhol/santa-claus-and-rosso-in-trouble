@@ -9,6 +9,7 @@
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "gameplay/exp_math.hpp"
+#include "anim/loco_state.hpp"
 #include "anim/anim_data.hpp"
 #include "core/presets.hpp"
 #include "gameplay/mode_math.hpp"
@@ -700,6 +701,95 @@ int TestMoveClips() {
             }
     std::printf("  anim: 20 sidesteps, a planted boot moves %.1f mm on the floor at most\n", double(worst * 1500.f));
     CHECK(worst < 0.02f);
+    // v19: the Enhanced animations: the same for straight ahead and back, and the standing and jumping clips.
+    float worst19 = 0.f;
+    auto check = [&](const santa_anim::Clip& c, const char* what) {
+        const bool ok = santa_anim::Validate(c, err);
+        if (!ok) std::printf("  %s: %s\n", what, err.c_str());
+        CHECK(ok && c.tracks.size() == idle.tracks.size());
+        for (int k = 0; k <= 40; ++k)   // the legs stay whole, also in between the keys
+            for (const auto& p : santa_anim::JointPositions(c, bones, float(k) / 40.f * 0.999f)) CHECK(std::fabs(p[0]) < 1.2f && p[1] > -0.3f && p[1] < 2.2f && std::fabs(p[2]) < 1.2f);
+        return 0;
+    };
+    struct Dir { santa_anim::SideGait g; float angle; };
+    for (const Dir& w : { Dir{ santa_anim::AheadWalk(), 0.f }, Dir{ santa_anim::AheadJog(), 0.f }, Dir{ santa_anim::AheadRun(), 0.f }, Dir{ santa_anim::AheadSprint(), 0.f },
+                          Dir{ santa_anim::BackWalk(), 180.f }, Dir{ santa_anim::BackRun(), 180.f } }) {
+        const santa_anim::Clip c = santa_anim::MakeSideGait(walk, idle, bones, w.angle, w.g);
+        if (check(c, "gait")) return 1;
+        CHECK(c.loop == 1);
+        const float v = w.g.speed / 1.5f * c.duration, way = w.angle > 90.f ? 1.f : -1.f;
+        for (int s = 0; s < 2; ++s) {
+            float z0 = 0.f;
+            for (int k = 0; k <= 10; ++k) {
+                const float q = w.g.duty * (0.25f + 0.5f * float(k) / 10.f);
+                float u = plant + (s ? 0.5f : 0.f) + q;
+                u -= std::floor(u);
+                const auto p = santa_anim::JointPositions(c, bones, u)[ball[s]];
+                const float z = p[2] + way * v * q;
+                if (!k) z0 = z;
+                worst19 = std::max(worst19, std::fabs(z - z0));
+                CHECK(p[1] > -0.015f && p[1] < 0.035f);
+            }
+        }
+    }
+    std::printf("  anim: 6 gaits ahead and back, a planted boot moves %.1f mm at most\n", double(worst19 * 1500.f));
+    CHECK(worst19 < 0.0134f);   // 2 cm
+    for (int i = 0; i < santa_anim::kStCount; ++i) if (check(santa_anim::MakeStand(idle, bones, i), "stand")) return 1;
+    if (check(santa_anim::MakeJump(walk, idle, bones), "jump") || check(santa_anim::MakeMove(santa_anim::kMvJump3, idle, bones), "flip")) return 1;
+    {
+        namespace lo = scit::anim::loco;
+        lo::Chooser ch;
+        lo::Input in;
+        auto run = [&](int frames) { lo::Output o; for (int i = 0; i < frames; ++i) o = ch.Step(in); return o; };
+        CHECK(run(5).pose == lo::Pose::Idle);
+        in.state = 1; in.ground = 6.f;
+        CHECK(run(1).gait == 2 && run(30).pose == lo::Pose::Ahead);
+        in.ground = 1.5f;
+        CHECK(run(20).gait == 0);
+        int changes = 0, last = 0;                       // a speed wobbling around a border doesn't flicker
+        for (int i = 0; i < 200; ++i) { in.ground = 4.7f + (i % 2 ? 0.2f : -0.2f); const int g = ch.Step(in).gait; changes += i > 20 && g != last; last = g; }
+        CHECK(changes == 0);
+        in.ground = 6.f; run(40);
+        in.state = 5; in.grounded = false; in.vy = -0.5f;   // a bump: the run goes on
+        CHECK(run(4).pose == lo::Pose::Ahead);
+        in.state = 1; in.grounded = true; in.vy = 0.f; run(30);
+        in.state = 0; in.ground = 0.f;
+        CHECK(run(1).pose == lo::Pose::Settle && run(40).pose == lo::Pose::Idle);
+        // A jump: the phase follows the vertical speed up and over; then a double jump, and the landing.
+        in.state = 4; in.grounded = false; in.pressed = true; in.vy = 8.f;
+        CHECK(run(1).pose == lo::Pose::Jump && run(1).phase < 0.05f);
+        in.pressed = false;
+        float before = 0.f;
+        for (int i = 0; i < 50; ++i) { in.vy -= 9.2f / 60.f; const auto o = ch.Step(in); CHECK(o.pose == lo::Pose::Jump && o.phase >= before); before = o.phase; }
+        in.pressed = true; in.vy = 8.f;
+        CHECK(run(1).pose == lo::Pose::Flip);
+        in.pressed = false; in.vy = -3.f;
+        CHECK(run(60).pose == lo::Pose::Jump);
+        in.grounded = true; in.vy = 0.f;                    // the game still says "fall" for a frame
+        CHECK(run(1).pose == lo::Pose::Land);
+        in.state = 0;
+        CHECK(run(3).pose == lo::Pose::Land && run(30).pose == lo::Pose::Idle);
+        in.state = 5; in.grounded = false; in.vy = -12.f; run(30);
+        in.grounded = true; in.state = 0; in.vy = 0.f;
+        CHECK(run(1).pose == lo::Pose::LandHard);
+        in.state = 1; in.ground = 6.f;
+        CHECK(run(1).pose == lo::Pose::Ahead);              // running on: no landing pose
+        in.grounded = false; in.state = 4; in.vy = 10.f;    // thrown up without a jump press (a creature, a spring): no somersault
+        CHECK(run(20).pose == lo::Pose::Jump);
+        CHECK(lo::TurnLean(200.f, 6.f) == 7.f && lo::TurnLean(-50.f, 6.f) < 0.f && lo::TurnLean(200.f, 0.f) == 0.f);
+    }
+    {
+        scit::core::ModConfig cf;
+        CHECK(!cf.santa_anims && !scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 0\n").config.santa_anims);   // Classic: the original
+        CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_speed = 1.15\n").config.santa_anims);                  // a file from before: on
+        CHECK(!scit::core::ParseConfigToml("[Gameplay]\nsanta_speed = 1.15\nsanta_anims = false\n").config.santa_anims);
+        scit::core::presets::Apply(cf, 1);
+        CHECK(cf.santa_anims);
+        cf.santa_anims = false;
+        CHECK(scit::core::presets::Detect(cf) == 1);
+        scit::core::presets::Apply(cf, 0);
+        CHECK(!cf.santa_anims && scit::core::presets::Detect(cf) == 0);
+    }
     {
         namespace k = scit::gameplay::lockm;
         CHECK(k::SideClip(0.f, -1) == -1 && k::SideClip(180.f, -1) == -1 && k::SideClip(-90.f, -1) == 2 && k::SideClip(90.f, -1) == 7);

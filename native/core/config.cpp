@@ -1,4 +1,5 @@
 #include "core/config.hpp"
+#include "core/presets.hpp"
 
 #include <windows.h>
 
@@ -178,6 +179,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     std::string line;
     std::string section;
     int lineNo = 0;
+    bool sawAnims = false;
 
     while (std::getline(iss, line)) {
         ++lineNo;
@@ -277,6 +279,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "exp_sack_attack") res.config.exp_sack_attack = ParseBool(val, &ok);
             else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
+            else if (key == "santa_anims") { res.config.santa_anims = ParseBool(val, &ok); sawAnims = true; }
             else if (key == "suit_colour") res.config.suit_colour = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
@@ -338,6 +341,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             res.warnings.push_back("Invalid value for [" + section + "]." + key + " at line " + std::to_string(lineNo));
         }
     }
+    // v19: a file from before the setting: Enhanced in every style but Classic.
+    if (!sawAnims) res.config.santa_anims = presets::Detect(res.config) != 0;
 
     return res;
 }
@@ -433,6 +438,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "exp_sack_attack = " << (cfg.exp_sack_attack ? "true" : "false") << "\n";
     out << "game_mode = " << cfg.game_mode << "\n";
     out << "pit_rescue = " << (cfg.pit_rescue ? "true" : "false") << "\n";
+    out << "santa_anims = " << (cfg.santa_anims ? "true" : "false") << "\n";
     out << "suit_colour = " << cfg.suit_colour << "\n";
     out << "present_combo = " << (cfg.present_combo ? "true" : "false") << "\n";
     out << "ta_target_factor = " << cfg.ta_target_factor << "\n";

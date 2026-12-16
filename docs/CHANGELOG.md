@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — v19.0: Enhanced animations for Santa's own moves
+
+- Fun page: **Santa animations, Original / Enhanced**. Looks only: speed, jump height and timing stay the same. On in
+  every style except Classic (the original game); an older settings file starts with Enhanced unless it is Classic.
+- Run: planted boots, a real push-off and a split in the air; a calm walk and a jog for a tilted stick; real backward
+  steps; he leans into turns.
+- Jump: one movement that follows his vertical speed, a somersault for the double jump, knees that give on landing
+  (deeper after a long fall). Standing: he breathes, shifts his weight and looks around; the game's special idles stay.
+
 ## Unreleased — v18.1: a new sidestep while locked on
 
 - The old one was the forward run with the hips turned a little, so the legs pumped forward while Santa slid

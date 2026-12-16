@@ -159,6 +159,7 @@ float g_landSpeed = 0.f, g_lastAirSpeed = 0.f, g_hopSpeed = 0.f;
 bool g_hopActive = false;
 int g_hopChain = 0;
 bool g_prevGround = true;
+float g_groundSpeed = 0.f;      // v19: m/s Santa is moved at, boards not counted
 double g_poundLandAt = -1.0;
 double g_jumpPressAt = -1.0;
 bool g_jumpHeldPrev = false, g_poundHeldPrev = false;
@@ -848,6 +849,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
 
     if (haveFeet && !team::Down()) team::GateStep(feet, d.x, d.z);   // v18: the exit that waits for both
 
+    g_groundSpeed = std::sqrt(d.x * d.x + d.z * d.z) / dt;   // v19
     double walk[2] = { d.x, d.z }, boardCarry[2] = { 0, 0 };
     if (board) {
         double want[3];
@@ -1634,6 +1636,10 @@ AnimRequest GetAnimRequest() {
     if (g_poundLandAt >= 0.0 && now - g_poundLandAt < 0.3) return make(santa_anim::kMvPoundLand, g_poundLandAt, 0.3f, false);
     if (g_longJump) return make(santa_anim::kMvLong, g_longAt, 0.2f, true);
     return {};
+}
+
+Motion GetMotion() {
+    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0 };
 }
 
 uint32_t PhysicsSteps() { return g_steps.load(); }

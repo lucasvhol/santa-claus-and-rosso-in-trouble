@@ -4,7 +4,7 @@
 //   scit_anim_view <game dir> sheet <out.bmp> <clip> [cols]      contact sheet: rows = views, columns = phases
 //   scit_anim_view <game dir> gif   <out.gif> <clip[,clip...]> [view yaw] [cycles]
 //   scit_anim_view <game dir> feet  <clip>                       numbers: slide, reach, boots crossing the floor
-// Clips: old:<l|r>  side:<angle>[:<m/s>]  run  ready  (angle: travel from the facing, + = to his right)
+// Clips: jump  oldjump  arc  go:<m/s>  back:<m/s>  stand:<StandClip>  move:<MoveClip>  old:<l|r>  side:<angle>[:<m/s>]  run  ready  (angle: travel from the facing, + = to his right)
 #include "anim/anim_data.hpp"
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
@@ -28,7 +28,7 @@ struct Vert { float p[3], n[3], u, v; float w[4]; uint8_t b[4]; };
 struct Model { std::vector<Vert> v; std::vector<uint32_t> ix; std::vector<std::array<float, 16>> inv; };
 struct Assets {
     std::vector<Bone> bones;
-    Clip idle, walk;
+    Clip idle, walk, jump, fall;
     Model model;
     std::vector<uint8_t> tex;
     uint32_t tw = 0, th = 0;
@@ -77,6 +77,8 @@ bool Load(const std::wstring& dir, Assets& a) {
     if (!scit::menu::PakReadFile(pak, "assets/santa_claus_01.crf", d) || !ReadSkeleton(d, a.bones, err) || !LoadModel(d, a.model)) return false;
     if (!scit::menu::PakReadFile(pak, "assets/santa_claus_idle_loop_01.caf", d) || !Decode(d, a.idle, err)) return false;
     if (!scit::menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", d) || !Decode(d, a.walk, err)) return false;
+    if (!scit::menu::PakReadFile(pak, "assets/santa_claus_jump_loop_01.caf", d) || !Decode(d, a.jump, err)) return false;
+    if (!scit::menu::PakReadFile(pak, "assets/santa_claus_falling_loop_01.caf", d) || !Decode(d, a.fall, err)) return false;
     if (scit::menu::PakReadFile(tpak, "textures/santa_claus_01_c.dds", d)) scit::overlay::skin::DecodeDds(d, a.tex, a.tw, a.th);
     float lo = 1e9f, hi = -1e9f;
     for (const Vert& v : a.model.v) { lo = std::min({ lo, v.u, v.v }); hi = std::max({ hi, v.u, v.v }); }
@@ -84,7 +86,7 @@ bool Load(const std::wstring& dir, Assets& a) {
     return true;
 }
 
-struct Shot { Clip clip; std::string name; float angle = 0.f, mps = 4.5f, rate = 1.f; bool still = false; };   // travel
+struct Shot { std::vector<Clip> parts; int jump = 0; Clip clip; std::string name; float angle = 0.f, mps = 4.5f, rate = 1.f; bool still = false; };   // travel
 bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
     s.name = spec;
     const size_t c = spec.find(':');
@@ -100,6 +102,27 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
         const SideGait g = s.mps < 2.2f ? WalkSideGait() : RunSideGait();
         s.clip = MakeSideGait(a.walk, a.idle, a.bones, s.angle, g);
         s.rate = s.mps / g.speed;
+    } else if (kind == "go" || kind == "back") {   // v19: go:<m/s>, back:<m/s>
+        s.mps = float(atof(rest.c_str()));
+        s.angle = kind == "go" ? 0.f : 180.f;
+        const SideGait g = kind == "back" ? (s.mps < 2.6f ? BackWalk() : BackRun()) : s.mps < 2.6f ? AheadWalk() : s.mps < 4.7f ? AheadJog() : s.mps < 8.f ? AheadRun() : AheadSprint();
+        s.clip = MakeSideGait(a.walk, a.idle, a.bones, s.angle, g);
+        s.rate = s.mps / g.speed;
+    } else if (kind == "stand") {                  // stand:<StandClip>
+        s.clip = MakeStand(a.idle, a.bones, atoi(rest.c_str()));
+        s.mps = 0.f;
+    } else if (kind == "move") {                   // move:<MoveClip>
+        s.clip = MakeMove(atoi(rest.c_str()), a.idle, a.bones);
+        s.mps = 0.f;
+    } else if (kind == "arc") {
+        s.clip = MakeJump(a.walk, a.idle, a.bones);
+        s.mps = 0.f;
+    } else if (kind == "jump" || kind == "oldjump") {   // a whole jump: stands, jumps, lands (2 s; gif or sheet)
+        s.jump = kind == "jump" ? 1 : 2;
+        if (s.jump == 1) s.parts = { MakeStand(a.idle, a.bones, kStBreathe), MakeJump(a.walk, a.idle, a.bones), MakeStand(a.idle, a.bones, kStLand) };
+        else s.parts = { a.idle, a.jump, a.fall };
+        s.clip.duration = 2.f;
+        s.mps = 0.f;
     } else if (kind == "run") {
         s.mps = 6.f;
         s.clip = a.walk;
@@ -120,6 +143,17 @@ struct View { float yaw, pitch; };
 // One picture of the clip at `phase`; `moved` = how far he has travelled (model units).
 void Draw(const Assets& a, const Shot& s, float phase, float moved, View view, Image& im, int ox, int oy, int W, int H) {
     std::vector<Vec4> pos, rot;
+    if (s.jump) {
+        const float t = phase * 2.f - 0.3f, v0 = 5.5f, g = 9.2f, air = 2.f * v0 / g;
+        if (t < 0.f) JointPose(s.parts[0], a.bones, 0.f, pos, rot);
+        else if (t < air) {
+            const float k = (v0 - g * t) / v0;   // 1 .. -1
+            if (s.jump == 1) JointPose(s.parts[1], a.bones, std::clamp(0.5f - 0.5f * k, 0.f, 0.999f), pos, rot);
+            else { const Clip& c = s.parts[k > 0.f ? 1 : 2]; const float q = t / c.duration; JointPose(c, a.bones, q - std::floor(q), pos, rot); }
+            for (Vec4& p : pos) p[1] += (v0 * t - 0.5f * g * t * t) / kScale * 0.2f;   // (drawn lower to stay in the picture)
+        } else if (s.jump == 1 && t < air + 0.26f) JointPose(s.parts[2], a.bones, (t - air) / 0.26f, pos, rot);
+        else JointPose(s.parts[0], a.bones, 0.f, pos, rot);
+    } else
     JointPose(s.clip, a.bones, s.still ? 0.999f : phase, pos, rot);
     const float cy = std::cos(view.yaw * kPi / 180), sy = std::sin(view.yaw * kPi / 180), cp = std::cos(view.pitch * kPi / 180), sp = std::sin(view.pitch * kPi / 180);
     const float dist = 4.6f, focal = float(H) * 2.35f;

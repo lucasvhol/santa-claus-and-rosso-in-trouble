@@ -79,6 +79,7 @@ void Apply(ModConfig& c, int i) {
     c.exp_wall_run = s.wallRun;
     c.exp_sack_attack = s.sack;
     c.experimental = s.hop || s.wall || s.pound || s.superBounce || s.glide || s.lowGravity || s.ledge || s.slide || s.wallRun || s.sack;
+    c.santa_anims = i != 0;   // v19; not part of what makes a style (see Detect)
     // Classic is the original game in every way: tank controls, the game's soundtrack.
     if (i == 0) {
         c.free_move = false;
@@ -105,7 +106,7 @@ int Detect(const ModConfig& c) {
             (exp && c.exp_super_bounce) == s.superBounce && (exp && c.exp_glide) == s.glide &&
             (exp ? c.exp_low_gravity : 0) == s.lowGravity && (exp && c.exp_ledge_grab) == s.ledge && (exp && c.exp_slide) == s.slide &&
             (exp && c.exp_wall_run) == s.wallRun && (exp && c.exp_sack_attack) == s.sack &&
-            (i != 0 || (!c.free_move && c.game_mode == 0 && c.suit_colour == 0 && !c.present_combo && c.coop_style == 0));
+            (i != 0 || (!c.free_move && c.game_mode == 0 && c.suit_colour == 0 && !c.present_combo && c.coop_style == 0 && !c.santa_anims));
         if (match) return i;
     }
     return -1;

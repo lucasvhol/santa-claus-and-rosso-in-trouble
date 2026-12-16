@@ -217,6 +217,12 @@ i16 at vertex +20, (v / 65534 + 0.5). `santa_claus_idle_loop_01` looks 40 degree
 run, 0.4 s) looks ahead and swings the head 30 degrees either way. `MakeSideGait` plants the left boot at the run's
 phase (`PlantPhase`), so step sounds fit and loops can take over from each other at the same phase (+0xC, +0x2C).
 
+## The clip chooser (v19)
+0x42A4F0 works by number, not by clip: +0xA94 is the entry playing (0 walk, 1 jump, 2 fall, 3 landing, 5 idle, 6 and 7
+special idles), +0xA98 counts down to idling, +0xA9C / +0xAA0 time the special idles. Entry 5 is a single still pose.
+A clip lent to table entry 5 during the call is therefore started, blended and left again by the game itself; the entry
+is put back right after the call. Start (0x4897C0) blends exactly two clips, so quick changes in a row would pop.
+
 ## Lock-on input and creatures (v17.2)
 - The pad scheme (0x42B740) takes LT above 0x64 as "back" and RT as "forward"; the keyboard scheme (0x42BA60) takes
   the left mouse button as jump and the right one as forward. Adventure hides the triggers and overrides the mouse.

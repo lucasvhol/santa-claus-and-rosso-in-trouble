@@ -120,12 +120,43 @@ struct SideGait {
     float upper = 0.8f;            // the run's upper body: x its swing
     float trail = 14.f, flop = 5.f;   // the hat
     float stretch = 1.12f;         // the most a leg may lengthen to keep a boot planted
+    float over = 0.f, kick = 0.f;  // a run: how much wider than its planted reach a boot swings, and the heel's kick behind
+    float arms = 1.f, elbow = 0.f; // the free arm: x the upper body's swing, and degrees both elbows bend (the sack arm 40%)
 };
 inline SideGait RunSideGait() { return {}; }
 inline SideGait WalkSideGait() {
     SideGait g; g.speed = 1.6f; g.cycle = 0.86f; g.duty = 0.58f; g.hips = 26.f; g.toes = 14.f; g.lift = 0.05f; g.land = 3.f; g.push = 24.f;
     g.tuck = 8.f; g.crouch = 0.03f; g.bob = 0.008f; g.lean = 3.f; g.twist = 5.f; g.roll = 2.f; g.upper = 0.35f; g.trail = 5.f; g.flop = 2.f; return g;
 }
+// v19: straight ahead and straight back (angle 0 / 180), for the Enhanced animations.
+inline SideGait AheadWalk() {
+    SideGait g = WalkSideGait(); g.speed = 1.7f; g.cycle = 0.84f; g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = 2.f; g.land = -10.f; g.push = 30.f;
+    g.lift = 0.045f; g.twist = 6.f; g.roll = 2.5f; g.upper = 0.5f; g.trail = 0.f; g.arms = 1.3f; g.elbow = 6.f; return g;
+}
+inline SideGait AheadJog() {
+    SideGait g; g.speed = 3.6f; g.cycle = 0.54f; g.duty = 0.36f; g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = 5.f; g.land = -8.f; g.push = 44.f; g.tuck = 16.f;
+    g.lift = 0.06f; g.crouch = 0.035f; g.bob = 0.028f; g.twist = 8.f; g.upper = 0.8f; g.trail = 0.f; g.flop = 4.f; g.arms = 1.2f; g.elbow = 6.f;
+    g.over = 0.35f; g.kick = 0.02f; return g;
+}
+inline SideGait AheadRun() {
+    SideGait g; g.speed = 6.f; g.cycle = 0.42f; g.duty = 0.25f; g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = 8.f; g.land = -12.f; g.push = 50.f; g.tuck = 10.f;
+    g.lift = 0.07f; g.crouch = 0.028f; g.bob = 0.052f; g.twist = 11.f; g.roll = 3.f; g.upper = 1.f; g.trail = 0.f; g.flop = 4.f; g.arms = 1.1f; g.elbow = 4.f;
+    g.over = 0.75f; g.kick = 0.03f; return g;
+}
+inline SideGait AheadSprint() {
+    SideGait g = AheadRun(); g.speed = 9.f; g.cycle = 0.38f; g.duty = 0.19f; g.lean = 17.f; g.push = 56.f; g.lift = 0.075f; g.bob = 0.056f;
+    g.upper = 1.05f; g.arms = 1.2f; g.elbow = 8.f; g.over = 0.85f; g.kick = 0.035f; return g;
+}
+inline SideGait BackWalk() {
+    SideGait g = WalkSideGait(); g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = -1.f; g.land = 20.f; g.push = 6.f; g.tuck = 14.f; g.upper = 0.4f; g.trail = 0.f; return g;
+}
+inline SideGait BackRun() {
+    SideGait g; g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = 3.f; g.land = 24.f; g.push = 10.f; g.tuck = 18.f; g.upper = 0.7f; g.trail = 0.f; g.elbow = 12.f; return g;
+}
+// v19: standing over planted boots: breathing (a loop), coming to a stop, landing softly and from high up.
+enum StandClip { kStBreathe, kStSettle, kStLand, kStLandHard, kStCount };
+Clip MakeStand(const Clip& idle, const std::vector<Bone>& bones, int id);
+Clip MakeJump(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);   // phase = vertical speed (see the .cpp)
 Clip MakeSideGait(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones, float angle, const SideGait& gait);
 // Walking backward: the stock run played backwards (as the game does) with a shorter stride, quieter
 // arms held a little out from the body, and the chest upright. Play it at (speed / run speed) / stride.

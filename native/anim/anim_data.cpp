@@ -1296,6 +1296,34 @@ struct Rig {   // local offsets and rotations (column-vector sense), and the wor
     }
     void SetWorld(size_t i,const Vec4& w) { lr[i]=bones[i].parent<0?w:Mul(Inverse(r[size_t(bones[i].parent)]),w); Solve(i); }
 };
+// Turns thigh and calf so the ankle comes to `ankle`, the knee bent toward kneeWay; the short legs may stretch a little.
+void PlantLeg(Rig& k,const Rig& rest,const size_t* leg,const Vec4& ankle,const Vec4& kneeWay,float stretch) {
+    const size_t th=leg[0],ca=leg[1],fo=leg[2];
+    const Vec4 hip=k.p[th];
+    float l1=Len(k.lp[ca]),l2=Len(k.lp[fo]);
+    Vec4 d=Sub(ankle,hip);
+    float dist=Len(d);
+    const float room=(l1+l2)*0.995f;
+    if(dist>room) {                                     // the short legs stretch a little rather than let the boot slide
+        const float more=std::min(dist/room,stretch);
+        l1*=more; l2*=more;
+        for(int c=0;c<3;++c) { k.lp[ca][c]*=more; k.lp[fo][c]*=more; }
+        dist=std::min(dist,(l1+l2)*0.995f);
+    }
+    dist=std::max(dist,std::fabs(l1-l2)*1.02f);
+    const Vec4 dn=Norm3(d), knee=kneeWay;
+    // The knee bends toward where the boot points.
+    const float c1=std::clamp((l1*l1+dist*dist-l2*l2)/(2.f*l1*dist),-1.f,1.f);
+    const float kd=knee[0]*dn[0]+knee[1]*dn[1]+knee[2]*dn[2];
+    const Vec4 bend=Norm3(Add(knee,dn,-kd));
+    const Vec4 kneeAt=Add(Add(hip,dn,l1*c1),bend,l1*std::sqrt(std::max(0.f,1.f-c1*c1)));
+    const Vec4 ankleAt=Add(hip,dn,dist);
+    // Both bones turn about the knee's hinge, so they are lined up by it (it never runs along a bone).
+    const Vec4 restHinge=Cross(Way(Heading(Sub(rest.p[leg[3]],rest.p[fo]))),{0,-1,0,0}),hinge=Cross(bend,dn);
+    const Vec4 thighRest=Sub(rest.p[ca],rest.p[th]),calfRest=Sub(rest.p[fo],rest.p[ca]);
+    k.SetWorld(th,Mul(FrameTurn(thighRest,restHinge,Sub(kneeAt,hip),hinge),rest.r[th]));
+    k.SetWorld(ca,Mul(FrameTurn(calfRest,restHinge,Sub(ankleAt,kneeAt),hinge),rest.r[ca]));
+}
 }
 
 Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,float angle,const SideGait& g) {
@@ -1327,7 +1355,9 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
         for(const Bone& b:bones) {
             const Track *pt=Find(walk,b.hash,0),*rt=Find(walk,b.hash,1);
             w.lp.push_back(pt?Sample(walk,*pt,u):Vec4{0,0,0,1});
-            w.lr.push_back(rt?Inverse(Swing(mean.v[TrackIndex(walk,*rt)],Sample(walk,*rt,u),k)):Vec4{0,0,0,1});
+            Vec4 q=rt?Swing(mean.v[TrackIndex(walk,*rt)],Sample(walk,*rt,u),b.hash==lArm?k*g.arms:k):Vec4{0,0,0,1};
+            if(b.hash==lForearm) q=Mul(q,Axis(2,g.elbow)); else if(b.hash==rForearm) q=Mul(q,Axis(2,0.4f*g.elbow));
+            w.lr.push_back(Inverse(q));
         }
         w.Solve();
         return w;
@@ -1371,7 +1401,7 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
         k.Solve();
 
         for(int s=0;s<2;++s) {
-            const size_t th=leg[s][0],ca=leg[s][1],fo=leg[s][2],to=leg[s][3];
+            const size_t fo=leg[s][2],to=leg[s][3];
             float q=u-plant-(s?0.5f:0.f); q-=std::floor(q);
             // Where the boot belongs: under its hip, drawn in along the way so the legs pass each other.
             const float mine=s?1.f:-1.f, w0=0.5f*Len(Sub(rest.p[leg[0][0]],rest.p[leg[1][0]]));
@@ -1390,7 +1420,11 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
                 const float f=(q-g.duty)/(1.f-g.duty),f2=f*f,f3=f2*f,m=-v*T*(1.f-g.duty)*0.35f;
                 t=(2*f3-3*f2+1)*-reach+(f3-2*f2+f)*m+(-2*f3+3*f2)*reach+(f3-f2)*m;
                 h=g.lift*std::pow(std::sin(pi*f),0.9f)*(1.f+0.3f*std::cos(pi*f));
-                heel=g.push*(1.f-Smooth(0.05f,0.6f,f))+g.tuck*std::sin(pi*std::min(1.f,f*1.15f))*(f<0.87f?1.f:0.f)+g.land*Smooth(0.6f,1.f,f);
+                // A run swings wider than it stands: the boot kicks out behind, and reaches past its landing spot.
+                auto bump=[](float x){ if(x<=0.f||x>=1.f) return 0.f; const float s=std::sin(pi*x); return s*s; };
+                t+=g.over*reach*(bump((f-0.5f)/0.5f)-bump(f/0.5f));
+                h+=g.kick*bump(f/0.75f);
+                heel=g.push*(1.f-Smooth(0.05f,0.6f,f))+g.kick*200.f*bump(f/0.7f)+g.tuck*std::sin(pi*std::min(1.f,f*1.15f))*(f<0.87f?1.f:0.f)+g.land*Smooth(0.6f,1.f,f);
             }
             // The toes stay flat on the floor while the heel comes up, and follow the boot once it's off (high enough
             // for their tip to clear the floor).
@@ -1408,30 +1442,7 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
             const Vec4 ankle=Sub(ball,Turn(flatToe,pitch));
             const Vec4 footRot=Mul(Mul(pitch,turn),rest.r[fo]);
 
-            const Vec4 hip=k.p[th];
-            float l1=Len(k.lp[ca]),l2=Len(k.lp[fo]);
-            Vec4 d=Sub(ankle,hip);
-            float dist=Len(d);
-            const float room=(l1+l2)*0.995f;
-            if(dist>room) {                                     // the short legs stretch a little rather than let the boot slide
-                const float more=std::min(dist/room,g.stretch);
-                l1*=more; l2*=more;
-                for(int c=0;c<3;++c) { k.lp[ca][c]*=more; k.lp[fo][c]*=more; }
-                dist=std::min(dist,(l1+l2)*0.995f);
-            }
-            dist=std::max(dist,std::fabs(l1-l2)*1.02f);
-            const Vec4 dn=Norm3(d), knee=Way(0.5f*(hips+toes)+mine*4.f);
-            // The knee bends toward where the boot points.
-            const float c1=std::clamp((l1*l1+dist*dist-l2*l2)/(2.f*l1*dist),-1.f,1.f);
-            const float kd=knee[0]*dn[0]+knee[1]*dn[1]+knee[2]*dn[2];
-            const Vec4 bend=Norm3(Add(knee,dn,-kd));
-            const Vec4 kneeAt=Add(Add(hip,dn,l1*c1),bend,l1*std::sqrt(std::max(0.f,1.f-c1*c1)));
-            const Vec4 ankleAt=Add(hip,dn,dist);
-            // Both bones turn about the knee's hinge, so they are lined up by it (it never runs along a bone).
-            const Vec4 restHinge=Cross(Way(head0),{0,-1,0,0}),hinge=Cross(bend,dn);
-            const Vec4 thighRest=Sub(rest.p[ca],rest.p[th]),calfRest=Sub(rest.p[fo],rest.p[ca]);
-            k.SetWorld(th,Mul(FrameTurn(thighRest,restHinge,Sub(kneeAt,hip),hinge),rest.r[th]));
-            k.SetWorld(ca,Mul(FrameTurn(calfRest,restHinge,Sub(ankleAt,kneeAt),hinge),rest.r[ca]));
+            PlantLeg(k,rest,leg[s],ankle,Way(0.5f*(hips+toes)+mine*4.f),g.stretch);
             k.SetWorld(fo,footRot);
             k.SetWorld(to,Mul(Mul(About(heelAxis,tiptoe),turn),rest.r[to]));
         }
@@ -1443,5 +1454,165 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
         if(t.kind==0) { for(int c=0;c<3;++c) p[c]=k.lp[i][c]; return p; }
         return Unit(Inverse(k.lr[i]));
     });
+}
+
+// ---- v19: standing clips over planted boots -------------------------------------------------------------------------
+// The body moves (down, ahead, to his right; pitch forward, roll right, in degrees) while the boots stay where the idle
+// pose has them, so the knees do the work.
+namespace {
+struct Body { float down=0,ahead=0,right=0,pitch=0,roll=0,chest=0,headPitch=0,headYaw=0,arms=0,hat=0; };
+template<class F> Clip Standing(const Clip& idle,const std::vector<Bone>& bones,uint32_t samples,float duration,bool cyclic,F pose) {
+    const size_t iRoot=BoneAt(bones,root),iChest=BoneAt(bones,spine1),iHead=BoneAt(bones,head);
+    const size_t leg[2][4]={{BoneAt(bones,lThigh),BoneAt(bones,lCalf),BoneAt(bones,lFoot),BoneAt(bones,lToe)},
+                            {BoneAt(bones,rThigh),BoneAt(bones,rCalf),BoneAt(bones,rFoot),BoneAt(bones,rToe)}};
+    for(const auto& l:leg) for(size_t i:l) if(i>=bones.size()) throw std::runtime_error("leg bones not found");
+    if(iRoot>=bones.size()||iChest>=bones.size()||iHead>=bones.size()) throw std::runtime_error("body bones not found");
+    Rig rest{bones,{},{},{},{}};
+    for(const Bone& b:bones) {
+        const Track *pt=Find(idle,b.hash,0),*rt=Find(idle,b.hash,1);
+        rest.lp.push_back(pt?Sample(idle,*pt,0.f):Vec4{0,0,0,1});
+        rest.lr.push_back(rt?Inverse(Unit(Sample(idle,*rt,0.f))):Vec4{0,0,0,1});
+    }
+    rest.Solve();
+    const Vec4 up{0,1,0,0}, fwdAxis=Cross(up,Way(0.f)), rightAxis=Cross(up,Way(90.f));   // tips forward / to his right
+    std::vector<Rig> keys(samples,rest);
+    for(uint32_t j=0;j<samples;++j) {
+        Rig& k=keys[j];
+        const Body b=pose(float(cyclic?j%(samples-1):j)/float(samples-1));
+        Vec4 at=Add(Add(rest.p[iRoot],Way(0.f),b.ahead),Way(90.f),b.right);
+        at[1]-=b.down;
+        k.lp[iRoot]=at;
+        k.lr[iRoot]=Mul(Mul(About(fwdAxis,b.pitch),About(rightAxis,b.roll)),rest.r[iRoot]);
+        k.Solve();
+        k.SetWorld(iChest,Mul(Mul(About(fwdAxis,b.pitch+b.chest),About(rightAxis,-0.3f*b.roll)),rest.r[iChest]));
+        k.SetWorld(iHead,Mul(Mul(YawTo(b.headYaw),About(fwdAxis,b.headPitch)),rest.r[iHead]));
+        int depth=0;
+        for(size_t i=0;i<bones.size();++i) {
+            if(bones[i].hash==lArm||bones[i].hash==rArm) k.lr[i]=Inverse(Mul(Inverse(k.lr[i]),Axis(1,bones[i].hash==lArm?-b.arms:0.4f*b.arms)));
+            if(bones[i].name.find("Ponytail")!=std::string::npos) { k.lr[i]=Inverse(Mul(Inverse(k.lr[i]),Axis(2,b.hat/float(1+depth)))); ++depth; }
+        }
+        k.Solve();
+        for(int s=0;s<2;++s) {
+            PlantLeg(k,rest,leg[s],rest.p[leg[s][2]],Way(Heading(Sub(rest.p[leg[s][3]],rest.p[leg[s][2]]))),1.06f);
+            k.SetWorld(leg[s][2],rest.r[leg[s][2]]);
+            k.SetWorld(leg[s][3],rest.r[leg[s][3]]);
+        }
+    }
+    return Bake(idle,samples,duration,cyclic,[&](const Track& t,float u,Vec4 p){
+        const size_t i=BoneAt(bones,t.bone);
+        if(i>=bones.size()) return p;
+        const Rig& k=keys[std::min(samples-1,uint32_t(u*float(samples-1)+0.5f))];
+        if(t.kind==0) { for(int c=0;c<3;++c) p[c]=k.lp[i][c]; return p; }
+        return Unit(Inverse(k.lr[i]));
+    });
+}
+}
+
+Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id) {
+    if(id==kStBreathe) return Standing(idle,bones,97,6.f,true,[](float u){
+        // Two breaths a loop, the weight once from one boot to the other, and a slow look around.
+        const float breath=std::sin(4.f*pi*u), shift=std::sin(2.f*pi*u);
+        Body b;
+        b.down=0.012f-0.008f*breath; b.right=0.03f*shift; b.roll=2.f*shift;
+        b.chest=-3.f*breath; b.arms=4.5f*breath+1.5f*shift; b.headPitch=-1.5f*std::sin(4.f*pi*u-0.5f);
+        b.headYaw=-16.f+16.f*std::sin(2.f*pi*u-0.9f); b.hat=5.f*std::sin(4.f*pi*u-1.4f);
+        return b;
+    });
+    if(id==kStSettle) return Standing(idle,bones,33,0.5f,false,[](float u){
+        // Out of the run: the weight carries on over the boots, comes back a little past upright, and rests.
+        const float fwd=Smooth(0.f,0.22f,u)*(1.f-Smooth(0.22f,0.55f,u)), back=Smooth(0.35f,0.6f,u)*(1.f-Smooth(0.62f,1.f,u));
+        Body b;
+        b.down=0.03f*fwd+0.008f*back; b.ahead=0.06f*fwd-0.02f*back; b.pitch=9.f*fwd-3.f*back; b.chest=3.f*fwd-2.f*back;
+        b.headPitch=2.f*fwd; b.arms=16.f*fwd+6.f*back; b.hat=-20.f*fwd+9.f*back;
+        return b;
+    });
+    const bool hard=id==kStLandHard;
+    return Standing(idle,bones,33,hard?0.42f:0.26f,false,[hard](float u){
+        // The knees give and push back up, with a small rise past rest.
+        const float k=Smooth(0.f,hard?0.28f:0.32f,u)*(1.f-Smooth(hard?0.4f:0.38f,0.85f,u)), over=Smooth(0.6f,0.82f,u)*(1.f-Smooth(0.82f,1.f,u));
+        const float deep=hard?1.f:0.6f;
+        Body b;
+        b.down=0.13f*deep*k-0.006f*over; b.ahead=-0.02f*deep*k; b.pitch=20.f*deep*k-1.5f*over; b.chest=6.f*deep*k; b.headPitch=4.f*deep*k;
+        b.arms=(hard?42.f:30.f)*std::max(k,1.f-Smooth(0.f,0.3f,u))*(1.f-Smooth(0.5f,1.f,u)); b.hat=18.f*deep*std::sin(pi*std::min(1.f,u*1.3f))*(u<0.5f?1.f:-0.6f)*(u<0.77f?1.f:0.f);
+        return b;
+    });
+}
+
+// v19: the jump, its phase set by the vertical speed: 0 take-off, 0.5 the top, 1 falling as fast as he took off. Boots
+// are placed from the hips: the push, one knee up and the other leg trailing, gathered at the top, reaching for the floor.
+Clip MakeJump(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones) {
+    struct Key { float u, leadAhead,leadDown,leadHeel, trailAhead,trailDown,trailHeel, pitch,chest,headPitch; };
+    static const Key keys[]={
+        {0.00f, -0.02f,0.335f,48.f, -0.12f,0.325f,62.f, 10.f,  4.f, -4.f},
+        {0.22f,  0.16f,0.165f,14.f, -0.19f,0.265f,74.f,  7.f, -6.f, -9.f},
+        {0.50f,  0.17f,0.195f, 4.f, -0.15f,0.205f,66.f,  4.f, -2.f,  2.f},
+        {0.75f,  0.16f,0.270f,-8.f, -0.06f,0.255f,30.f,  3.f,  2.f,  9.f},
+        {1.00f,  0.12f,0.300f,-12.f, 0.00f,0.290f, 8.f,  6.f,  3.f, 12.f}};
+    constexpr int n=int(sizeof keys/sizeof keys[0]);
+    auto at=[&](float u,float Key::*m) {   // smooth through the keys
+        int i=0; while(i<n-2 && u>keys[i+1].u) ++i;
+        const Key &a=keys[i],&b=keys[i+1]; const float h=b.u-a.u,f=std::clamp((u-a.u)/h,0.f,1.f);
+        auto slope=[&](int k){ return k<=0||k>=n-1?0.f:(keys[k+1].*m-keys[k-1].*m)/(keys[k+1].u-keys[k-1].u); };
+        const float f2=f*f,f3=f2*f;
+        return (2*f3-3*f2+1)*(a.*m)+(f3-2*f2+f)*h*slope(i)+(-2*f3+3*f2)*(b.*m)+(f3-f2)*h*slope(i+1);
+    };
+    const size_t iRoot=BoneAt(bones,root),iChest=BoneAt(bones,spine1),iHead=BoneAt(bones,head);
+    const size_t leg[2][4]={{BoneAt(bones,lThigh),BoneAt(bones,lCalf),BoneAt(bones,lFoot),BoneAt(bones,lToe)},
+                            {BoneAt(bones,rThigh),BoneAt(bones,rCalf),BoneAt(bones,rFoot),BoneAt(bones,rToe)}};
+    for(const auto& l:leg) for(size_t i:l) if(i>=bones.size()) throw std::runtime_error("leg bones not found");
+    if(iRoot>=bones.size()||iChest>=bones.size()||iHead>=bones.size()) throw std::runtime_error("body bones not found");
+    const Means mean=TrackMeans(walk);
+    Rig rest{bones,{},{},{},{}},run=rest;
+    for(const Bone& b:bones) {
+        const Track *pt=Find(idle,b.hash,0),*rt=Find(idle,b.hash,1),*wp=Find(walk,b.hash,0),*wr=Find(walk,b.hash,1);
+        rest.lp.push_back(pt?Sample(idle,*pt,0.f):Vec4{0,0,0,1});
+        rest.lr.push_back(rt?Inverse(Unit(Sample(idle,*rt,0.f))):Vec4{0,0,0,1});
+        run.lp.push_back(wp?Sample(walk,*wp,0.f):Vec4{0,0,0,1});
+        run.lr.push_back(wr?Inverse(Unit(mean.v[TrackIndex(walk,*wr)])):Vec4{0,0,0,1});
+    }
+    rest.Solve(); run.Solve();
+    const Vec4 up{0,1,0,0}, tipAxis=Cross(up,Way(0.f)), heelAxis=Cross(Way(0.f),up);
+    const uint32_t samples=41;
+    std::vector<Rig> pose(samples,rest);
+    for(uint32_t j=0;j<samples;++j) {
+        const float u=float(j)/float(samples-1);
+        Rig& k=pose[j];
+        for(size_t i=0;i<bones.size();++i) if(i!=iRoot && !IsLegBone(bones[i].hash) && bones[i].hash!=pelvis && bones[i].hash!=spine) k.lr[i]=run.lr[i];
+        const float pitch=at(u,&Key::pitch);
+        k.lr[iRoot]=Mul(About(tipAxis,pitch),rest.r[iRoot]);
+        k.Solve();
+        k.SetWorld(iChest,Mul(About(tipAxis,pitch+at(u,&Key::chest)),run.r[iChest]));
+        k.SetWorld(iHead,Mul(About(tipAxis,at(u,&Key::headPitch)),run.r[iHead]));
+        for(int s=0;s<2;++s) {
+            const size_t fo=leg[s][2],to=leg[s][3];
+            const float ahead=at(u,s?&Key::trailAhead:&Key::leadAhead),down=at(u,s?&Key::trailDown:&Key::leadDown),heel=at(u,s?&Key::trailHeel:&Key::leadHeel);
+            const float open=s?6.f:-6.f;
+            Vec4 ankle=Add(Add(k.p[leg[s][0]],Way(0.f),ahead),Way(90.f),0.012f*(s?1.f:-1.f)); ankle[1]-=down;
+            PlantLeg(k,rest,leg[s],ankle,Way(open),1.08f);
+            const Vec4 turn=YawTo(open-Heading(Sub(rest.p[to],rest.p[fo])));
+            const Vec4 foot=Mul(About(heelAxis,-heel),turn);
+            k.SetWorld(fo,Mul(foot,rest.r[fo]));
+            k.SetWorld(to,Mul(Mul(About(heelAxis,-heel*1.15f),turn),rest.r[to]));
+        }
+    }
+    Clip c=Bake(idle,samples,1.f,false,[&](const Track& t,float u,Vec4 p){
+        const size_t i=BoneAt(bones,t.bone);
+        if(i>=bones.size()) return p;
+        const Rig& k=pose[std::min(samples-1,uint32_t(u*float(samples-1)+0.5f))];
+        if(t.kind==0) { for(int q=0;q<3;++q) p[q]=k.lp[i][q]; return p; }
+        return Unit(Inverse(k.lr[i]));
+    });
+    uint32_t hat=0;
+    for(const Bone& b:bones) if(b.name=="Bip01Ponytail1") hat=b.hash;
+    AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
+        const float off=1.f-Smooth(0.f,0.2f,u), rise=Smooth(0.04f,0.22f,u)*(1.f-Smooth(0.38f,0.56f,u));
+        const float top=Smooth(0.36f,0.52f,u)*(1.f-Smooth(0.56f,0.75f,u)), fall=Smooth(0.55f,0.85f,u);
+        // The free arm swings up with the push, opens at the top and balances the fall; the sack's arm stays low.
+        a.push_back({lArm,Blend({{off,Dir(0.3f,-0.45f,-0.85f)},{rise,Dir(0.35f,0.75f,-0.55f)},{top,Dir(0.8f,0.3f,-0.35f)},{fall,Dir(0.85f,0.4f,0.f)}}),1.f});
+        a.push_back({lForearm,Blend({{off,Dir(0.1f,0.1f,-1.f)},{rise,Dir(0.1f,0.95f,-0.3f)},{top,Dir(0.7f,0.6f,-0.35f)},{fall,Dir(0.6f,0.8f,-0.1f)}}),0.9f});
+        if(hat) a.push_back({hat,Blend({{off+rise,Dir(0.1f,-0.65f,0.75f)},{top,Dir(0.1f,-0.1f,1.f)},{fall,Dir(0.1f,0.6f,0.8f)}}),0.7f});
+    });
+    c.loop=0;
+    return c;
 }
 }

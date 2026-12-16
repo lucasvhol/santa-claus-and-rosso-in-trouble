@@ -341,6 +341,9 @@ std::vector<Page> BuildPages() {
     // -- Fun (v17.1): looks and sounds only --
     {
         Page pg{ L"Fun", {} };
+        pg.rows.push_back(Help(Choice(L"Santa animations", { L"Original", L"Enhanced" },
+                                      [&c] { return c.santa_anims ? 1 : 0; }, [&c](int i) { c.santa_anims = i == 1; }),
+                               L"A livelier run, jump and idle for Santa. Looks only: he moves the same."));
         pg.rows.push_back(Help(Choice(L"Suit colour", { L"Original", L"Green", L"Blue", L"Gold", L"Rainbow" },
                                       [&c] { return c.suit_colour; }, [&c](int i) { c.suit_colour = i; }),
                                L"The colour of your own Santa's suit. Rainbow changes slowly."));
