@@ -510,6 +510,7 @@ bool Relighter::Apply(levelgen::Chapter& ch, std::vector<RelightReport>& reports
                         wgt[size_t(gy) * gw + gx] = std::clamp((m - 0.04f) / 0.12f, 0.f, 1.f);
                     }
                 smooth(wgt, 1);
+                if (fresh) std::fill(wgt.begin(), wgt.end(), 1.f);
                 // Bilinear lookup on the grid (nearest sample within 2 cells outside the piece's texels).
                 auto at = [&](const std::vector<float>& g, float sx, float sy, float& out) {
                     const int gx = int(std::floor(sx)), gy = int(std::floor(sy));

@@ -26,7 +26,7 @@ constexpr uint32_t kRandomNameId  = 11;
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
-constexpr int kHardRows       = 5;   // v17: the Hard chapters have rows of their own (New Game's geometry)
+constexpr int kHardRows       = 6;   // v17: the Hard chapters have rows of their own (New Game's geometry)
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 // Text boxes (the tests check that every text fits them).

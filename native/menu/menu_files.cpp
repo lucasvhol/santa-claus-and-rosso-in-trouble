@@ -240,7 +240,7 @@ std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16
 
 // "ModOptions" (v12): the hub, the pages and the Hard list in one window, built from the game's own widgets so
 // the mod knows every element's index by name: FrameHub1..8, FramePage1..8, FrameHard, Title, TitleHard,
-// Label0..7, Value0..7, Hub0..7, Hard0..4, Help, Note, Back (see native_menu.cpp). Layout in the game's
+// Label0..7, Value0..7, Hub0..7, Hard0..5, Help, Note, Back (see native_menu.cpp). Layout in the game's
 // 1024 x 700 menu space, inside the parchment of FrameTemplateDefault (64..960 x 66..638).
 // v17: one help line at a fixed place above OK; the Hard list stands exactly where New Game's chapters do.
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {

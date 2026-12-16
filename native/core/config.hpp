@@ -119,6 +119,7 @@ struct ModConfig {
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
+    bool hard_new = true;          // v27: the Hard list shows the new levels (false: Remix, the original levels made longer)
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
     bool menu_tour = false;        // v16: photograph every Mod Options screen once (developer check)
     bool coop_open = true;         // v16: friends may join me through Steam while I play alone

@@ -96,13 +96,27 @@ Info g_current;              // the chapter in bin_win32\levels
 std::string g_notice;
 double g_noticeUntil = 0.0;
 bool g_skipPending = false;
-bool g_hardReady[6] = {};    // v10: bin_win32\hard\<c> holds chapter c, current version
+bool g_hardReady[scit::random::kNewHard + 6] = {};   // v10: bin_win32\hard\<id> holds that chapter, current version
 int g_building = 0;          // the Hard chapter being built (0: none / a Random chapter)
 int g_want = 0;              // a Hard chapter the player picked before it was ready: built first
 bool HardOk(int c) {
     Info i;
-    return ReadInfo(HardDir(c) + L"\\chapter.txt", i) && i.hard == c && i.version == scit::random::kHardVersion &&
+    return ReadInfo(HardDir(c) + L"\\chapter.txt", i) && i.hard == c && i.version == scit::random::HardVersionOf(c) &&
            Exists(HardDir(c) + L"\\levels\\601.dat");
+}
+
+// v27: every Hard chapter there is, in the order they are built: the new levels first.
+const std::vector<int>& HardIds() {
+    static const std::vector<int> ids = [] {
+        std::vector<int> v;
+        for (int base : { scit::random::kNewHard, 0 })
+            for (int c = 1; c <= 5; ++c) if (scit::random::HardExists(base + c)) v.push_back(base + c);
+        return v;
+    }();
+    return ids;
+}
+std::string HardName(int id) {
+    return "Hard chapter " + std::to_string(scit::random::HardChapterOf(id)) + (scit::random::IsNewHard(id) ? " (New)" : " (Remix)");
 }
 
 void Notify(const std::string& text, double seconds) {
@@ -195,7 +209,7 @@ bool StartProcess(const std::wstring& cmdIn, double now) {
 // v10: the next Hard chapter not built yet (the one the player picked first).
 void LaunchHard(double now) {
     int c = g_want && !g_hardReady[g_want] ? g_want : 0;
-    for (int i = 1; i <= 5 && !c; ++i) if (!g_hardReady[i]) c = i;
+    for (int i : HardIds()) if (!c && !g_hardReady[i]) c = i;
     if (!c) return;
     CreateDirectoryW((Bin() + L"\\hard").c_str(), nullptr);
     const std::wstring cmd = L"\"" + Builder() + L"\" \"" + GameDir() + L"\" hard " + std::to_wstring(c) + L" \"" + HardDir(c) + L"\"";
@@ -237,7 +251,7 @@ void Watch(double now) {
         if (g_hardReady[c]) {
             g_fails = 0;
             Log("Hard chapter %d ready (%.0f s)", c, now - g_procStart);
-            if (g_want == c) { g_want = 0; Notify("Hard chapter " + std::to_string(c) + " is ready", 5.0); }
+            if (g_want == c) { g_want = 0; Notify(HardName(c) + " is ready", 5.0); }
         } else {
             ++g_fails;
             g_retryAt = now + 30.0 * g_fails;
@@ -330,7 +344,7 @@ bool InstallStaged() {
 // v12: the chapter's own look, merged into the four level .txt files in the slot (from the cache's copies,
 // so a theme edit in scit-hard-themes.ini shows the next time the chapter starts).
 void ApplyHardTheme(int c) {
-    const scit::random::HardTheme t = scit::random::Theme(c, GameDir());
+    const scit::random::HardTheme t = scit::random::Theme(scit::random::HardChapterOf(c), GameDir());
     int n = 0;
     for (int l = 1; l <= 4; ++l) {
         const std::wstring name = L"\\60" + std::to_wstring(l) + L".txt";
@@ -429,13 +443,14 @@ void Frame(double now) {
         } else {
             RemoveRandomLeftovers();
             int ready = 0;
-            for (int c = 1; c <= 5; ++c) ready += g_hardReady[c] = HardOk(c);
-            Log("Hard chapters ready: %d of 5%s", ready, ready < 5 ? " (the rest are built in the background)" : "");
+            const int all = int(HardIds().size());
+            for (int c : HardIds()) ready += g_hardReady[c] = HardOk(c);
+            Log("Hard chapters ready: %d of %d%s", ready, all, ready < all ? " (the rest are built in the background)" : "");
         }
     }
     Watch(now);
     bool need = kRandomEnabled ? !g_ready : false;
-    if (!kRandomEnabled) for (int c = 1; c <= 5; ++c) need |= !g_hardReady[c];
+    if (!kRandomEnabled) for (int c : HardIds()) need |= !g_hardReady[c];
     if (!g_proc && need && !g_noBuilder && g_fails < 3 && now >= g_retryAt) Launch(now);
     // "Skip this Random level": once the menu has closed and the game runs again.
     if (g_skipPending && !menu::IsOpen() && game::InLevel() && game::Paused()) menu::ContinueGame();
@@ -476,24 +491,24 @@ bool Start() {
 bool RandomEnabled() { return kRandomEnabled; }
 
 bool StartHard(int c) {
-    if (c < 1 || c > 5) return false;
+    if (!scit::random::HardExists(c)) return false;
     if (g_hardReady[c]) {
         // The same chapter again: its files are in place already (same pages, same names).
         if (g_current.hard == c && Exists(LevelsDir() + L"\\601.dat")) { ApplyHardTheme(c); Log("Hard chapter %d again", c); return true; }
         if (InstallHard(c)) return true;
-        Notify("Hard chapter " + std::to_string(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
+        Notify(HardName(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
         return false;
     }
     g_want = c;
     if (g_noBuilder) Notify("Hard chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
-    else if (g_fails >= 3) Notify("Hard chapter " + std::to_string(c) + " could not be built (see scit-enhanced.log)", 6.0);
-    else if (g_building == c) Notify("Preparing Hard chapter " + std::to_string(c) + "... about a minute", 6.0);
-    else Notify("Hard chapter " + std::to_string(c) + " is next to be prepared, then pick it again", 6.0);
+    else if (g_fails >= 3) Notify(HardName(c) + " could not be built (see scit-enhanced.log)", 6.0);
+    else if (g_building == c) Notify("Preparing " + HardName(c) + "... about a minute", 6.0);
+    else Notify(HardName(c) + " is next to be prepared, then pick it again", 6.0);
     return false;
 }
 
 std::wstring HardStatus(int c) {
-    if (c < 1 || c > 5) return L"";
+    if (!scit::random::HardExists(c)) return L"";
     if (g_hardReady[c]) return L"Ready";
     if (g_noBuilder) return L"Builder missing";
     if (g_building == c && g_proc) {
@@ -507,6 +522,11 @@ std::wstring HardStatus(int c) {
 
 std::wstring HardThemeName(int c) { return scit::random::Theme(c, GameDir()).name; }
 std::wstring HardThemeBlurb(int c) { return scit::random::Theme(c, GameDir()).blurb; }
+
+int HardId(int c) {
+    const int id = scit::random::kNewHard + c;
+    return core::PluginMain::Instance().GetConfig().hard_new && scit::random::HardExists(id) ? id : c;
+}
 
 int CurrentHard() { return g_current.hard; }
 

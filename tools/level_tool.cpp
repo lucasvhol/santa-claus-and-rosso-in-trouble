@@ -9,6 +9,7 @@
 //                                                         layout and compare with the shipped lightmaps
 #include "random/level.hpp"
 #include "random/levelgen.hpp"
+#include "random/blueprint.hpp"
 #include "random/pak_index.hpp"
 #include "random/bake.hpp"
 #include "random/levelwalk.hpp"
@@ -18,6 +19,7 @@
 #include "overlay/game_skin.hpp"
 #include <fcntl.h>
 #include <io.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -134,13 +136,30 @@ int GenerateMany(const std::wstring& dir, int count) {
     return failed || badIds || noExit || overlaps ? 1 : 0;
 }
 
-int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bool relit = true, int hardChapter = 0) {
+int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bool relit = true, int hardChapter = 0, const char* plan = nullptr) {
     GameData g;
     if (!OpenGame(dir, g)) return 1;
     std::string err;
     levelgen::Chapter ch;
     const auto t0 = std::chrono::steady_clock::now();
-    if (hardChapter) {   // seed: 0 = the shipped seeds; else tried for every level (seed + level)
+    if (plan) {   // v27: a chapter's plans (1-5) or a plan file; its design report
+        std::string text;
+        if (strlen(plan) == 1) text = scit::random::BlueprintOf(atoi(plan));
+        else {
+            std::ifstream f(plan, std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(f), {});
+            for (const char* junk : { "R\"PLAN(", ")PLAN\"," }) for (size_t p; (p = text.find(junk)) != std::string::npos;) text.erase(p, strlen(junk));
+        }
+        std::vector<scit::random::BlueprintReport> br;
+        if (!scit::random::BuildBlueprints(Reader(g), text, ch, br, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        for (auto& r : br) {
+            printf("%d \"%s\": %d records (%d tiles, %d wall blocks), %d + %d + %d presents, %d creatures, %d checkpoints, %.0f m to the exit, %zu problems\n", r.number, r.name.c_str(),
+                   r.records, r.tiles, r.walls, r.presents[0], r.presents[1], r.presents[2], r.creatures, r.saves, double(r.length), r.problems.size());
+            for (auto& p : r.problems) printf("   ! %s\n", p.c_str());
+            if (getenv("ROUTE")) printf("   route %s\n", r.route.c_str());
+        }
+        if (out == L"-") return 0;
+    } else if (hardChapter) {   // seed: 0 = the shipped seeds; else tried for every level (seed + level)
         levelgen::Library lib;
         std::map<int, uint32_t> seeds;
         if (seed) for (int l = 1; l <= 4; ++l) seeds[hardChapter * 100 + l] = seed + uint32_t(l);
@@ -153,6 +172,7 @@ int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bo
     scit::random::Relighter relight;
     // Experiments: SCIT_RELIGHT="rays step distance threads".
     if (const char* e = getenv("SCIT_RELIGHT")) sscanf(e, "%d %d %f %d", &relight.rays, &relight.step, &relight.distance, &relight.threads);
+    relight.fresh = plan != nullptr;
     std::vector<scit::random::RelightReport> rr;
     if (relit && (!relight.Load(Reader(g), err) || !relight.Apply(ch, rr, err))) {
         fprintf(stderr, "relight: %s\n%s", err.c_str(), levelgen::Describe(ch).c_str());
@@ -607,12 +627,25 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
     };
     std::unordered_map<int32_t, std::vector<const LightEntry*>> byId;
     for (const LightEntry& e : lm.entries) byId[int32_t(e.record)].push_back(&e);
+    // CAM="yaw pitch" (degrees): seen from there instead of from above, with the pieces tinted by what they are.
+    float yaw = 0.f, pitch = 90.f;
+    const char* camEnv = getenv("CAM");
+    if (camEnv) sscanf(camEnv, "%f %f", &yaw, &pitch);
+    const float cy = std::cos(yaw * 0.0174533f), sy_ = std::sin(yaw * 0.0174533f), cp = std::cos(pitch * 0.0174533f), sp = std::sin(pitch * 0.0174533f);
+    const auto cam = [&](V3 v) {   // x to the right, z down the picture, y towards the eye
+        if (!camEnv) return v;
+        const float x = -(v.x * cy - v.z * sy_), z = v.x * sy_ + v.z * cy;   // +z is away from the eye at yaw 0
+        return V3{ -x, v.y * sp - z * cp, z * sp + v.y * cp };   // (pictures are written bottom row first)
+    };
+    float tint[3] = { 1.f, 1.f, 1.f };
     // Extents.
     float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
     for (size_t i = 0; i < lv.records.size(); ++i) {
         const Record& r = lv.records[i];
         if (r.kind != 1 || !kit.MeshOf(g, kit.el.Get(r.element).resource)) continue;
-        x0 = std::min(x0, r.a.x); x1 = std::max(x1, r.a.x); z0 = std::min(z0, r.a.z); z1 = std::max(z1, r.a.z);
+        if (camEnv && kit.el.Get(r.element).name.rfind("DECO_Fir", 0) == 0) continue;
+        const V3 q = cam({ r.a.x, r.a.y, r.a.z });
+        x0 = std::min(x0, q.x); x1 = std::max(x1, q.x); z0 = std::min(z0, q.z); z1 = std::max(z1, q.z);
     }
     x0 -= 10; x1 += 10; z0 -= 10; z1 += 10;
     if (crop) { x0 = crop[0] - crop[2]; x1 = crop[0] + crop[2]; z0 = crop[1] - crop[2]; z1 = crop[1] + crop[2]; }
@@ -621,14 +654,15 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
     std::vector<float> depth(size_t(Wd) * Ht, -1e30f);
     std::vector<uint8_t> img(size_t(Wd) * Ht * 3, 0);
     for (size_t k = 0; k < img.size(); k += 3) { img[k] = 40; img[k + 1] = 24; img[k + 2] = 16; }   // BGR: dark blue
-    auto drawTri = [&](const V3 w[3], const float lu[3], const float lv_[3], const bk::Page* pg, const LightEntry* le, int grey) {
+    auto drawTri = [&](const V3 world[3], const float lu[3], const float lv_[3], const bk::Page* pg, const LightEntry* le, int grey) {
+        const V3 w[3] = { cam(world[0]), cam(world[1]), cam(world[2]) };
         float sx[3], sy[3];
         for (int k = 0; k < 3; ++k) { sx[k] = (w[k].x - x0) * pxPerM; sy[k] = (w[k].z - z0) * pxPerM; }
         const float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
         if (std::fabs(area) < 1e-6f) return;
         // Facing up only (top-down view); use the face normal's y.
         const V3 e1{ w[1].x - w[0].x, w[1].y - w[0].y, w[1].z - w[0].z }, e2{ w[2].x - w[0].x, w[2].y - w[0].y, w[2].z - w[0].z };
-        const float ny = e1.z * e2.x - e1.x * e2.z;
+        const float ny = (e1.z * e2.x - e1.x * e2.z);
         if (ny <= 0.f) return;
         const float nl = std::sqrt((e1.y * e2.z - e1.z * e2.y) * (e1.y * e2.z - e1.z * e2.y) + ny * ny + (e1.x * e2.y - e1.y * e2.x) * (e1.x * e2.y - e1.y * e2.x));
         const float shade = 0.55f + 0.45f * ny / std::max(nl, 1e-9f);
@@ -651,9 +685,10 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
                     const int tx = int((le->x + u * le->w) * pg->w), ty = int((le->y + v * le->h) * pg->h);
                     const float gv = float(pg->At(tx, ty)) * shade;
                     // snow-white tint: B G R
-                    o[0] = uint8_t(std::min(255.f, gv * 1.0f)); o[1] = uint8_t(std::min(255.f, gv * 0.97f)); o[2] = uint8_t(std::min(255.f, gv * 0.93f));
+                    o[0] = uint8_t(std::min(255.f, gv * 1.0f * tint[2])); o[1] = uint8_t(std::min(255.f, gv * 0.97f * tint[1])); o[2] = uint8_t(std::min(255.f, gv * 0.93f * tint[0]));
                 } else {
-                    o[0] = uint8_t(grey * shade); o[1] = uint8_t(grey * 0.8f * shade); o[2] = uint8_t(grey * 0.6f * shade);
+                    if (camEnv) { o[0] = uint8_t(std::min(255.f, 230.f * tint[2] * shade)); o[1] = uint8_t(std::min(255.f, 230.f * tint[1] * shade)); o[2] = uint8_t(std::min(255.f, 230.f * tint[0] * shade)); }
+                    else { o[0] = uint8_t(grey * shade); o[1] = uint8_t(grey * 0.8f * shade); o[2] = uint8_t(grey * 0.6f * shade); }
                 }
             }
     };
@@ -663,6 +698,15 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
         const auto& e = kit.el.Get(r.element);
         const Mesh* m = kit.MeshOf(g, e.resource);
         if (!m) continue;
+        if (camEnv) {
+            static const struct { const char* part; float r, g, b; } kTints[] = {
+                { "_Ice", 0.55f, 0.85f, 1.f }, { "BuildWall", 0.72f, 0.42f, 0.36f }, { "Fir_Tree", 0.28f, 0.5f, 0.34f }, { "House", 0.8f, 0.62f, 0.45f }, { "Mover", 0.95f, 0.65f, 0.25f },
+                { "Jumper", 1.f, 0.9f, 0.2f }, { "Trap", 0.95f, 0.4f, 0.9f }, { "Present_A", 0.75f, 0.35f, 1.f }, { "Present_B", 1.f, 0.85f, 0.1f }, { "Present_C", 0.2f, 1.f, 0.3f }, { "Exit", 0.2f, 1.f, 0.4f },
+                { "Waypoint", 0.3f, 1.f, 1.f }, { "Extralife", 1.f, 0.4f, 0.7f }, { "Fence", 0.6f, 0.4f, 0.25f }, { "Sign", 1.f, 0.7f, 0.4f }, { "Wintertroll", 1.f, 0.15f, 0.1f }, { "Yeti", 1.f, 0.15f, 0.1f },
+                { "Snowman", 1.f, 0.15f, 0.1f }, { "Raven", 1.f, 0.15f, 0.1f }, { "Fire", 1.f, 0.45f, 0.1f }, { "Ice_Prick", 0.4f, 0.6f, 1.f }, { "Lantern", 1.f, 0.9f, 0.5f } };
+            tint[0] = tint[1] = tint[2] = 1.f;
+            for (const auto& t : kTints) if (e.name.find(t.part) != std::string::npos) { tint[0] = t.r; tint[1] = t.g; tint[2] = t.b; break; }
+        }
         const bk::Placement pl = placement(i);
         std::vector<const LightEntry*> forPart(m->parts.size(), nullptr);
         auto it = byId.find(r.index);
@@ -867,6 +911,55 @@ int main(int argc, char** argv) {
         return View(dir, strcmp(argv[3], "-") ? W(argv[3]) : std::wstring(), atoi(argv[4]), W(argv[5]), argc > 6 ? float(atof(argv[6])) : 4.f,
                     nullptr, argc > 9 ? crop : nullptr);   // [px per m] [centre x z, half size m]
     }
+    if (cmd == "dump" && argc > 3) {   // <NNN> or a .dat file: every record as a line
+        GameData g;
+        std::string file, raw, err, et, pt;
+        if (!OpenGame(dir, g)) return 1;
+        g.Read("settings/elements.txt", et);
+        g.Read("settings/physics.txt", pt);
+        const auto el = levelwalk::LoadElements(et, pt);
+        if (strchr(argv[3], '.')) { std::ifstream f(argv[3], std::ios::binary); file.assign(std::istreambuf_iterator<char>(f), {}); }
+        else g.Read(std::string("levels/") + argv[3] + ".dat", file);
+        Level lv;
+        if (!Unpack(file, raw, &lv, err)) return 1;
+        for (size_t i = 0; i < lv.records.size(); ++i) {
+            const auto& r = lv.records[i];
+            printf("%zu %u %s %s k%d pos %.2f %.2f %.2f b %.2f %.2f %.2f rot %d path %d\n", i, r.element, el.Get(r.element).name.c_str(), el.Get(r.element).cls.c_str(), r.kind,
+                   double(r.a.x), double(r.a.y), double(r.a.z), double(r.b.x), double(r.b.y), double(r.b.z), r.rotation, r.path);
+        }
+        for (const auto& p : lv.paths) { printf("path %d:", p.id); for (auto& v : p.points) printf(" (%.1f %.1f %.1f)", double(v.x), double(v.y), double(v.z)); printf("\n"); }
+        return 0;
+    }
+    if (cmd == "parts" && argc > 3) {   // <chapter>: the pieces its levels use: count per level, class, sizes
+        GameData g;
+        if (!OpenGame(dir, g)) return 1;
+        std::string et, pt;
+        g.Read("settings/elements.txt", et);
+        g.Read("settings/physics.txt", pt);
+        const auto el = levelwalk::LoadElements(et, pt, Reader(g));
+        std::map<uint32_t, std::array<int, 4>> use;
+        for (int l = 1; l <= 4; ++l) {
+            char path[32];
+            snprintf(path, sizeof path, "levels/%03d.dat", atoi(argv[3]) * 100 + l);
+            std::string file, raw, err;
+            Level lv;
+            if (!g.Read(path, file) || !Unpack(file, raw, &lv, err)) return 1;
+            for (const auto& r : lv.records) if (r.kind == 1) ++use[r.element][size_t(l - 1)];
+            const auto s = levelwalk::Spawn(lv);
+            printf("%s: %zu records, %zu paths, spawn %.1f %.1f %.1f\n", path, lv.records.size(), lv.paths.size(), double(s.x), double(s.y), double(s.z));
+        }
+        for (const auto& [id, n] : use) {
+            const auto& e = el.Get(id);
+            printf("%4u %-28s %-14s k%d %3d %3d %3d %3d |", id, e.name.c_str(), e.cls.c_str(), int(e.kind), n[0], n[1], n[2], n[3]);
+            for (size_t i = 0; i < e.boxes.size() && i < 3; ++i) {
+                const auto& b = e.boxes[i];
+                printf(" box %.1f,%.1f %.1fx%.1f y %.1f..%.1f", double(b.ox), double(b.oz), double(b.hx * 2), double(b.hz * 2), double(b.y0), double(b.y1));
+            }
+            if (e.hasVisual) printf(" | mesh %.1f,%.1f %.1fx%.1f y %.1f..%.1f", double(e.visual.ox), double(e.visual.oz), double(e.visual.hx * 2), double(e.visual.hz * 2), double(e.visual.y0), double(e.visual.y1));
+            printf("%s\n", e.randomRotation ? " rnd" : "");
+        }
+        return 0;
+    }
     if (cmd == "cat" && argc > 3) {   // <path in the game data>: the file to stdout
         GameData g;
         std::string data;
@@ -903,6 +996,16 @@ int main(int argc, char** argv) {
     }
     if (cmd == "genhard" && argc > 4)   // <chapter 1-5> <out dir> [seed to try]
         return Generate(dir, argc > 5 ? uint32_t(strtoul(argv[5], nullptr, 0)) : 0u, W(argv[4]), true, atoi(argv[3]));
+    if (cmd == "plan" && argc > 4)   // <chapter 1-5 or plan file> <out dir or -> [norelight]
+        return Generate(dir, 0u, W(argv[4]), !(argc > 5), 0, argv[3]);
+    if (cmd == "signs") {
+        GameData g;
+        levelgen::Library lib;
+        std::string err;
+        if (!OpenGame(dir, g) || !lib.Load(Reader(g), err)) return 1;
+        fputs(levelgen::SignReport(lib).c_str(), stdout);
+        return 0;
+    }
     if (cmd == "gen" && argc > 4)
         return Generate(dir, uint32_t(strtoul(argv[3], nullptr, 0)), W(argv[4]), !(argc > 5 && !strcmp(argv[5], "--norelight")));
     fprintf(stderr, "unknown command\n");

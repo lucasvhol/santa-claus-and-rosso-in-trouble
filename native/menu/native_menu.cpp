@@ -37,6 +37,7 @@
 #include "gameplay/modes.hpp"
 #include "gameplay/coop.hpp"
 #include "gameplay/random_chapter.hpp"
+#include "random/hard_version.hpp"
 
 #include "core/presets.hpp"
 #include <string>
@@ -728,16 +729,24 @@ std::vector<Page> BuildPages() {
     {
         Page pg{ L"Hard chapters", {}, true, true };
         static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
+        namespace rc = gameplay::random_chapter;
         for (int ch = 1; ch <= 5; ++ch) {
-            Row r{ kHardNames[ch], [ch] { return gameplay::random_chapter::HardStatus(ch); }, [ch](int) { StartHardChapter(ch); } };
+            Row r{ kHardNames[ch], [ch] { return rc::HardStatus(rc::HardId(ch)); }, [ch](int) { StartHardChapter(rc::HardId(ch)); } };
             r.action = true;
-            r.dynLabel = [ch] { return std::wstring(L"Chapter ") + std::to_wstring(ch) + L": " + gameplay::random_chapter::HardThemeName(ch); };
-            r.help = [ch] {
-                return gameplay::random_chapter::HardThemeBlurb(ch) +
+            r.dynLabel = [ch] { return std::wstring(L"Chapter ") + std::to_wstring(ch) + L": " + rc::HardThemeName(ch); };
+            r.help = [ch, &c] {
+                const std::string names = scit::random::HardLevelNames(rc::HardId(ch));
+                if (!names.empty()) return rc::HardThemeBlurb(ch) + L"  " + std::wstring(names.begin(), names.end()) + L".";
+                if (c.hard_new) return rc::HardThemeBlurb(ch) + L"  Its new levels aren't made yet, so this plays the Remix ones.";
+                return rc::HardThemeBlurb(ch) +
                        L"  Longer levels with stretches from other chapters, new traps and creatures, fewer checkpoints.";
             };
             pg.rows.push_back(r);
         }
+        Row which{ L"Levels", [&c] { return std::wstring(c.hard_new ? L"New" : L"Remix"); }, [&c](int) { c.hard_new = !c.hard_new; } };   // v27
+        which.help = [] { return std::wstring(L"New: levels of their own, with new paths. Chapters without them yet show Remix. Remix: the original levels, longer and harder."); };
+        which.dynLabel = [&c] { return std::wstring(c.hard_new ? L"Levels: New" : L"Levels: Remix"); };
+        pg.rows.push_back(which);
         p.push_back(std::move(pg));
     }
     return p;
@@ -824,13 +833,14 @@ bool Shows(int page) {   // a page with at least one row to show
 }
 // A chapter that isn't built yet says so in the help text (in the row it would run under the arrows).
 std::wstring HardHelp(const Row& r) {
+    if (!r.action) return r.help();   // v27: New / Remix
     const std::wstring st = r.value();
     return st == L"Ready" ? r.help() : L"This chapter: " + st + L".  The levels are built once, in the background.";
 }
 // The hints name the buttons of what was used last.
 std::wstring HintText(bool pad, View view, bool hard, bool pages) {
     if (view == View::Hub) {
-        if (hard) return pad ? L"A: play    B: back" : L"Enter: play    Esc: back";
+        if (hard) return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
         return pad ? L"A: open    B: close" : L"Enter: open    Esc: close";
     }
     if (pages) return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
@@ -1207,6 +1217,13 @@ bool HubCommand(int i) {
     if (g_hardOnly) {   // a Hard chapter picked: the window closes, the chapter starts
         if (size_t(i) >= HardPage().rows.size()) return true;
         Row r = HardPage().rows[size_t(i)];
+        if (!r.action) {   // v27: the New / Remix switch stays in the list
+            r.step(1);
+            Log("Hard %s", Cfg().hard_new ? "levels: New" : "levels: Remix");
+            Refresh();
+            PlayMenuSound(3);
+            return true;
+        }
         Close(true);
         r.step(1);
         return true;
@@ -1620,9 +1637,13 @@ std::vector<MenuText> AllTexts() {
         if (p.live && !p.hardList && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
             if (p.hardList) {
-                out.push_back({ MenuText::List, LabelOf(r) });
-                out.push_back({ MenuText::Help, r.help() });
-                out.push_back({ MenuText::Help, HardHelp(r) });
+                for (bool fresh : { true, false }) {
+                    Cfg().hard_new = fresh;
+                    out.push_back({ MenuText::List, LabelOf(r) });
+                    out.push_back({ MenuText::Help, r.help() });
+                    out.push_back({ MenuText::Help, HardHelp(r) });
+                }
+                Cfg() = saved;
                 continue;
             }
             out.push_back({ MenuText::Label, LabelOf(r) });

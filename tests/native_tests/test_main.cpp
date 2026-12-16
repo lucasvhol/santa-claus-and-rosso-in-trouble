@@ -21,6 +21,8 @@
 #include "random/pak_index.hpp"
 #include "random/tiles.hpp"
 #include "random/levelgen.hpp"
+#include "random/blueprint.hpp"
+#include "random/hard_version.hpp"
 #include "gameplay/ghost.hpp"
 #include "rendering/camera_math.hpp"
 #include "net/scit_coop.h"
@@ -1741,6 +1743,30 @@ int TestRandomV9() {
     scit::core::ModConfig c;
     c.random_replay = true;
     CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.random_replay);
+    // v27: the new Hard levels next to the Remix ones.
+    CHECK(c.hard_new && scit::core::ParseConfigToml("").config.hard_new);
+    c.hard_new = false;
+    CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.hard_new);
+    {
+        namespace sr = scit::random;
+        CHECK(sr::HardExists(1) && sr::HardExists(5) && sr::HardExists(11) && !sr::HardExists(0) && !sr::HardExists(6) && !sr::HardExists(10) && !sr::HardExists(16));
+        CHECK(sr::HardVersionOf(1) == sr::kHardVersion && sr::HardVersionOf(11) > 0 && sr::HardVersionOf(11) != sr::HardVersionOf(1));
+        CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
+        CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
+        for (int ch = 1; ch <= 5; ++ch) {   // every plan there is: no design problem left, the game's present counts
+            const std::string plan = sr::BlueprintOf(ch);
+            if (plan.empty()) continue;
+            levelgen::Chapter built;
+            std::vector<sr::BlueprintReport> reports;
+            std::string e;
+            CHECK(sr::BuildBlueprints([&g](const std::string& p, std::string& o) { return g.Read(p, o); }, plan, built, reports, e));
+            CHECK(reports.size() == 4);
+            for (auto& r : reports) {
+                for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
+                CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
+            }
+        }
+    }
     std::printf("  random: tile masks, DXT1, baker, mesh reader and level codec ok\n");
 
     // v10 ghost runs: the file round trip, interpolation between samples, ends clamped, junk refused;

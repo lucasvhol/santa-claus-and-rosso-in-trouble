@@ -343,7 +343,7 @@ void Frame(const core::ModConfig& c, double now) {
         if (havePos && modes::AtExitNow(f, ex)) { in.at_exit = 1; in.exit_pos = { ex[0], ex[1], ex[2] }; }
     }
     in.game_stamp = core::kKnownTimestamp_20230706;
-    in.hard_version = uint32_t(scit::random::kHardVersion);
+    in.hard_version = scit::random::HardFingerprint();
     in.loopback = uint8_t(g_loopback);
     const std::string& pose = rendering::partner_santa::MyPose();
     in.pose = pose.empty() ? nullptr : reinterpret_cast<const uint8_t*>(pose.data());

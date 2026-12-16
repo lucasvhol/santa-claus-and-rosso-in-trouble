@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — v27: Hard levels of their own (chapter 1)
+
+- **Four new levels** for Hard chapter 1, drawn by hand instead of joined from the originals: Twin Towers, The High Wall,
+  The Great Tower and The Castle. Ways climb around towers, cross over themselves and come back; every level has a low road
+  with a jump pad and an island that needs the dash. The main way never needs the mod's moves.
+- **New / Remix** under the Hard list. Remix is how the Hard chapters were. Chapters 2 to 5 have no new levels yet and play
+  Remix in both. Records are kept apart.
+- Co-op needs the same Hard levels on both sides (the same version of the mod).
+
 ## Unreleased — v26: no safe ledges
 
 - New row on the Creatures page, **Out of reach**: Wait / Jump / Throw / **Both** (default). For creatures on foot, in the

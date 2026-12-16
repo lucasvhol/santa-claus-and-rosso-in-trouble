@@ -1,7 +1,7 @@
 // scit-levels.exe (scit-random.exe before v10): builds level sets for the mod, in its own process so the
 // game (a 32-bit process without large-address support) keeps all of its memory and stays smooth.
 //
-//   scit-levels.exe <game dir> hard <chapter 1-5> <out dir>      (v10: a Hard chapter, always the same)
+//   scit-levels.exe <game dir> hard <id> <out dir>      (v10: a Hard chapter, always the same; id: random/hard_version.hpp)
 //   scit-levels.exe <game dir> <seed (hex)> <staging dir> [recent file]   (a Random chapter; off in v10)
 //
 // Reads the game's archives (never changes them) and writes into <staging dir>:
@@ -10,6 +10,7 @@
 // The mod (native/gameplay/random_chapter.cpp) starts it at the main menu and moves the files into
 // bin_win32 when the player picks Random. Sections listed in [recent file] (one chapter per line,
 // comma-separated, as chapter.txt's "sections" line) are only used again when nothing else fits.
+#include "random/blueprint.hpp"
 #include "random/hard_version.hpp"
 #include "random/levelgen.hpp"
 #include "random/pak_index.hpp"
@@ -109,7 +110,14 @@ int wmain(int argc, wchar_t** argv) {
     levelgen::Chapter ch;
     uint32_t seed = seed0;
     bool built = false;
-    if (hard) {
+    const bool drawn = hard && scit::random::IsNewHard(hardChapter);
+    if (drawn) {   // v27: levels of their own, from the plans
+        std::vector<scit::random::BlueprintReport> br;
+        built = scit::random::BuildBlueprints(read, scit::random::BlueprintOf(scit::random::HardChapterOf(hardChapter)), ch, br, err);
+        if (!built) Log("new hard chapter failed: %s", err);
+        for (auto& r : br) for (auto& p : r.problems) Log("%s", std::to_string(r.number) + ": " + p);
+        seed = 0x27000000u + uint32_t(hardChapter) + 1;
+    } else if (hard) {
         built = levelgen::BuildHardChapter(lib, hardChapter, ch, err);
         if (!built) Log("hard chapter failed: %s", err);
         seed = ch.seed + 1;
@@ -125,6 +133,7 @@ int wmain(int argc, wchar_t** argv) {
     Log("%s", buf);
 
     scit::random::Relighter relight;
+    relight.fresh = drawn;
     // A few threads only: the game keeps its cores; a chapter takes about half a minute this way.
     relight.threads = int(std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u));
     std::vector<scit::random::RelightReport> rr;
@@ -147,7 +156,7 @@ int wmain(int argc, wchar_t** argv) {
     snprintf(buf, sizeof buf, "seed %08X\n", seed);
     txt += buf;
     if (hard) {
-        snprintf(buf, sizeof buf, "hard %d\nversion %d\n", hardChapter, scit::random::kHardVersion);
+        snprintf(buf, sizeof buf, "hard %d\nversion %d\n", hardChapter, scit::random::HardVersionOf(hardChapter));
         txt += buf;
     }
     std::string sections;

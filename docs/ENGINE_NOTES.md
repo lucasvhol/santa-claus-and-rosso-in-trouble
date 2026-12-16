@@ -143,6 +143,17 @@ estimate (`EstimatePages`, rectangle area at about 90 % packing) keeps detours u
 27 (as in the game). Fixed seed per level (`HardSeed`); `kHardVersion` (random/hard_version.hpp) tells the mod
 to rebuild. The mod copies a chapter from `bin_win32\hard\<c>` into the episode-6 slot with a fresh page tag.
 
+## Hard levels from plans (v27)
+A New Hard level is a text plan (`random/blueprints/chapterN.inc`; the commands are at the top of `random/blueprint.hpp`).
+`BuildBlueprints` turns it into records: floor tiles by their neighbours (the choice is learned from the 20 originals), brick
+fronts below them, and for every record a lit donor of the same element, whose light slot it takes. The relighter then runs
+with `fresh`: it computes all the light anew, because donors from different places would show as patches of brightness.
+The checks: checkpoints and the exit within 2.7 m up and 4.8 m across, presents reachable, 60 + 30 + 10 of them, no solids in
+each other, creatures on floors, and no checkpoint that the longest jumps can pass by. The native tests build every plan.
+Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New; the folder under `bin_win32\hard`, the records and
+the co-op message carry it. A New chapter's version is a hash of its plan, so a changed plan is rebuilt by itself.
+Tools: `scit_level_tool plan <game> <chapter|file> <out|->`, `parts`, `dump`, and `view` with `CAM="yaw pitch"`.
+
 ## Environment keys in level files (v12)
 `xmas_world_environment.cpp` (parser 0x454640) reads `settings/environment_01.txt` and then the level's
 `levels/NNN.txt` into the same fields (the originals' level files set `SkyPositionOffset`,

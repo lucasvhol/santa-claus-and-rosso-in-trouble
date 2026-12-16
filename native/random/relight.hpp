@@ -32,6 +32,7 @@ public:
     float distance = 12.f;
     int rays = 20;     // v9.2: 48 -> 20 and step 4 -> 8 (half on small pieces): about 6 times less work,
     int step = 8;      // the same look (scit_level_tool viewpair against the old settings)
+    bool fresh = false;   // v27: the level's own light everywhere, nothing kept of the donors' (levels from plans)
     int threads = 0;   // 0: all hardware threads (up to 8)
 
     struct Impl;
