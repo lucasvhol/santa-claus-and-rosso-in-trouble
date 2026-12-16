@@ -19,6 +19,7 @@ bool Fierce(uint8_t* elem);                          // a walker in the Fierce s
 bool Unmoved(uint8_t* elem);                         // its attack goes on when it is hit
 bool SwingParry(uint8_t* elem);                      // a well-timed swing: dizzy, the next hit counts double. False = not the moment
 bool TakeOpen(uint8_t* elem);                        // that next hit: true once
+bool Dizzy(uint8_t* elem, float seconds);            // v26: its own snowball came back
 void HurtSanta(uint8_t* elem);                       // it backs off for a moment
 
 } // namespace scit::gameplay::creature_ai

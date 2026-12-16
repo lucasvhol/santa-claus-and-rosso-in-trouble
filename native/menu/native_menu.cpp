@@ -434,6 +434,13 @@ std::vector<Page> BuildPages() {
                              { L"Creatures fight only in the Adventure mode.", L"Creatures fight in every mode. Without hearts a touch costs a life. Not in online co-op." });
         where.visible = [&c] { return c.creature_fight != 0; };
         pg.rows.push_back(where);
+        Row high = HelpEach(Choice(L"Out of reach", { L"Wait", L"Jump", L"Throw", L"Both" }, [&c] { return c.creature_reach; }, [&c](int i) { c.creature_reach = i; }),
+                            [&c] { return c.creature_reach; },
+                            { L"If they can't get to Santa, they wait and go home.", L"If they can't walk to Santa, they leap up to him or down after him.",
+                              L"If they can't get to Santa, they throw snowballs. A well-timed swing (X / F) sends one back.",
+                              L"If they can't walk to Santa, they leap after him or throw snowballs. A well-timed swing (X / F) sends one back." });
+        high.visible = [&c] { return c.creature_fight != 0; };
+        pg.rows.push_back(high);
         static const std::vector<float> speeds = { 1.f, 1.25f, 1.5f, 1.75f };
         pg.rows.push_back(Help(Choice(L"Speed", { L"Original", L"1.25x", L"1.5x", L"1.75x" },
                                       [&c] {

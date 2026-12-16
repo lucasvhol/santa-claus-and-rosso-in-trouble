@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — v26: no safe ledges
+
+- New row on the Creatures page, **Out of reach**: Wait / Jump / Throw / **Both** (default). For creatures on foot, in the
+  Normal and Fierce styles. "Wait" is how it was.
+- **Jump:** after a short crouch they leap up to 2.5 m higher, down up to 4 m, or over a gap, only onto checked solid floor,
+  and leap back on their way home.
+- **Throw:** when they see Santa but can't get to him they warn and throw one of the game's snowballs, every 4 s (Normal) or
+  2.5 s (Fierce). Under a ledge they step back until they see him. "Attackers at once" counts for throws too.
+- **Hit it back:** a well-timed swing (X / F) returns any snowball, the yetis' too: one hit, and the thrower is dizzy.
+- They notice Santa up to 5 m higher or lower (2.5 m before).
+
 ## Unreleased — v25: the counters in the game's own style
 
 - **Creatures and heart pieces** are two more rows under the presents (top right): the game's digits with their edge and shine,

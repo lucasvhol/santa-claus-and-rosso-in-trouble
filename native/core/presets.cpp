@@ -99,6 +99,7 @@ void Apply(ModConfig& c, int i) {
     c.exp_slide = s.slide;
     c.exp_wall_run = s.wallRun;
     c.creature_fight = Fight(i);
+    c.creature_reach = 3;
     c.creature_where = 0;   // v20: their own behaviour outside the Adventure mode
     c.creature_speed = 1.f;
     c.creature_sight = c.creature_attackers = 1;
@@ -128,7 +129,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     is(c.exp_bunny_hop == s.hop && c.exp_wall_jump == s.wall && c.exp_ground_pound == s.pound && c.exp_super_bounce == s.superBounce &&
        c.exp_glide == s.glide && c.exp_low_gravity == s.lowGravity && c.exp_slide == s.slide && c.exp_wall_run == s.wallRun, L"Extra moves");
     is(c.stomp_kills == s.stomp, L"Bounce kills");
-    is(c.creature_fight == Fight(i) && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0, L"Creatures");
+    is(c.creature_fight == Fight(i) && c.creature_reach == 3 && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0, L"Creatures");
     is(c.gift_finder == (s.finder > 0) && (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)), L"Gift finder");
     is(c.checkpoint_travel == s.travel, L"Checkpoint travel");
     is(c.pit_rescue == s.pit, L"Pit rescue");

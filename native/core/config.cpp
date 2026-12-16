@@ -303,6 +303,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
                 res.config.creature_where = was == 2 ? 1 : 0;
             }
             else if (key == "creature_fight") res.config.creature_fight = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_reach") res.config.creature_reach = std::clamp(ParseInt(val, &ok), 0, 3);
             else if (key == "creature_where") res.config.creature_where = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "creature_speed") res.config.creature_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 1.75f);
             else if (key == "creature_sight") res.config.creature_sight = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -477,6 +478,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "gift_finder_mode = " << cfg.gift_finder_mode << "\n";
     out << "checkpoint_travel = " << (cfg.checkpoint_travel ? "true" : "false") << "\n";
     out << "creature_fight = " << cfg.creature_fight << "\n";
+    out << "creature_reach = " << cfg.creature_reach << "\n";
     out << "creature_where = " << cfg.creature_where << "\n";
     out << "creature_speed = " << cfg.creature_speed << "\n";
     out << "creature_sight = " << cfg.creature_sight << "\n";

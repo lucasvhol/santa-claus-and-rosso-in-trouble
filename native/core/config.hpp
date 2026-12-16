@@ -92,6 +92,7 @@ struct ModConfig {
     bool checkpoint_travel = false; // Y / E at a reached checkpoint (or the level start): travel between them
     // v20 creatures (Creatures page).
     int creature_fight = 1;        // v24: 0 calm, 1 normal, 2 fierce (charges, combos, parried with a swing)
+    int creature_reach = 3;        // v26: Santa out of reach: 1 leap, 2 throw, 3 both, 0 wait
     int creature_where = 0;        // 0 in Adventure, 1 in every mode
     float creature_speed = 1.0f;   // 1 .. 1.75 x, every mode
     int creature_sight = 1;        // 0 near, 1 normal, 2 far

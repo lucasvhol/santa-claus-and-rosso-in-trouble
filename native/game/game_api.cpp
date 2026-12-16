@@ -266,6 +266,64 @@ bool PlaySound(const char* name, const Vec3* pos, float volume) {
     return CallPlaySound(mgr, name, pos, volume);
 }
 
+// The yetis' throw (0x4339D5): a free place in the level's element array (0xBC bytes each from +0x13BC), the element's
+// constructor 0x42E620 (index, type, world, position, rotation), then the end of the list at +0x1CC3BC.
+namespace {
+using ElemCtorFn = void(__fastcall*)(void* elem, void* edx, int index, void* type, void* world, const Vec3* pos, uint32_t rotation);
+constexpr uint32_t kRvaElemCtor = 0x2E620, kLevelTypes = 0x13A8, kLevelArray = 0x13BC, kLevelCount = 0x1CC37C, kLevelFree = 0x1CC380;
+constexpr uint8_t kElemCtorSig[6] = { 0x55, 0x8B, 0xEC, 0x6A, 0xFF, 0x68 };
+bool g_throwBroken = false;
+uint8_t* SnowballType(uint8_t* lvl) {
+    static uint8_t* type = nullptr;
+    static void* of = nullptr;
+    void *first = nullptr, *last = nullptr;
+    if (!ReadPtr(lvl + kLevelTypes, first) || !ReadPtr(lvl + kLevelTypes + 4, last) || !first || last <= first) return nullptr;
+    if (type && of == first) return type;
+    const auto** a = static_cast<const uint8_t**>(first);
+    const size_t n = std::min<size_t>(size_t(static_cast<const uint8_t**>(last) - a), 4096);
+    for (size_t i = 0; i < n; ++i) {
+        void* t = nullptr;
+        uint32_t id = 1, beh = 0;
+        if (!ReadPtr(a + i, t) || !t) continue;
+        if (ReadU32(static_cast<uint8_t*>(t) + kTypeId, id) && id == 0 && ReadU32(static_cast<uint8_t*>(t) + kTypeBehaviour, beh) && beh == kBehaviourBullet) {
+            type = static_cast<uint8_t*>(t);
+            of = first;
+            return type;
+        }
+    }
+    return nullptr;
+}
+uint8_t* CallThrow(uint8_t* lvl, uint8_t* type, const Vec3& from, const Vec3& at, float speed) {
+    __try {
+        auto& count = *reinterpret_cast<int*>(lvl + kLevelCount);
+        auto** free = reinterpret_cast<int**>(lvl + kLevelFree);   // begin, end of the free places
+        int index = -1;
+        if (free[0] != free[1]) index = *--free[1];
+        if (index < 0) {
+            if (count < 0 || count > 9000) return nullptr;         // the array holds 10000
+            index = count++;
+        }
+        uint8_t* e = lvl + kLevelArray + size_t(index) * 0xBC;
+        reinterpret_cast<ElemCtorFn>(g_base + kRvaElemCtor)(e, nullptr, index, type, *reinterpret_cast<void**>(lvl), &from, 0);
+        *reinterpret_cast<void**>(e + kElemNext) = nullptr;
+        auto* p = *reinterpret_cast<uint8_t**>(lvl + kLevelElements) + 4;
+        while (*reinterpret_cast<uint8_t**>(p)) p = *reinterpret_cast<uint8_t**>(p) + kElemNext;
+        *reinterpret_cast<uint8_t**>(p) = e;
+        // Far along the line, as the game does it, so it flies on past him.
+        const float dx = at.x - from.x, dy = at.y - from.y, dz = at.z - from.z, l = std::max(0.01f, std::sqrt(dx * dx + dy * dy + dz * dz));
+        *reinterpret_cast<Vec3*>(e + kElemTarget) = { from.x + dx / l * 100.f, from.y + dy / l * 100.f, from.z + dz / l * 100.f };
+        *reinterpret_cast<float*>(e + kElemSpeed) = speed;
+        return e;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_throwBroken = true; return nullptr; }
+}
+} // namespace
+bool CanThrowSnowball() { return g_callsReady && !g_throwBroken && memcmp(Rva<uint8_t>(kRvaElemCtor), kElemCtorSig, sizeof kElemCtorSig) == 0; }
+uint8_t* ThrowSnowball(const Vec3& from, const Vec3& at, float speed) {
+    auto* lvl = static_cast<uint8_t*>(Level());
+    uint8_t* type = lvl && CanThrowSnowball() ? SnowballType(lvl) : nullptr;
+    return type ? CallThrow(lvl, type, from, at, speed) : nullptr;
+}
+
 bool FirstElement(void*& first) {
     first = nullptr;
     void* lvl = Level();

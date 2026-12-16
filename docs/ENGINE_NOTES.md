@@ -254,6 +254,17 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
 - `FntInika.jff` holds five fonts one after another (22, 30, 38, 50, 18 px); the counters use the 50 px one. The edge and the
   shine are effects of the interface style; `overlay/hud_art.cpp` rebuilds them.
 
+## Snowballs (v26)
+- EnemyShooting (16) throws at 0x4339D5: index = last of the free list (level +0x1CC380 begin, +0x1CC384 end) or the count
+  (+0x1CC37C)++; element = level + 0x13BC + index * 0xBC (10000 places); constructor 0x42E620 thiscall (index, type, world
+  = [level], position*, rotation), ret 0x14; next (+0x6C) = 0 and linked to the end of the list at [level +0x1CC3BC] + 4;
+  target (+0x30) = 100 m along the line to Santa. The ball's life is +0x70, at 0 the game removes it (0x431940).
+- Types: vector at level +0x13A8, index = number in elements.txt, the snowball is 0 (behaviour 17). Every type and its model are
+  loaded at start (0x4318B0), so it works in every level.
+- `game::ThrowSnowball` does the same. Returned balls are steered in `moves.cpp` (BallsFrame).
+- `creature_brain.hpp`: Leap looks for one landing place a frame (`Probe`, 1.25 to 4.75 m ahead, five rays for an even floor);
+  the way there is kept as a "hop" so it can leap back.
+
 ## Creatures, Fierce style (v24)
 - All numbers are at the top of `gameplay/creature_brain.hpp` (kCharge..., kNextWindup, kOpen, kSign, kParryWindow, kParryGap).
 - A charge runs from one ray-checked point to the next (2.6 m steps), so it never crosses an edge or a wall.

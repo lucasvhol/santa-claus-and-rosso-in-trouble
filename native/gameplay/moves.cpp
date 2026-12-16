@@ -1295,6 +1295,89 @@ bool TrySwingParry(uint8_t* elem, float dx, float dz) {   // from Santa to the c
     return true;
 }
 
+// v26: snowballs, the creatures' and the yetis'. A well-timed swing sends one back to whoever threw it.
+struct Ball { uint8_t* ball; uint8_t* thrower; bool back; double at; };
+std::vector<Ball> g_balls;
+bool IsBall(uint8_t* elem) {
+    void* type = nullptr;
+    uint32_t b = 0, f = 3;
+    return game::ReadPtr(elem + game::kElemType, type) && type && game::ReadU32(static_cast<uint8_t*>(type) + game::kTypeBehaviour, b) && b == game::kBehaviourBullet &&
+           game::ReadU32(elem + game::kElemFlags, f) && !(f & 3u);
+}
+Ball* FindBall(uint8_t* elem) {
+    for (Ball& b : g_balls) if (b.ball == elem) return &b;
+    return nullptr;
+}
+bool BallBack(uint8_t* elem) { const Ball* b = FindBall(elem); return b && b->back; }
+bool TryReturnBall(uint8_t* elem, const game::Vec3& at, const game::Vec3& feet) {
+    if (g_atk < 1 || g_atk > 4 || BallBack(elem) || !brain::Parries(Now(), g_swingPress, g_swingBefore)) return false;
+    const float dx = at.x - feet.x, dz = at.z - feet.z, l = std::sqrt(dx * dx + dz * dz);
+    float fx = 0.f, fz = 1.f;
+    if (g_atk < 3 && l > 0.5f && Facing(fx, fz) && (dx * fx + dz * fz) / l < 0.2f) return false;
+    Ball* b = FindBall(elem);
+    if (!b) {   // a yeti's: the nearest one that throws, on the side it came from
+        game::Vec3 prev{};
+        for (int i = 0; i < 3; ++i) game::ReadF(elem + game::kElemPrev + 4 * i, (&prev.x)[i]);
+        uint8_t* who = nullptr;
+        float best = 6.f * 6.f;
+        game::ForEachElement([&](const game::Element& e) {
+            if (e.behaviour != 16 || (e.flags & 3)) return true;
+            const float ex = e.pos.x - prev.x, ey = e.pos.y - prev.y, ez = e.pos.z - prev.z, d = ex * ex + ey * ey + ez * ez;
+            if (d < best) { best = d; who = e.elem; }
+            return true;
+        });
+        g_balls.push_back({ elem, who, false, Now() });
+        b = &g_balls.back();
+    }
+    b->back = true;
+    b->at = Now();
+    game::WriteF(elem + game::kElemLife, 3.f);
+    game::WriteF(elem + game::kElemSpeed, 17.f);
+    for (int i = 0; i < 3; ++i) {   // until BallsFrame steers it: back the way it came
+        const float p = (&at.x)[i], c = i == 0 ? feet.x : i == 1 ? at.y : feet.z;
+        game::WriteF(elem + game::kElemPrev + 4 * i, p);
+        game::WriteF(elem + game::kElemTarget + 4 * i, p + (p - c) * 50.f);
+    }
+    game::SpawnPresentSparkle(at, 0);
+    game::SpawnPresentSparkle(at, 1);
+    audio::music::ArmPitch(1.7f);
+    game::PlaySound("Shoot_01", &at, 1.0f);
+    audio::music::DisarmPitch();
+    g_hitAt = Now();
+    g_lungeLeft = 0.f;
+    if (g_atkLogs < 40) { ++g_atkLogs; diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "snowball hit back%s", b->thrower ? "" : " (nobody to send it to)"); }
+    return true;
+}
+void BallsFrame() {
+    for (size_t i = 0; i < g_balls.size();) {
+        Ball& b = g_balls[i];
+        const auto drop = [&] { g_balls[i] = g_balls.back(); g_balls.pop_back(); };
+        if (!IsBall(b.ball) || Now() - b.at > 6.0) { drop(); continue; }
+        if (!b.back || !b.thrower) { ++i; continue; }
+        game::Element e{};
+        void* next = nullptr;
+        if (!game::ReadElement(b.thrower, e, next) || !e.type || !game::IsCreatureBehaviour(e.behaviour) || (e.flags & 3)) { b.thrower = nullptr; ++i; continue; }
+        game::Vec3 p{};
+        for (int k = 0; k < 3; ++k) game::ReadF(b.ball + game::kElemPos + 4 * k, (&p.x)[k]);
+        const game::Vec3 to{ e.pos.x, e.pos.y + 0.9f, e.pos.z };
+        const float dx = to.x - p.x, dy = to.y - p.y, dz = to.z - p.z;
+        if (dx * dx + dy * dy + dz * dz < 1.3f * 1.3f) {
+            uint8_t* who = b.thrower;
+            game::WriteF(b.ball + game::kElemLife, 0.f);   // the game takes it away
+            drop();
+            HitCreature(who, e.flags, to, 1);
+            creature_ai::Dizzy(who, brain::kSwingStagger);
+            Impact(to, true);
+            continue;
+        }
+        for (int k = 0; k < 3; ++k) {
+            game::WriteF(b.ball + game::kElemPrev + 4 * k, (&p.x)[k]);
+            game::WriteF(b.ball + game::kElemTarget + 4 * k, (&to.x)[k]);
+        }
+        ++i;
+    }
+}
+
 // v17.1 Adventure: a hit that cost a heart pushes Santa away from what hit him.
 void StartKnock(const game::Vec3& feet, const game::Vec3& from) {
     float dx = feet.x - from.x, dz = feet.z - from.z;
@@ -1380,6 +1463,10 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     if (StompDecide(type, enemyPos)) return 1;
     if (team::Protected()) return 1;
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
+    if (IsBall(elem)) {   // v26
+        game::Vec3 me{};
+        if (BallBack(elem) || (game::GetPos(me) && TryReturnBall(elem, { enemyPos[0], enemyPos[1], enemyPos[2] }, me))) return 1;
+    }
     if (creature_ai::Harmless(elem) || (!adventure::On() && adventure::Stunned(elem))) return 1;   // v20: staggered, or open after its strike
     {   // v24
         game::Vec3 me{};
@@ -1608,6 +1695,11 @@ void AttackHits() {
     const bool haveFacing = Facing(fx, fz);
     const float reach = adv::Reach(g_atk, AdvSack());
     game::ForEachElement([&](const game::Element& e) {
+        if (e.behaviour == game::kBehaviourBullet && !(e.flags & 3)) {   // v26
+            const float bx = e.pos.x - feet.x, bz = e.pos.z - feet.z;
+            if (bx * bx + bz * bz < (reach + 1.2f) * (reach + 1.2f) && std::fabs(e.pos.y - feet.y - 0.8f) < 1.8f) TryReturnBall(e.elem, e.pos, feet);
+            return true;
+        }
         if (!lock::IsTarget(e)) return true;
         float yoff = 0.f, rad = 0.5f;
         game::ReadF(e.type + game::kTypeSphereYOff, yoff);
@@ -1786,6 +1878,7 @@ void OnSchemeInput(uint32_t* out) {
     g_slideHeld = poundHeld;
     PushFrame();
     AttackFrame(attackHeld, airborne);
+    BallsFrame();
     g_guard = guardHeld && adventure::On() && !airborne && g_atk == 0 && !g_dodge && g_dash == DashState::None && g_exp == Exp::None;
     if (g_exp == Exp::Climb || g_exp == Exp::Catch) out[0] &= ~(2u | 4u);
     if (g_atk || g_guard || g_dodge || g_knockLeft > 0.f || lock::Held() || OnLedge() || Pounding() || g_exp == Exp::Slide) g_sprint.Stop();
@@ -1966,6 +2059,7 @@ AnimRequest GetAnimRequest() {
     return {};
 }
 
+void BallFrom(uint8_t* ball, uint8_t* thrower) { if (g_balls.size() < 64) g_balls.push_back({ ball, thrower, false, Now() }); }
 int Noise() {
     const double now = Now();
     if (g_dash != DashState::None || g_atk != 0 || g_sprint.k > 1.2f || (g_landAt >= 0.0 && now - g_landAt < 0.3)) return 3;

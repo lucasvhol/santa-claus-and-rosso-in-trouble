@@ -179,6 +179,20 @@ void Write(Slot& s, const brain::Out& o) {
         audio::music::DisarmPitch();
         break;
     }
+    case brain::Cue::Crouch:   // v26
+        game::SpawnPresentSparkle(head, 1);
+        audio::music::ArmPitch(1.25f);
+        game::PlaySound("Goblin_Idle", &head, 1.0f);
+        audio::music::DisarmPitch();
+        Log("%u leaps %.1f m, %+.1f m high", s.id, double(brain::HDist(s.b.pos, s.b.leapTo)), double(s.b.leapTo.y - s.b.pos.y));
+        break;
+    case brain::Cue::Aim:
+        game::SpawnPresentSparkle(head, 2);
+        game::SpawnPresentSparkle({ head.x, head.y + 0.4f, head.z }, 0);
+        audio::music::ArmPitch(1.5f);
+        game::PlaySound("Goblin_Idle", &head, 1.0f);
+        audio::music::DisarmPitch();
+        break;
     case brain::Cue::Wall:
         game::SpawnPresentSparkle(head, 0);
         audio::music::ArmPitch(0.5f);
@@ -189,6 +203,13 @@ void Write(Slot& s, const brain::Out& o) {
     case brain::Cue::GaveUp: Log("%u gives up", s.id); break;
     case brain::Cue::Home: Log("%u back on its path", s.id); break;
     default: break;
+    }
+    if (o.toss) {   // v26: the game's own snowball, aimed at where he is now
+        const V dir = brain::HDir(s.b.pos, g_santa);
+        const game::Vec3 from{ s.b.pos.x + dir.x * 0.5f, s.b.pos.y + 1.1f, s.b.pos.z + dir.z * 0.5f }, to{ g_santa.x, g_santa.y + 0.9f, g_santa.z };
+        uint8_t* ball = game::ThrowSnowball(from, to, brain::kBallSpeed);
+        if (ball) { moves::BallFrom(ball, s.elem); game::PlaySound("Shoot_01", &from, 1.0f); }
+        Log("%u throws from %.1f m, %+.1f m%s", s.id, double(brain::HDist(s.b.pos, g_santa)), double(g_santa.y - s.b.pos.y), ball ? "" : ": no snowball");
     }
     s.sent = o.drive && o.speed > 0.f && s.b.st == brain::St::Chase;
     if (s.sent) s.sentDir = brain::HDir(s.b.pos, o.target);
@@ -257,6 +278,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         g_rules.noise = held;
     }
     g_rules.sight = brain::SightOf(c.creature_sight);
+    g_rules.jump = (c.creature_reach & 1) != 0;
+    g_rules.toss = (c.creature_reach & 2) != 0 && game::CanThrowSnowball();
     g_rules.attackers = c.creature_attackers;
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
@@ -337,6 +360,14 @@ bool SwingParry(uint8_t* elem) {
     return true;
 }
 
+bool Dizzy(uint8_t* elem, float seconds) {
+    Slot* s = Find(elem);
+    if (!s || !s->b.engaged) return false;
+    brain::Stagger(s->b, g_santa, seconds, 0.6f, g_active);
+    if (s->b.st == brain::St::Stagger) s->b.open = g_rules.fierce;
+    return true;
+}
+
 bool Hit(uint8_t* elem) {
     Slot* s = Find(elem);
     if (s && Unmoved(elem)) return true;   // v24: only a parry stops it
@@ -356,7 +387,7 @@ bool Parry(uint8_t* elem) {
 }
 void HurtSanta(uint8_t* elem) {
     Slot* s = Find(elem);
-    if (!s || !s->b.engaged || s->b.st == brain::St::Return) return;
+    if (!s || !s->b.engaged || s->b.st == brain::St::Return || s->b.flying) return;
     brain::Set(s->b, brain::St::Recover, g_active);
     s->b.t = -0.5f;
 }

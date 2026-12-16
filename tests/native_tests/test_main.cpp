@@ -1515,12 +1515,93 @@ int TestCreatures() {
             CHECK(f.b.st != br::St::Stagger && !f.b.open);
         }
     }
+    {   // v26: Santa where it can't walk to. A ledge `high` above its floor from x = 5 on, after a gap of `gap`.
+        const auto run = [&](float high, float gap, bool jump, bool toss, float santaX, bool fierceStyle, float seconds, float roof, bool wallAhead, SimFoe& f, int& tosses, int& leaps) {
+            const auto height = [&](float x, float z, float& y) {
+                if (std::fabs(z) > 6.f || x < -12.f || x > 12.f) return false;
+                if (x > 5.f - gap && x < 5.f) return false;
+                y = x >= 5.f ? high : 0.f;
+                return true;
+            };
+            const auto rayB = [&](br::V a, br::V d, float len, float& dist) {
+                float y = 0.f;
+                if (d.y < -0.9f) { if (!height(a.x, a.z, y) || a.y < y) return 0; dist = a.y - y; return dist <= len ? 1 : 0; }
+                if (d.y > 0.9f) { if (roof > a.y && roof - a.y <= len) { dist = roof - a.y; return 1; } return 0; }
+                for (float k = 0.f; k <= len; k += 0.05f) {
+                    const br::V p{ a.x + d.x * k, a.y + d.y * k, a.z + d.z * k };
+                    if ((height(p.x, p.z, y) && p.y < y - 0.01f) || (wallAhead && p.x > 4.2f && p.x < 4.6f)) { dist = k; return 1; }
+                }
+                return 0;
+            };
+            br::Rules r;
+            r.jump = jump;
+            r.toss = toss;
+            r.fierce = fierceStyle;
+            active = most = 0;
+            tosses = leaps = 0;
+            float y = 0.f;
+            height(santaX, 0.f, y);
+            const br::V santa{ santaX, y, 0.f };
+            bool ok = true;
+            float lastToss = -99.f, aimAt = -99.f;
+            for (float t = 0.f; t < seconds; t += dt) {
+                f.GameStep(dt);
+                f.b.pos = f.pos;
+                const bool flew = f.b.flying;
+                const br::Out o = br::Tick(f.b, r, t < seconds * 0.6f ? santa : br::V{ -60.f, 0.f, 0.f }, reach, f.walk, f.prev, f.target, f.speed, active, dt);
+                if (o.place) f.pos = o.at;
+                if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+                else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
+                if (o.cue == br::Cue::Aim) aimAt = t;
+                if (o.cue == br::Cue::Crouch) ++leaps;
+                if (o.toss) { ++tosses; ok = ok && f.b.los && t - aimAt > br::kTossWarn - 0.05f && t - lastToss > br::TossRest(fierceStyle) - 0.05f; lastToss = t; }
+                if (!f.b.flying && !flew) ok = ok && height(f.pos.x, f.pos.z, y) && std::fabs(f.pos.y - y) < 0.72f;   // always on a floor
+                br::Probe(f.b, t < seconds * 0.6f ? santa : br::V{ -60.f, 0.f, 0.f }, r.sight, rayB);
+                most = std::max(most, active);
+            }
+            return ok && most <= 1 && active == 0 && std::fabs(f.pos.z) < 0.01f && std::fabs(f.pos.y) < 0.01f && f.pos.x > -2.01f && f.pos.x < 2.01f;   // and home again
+        };
+        int tosses = 0, leaps = 0;
+        for (int style = 0; style < 2; ++style) {
+            for (float high : { 1.f, 1.6f, 2.4f }) {            // up to him, down again, home
+                SimFoe f = make(0.f, 1.9f);
+                CHECK(run(high, 0.f, true, true, 8.f, style == 1, 40.f, 99.f, false, f, tosses, leaps) && leaps >= 1);
+            }
+            for (float high : { 3.2f, 4.5f }) {                 // too high: it throws, with its pauses
+                SimFoe f = make(0.f, 1.9f);
+                CHECK(run(high, 0.f, true, true, 5.6f, style == 1, 40.f, 99.f, false, f, tosses, leaps) && leaps == 0 && tosses >= (style ? 6 : 4) && tosses <= 10);
+            }
+            SimFoe f = make(0.f, 1.9f);
+            CHECK(run(0.f, 2.5f, true, false, 8.f, style == 1, 40.f, 99.f, false, f, tosses, leaps) && leaps >= 1 && tosses == 0);   // over a gap
+        }
+        SimFoe a = make(0.f, 1.9f), b = make(0.f, 1.9f), c = make(0.f, 1.9f), d = make(0.f, 1.9f), e = make(0.f, 1.9f);
+        CHECK(run(1.6f, 0.f, false, false, 8.f, false, 40.f, 99.f, false, a, tosses, leaps) && leaps == 0 && tosses == 0);     // Wait
+        CHECK(run(1.6f, 0.f, false, true, 8.f, false, 40.f, 99.f, false, b, tosses, leaps) && leaps == 0 && tosses >= 4);      // Throw
+        CHECK(run(1.6f, 0.f, true, false, 8.f, false, 40.f, 2.2f, false, c, tosses, leaps) && leaps == 0);                     // no room under the roof
+        CHECK(run(0.f, 0.f, true, true, 8.f, false, 40.f, 99.f, true, d, tosses, leaps) && leaps == 0 && tosses == 0);         // a wall between
+        CHECK(run(0.f, 0.f, true, true, 4.f, false, 40.f, 99.f, false, e, tosses, leaps) && leaps == 0 && tosses == 0);        // level ground: just fights
+        {   // hit in the air: it lands first, then staggers
+            br::Body x;
+            int n = 0;
+            x.floorKnown = true;
+            br::Engage(x, {}, { 1.f, 0.f, 0.f }, 1.9f);
+            br::Set(x, br::St::Leap, n);
+            br::Fly(x, { 3.f, 2.f, 0.f });
+            br::Rules r;
+            br::TakeHit(x, false, { 4.f, 2.f, 0.f }, n);
+            CHECK(x.flying && x.st == br::St::Leap);
+            for (int i = 0; i < 120 && x.flying; ++i) br::Tick(x, r, { 4.f, 2.f, 0.f }, reach, 1.9f, x.pos, x.pos, 0.f, n, dt);
+            CHECK(!x.flying && x.st == br::St::Stagger && x.pos.x == 3.f && x.pos.y == 2.f);
+        }
+    }
     {   // v24: older files
         const auto file = [](int ai) { return scit::core::ParseConfigToml("[Gameplay]\ncreature_ai = " + std::to_string(ai) + "\n").config; };
         CHECK(file(0).creature_fight == 0 && file(1).creature_fight == 1 && file(1).creature_where == 0 && file(2).creature_fight == 1 && file(2).creature_where == 1);
         scit::core::ModConfig a;
         scit::core::presets::Apply(a, scit::core::presets::Find("Adventure"));
-        CHECK(a.creature_fight == 2 && a.creature_where == 0 && a.santa_dash_style == 0);
+        CHECK(a.creature_fight == 2 && a.creature_where == 0 && a.creature_reach == 3 && a.santa_dash_style == 0);
+        a.creature_reach = 1;
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config.creature_reach == 1);
     }
     // Settings: saved, reset by every preset, counted by the guard.
     scit::core::ModConfig c;

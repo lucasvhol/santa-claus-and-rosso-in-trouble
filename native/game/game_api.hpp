@@ -101,6 +101,8 @@ constexpr uint32_t kTypeBehaviour = 0x54;    // 6 present, 8 exit, 10 savepoint,
 constexpr uint32_t kBehaviourPresent = 6;
 constexpr uint32_t kBehaviourSavepoint = 10;
 constexpr uint32_t kBehaviourExit = 8;
+constexpr uint32_t kBehaviourBullet = 17;
+constexpr uint32_t kElemLife      = 0x70;    // s a snowball still has
 // Creatures (the exe's behaviour table at 0x2892F0): Enemy 9, EnemyWaylist 13, EnemyShooting 16, EnemyRollOver 18.
 inline bool IsCreatureBehaviour(uint32_t b) { return b == 9 || b == 13 || b == 16 || b == 18; }
 
@@ -150,6 +152,9 @@ bool GetVelocity(Vec3& v);
 bool SetVelocity(const Vec3& v);
 float MoveSpeed();                              // live MoveSpeed (fallback 6)
 float JumpForce();                              // live JumpForce (fallback 6.3)
+// v26: a snowball as the yetis throw it (0x4339D5). Null if it can't.
+bool CanThrowSnowball();
+uint8_t* ThrowSnowball(const Vec3& from, const Vec3& at, float speed);
 bool PlaySound(const char* name, const Vec3* pos, float volume);
 bool SpawnPresentSparkle(const Vec3& pos, int variant);   // a present's pickup effect (variant 0/1/2)
 void AllowDoubleJumpAgain();
