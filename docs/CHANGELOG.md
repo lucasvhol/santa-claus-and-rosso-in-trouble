@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — v29: the original colours in the Hard chapters
+
+- **Chapter colours** on the Screen page: Own (as before) or Original. Original leaves out everything a Hard or Remix
+  chapter changes about light, sky, fog and snowfall, so it looks like the original level it is based on. It shows
+  the next time a level starts. The Classic preset sets Original; the other presets leave it alone.
+
 ## Unreleased — v28: Hard chapters 2 to 5, and the chapter selection
 
 - **Sixteen new levels.** The Hard chapters are complete, each longer and busier than the one before:

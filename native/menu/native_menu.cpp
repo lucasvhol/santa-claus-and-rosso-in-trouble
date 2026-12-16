@@ -214,12 +214,13 @@ void ApplyPreset(core::ModConfig& c, int i) {
     else {
         if (c.game_mode) before.game_mode = c.game_mode;
         if (c.suit_colour) before.suit_colour = c.suit_colour;
+        if (was != 0 || c.chapter_tone) before.chapter_tone = c.chapter_tone;   // Classic turns it off by itself
         if (c.present_combo) before.present_combo = true;
         if (c.music_source) before.music_source = c.music_source;
         if (c.coop_style) before.coop_style = c.coop_style;
     }
     core::presets::Apply(c, i);
-    if (i > 0) c.game_mode = before.game_mode;
+    if (i > 0) { c.game_mode = before.game_mode; c.chapter_tone = before.chapter_tone; }
     if (i > core::presets::kClassicPlus) {
         c.suit_colour = before.suit_colour;
         c.present_combo = before.present_combo;
@@ -614,6 +615,8 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Choice(L"Texture filtering", { L"Original", L"2x", L"4x", L"8x", L"16x" },
                                       [&c] { return IndexOf(aniso, c.anisotropy); }, [&c](int i) { c.anisotropy = aniso[size_t(i)]; }),
                                L"Sharper ground and walls at a distance."));
+        pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
+                               L"The light, sky and fog of the Hard and Remix chapters. Shows when a level starts."));
         p.push_back(std::move(pg));
     }
     {

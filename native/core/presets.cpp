@@ -107,6 +107,7 @@ void Apply(ModConfig& c, int i) {
     if (i <= kClassicPlus) {   // the original game in everything else too
         c.music_source = 0;
         c.suit_colour = 0;
+        if (i == 0) c.chapter_tone = false;   // v29: Classic is the original look too; the others leave it. Not a difference: older files and new ones start with Own
         c.present_combo = false;
         c.coop_style = 0;      // v18: Standard co-op
     }

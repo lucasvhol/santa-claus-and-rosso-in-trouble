@@ -525,10 +525,16 @@ int TestAdventureV171() {
     namespace ps = scit::core::presets;
     ps::Apply(m, 0);   // Classic = the original game, the Fun group too
     CHECK(!m.pit_rescue && m.suit_colour == 0 && !m.present_combo && m.game_mode == 0 && ps::Detect(m) == 0);
+    CHECK(!m.chapter_tone);   // v29: the Hard chapters in the original colours
+    m.chapter_tone = true;
+    CHECK(ps::Detect(m) == 0);   // older settings files stay "Classic"
+    m.chapter_tone = false;
+    CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(m)).config.chapter_tone && scit::core::ParseConfigToml("").config.chapter_tone);
     m.suit_colour = 2;
     CHECK(ps::Detect(m) != 0);
     ps::Apply(m, 2);   // other styles leave the suit alone
     CHECK(m.suit_colour == 2 && ps::Detect(m) == 2);
+    CHECK(!m.chapter_tone);
     ps::Apply(m, 1);   // Classic + is the original game there too
     CHECK(m.suit_colour == 0 && ps::Detect(m) == 1);
     scit::core::ModConfig only;

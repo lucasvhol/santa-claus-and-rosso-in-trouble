@@ -349,7 +349,10 @@ bool InstallStaged() {
 
 // v12: the chapter's own look, merged into the four level .txt files in the slot (from the cache's copies,
 // so a theme edit in scit-hard-themes.ini shows the next time the chapter starts).
+int g_toneShown = -1;   // v29: what the files in the slot have: 1 the chapter's own look, 0 the original level's, -1 not known
 void ApplyHardTheme(int c) {
+    const bool own = core::PluginMain::Instance().GetConfig().chapter_tone;
+    g_toneShown = own;
     const scit::random::HardTheme t = scit::random::Theme(scit::random::HardChapterOf(c), GameDir());
     int n = 0;
     for (int l = 1; l <= 4; ++l) {
@@ -359,12 +362,12 @@ void ApplyHardTheme(int c) {
         if (in) ss << in.rdbuf();
         std::ofstream out(LevelsDir() + name, std::ios::binary | std::ios::trunc);
         if (!out) continue;
-        out << scit::random::ApplyTheme(ss.str(), t);
+        out << (own ? scit::random::ApplyTheme(ss.str(), t) : ss.str());
         ++n;
     }
     char nm[96] = "";
     WideCharToMultiByte(CP_UTF8, 0, t.name.c_str(), -1, nm, sizeof nm, nullptr, nullptr);
-    Log("Hard chapter %d look: %s (%d level files)", c, nm, n);
+    Log("Hard chapter %d look: %s (%d level files)", c, own ? nm : "original colours", n);
 }
 
 // v10: Hard chapter c from its cache (bin_win32\hard\<c>) into the episode-6 slot, by copy (the cache
@@ -455,6 +458,8 @@ void Frame(double now) {
         }
     }
     Watch(now);
+    // v29: the setting changed while a Hard chapter is in place: its next level start shows it.
+    if (g_current.hard && g_toneShown >= 0 && g_toneShown != int(core::PluginMain::Instance().GetConfig().chapter_tone)) ApplyHardTheme(g_current.hard);
     bool need = kRandomEnabled ? !g_ready : false;
     if (!kRandomEnabled) for (int c : HardIds()) need |= !g_hardReady[c];
     if (!g_proc && need && !g_noBuilder && g_fails < 3 && now >= g_retryAt) Launch(now);
