@@ -1,4 +1,5 @@
 #include "game/game_api.hpp"
+#include "diagnostics/logger.hpp"
 
 #include <windows.h>
 
@@ -107,7 +108,7 @@ float HudScale(float backbufferHeight) {
     static int logged = 0;
     if (h != logged) {
         logged = h;
-        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "hud", "interface %d x %d on a picture %.0f high: scale %.2f", int(r[2] - r[0]), h, double(backbufferHeight), double(k));
+        scit::diagnostics::Logger::Instance().Log(scit::diagnostics::LogLevel::Info, "hud", "interface %d x %d on a picture %.0f high: scale %.2f", int(r[2] - r[0]), h, double(backbufferHeight), double(k));
     }
     return k > 0.25f && k < 4.f ? k : 1.f;
 }
