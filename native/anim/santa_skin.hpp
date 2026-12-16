@@ -56,11 +56,18 @@ void WriteBone(Layout l, const Bone34& b, float* regs);
 // Returns how many pixels changed.
 size_t RecolourSuit(std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, float hueShift);
 
+// v22.2: polished boots: crisper leather, a soft shine on the toes, a dark sole with a clean edge. The mesh says which part
+// of the texture is boot and where on it. Returns how many pixels changed (0: the mesh is unreadable).
+size_t PolishBoots(std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, const std::string& crf);
+
 // ---- the mesh (checks) ----
 struct SkinPart {
     uint32_t vertices = 0, triangles = 0;
     std::vector<std::array<float, 3>> pos;
     std::vector<std::array<uint8_t, 4>> weight, bone;
+    std::vector<std::array<float, 3>> nrm;
+    std::vector<std::array<float, 2>> uv;      // 0..1
+    std::vector<uint16_t> index;
 };
 bool ParseSkinnedCrf(const std::string& crf, std::vector<SkinPart>& parts, std::string& why);
 // The skeleton chunk's 48 matrices (row-major 4x4, the parent slot [0][3] cleared to 0).

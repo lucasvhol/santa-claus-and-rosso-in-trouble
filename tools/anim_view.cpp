@@ -81,6 +81,8 @@ bool Load(const std::wstring& dir, Assets& a) {
     if (!scit::menu::PakReadFile(pak, "assets/santa_claus_jump_loop_01.caf", d) || !Decode(d, a.jump, err)) return false;
     if (!scit::menu::PakReadFile(pak, "assets/santa_claus_falling_loop_01.caf", d) || !Decode(d, a.fall, err)) return false;
     if (scit::menu::PakReadFile(tpak, "textures/santa_claus_01_c.dds", d)) scit::overlay::skin::DecodeDds(d, a.tex, a.tw, a.th);
+    if (getenv("BOOTS") && scit::menu::PakReadFile(pak, "assets/santa_claus_01.crf", d))   // v22.2: BOOTS=1, the polished boots
+        printf("boots: %zu pixels polished\n", scit::anim::skin::PolishBoots(a.tex, a.tw, a.th, d));
     float lo = 1e9f, hi = -1e9f;
     for (const Vert& v : a.model.v) { lo = std::min({ lo, v.u, v.v }); hi = std::max({ hi, v.u, v.v }); }
     printf("model: %zu vertices, %zu triangles, uv %.0f..%.0f, texture %ux%u\n", a.model.v.size(), a.model.ix.size() / 3, lo, hi, a.tw, a.th);
@@ -489,7 +491,7 @@ int main(int argc, char** argv) {
         const int cols = argc > 5 ? atoi(argv[5]) : 8;
         static const View views[] = { { 0, 18 }, { 180, 8 }, { 90, 8 } };   // the game's camera, from the front, from a side
         const int rows = getenv("LEGS") ? 1 : 3;
-        static const View side[] = { { 90, 5 } };
+        const View side[] = { { getenv("YAW") ? float(atof(getenv("YAW"))) : 90.f, getenv("YAW") ? 18.f : 5.f } };
         Image im = blank(cw * cols, ch * rows * int(shots.size()));
         for (size_t k = 0; k < shots.size(); ++k)
             for (int r = 0; r < rows; ++r)
