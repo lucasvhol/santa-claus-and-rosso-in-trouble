@@ -134,6 +134,7 @@ bool     g_hardOnly = false;          // v10: opened from the chapter select's "
 void*    g_hardDesk = nullptr;        // the chapter select's desk and argument, for starting episode 6
 int      g_hardArg = 0;
 void StartHardChapter(int c);
+void PlayMenuSound(int which);
 double   g_openedAt = 0;
 std::atomic<WORD> g_pad{ 0 };
 std::atomic<bool> g_hold{ false };          // the key that closed the window is still down
@@ -742,7 +743,7 @@ std::vector<Page> BuildPages() {
         static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
         namespace rc = gameplay::random_chapter;
         for (int ch = 1; ch <= 5; ++ch) {
-            Row r{ kHardNames[ch], [ch] { return rc::HardStatus(rc::HardId(ch)); }, [ch](int) { StartHardChapter(rc::HardId(ch)); } };
+            Row r{ kHardNames[ch], [ch] { return rc::HardId(ch) ? rc::HardStatus(rc::HardId(ch)) : std::wstring(L"Coming later"); }, [ch](int) { if (const int id = rc::HardId(ch)) StartHardChapter(id); else PlayMenuSound(4); } };
             r.action = true;
             r.dynLabel = [ch] { return std::wstring(L"Chapter ") + std::to_wstring(ch) + L": " + rc::HardThemeName(ch); };
             r.help = [ch, &c] {
@@ -754,7 +755,7 @@ std::vector<Page> BuildPages() {
             };
             pg.rows.push_back(r);
         }
-        Row which{ L"Levels", [&c] { return std::wstring(c.hard_new ? L"New" : L"Remix"); }, [&c](int) { c.hard_new = !c.hard_new; } };   // v27
+        Row which{ L"Levels", [&c] { return std::wstring(c.hard_new ? L"New" : L"Remix"); }, [&c](int) { c.hard_new = !c.hard_new; if (c.chapter_levels) c.chapter_levels = c.hard_new ? 1 : 2; } };   // v27
         which.help = [] { return std::wstring(L"New: levels of their own, with new paths. Chapters without them yet show Remix. Remix: the original levels, longer and harder."); };
         which.dynLabel = [&c] { return std::wstring(c.hard_new ? L"Levels: New" : L"Levels: Remix"); };
         pg.rows.push_back(which);
@@ -1137,9 +1138,10 @@ const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, 
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
-std::wstring LevelsRow(int which) { return which == 1 ? L"Levels: Hard" : which == 2 ? L"Levels: Remix" : L"Levels: Original"; }
+std::wstring LevelsRow(int which) { return which == 1 ? L"Levels: Hard" : which == 3 ? L"Levels: Hard 2" : which == 2 ? L"Levels: Remix" : L"Levels: Original"; }
 std::wstring ChapterRow(int id) {
     namespace rc = gameplay::random_chapter;
+    if (!id) return L"Coming later";   // v30: Hard 2 grows chapter by chapter
     const std::wstring s = rc::HardStatus(id);
     // Short, the row is narrow; picking a chapter that isn't ready says the rest.
     const bool soon = s.rfind(L"Preparing", 0) == 0 || s == L"Waiting";
@@ -1172,9 +1174,10 @@ void DressChapters(uint8_t* w) {
     put(5, kNewGameOurRow, LevelsRow(which));
     for (int i = 0; i < 5; ++i) {
         if (which) {
-            put(i, kNewGameChapter0 + i, ChapterRow(gameplay::random_chapter::HardId(i + 1)));
-            WinElem(w, kNewGameLock0 + i, 0, -1);
-            WinElem(w, kNewGameChapter0 + i, -1, 1);
+            const int id = gameplay::random_chapter::HardId(i + 1);
+            put(i, kNewGameChapter0 + i, ChapterRow(id));
+            WinElem(w, kNewGameLock0 + i, id ? 0 : 1, -1);
+            WinElem(w, kNewGameChapter0 + i, -1, id ? 1 : 0);
         } else if (fresh) {
             if (const std::wstring* s = GameString(uint32_t(6 + i))) put(i, kNewGameChapter0 + i, *s);
         }
@@ -1221,6 +1224,7 @@ bool __fastcall HookNewGameCmd(void* win, void* edx, int a, int cmd, int param) 
         g_pickHard = 0;
         if (Cfg().chapter_levels && !rc::RandomEnabled() && param >= 0 && param < 5) {
             const int id = rc::HardId(param + 1);
+            if (!id) { PlayMenuSound(4); return true; }
             if (rc::HardStatus(id) != L"Ready") {   // says why, and has it built next
                 rc::StartHard(id);
                 PlayMenuSound(4);
@@ -1394,12 +1398,13 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
     if (g_newGame && g_rowsWork && !gameplay::random_chapter::RandomEnabled()) {   // v28: the chapter selection itself
         auto& c = Cfg();
         if (cmd == kCmdRandomChapter) {
-            c.chapter_levels = (c.chapter_levels + 1) % 3;
-            if (c.chapter_levels) c.hard_new = c.chapter_levels == 1;
+            static constexpr int kNext[] = { 1, 3, 0, 2 };   // Original, Hard, Hard 2, Remix
+            c.chapter_levels = kNext[std::clamp(c.chapter_levels, 0, 3)];
+            if (c.chapter_levels) c.hard_new = c.chapter_levels != 2;
             DressChapters(g_newGame);
             PlayMenuSound(3);
             core::PluginMain::Instance().SaveConfig();
-            Log("Chapter selection: %s levels", c.chapter_levels == 1 ? "Hard" : c.chapter_levels == 2 ? "Remix" : "original");
+            Log("Chapter selection: %s levels", c.chapter_levels == 1 ? "Hard" : c.chapter_levels == 3 ? "Hard 2" : c.chapter_levels == 2 ? "Remix" : "original");
             return true;
         }
     }
@@ -1770,8 +1775,9 @@ std::vector<MenuText> AllTexts() {
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });
     out.push_back({ MenuText::Title, L"Hard chapters" });
-    for (int i = 0; i < 3; ++i) out.push_back({ MenuText::List, LevelsRow(i) });
-    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15 }) {
+    for (int i = 0; i < 4; ++i) out.push_back({ MenuText::List, LevelsRow(i) });
+    out.push_back({ MenuText::List, ChapterRow(0) });
+    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22 }) {
         out.push_back({ MenuText::List, gameplay::random_chapter::HardChapterName(id) + L" (failed)" });
         for (int l = 1; l <= 4; ++l) out.push_back({ MenuText::Title, gameplay::random_chapter::HardStageName(id, l) });
         out.push_back({ MenuText::Title, gameplay::random_chapter::HardChapterName(id) });

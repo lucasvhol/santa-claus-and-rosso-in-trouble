@@ -1759,15 +1759,19 @@ int TestRandomV9() {
         CHECK(sr::HardVersionOf(1) == sr::kHardVersion && sr::HardVersionOf(11) > 0 && sr::HardVersionOf(11) != sr::HardVersionOf(1));
         CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
         CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
-        for (int id = 11; id <= 15; ++id) {   // v28: all five are there, with a name and four level names each
+        CHECK(sr::HardExists(21) && sr::HardExists(22) && !sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
+        CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23).empty());
+        for (int id : { 11, 12, 13, 14, 15, 21, 22 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }
         CHECK(sr::HardChapterTitle(12) == "Frozen Wilds" && sr::HardChapterTitle(2).empty());
         CHECK(scit::core::ParseConfigToml("").config.chapter_levels == 0);
-        c.chapter_levels = 2;
-        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == 2);
-        for (int ch = 1; ch <= 5; ++ch) {   // every plan there is: no design problem left, the game's present counts
+        for (int which : { 2, 3 }) {
+            c.chapter_levels = which;
+            CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == which);
+        }
+        for (int ch : { 1, 2, 3, 4, 5, 21, 22 }) {   // every plan there is: no design problem left, the game's present counts
             const std::string plan = sr::BlueprintOf(ch);
             if (plan.empty()) continue;
             levelgen::Chapter built;
@@ -1778,6 +1782,7 @@ int TestRandomV9() {
             for (auto& r : reports) {
                 for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
                 CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
+                CHECK(!sr::IsHard2(ch) || (r.narrow >= 60 && r.nearby >= 50));   // v30: as narrow and as full as the originals
             }
         }
     }

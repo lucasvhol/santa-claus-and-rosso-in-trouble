@@ -3,18 +3,21 @@
 // the mod rebuilds a chapter whose version differs.
 //
 // v27: a Hard chapter goes by an id. 1-5 = Remix (the original levels made longer, BuildHardChapter),
-// 11-15 = New (levels of their own, blueprint.hpp). Folder, records and the co-op message all use the id.
+// 11-15 = New (levels of their own, blueprint.hpp), v30: 21-25 = Hard 2 (narrow ones in the originals' style). Folder, records and the co-op message all use the id.
 #include <string>
 
 namespace scit::random {
 constexpr int kHardVersion = 2;   // Remix: bump whenever BuildHardChapter's output changes (v12)
 constexpr int kPlanBuilder = 2;   // New: bump when BuildBlueprints or its light changes; a changed plan shows by itself
 
-constexpr int kNewHard = 10;
-constexpr int HardChapterOf(int id) { return id > kNewHard ? id - kNewHard : id; }
-constexpr bool IsNewHard(int id) { return id > kNewHard; }
+constexpr int kPlanBuilder2 = 1;  // the same for Hard 2: its look is made by blueprint_dress.inc
 
-bool HardExists(int id);               // 1-5, and 11-15 where there is a plan
+constexpr int kNewHard = 10, kHard2 = 20, kHardIds = 26;   // ids are below kHardIds
+constexpr int HardChapterOf(int id) { return id % 10; }
+constexpr bool IsNewHard(int id) { return id > kNewHard; }   // drawn as a plan: Hard and Hard 2
+constexpr bool IsHard2(int id) { return id > kHard2; }
+
+bool HardExists(int id);               // 1-5, and 11-15, 21-25 where there is a plan
 int HardVersionOf(int id);             // what chapter.txt must say (0: no such chapter)
 unsigned HardFingerprint();            // all of them in one number: both sides of a co-op game must have the same
 std::string HardChapterTitle(int id);  // "Moonlit Towers", "Frozen Wilds", ... (New only, else empty)

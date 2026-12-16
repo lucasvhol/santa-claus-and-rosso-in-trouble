@@ -49,8 +49,8 @@ struct BlueprintReport {
     std::string route;                       // the places of the shortest way (for the designer)
 };
 
-// The plans of a Hard chapter (four levels), or empty when it has none yet.
-std::string BlueprintOf(int chapter);
+// The plans of a Hard chapter (four levels) by its id (1-5 = 11-15), or empty when it has none yet.
+std::string BlueprintOf(int id);
 // Builds levels 601-604 from plans. False only when it can't be built; design mistakes are in the reports.
 bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, levelgen::Chapter& out,
                      std::vector<BlueprintReport>& reports, std::string& err);

@@ -584,7 +584,7 @@ private:
             tmp.clear();
             levelwalk::BoxesAt(e, i.r, i.r.a, false, tmp);
             solid.insert(solid.end(), tmp.begin(), tmp.end());
-            const bool still = n.rfind("Platform_", 0) == 0 || n.rfind("Tree_Top", 0) == 0 || (n.rfind("Stump", 0) == 0 && n != "Stump_End");
+            const bool still = n.rfind("Platform_", 0) == 0 || n.rfind("SnowPlat", 0) == 0 || n.rfind("Tree_Top", 0) == 0 || (n.rfind("Stump", 0) == 0 && n != "Stump_End");
             if (still && n != "Platform_Exit" && !i.side) spots.push_back(i.r.a);
         }
         for (const Cell& c : D.cells) if (c.family >= 0 && !c.side) spots.push_back({ c.x * kCell, c.family == kIce ? c.y - 0.2f : c.y, c.z * kCell });
@@ -806,6 +806,18 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
     }
     float last = -1.f;
     int exits = 0;
+    std::vector<Vec3> landings;
+    std::vector<int> island(g.Nodes().size(), -1);   // floor you can walk on without a jump (steps are 1 m): cutting its corners is no landing
+    for (size_t i = 0; i < island.size() && D.looks; ++i) {
+        if (island[i] >= 0) continue;
+        std::vector<size_t> todo{ i };
+        for (island[i] = int(i); !todo.empty();) {
+            const Rect& a = g.Nodes()[todo.back()].r;
+            todo.pop_back();
+            for (size_t j = 0; j < island.size(); ++j)
+                if (const Rect& b = g.Nodes()[j].r; island[j] < 0 && levelwalk::GapXZ(a, b) < 0.5f && std::fabs(a.y1 - b.y1) < 1.35f) { island[j] = int(i); todo.push_back(j); }
+        }
+    }
     for (size_t i = 0; i < lv.records.size(); ++i) {
         const Record& r = lv.records[i];
         const auto k = el.Of(r.element);
@@ -824,11 +836,17 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         }
         ++exits;
         rep.length = dist[size_t(n)];
-        int prev = -1;
+        int prev = -1, from = -1;
         for (int q : g.Route(start, n)) {
             const auto& node = g.Nodes()[size_t(q)];
             if (node.record == prev) continue;
             prev = node.record;
+            if (from >= 0) {   // v30: where the jumps of the way come down
+                const Rect &a = g.Nodes()[size_t(from)].r, &b = node.r;
+                const float x = std::clamp((a.x0 + a.x1) / 2, b.x0, b.x1), z = std::clamp((a.z0 + a.z1) / 2, b.z0, b.z1);
+                if (D.looks && island[size_t(from)] != island[size_t(q)]) landings.push_back({ x, b.y1, z });
+            }
+            from = q;
             rep.route += "(" + Cells((node.r.x0 + node.r.x1) * 0.5f, (node.r.z0 + node.r.z1) * 0.5f, node.r.y1) + ") ";
         }
     }
@@ -877,6 +895,10 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             const Record &ri = lv.records[size_t(i)], &rj = lv.records[size_t(j)];
             const bool column = std::fabs(ri.a.x - rj.a.x) < 0.1f && std::fabs(ri.a.z - rj.a.z) < 0.1f;
             if (column && (front[size_t(i)] || front[size_t(j)] || std::fabs(ri.a.y - rj.a.y) < 0.1f)) continue;   // a floor on its own wall, a trunk and its top
+            const std::string &ni = el.Get(ri.element).name, &nj = el.Get(rj.element).name;
+            if (column && ni.rfind("Tree", 0) == 0 && nj.rfind("Tree", 0) == 0) continue;   // a stacked trunk
+            if (ni.rfind("Stone_", 0) == 0 || nj.rfind("Stone_", 0) == 0 || ni.rfind("Mushroom_", 0) == 0 || nj.rfind("Mushroom_", 0) == 0) continue;   // half in the ground
+            if (ni.rfind("SnowPlat", 0) == 0 && nj.rfind("SnowPlat", 0) == 0) continue;       // slabs overlap, as in the game
             if (!told.insert({ i, j }).second) continue;
             say(el.Get(lv.records[size_t(i)].element).name + " at " + Cells(lv.records[size_t(i)].a) + " cuts into " + el.Get(lv.records[size_t(j)].element).name + " at " +
                 Cells(lv.records[size_t(j)].a));
@@ -895,6 +917,20 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         bool ok = true;
         for (size_t i = 0; i + 1 < pts.size(); ++i) for (int f = 0; f <= 10; ++f) ok = ok && floorAt(between(pts[i], pts[i + 1], 0.1f * float(f)));
         if (!ok) say(n + " walks on air at " + Cells(r.a));
+        if (!D.looks) continue;   // v30: room to get up again at a checkpoint, and to land
+        const auto away = [&](Vec3 p) {
+            float best = 1e9f;
+            for (size_t i = 0; i + 1 < pts.size(); ++i)
+                for (int f = 0; f <= 20; ++f)
+                    if (const Vec3 q = between(pts[i], pts[i + 1], 0.05f * float(f)); std::fabs(q.y - p.y) < 3.f) best = std::min(best, std::hypot(q.x - p.x, q.z - p.z));
+            return best;
+        };
+        bool stands = true;
+        for (const Vec3& p : pts) stands = stands && std::hypot(p.x - pts[0].x, p.z - pts[0].z) < 0.5f;
+        for (const Record& s : lv.records)
+            if (el.Of(s.element) == levelwalk::kSave && away(s.a) < (stands ? 4.f : 5.5f)) say(n + " at " + Cells(r.a) + " is " + std::to_string(int(away(s.a))) + " m from the checkpoint at " + Cells(s.a));
+        for (const Vec3& p : landings)
+            if (away(p) < 2.5f) say(n + " at " + Cells(r.a) + " is where a jump lands, at " + Cells(p));
     }
 }
 } // namespace
@@ -944,6 +980,8 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
             Dresser(S, D).Run();
             Backdrop(S, D);
             Style(S, D, rep);
+            if (rep.narrow < 60) rep.problems.push_back("only " + std::to_string(rep.narrow) + "% of the floor is narrow");
+            if (rep.nearby < 50) rep.problems.push_back("bare: " + std::to_string(rep.nearby) + " trees and houses near the way");
         } else Woods(S, D);
         const Source& base = S.src.at(D.like);
         Level lv;
@@ -1028,8 +1066,8 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
     return true;
 }
 
-std::string BlueprintOf(int chapter) {
-    static const std::vector<const char*> plans[5] = {
+std::string BlueprintOf(int id) {
+    static const std::vector<const char*> plans[7] = {
         {
 #include "random/blueprints/chapter1.inc"
         },
@@ -1045,45 +1083,53 @@ std::string BlueprintOf(int chapter) {
         {
 #include "random/blueprints/chapter5.inc"
         },
+        {
+#include "random/blueprints/forest.inc"
+        },
+        {
+#include "random/blueprints/town.inc"
+        },
     };
     std::string s;
-    if (chapter >= 1 && chapter <= 5) for (const char* p : plans[chapter - 1]) s += p;
+    const int c = HardChapterOf(id), at = IsHard2(id) ? 4 + c : c - 1;
+    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 7) for (const char* p : plans[at]) s += p;
     return s;
 }
 
-bool HardExists(int id) { return (id >= 1 && id <= 5) || (id >= kNewHard + 1 && id <= kNewHard + 5 && HardVersionOf(id) != 0); }
+bool HardExists(int id) { return id > 0 && id < kHardIds && HardVersionOf(id) != 0; }
 
 int HardVersionOf(int id) {
     if (id >= 1 && id <= 5) return kHardVersion;
-    if (id < kNewHard + 1 || id > kNewHard + 5) return 0;
-    static const std::array<int, 5> versions = [] {
-        std::array<int, 5> v{};
-        for (int c = 1; c <= 5; ++c) {
-            const std::string plan = BlueprintOf(c);
+    static const std::array<int, kHardIds> versions = [] {
+        std::array<int, kHardIds> v{};
+        for (int i = kNewHard + 1; i < kHardIds; ++i) {
+            const std::string plan = BlueprintOf(i);
             if (plan.empty()) continue;
-            uint32_t h = 2166136261u ^ uint32_t(kPlanBuilder);
+            uint32_t h = 2166136261u ^ uint32_t(IsHard2(i) ? 1000 * kPlanBuilder + kPlanBuilder2 : kPlanBuilder);
             for (unsigned char ch : plan) if (ch != '\r') h = (h ^ ch) * 16777619u;
-            v[size_t(c - 1)] = int(h & 0x7FFFFFFFu) | 1;
+            v[size_t(i)] = int(h & 0x7FFFFFFFu) | 1;
         }
         return v;
     }();
-    return versions[size_t(id - kNewHard - 1)];
+    return id > kNewHard && id < kHardIds ? versions[size_t(id)] : 0;
 }
 
 unsigned HardFingerprint() {
     uint32_t h = uint32_t(kHardVersion);
-    for (int c = 1; c <= 5; ++c) h = h * 16777619u ^ uint32_t(HardVersionOf(kNewHard + c));
+    for (int base : { kNewHard, kHard2 })
+        for (int c = 1; c <= 5; ++c) h = h * 16777619u ^ uint32_t(HardVersionOf(base + c));
     return h;
 }
 
 std::string HardChapterTitle(int id) {
-    static const char* const names[] = { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" };
-    return id > kNewHard && id <= kNewHard + 5 && HardExists(id) ? names[id - kNewHard - 1] : "";
+    static const char* const names[2][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
+                                             { "Whispering Woods", "Lantern Town", "", "", "" } };
+    return IsNewHard(id) && HardExists(id) ? names[IsHard2(id)][HardChapterOf(id) - 1] : "";
 }
 
 std::string HardLevelNames(int id) {
     std::string names;
-    std::istringstream in(IsNewHard(id) ? BlueprintOf(HardChapterOf(id)) : std::string());
+    std::istringstream in(IsNewHard(id) ? BlueprintOf(id) : std::string());
     for (std::string line; std::getline(in, line);) {
         if (line.rfind("level ", 0) != 0) continue;
         const size_t at = line.find(" name ");

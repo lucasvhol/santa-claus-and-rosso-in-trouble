@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — v30: Hard 2, narrow levels in the style of the originals
+
+- **Eight new levels**, in two chapters. At least 60% of their floor is one or two tiles wide, with trees, houses, fences and
+  lanterns close to the path. They keep the colours of the original levels.
+  - 1 **Whispering Woods**: The Winding Trail, The Ravine, The Maze of Firs, The Treetops
+  - 2 **Lantern Town**: Narrow Streets, Over the Roofs, The Canal, The Iron Walk
+- **The chapter selection** goes Levels: Original / Hard / Hard 2 / Remix. Chapters 3 to 5 of Hard 2 are locked until they are made.
+- The earlier Hard and Remix levels are unchanged, and records are kept apart.
+
 ## Unreleased — v29: the original colours in the Hard chapters
 
 - **Chapter colours** on the Screen page: Own (as before) or Original. Original leaves out everything a Hard or Remix

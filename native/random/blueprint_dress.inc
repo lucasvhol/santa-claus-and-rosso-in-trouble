@@ -124,9 +124,11 @@ struct Dresser {
         }
         return false;
     }
-    bool Free(const Rect& r, float more = 0.f) const {   // a footprint that stays off every way, at any height
-        for (const Foot& f : ways)
-            if (r.x0 < f.r.x1 + f.gap + more && r.x1 > f.r.x0 - f.gap - more && r.z0 < f.r.z1 + f.gap + more && r.z1 > f.r.z0 - f.gap - more) return false;
+    bool Free(const Rect& r, float more = 0.f, float top = 1e9f) const {   // a footprint that stays off every way, at any height; what ends well below may come closer
+        for (const Foot& f : ways) {
+            const float g = (top < f.r.y1 - 1.f ? std::min(f.gap, 0.3f) : f.gap) + more;
+            if (r.x0 < f.r.x1 + g && r.x1 > f.r.x0 - g && r.z0 < f.r.z1 + g && r.z1 > f.r.z0 - g) return false;
+        }
         return true;
     }
     bool Alone(const Rect& r) const {
@@ -172,6 +174,7 @@ struct Dresser {
         for (const Cell& c : D.cells) {
             if (c.family < 0 || !c.look || c.side || c.family == kIron) continue;
             const int m = Edges(c);
+            if (!m) continue;   // a single place to land on stays empty
             for (int s = 0; s < 4; ++s) {
                 if ((m >> s & 1) || Leads(c, s)) continue;
                 const bool alongX = s == 1 || s == 3;
@@ -211,7 +214,7 @@ struct Dresser {
         x = std::round(x);
         z = std::round(z);
         const Rect own = Around(x, z, h + 0.3f, y - 7.f, y + 12.f);
-        if (!Free(Around(x, z, h, 0, 0), 0.15f) || !Alone(own)) return false;
+        if (!Free(Around(x, z, h, 0, 0), 0.15f, solid ? 1e9f : y + 6.f) || !Alone(own)) return false;
         put.push_back(own);
         Add(solid ? kReal[kind] : kPaint[kind], { x, y, z }, turn);
         return true;
@@ -268,8 +271,8 @@ struct Dresser {
             const bool yard = look == 5;
             if (Unit() < (yard ? 0.22f : 0.6f))
                 for (int t = 0; t < 4; ++t) {
-                    const int kind = int(rng() % 3), turn = int(rng() & 3);
-                    const auto [x, z] = place(out + kHalf[kind] + 0.7f + 1.2f * Unit(), Between(-1.5f, 1.5f));
+                    const int dice = int(rng() % 12), kind = dice < 6 ? 0 : dice < 11 ? 1 : 2, turn = int(rng() & 3);   // few towers: they would stand in the camera's way
+                    const auto [x, z] = place(out + kHalf[kind] + (kind == 2 ? 3.f : 1.2f) + 1.2f * Unit(), Between(-1.5f, 1.5f));
                     if (House(x, z, y - Between(0.5f, 2.5f), kind, turn, true)) break;
                 }
             if (Unit() < (yard ? 0.6f : 0.25f)) tree(1.1f, 1.5f, 0.3f, 2.f, 2);
@@ -277,7 +280,7 @@ struct Dresser {
             break;
         }
         case 4:   // over the roofs: the town lies below
-            if (Unit() < 0.6f) painted(5.f, 5.f, 3.f, 6.5f, 9.5f);
+            for (int t = 0; t < 2; ++t) if (Unit() < 0.7f) painted(2.5f, 7.f, 4.f, 7.f, 9.5f);
             if (Unit() < 0.35f) painted(15.f, 9.f, 4.f, 8.f, 13.f);
             if (Unit() < 0.2f) {
                 auto [x, z] = place(out + 1.6f + 1.2f * Unit(), Between(-1, 1));
@@ -362,7 +365,7 @@ void Backdrop(const Stock& S, Draft& D) {
     scatter(D.trees, { { "DECO_Fir_Tree", 3.f, 3.f, 6.f }, { "DECO_Fir_Tree_Big", 4.5f, 3.f, 7.f }, { "DECO_Fir_Tree_Small", 2.3f, 3.f, 5.f } }, 3.f, 40.f, false);
 }
 
-// The two numbers the originals were measured by: floor only one or two tiles wide, and scenery within 10 m of a tile.
+// The two numbers the originals were measured by: floor only one or two tiles wide, and scenery within 10 m of the way.
 void Style(const Stock& S, const Draft& D, BlueprintReport& rep) {
     std::set<std::tuple<int, int, int>> at;
     for (const Cell& c : D.cells) if (c.family >= 0) at.insert(Dresser::Key(c.x, c.z, c.y));
@@ -381,7 +384,9 @@ void Style(const Stock& S, const Draft& D, BlueprintReport& rep) {
     for (const Item& i : D.items) {
         const std::string& e = S.el.Get(i.r.element).name;
         if (e.rfind("DECO_", 0) != 0 && e.rfind("House", 0) != 0 && e.rfind("Tree", 0) != 0 && e.rfind("Hill", 0) != 0) continue;
-        for (const Cell& c : D.cells)
-            if (c.family >= 0 && std::hypot(c.x * kCell - i.r.a.x, c.z * kCell - i.r.a.z) < 10.f) { ++rep.nearby; break; }
+        bool near = false;
+        for (const Cell& c : D.cells) if (c.family >= 0 && std::hypot(c.x * kCell - i.r.a.x, c.z * kCell - i.r.a.z) < 10.f) { near = true; break; }
+        for (size_t k = 0; k < D.items.size() && !near; ++k) near = D.items[k].look && std::hypot(D.items[k].r.a.x - i.r.a.x, D.items[k].r.a.z - i.r.a.z) < 10.f;
+        rep.nearby += near;
     }
 }

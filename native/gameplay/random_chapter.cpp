@@ -102,7 +102,7 @@ Info g_current;              // the chapter in bin_win32\levels
 std::string g_notice;
 double g_noticeUntil = 0.0;
 bool g_skipPending = false;
-bool g_hardReady[scit::random::kNewHard + 6] = {};   // v10: bin_win32\hard\<id> holds that chapter, current version
+bool g_hardReady[scit::random::kHardIds] = {};   // v10: bin_win32\hard\<id> holds that chapter, current version
 int g_building = 0;          // the Hard chapter being built (0: none / a Random chapter)
 int g_want = 0;              // a Hard chapter the player picked before it was ready: built first
 bool HardOk(int c) {
@@ -115,14 +115,14 @@ bool HardOk(int c) {
 const std::vector<int>& HardIds() {
     static const std::vector<int> ids = [] {
         std::vector<int> v;
-        for (int base : { scit::random::kNewHard, 0 })
+        for (int base : { scit::random::kHard2, scit::random::kNewHard, 0 })
             for (int c = 1; c <= 5; ++c) if (scit::random::HardExists(base + c)) v.push_back(base + c);
         return v;
     }();
     return ids;
 }
 std::string HardName(int id) {
-    return "Hard chapter " + std::to_string(scit::random::HardChapterOf(id)) + (scit::random::IsNewHard(id) ? " (New)" : " (Remix)");
+    return "Hard chapter " + std::to_string(scit::random::HardChapterOf(id)) + (scit::random::IsHard2(id) ? " (Hard 2)" : scit::random::IsNewHard(id) ? " (New)" : " (Remix)");
 }
 
 void Notify(const std::string& text, double seconds) {
@@ -351,8 +351,8 @@ bool InstallStaged() {
 // so a theme edit in scit-hard-themes.ini shows the next time the chapter starts).
 int g_toneShown = -1;   // v29: what the files in the slot have: 1 the chapter's own look, 0 the original level's, -1 not known
 void ApplyHardTheme(int c) {
-    const bool own = core::PluginMain::Instance().GetConfig().chapter_tone;
-    g_toneShown = own;
+    const bool tone = core::PluginMain::Instance().GetConfig().chapter_tone, own = tone && !scit::random::IsHard2(c);   // Hard 2 is in the originals' colours
+    g_toneShown = tone;
     const scit::random::HardTheme t = scit::random::Theme(scit::random::HardChapterOf(c), GameDir());
     int n = 0;
     for (int l = 1; l <= 4; ++l) {
@@ -505,7 +505,7 @@ bool StartHard(int c) {
     if (!scit::random::HardExists(c)) return false;
     if (g_hardReady[c]) {
         // The same chapter again: its files are in place already (same pages, same names).
-        if (g_current.hard == c && Exists(LevelsDir() + L"\\601.dat")) { ApplyHardTheme(c); Log("Hard chapter %d again", c); return true; }
+        if (g_current.hard == c && g_current.version == scit::random::HardVersionOf(c) && Exists(LevelsDir() + L"\\601.dat")) { ApplyHardTheme(c); Log("Hard chapter %d again", c); return true; }
         if (InstallHard(c)) return true;
         Notify(HardName(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
         return false;
@@ -554,6 +554,7 @@ std::wstring HardStageName(int id, int level) {
 }
 
 int HardId(int c) {
+    if (core::PluginMain::Instance().GetConfig().chapter_levels == 3) return scit::random::HardExists(scit::random::kHard2 + c) ? scit::random::kHard2 + c : 0;
     const int id = scit::random::kNewHard + c;
     return core::PluginMain::Instance().GetConfig().hard_new && scit::random::HardExists(id) ? id : c;
 }

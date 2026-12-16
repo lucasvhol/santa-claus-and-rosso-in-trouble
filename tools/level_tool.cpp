@@ -144,7 +144,7 @@ int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bo
     const auto t0 = std::chrono::steady_clock::now();
     if (plan) {   // v27: a chapter's plans (1-5) or a plan file; its design report
         std::string text;
-        if (strlen(plan) == 1) text = scit::random::BlueprintOf(atoi(plan));
+        if (strlen(plan) <= 2) text = scit::random::BlueprintOf(atoi(plan));
         else {
             std::ifstream f(plan, std::ios::binary);
             text.assign(std::istreambuf_iterator<char>(f), {});
@@ -155,6 +155,7 @@ int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bo
         for (auto& r : br) {
             printf("%d \"%s\": %d records (%d tiles, %d wall blocks), %d + %d + %d presents, %d creatures, %d checkpoints, %.0f m to the exit, %zu problems\n", r.number, r.name.c_str(),
                    r.records, r.tiles, r.walls, r.presents[0], r.presents[1], r.presents[2], r.creatures, r.saves, double(r.length), r.problems.size());
+            if (r.narrow >= 0) printf("   narrow floor %d%%, scenery near it %d\n", r.narrow, r.nearby);
             for (auto& p : r.problems) printf("   ! %s\n", p.c_str());
             if (getenv("ROUTE")) printf("   route %s\n", r.route.c_str());
         }
@@ -700,7 +701,8 @@ int View(const std::wstring& dir, const std::wstring& levelsDir, int n, const st
         if (!m) continue;
         if (camEnv) {
             static const struct { const char* part; float r, g, b; } kTints[] = {
-                { "_Ice", 0.55f, 0.85f, 1.f }, { "BuildWall", 0.72f, 0.42f, 0.36f }, { "Fir_Tree", 0.28f, 0.5f, 0.34f }, { "House", 0.8f, 0.62f, 0.45f }, { "Mover", 0.95f, 0.65f, 0.25f },
+                { "Fir_Tree", 0.28f, 0.5f, 0.34f }, { "Grass_to_Snow", 0.8f, 0.95f, 0.72f }, { "Grass_", 0.5f, 0.8f, 0.35f }, { "Stump", 0.62f, 0.45f, 0.3f }, { "Tree_", 0.62f, 0.45f, 0.3f }, { "Mushroom", 0.95f, 0.35f, 0.3f }, { "Kamin", 0.72f, 0.42f, 0.36f },
+                { "Ice", 0.55f, 0.85f, 1.f }, { "BuildWall", 0.72f, 0.42f, 0.36f }, { "House", 0.8f, 0.62f, 0.45f }, { "Mover", 0.95f, 0.65f, 0.25f },
                 { "Jumper", 1.f, 0.9f, 0.2f }, { "Trap", 0.95f, 0.4f, 0.9f }, { "Present_A", 0.75f, 0.35f, 1.f }, { "Present_B", 1.f, 0.85f, 0.1f }, { "Present_C", 0.2f, 1.f, 0.3f }, { "Exit", 0.2f, 1.f, 0.4f },
                 { "Waypoint", 0.3f, 1.f, 1.f }, { "Extralife", 1.f, 0.4f, 0.7f }, { "Fence", 0.6f, 0.4f, 0.25f }, { "Sign", 1.f, 0.7f, 0.4f }, { "Wintertroll", 1.f, 0.15f, 0.1f }, { "Yeti", 1.f, 0.15f, 0.1f },
                 { "Snowman", 1.f, 0.15f, 0.1f }, { "Raven", 1.f, 0.15f, 0.1f }, { "Fire", 1.f, 0.45f, 0.1f }, { "Ice_Prick", 0.4f, 0.6f, 1.f }, { "Lantern", 1.f, 0.9f, 0.5f } };

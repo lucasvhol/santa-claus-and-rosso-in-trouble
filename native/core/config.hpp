@@ -119,7 +119,7 @@ struct ModConfig {
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
-    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix
+    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30)
     bool chapter_tone = true;      // v29: Hard and Remix chapters have their own light, sky, fog and snowfall (false: the original level's)
     bool hard_new = true;          // v27: the Hard list shows the new levels (false: Remix, the original levels made longer)
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)

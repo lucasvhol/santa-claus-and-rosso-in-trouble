@@ -113,7 +113,7 @@ int wmain(int argc, wchar_t** argv) {
     const bool drawn = hard && scit::random::IsNewHard(hardChapter);
     if (drawn) {   // v27: levels of their own, from the plans
         std::vector<scit::random::BlueprintReport> br;
-        built = scit::random::BuildBlueprints(read, scit::random::BlueprintOf(scit::random::HardChapterOf(hardChapter)), ch, br, err);
+        built = scit::random::BuildBlueprints(read, scit::random::BlueprintOf(hardChapter), ch, br, err);
         if (!built) Log("new hard chapter failed: %s", err);
         for (auto& r : br) for (auto& p : r.problems) Log("%s", std::to_string(r.number) + ": " + p);
         seed = 0x27000000u + uint32_t(hardChapter) + 1;

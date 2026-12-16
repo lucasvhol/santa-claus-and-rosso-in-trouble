@@ -150,11 +150,15 @@ fronts below them, and for every record a lit donor of the same element, whose l
 with `fresh`: it computes all the light anew, because donors from different places would show as patches of brightness.
 The checks: checkpoints and the exit within 2.7 m up and 4.8 m across, presents reachable, 60 + 30 + 10 of them, no solids in
 each other, creatures on floors, and no checkpoint that the longest jumps can pass by. The native tests build every plan.
-Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New; the folder under `bin_win32\hard`, the records and
+Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New, 21-25 Hard 2 (v30; 21 and 22 exist); the folder under `bin_win32\hard`, the records and
 the co-op message carry it. A New chapter's version is a hash of its plan, so a changed plan is rebuilt by itself.
 v28: what is plain reach grows with the chapter (up 2.7 + 0.08 m, across 4.8 + 0.25 m for each). "too far" names the easiest
 missing jump, as if each one told were mended. Nothing to stand on above the start (0 0): the game may put Santa on top of it.
 A New level's `chapter.txt` has `route <NNN> <m>`, its shortest way, for the Time Attack time.
+v30: a plan with `look` lines is dressed by `blueprint_dress.inc`, from what stands on and beside each floor tile in the originals;
+plans without one are built as before. Extra checks for these: 60% of the floor narrow, 50 trees or houses within 10 m of the way,
+walking creatures 5.5 m and standing ones 4 m from a checkpoint, and 2.5 m from where a jump of the way comes down. A change to
+the dressing needs `kPlanBuilder2` raised, a change to the rest of the builder `kPlanBuilder`, or ready chapters stay as they are.
 Tools: `scit_level_tool plan <game> <chapter|file> <out|->`, `parts`, `dump`, and `view` with `CAM="yaw pitch"`.
 
 ## Texts and the chapter window (v28)
