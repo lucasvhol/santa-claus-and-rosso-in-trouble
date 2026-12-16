@@ -6,6 +6,7 @@
 #include "game/scene_ray.hpp"
 #include "gameplay/adventure.hpp"
 #include "gameplay/analog_move.hpp"
+#include "gameplay/creature_ai.hpp"
 #include "gameplay/lock_math.hpp"
 
 #include <windows.h>
@@ -120,7 +121,8 @@ void Watch(const game::Vec3& feet, uint8_t* elem) {
     g_cueOf = elem;
     g_seenAt = now;
     const bool stunned = adventure::Stunned(elem);
-    if (lockm::Danger(dist, g_closing, stunned)) g_dangerAt = now;
+    if (creature_ai::Managed(elem)) g_dangerAt = creature_ai::Danger(elem) ? now : -10.0;   // v20: it knows itself
+    else if (lockm::Danger(dist, g_closing, stunned)) g_dangerAt = now;
     else if (stunned) g_dangerAt = -10.0;
 }
 

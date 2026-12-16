@@ -342,7 +342,42 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(HelpFn(AdvCovers(c, &core::AdvParts::dash, Toggle(L"Dash (RB/Shift)", c.dash_enabled)), [&c] {
             return std::wstring(AdvParts(c).dash ? L"Tap for a short dash, keep holding to sprint."
                                                  : L"A quick burst forward, on the ground and in the air."); }));
+        p.push_back(std::move(pg));
+    }
+
+    // -- Creatures (v20) --
+    {
+        Page pg{ L"Creatures", {} };
         pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
+        static const std::vector<int> ai = { 1, 2, 0 };
+        pg.rows.push_back(HelpFn(Choice(L"Aggressive", { L"In Adventure", L"Always", L"Off" }, [&c] { return IndexOf(ai, c.creature_ai); },
+                                        [&c](int i) { c.creature_ai = ai[size_t(i)]; }), [&c] {
+            return std::wstring(c.creature_ai == 0 ? L"Creatures keep to their own paths." :
+                                c.creature_ai == 1 ? L"In the Adventure mode the ones on foot chase Santa and strike after a warning."
+                                                   : L"In every mode the ones on foot chase Santa. Without hearts a touch costs a life."); }));
+        static const std::vector<float> speeds = { 1.f, 1.25f, 1.5f, 1.75f };
+        pg.rows.push_back(Help(Choice(L"Speed", { L"Original", L"1.25x", L"1.5x", L"1.75x" },
+                                      [&c] {
+                                          for (size_t i = 0; i < speeds.size(); ++i) if (std::fabs(c.creature_speed - speeds[i]) < 0.01f) return int(i);
+                                          return -1;
+                                      },
+                                      [&c](int i) { c.creature_speed = speeds[size_t(i)]; }),
+                               L"How fast creatures are, in every mode. Not in online co-op."));
+        static const std::vector<int> tough = { 0, 1, 2 };
+        pg.rows.push_back(Help(Choice(L"Toughness", { L"Original", L"+1 hit", L"+2 hits" }, [&c] { return IndexOf(tough, c.creature_tough); },
+                                      [&c](int i) { c.creature_tough = i; }),
+                               L"How many more hits it takes to defeat a creature, in every mode."));
+        const auto fights = [&c] { return c.creature_ai != 0; };
+        Row sight = Help(Choice(L"Sight", { L"Near (6 m)", L"Normal (9 m)", L"Far (13 m)" }, [&c] { return c.creature_sight; }, [&c](int i) { c.creature_sight = i; }),
+                         L"How far away aggressive creatures notice Santa.");
+        sight.visible = fights;
+        pg.rows.push_back(sight);
+        static const std::vector<int> count = { 1, 2, 0 };
+        Row many = Help(Choice(L"Attackers at once", { L"One", L"Two", L"All" }, [&c] { return IndexOf(count, c.creature_attackers); },
+                               [&c](int i) { c.creature_attackers = count[size_t(i)]; }),
+                        L"How many strike at the same time. The others wait a few steps away.");
+        many.visible = fights;
+        pg.rows.push_back(many);
         p.push_back(std::move(pg));
     }
 
@@ -637,15 +672,15 @@ std::vector<Category>& Categories() {
         std::vector<Category> v = {
             { L"Play style", L"Presets, game modes and restarting the level.", {} },
             { L"Moves", L"The Adventure moves for every mode, speed, dash and extra moves.", {} },
+            { L"Creatures", L"How they act, how fast and how tough they are.", {} },
             { L"Helpers", L"Gift finder, checkpoint travel and other help.", {} },
             { L"Fun", L"Suit colours and the present combo. Only for looks and laughs.", {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {} },
-            { L"Screen & HUD", L"Window, frame rate and what shows on screen.", {} },
-            { L"Sound", L"Soundtrack and volumes.", {} },
+            { L"Screen & sound", L"Window, frame rate, what shows on screen, soundtrack and volumes.", {} },
             { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Adventure moves", L"Moves", L"Extra moves" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD" }, { L"Sound" }, { L"Co-op", L"Co-op style" } };
+            { L"Play style" }, { L"Adventure moves", L"Moves", L"Extra moves" }, { L"Creatures" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)

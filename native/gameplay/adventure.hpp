@@ -16,8 +16,9 @@ bool On();                                  // the mode is played right now
 // Something that hurts touched Santa (the game's hit test said yes). True = no death; `knock` is set when he
 // is to be pushed back (a heart was lost). `source` = the element's position.
 bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3& source, bool dashing, bool& knock);
-// A creature was hit: true = defeated (the caller marks it), false = it is stunned and stays.
-bool Strike(uint8_t* elem, uint32_t behaviour, const game::Vec3& at, int damage);
+// A creature was hit, in any mode: true = defeated (the caller marks it), false = it is stunned and stays. How many
+// hits it takes: brain::Hits (creature_brain.hpp).
+bool Strike(uint8_t* elem, const game::Vec3& at, int damage);
 void Stun(uint8_t* elem, double seconds);   // v17.2: it can't hurt Santa for a moment
 bool Stunned(uint8_t* elem);
 void HitsLeft(uint8_t* elem, int& left, int& total);

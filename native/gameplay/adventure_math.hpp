@@ -101,10 +101,6 @@ struct Hearts {
     }
 };
 
-// Hits a creature takes, by the game's behaviour: the plain walker 1, the ones on a path and the shooters 2,
-// the ones that roll over Santa 3.
-inline int CreatureHits(uint32_t behaviour) { return behaviour == 18 ? 3 : behaviour == 13 || behaviour == 16 ? 2 : 1; }
-
 // A defeated creature leaves a heart about one time in four.
 inline bool DropsHeart(uint32_t& seed) {
     seed = seed * 1664525u + 1013904223u;

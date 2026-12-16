@@ -81,6 +81,10 @@ void Apply(ModConfig& c, int i) {
     c.experimental = s.hop || s.wall || s.pound || s.superBounce || s.glide || s.lowGravity || s.ledge || s.slide || s.wallRun || s.sack;
     c.santa_anims = i != 0;   // v19; not part of what makes a style (see Detect)
     c.adv_analog = c.adv_dash = c.adv_ledge = c.adv_sack = true;   // v19.4: the whole set again
+    c.creature_ai = 1;   // v20: their own behaviour outside the Adventure mode
+    c.creature_speed = 1.f;
+    c.creature_sight = c.creature_attackers = 1;
+    c.creature_tough = 0;
     // Classic is the original game in every way: tank controls, the game's soundtrack.
     if (i == 0) {
         c.free_move = false;
@@ -108,6 +112,7 @@ int Detect(const ModConfig& c) {
             (exp && c.exp_super_bounce) == s.superBounce && (exp && c.exp_glide) == s.glide &&
             (exp ? c.exp_low_gravity : 0) == s.lowGravity && (exp && c.exp_ledge_grab) == s.ledge && (exp && c.exp_slide) == s.slide &&
             (exp && c.exp_wall_run) == s.wallRun && (exp && c.exp_sack_attack) == s.sack &&
+            c.creature_ai != 2 && Eq(c.creature_speed, 1.f) && c.creature_tough == 0 &&   // v20
             (i != 0 || (!c.free_move && c.game_mode == 0 && c.suit_colour == 0 && !c.present_combo && c.coop_style == 0 &&
                         (c.adventure_moves || !c.santa_anims)));   // v19.2: "Classic + Adventure moves" comes with the animations
         if (match) return i;

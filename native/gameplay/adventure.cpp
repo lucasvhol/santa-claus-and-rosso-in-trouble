@@ -5,6 +5,7 @@
 #include "diagnostics/logger.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/coop.hpp"
+#include "gameplay/creature_brain.hpp"
 #include "gameplay/moves.hpp"
 
 #include <windows.h>
@@ -60,6 +61,13 @@ bool g_scanned = false;
 
 void Note(const char* text) { g_note = text; g_noteAt = Now(); }
 
+int HitsOf(const uint8_t* elem) {
+    void* type = nullptr;
+    uint32_t id = 0;
+    if (!game::ReadPtr(elem + game::kElemType, type) || !type || !game::ReadU32(static_cast<uint8_t*>(type) + game::kTypeId, id)) return 1;
+    return brain::Hits(id, On(), core::PluginMain::Instance().GetConfig().creature_tough);
+}
+
 void Scan() {
     g_pieces.clear();
     std::vector<uint8_t*> elems;
@@ -96,14 +104,15 @@ bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3&, bool dashi
     return true;
 }
 
-bool Strike(uint8_t* elem, uint32_t behaviour, const game::Vec3& at, int damage) {
+bool Strike(uint8_t* elem, const game::Vec3& at, int damage) {
     Foe& f = g_foes[elem];
-    f.hits += damage;
-    if (f.hits < adv::CreatureHits(behaviour)) {
+    f.hits += On() ? damage : damage >= 3 ? 2 : 1;   // outside Adventure one hit is one hit (a ground pound two)
+    if (f.hits < HitsOf(elem)) {
         f.stunUntil = Now() + adv::kStun;
         return false;
     }
     g_foes.erase(elem);
+    if (!On()) return true;
     if (!g_seed) g_seed = GetTickCount() | 1u;
     if (adv::DropsHeart(g_seed) && g_hearts.Heal()) {
         Note("+1 heart");
@@ -126,7 +135,7 @@ void HitsLeft(uint8_t* elem, int& left, int& total) {
     void* next = nullptr;
     left = total = 0;
     if (!elem || !game::ReadElement(elem, e, next) || !e.type) return;
-    total = adv::CreatureHits(e.behaviour);
+    total = HitsOf(elem);
     const auto it = g_foes.find(elem);
     left = total - (it != g_foes.end() ? it->second.hits : 0);
 }
@@ -153,14 +162,14 @@ void Frame(bool newLevel, int episode, int level) {
         g_wasDead = false;
         g_protectUntil = 0.0;
     }
-    if (!On()) return;
-    if (!g_scanned) Scan();
+    if (On() && !g_scanned) Scan();
     float death = -1.f;
     uint8_t* pl = game::Player();
     const bool dead = pl && game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f;
-    if (dead) g_hearts.now = 0;
+    if (dead && On()) g_hearts.now = 0;
     if (!dead && g_wasDead) { g_hearts.Refill(); g_foes.clear(); g_protectUntil = Now() + adv::kProtect; }
     g_wasDead = dead;
+    if (!On()) return;
     for (const Piece& p : g_pieces) {
         uint32_t flags = 0;
         if (!game::ReadU32(p.elem + game::kElemFlags, flags) || !(flags & 1) || !g_taken.insert(p.key).second) continue;

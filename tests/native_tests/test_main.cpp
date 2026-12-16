@@ -2,6 +2,7 @@
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
 #include "gameplay/adventure_math.hpp"
+#include "gameplay/creature_brain.hpp"
 #include "gameplay/lock_math.hpp"
 #include "gameplay/team_math.hpp"
 #include "gameplay/modes.hpp"
@@ -474,7 +475,6 @@ int TestAdventureV171() {
     CHECK(!h.AddPiece() && !h.AddPiece() && !h.AddPiece() && h.AddPiece() && h.max == 4 && h.now == 4 && h.pieces == 0);
     for (int i = 0; i < 40; ++i) h.AddPiece();
     CHECK(h.max == a::kMaxHearts && h.pieces == 0);
-    CHECK(a::CreatureHits(9) == 1 && a::CreatureHits(13) == 2 && a::CreatureHits(16) == 2 && a::CreatureHits(18) == 3);
     uint32_t seed = 12345;
     int drops = 0;
     for (int i = 0; i < 4000; ++i) drops += a::DropsHeart(seed) ? 1 : 0;
@@ -1025,6 +1025,167 @@ int TestStylesV7() {
     return 0;
 }
 
+// v20: a creature in a made-up level, moved the way the game does it (0x42F910 and the waypoint picker at 0x433C3D).
+struct SimFoe {
+    scit::gameplay::brain::Body b;
+    scit::gameplay::brain::V pos, prev, target, way[2];
+    float speed = 0.f, walk = 1.9f;
+    int warns = 0, lunges = 0;
+    float warnedAt = -1.f;
+    scit::gameplay::brain::St last = scit::gameplay::brain::St::Patrol;
+    void GameStep(float dt) {
+        namespace br = scit::gameplay::brain;
+        const float dx = target.x - prev.x, dy = target.y - prev.y, dz = target.z - prev.z, l = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float ex = target.x - pos.x, ey = target.y - pos.y, ez = target.z - pos.z, left = std::sqrt(ex * ex + ey * ey + ez * ez);
+        if (l > 0.f) {
+            if (speed * dt > left) pos = target;
+            else pos = { pos.x + dx / l * speed * dt, pos.y + dy / l * speed * dt, pos.z + dz / l * speed * dt };
+        }
+        if (pos.x == target.x && pos.y == target.y && pos.z == target.z) {   // found by its exact place, as in the game
+            const int at = pos.x == way[0].x && pos.z == way[0].z ? 0 : pos.x == way[1].x && pos.z == way[1].z ? 1 : -1;
+            prev = pos;
+            target = way[(at + 1) % 2];
+            speed = walk;
+        }
+    }
+};
+int TestCreatures() {
+    namespace br = scit::gameplay::brain;
+    CHECK(br::Hits(1, true, 0) == 2 && br::Hits(2, true, 0) == 3 && br::Hits(14, true, 0) == 4 && br::Hits(367, true, 0) == 6);
+    CHECK(br::Hits(367, false, 0) == 1 && br::Hits(367, false, 2) == 3 && br::Hits(5, true, 1) == 3);
+    CHECK(br::Walker(2) && br::Walker(400) && !br::Walker(9) && !br::Walker(12) && !br::Walker(5) && !br::Walker(397));
+    CHECK(br::ChaseSpeed(1.2f) == 2.5f && std::fabs(br::ChaseSpeed(1.9f) - 2.66f) < 0.01f && br::ChaseSpeed(9.f) == 9.f && br::LungeSpeed(12.f) == 8.f);
+    CHECK(std::fabs(br::Yaw({ 0.f, 0.f, 1.f }) - 180.f) < 0.01f && std::fabs(br::Yaw({ 1.f, 0.f, 0.f }) - 90.f) < 0.01f);
+
+    // The floor: x -12 .. 12, z -6 .. 6, with a hole (x 3 .. 4) and a wall at z = 4.
+    bool hole = false, wall = false;
+    const auto floorAt = [&](float x, float z) { return std::fabs(x) <= 12.f && std::fabs(z) <= 6.f && !(hole && x > 3.f && x < 4.f); };
+    const auto ray = [&](br::V f, br::V d, float len, float& dist) {
+        if (d.y < -0.9f) { dist = f.y; return floorAt(f.x, f.z) && f.y >= 0.f && f.y <= len ? 1 : 0; }
+        if (wall && d.z > 0.01f && f.z < 4.f) { dist = (4.f - f.z) / d.z; if (dist <= len) return 1; }
+        return 0;
+    };
+    const float reach = 2.f, dt = 1.f / 60.f;
+    bool bad = false;
+    int active = 0, most = 0;
+    const auto make = [&](float z, float walk) {
+        SimFoe f;
+        f.way[0] = { -2.f, 0.f, z };
+        f.way[1] = { 2.f, 0.f, z };
+        f.pos = { 0.3f, 0.f, z };
+        f.prev = f.way[0];
+        f.target = f.way[1];
+        f.walk = f.speed = walk;
+        return f;
+    };
+    float clock = 0.f;
+    const auto step = [&](SimFoe& f, const br::Rules& r, br::V santa) {
+        f.GameStep(dt);
+        f.b.pos = f.pos;
+        const br::St before = f.b.st;
+        const br::Out o = br::Tick(f.b, r, santa, reach, f.walk, f.prev, f.target, f.speed, active, dt);
+        if (o.place) f.pos = o.at;
+        if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+        else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
+        if (o.cue == br::Cue::Warn) { ++f.warns; f.warnedAt = clock; }
+        if (f.b.st == br::St::Lunge && before != br::St::Lunge) {
+            ++f.lunges;
+            if (before != br::St::Windup || clock - f.warnedAt < br::kWindup - 0.05f) bad = true;   // never without its warning
+        }
+        if (!floorAt(f.pos.x, f.pos.z) || std::fabs(f.pos.y) > 0.01f || (wall && f.pos.z > 3.9f)) bad = true;
+        br::Probe(f.b, santa, r.sight, ray);
+        most = std::max(most, active);
+        clock += dt;
+    };
+    const auto onPath = [](const SimFoe& f) {
+        return !f.b.engaged && f.b.st == br::St::Patrol && std::fabs(f.pos.z - f.way[0].z) < 1e-4f && f.pos.x >= -2.f && f.pos.x <= 2.f && f.speed == f.walk;
+    };
+    br::Rules rules;
+    for (float walk : { 1.2f, 1.9f, 6.f, 12.f, 21.f }) {
+        SimFoe f = make(0.f, walk);
+        active = 0;
+        for (int i = 0; i < 900; ++i) step(f, rules, { 5.f, 0.f, 1.f });
+        CHECK(f.warns >= 2 && f.lunges >= 2 && f.b.engaged && active <= 1);          // noticed, chased, struck more than once
+        for (int i = 0; i < 1800; ++i) step(f, rules, { 40.f, 0.f, 0.f });            // he is gone: back to its own walk
+        CHECK(onPath(f) && active == 0);
+        bool ends[2] = {};
+        for (int i = 0; i < 900; ++i) { step(f, rules, { 40.f, 0.f, 0.f }); if (f.pos.x <= -1.5f) ends[0] = true; if (f.pos.x >= 1.5f) ends[1] = true; }
+        CHECK(onPath(f) && ends[0] && ends[1]);                                       // and walks it from end to end again
+        // Off: the same walk as without the mod, to the last bit.
+        SimFoe a = make(0.f, walk), b = a;
+        br::Rules off;
+        off.on = false;
+        for (int i = 0; i < 600; ++i) { step(a, off, { 3.f, 0.f, 0.f }); b.GameStep(dt); CHECK(a.pos.x == b.pos.x && a.pos.z == b.pos.z && a.speed == b.speed); }
+        // Turned off in the middle of a chase: it goes back by itself.
+        SimFoe g = make(0.f, walk);
+        for (int i = 0; i < 200; ++i) step(g, rules, { 6.f, 0.f, 2.f });
+        CHECK(g.b.engaged);
+        for (int i = 0; i < 1300; ++i) step(g, off, { 6.f, 0.f, 2.f });
+        CHECK(onPath(g) && active == 0);
+        // Santa died: at once.
+        SimFoe h = make(0.f, walk);
+        for (int i = 0; i < 200; ++i) step(h, rules, { 6.f, 0.f, 2.f });
+        const br::Out home = br::Home(h.b, active);
+        CHECK(home.place && home.restore && std::fabs(home.at.z) < 1e-4f && active == 0);
+    }
+    CHECK(!bad);
+    // A hole between them: it stops at the edge and gives up. A wall: the same.
+    for (int k = 0; k < 2; ++k) {
+        hole = k == 0;
+        wall = k == 1;
+        SimFoe f = make(k == 0 ? 0.f : 1.5f, 1.9f);
+        active = 0;
+        const br::V santa = k == 0 ? br::V{ 8.f, 0.f, 0.f } : br::V{ 0.f, 0.f, 5.6f };
+        for (int i = 0; i < 900; ++i) step(f, rules, santa);
+        CHECK(!bad && (k == 1 || f.pos.x <= 3.f) && f.lunges == 0);
+        if (k == 1) CHECK(!f.b.engaged);                                              // it never saw him through the wall
+    }
+    hole = wall = false;
+    // Santa running around at random near edges and the hole: it never leaves the floor.
+    hole = true;
+    uint32_t seed = 7;
+    const auto rnd = [&](float lo, float hi) { seed = seed * 1664525u + 1013904223u; return lo + (hi - lo) * float((seed >> 8) & 0xFFFF) / 65535.f; };
+    for (int run = 0; run < 12; ++run) {
+        SimFoe f = make(run % 3 == 0 ? 5.5f : run % 3 == 1 ? -5.5f : 0.f, run % 2 ? 1.9f : 6.f);
+        active = 0;
+        br::V santa{ 0.f, 0.f, 0.f };
+        for (int i = 0; i < 3000; ++i) {
+            if (i % 90 == 0) santa = { rnd(-11.f, 11.f), 0.f, rnd(-5.5f, 5.5f) };
+            if (i % 401 == 400 && br::Engage(f.b, f.prev, f.target, f.speed)) br::Stagger(f.b, santa, br::kHitStagger, 1.2f, active);
+            step(f, rules, santa);
+        }
+        CHECK(!bad);
+    }
+    hole = false;
+    // Attackers at once.
+    for (int limit : { 1, 2, 0 }) {
+        SimFoe f[4] = { make(0.f, 1.9f), make(1.f, 1.9f), make(-1.f, 1.9f), make(2.f, 1.9f) };
+        active = most = 0;
+        rules.attackers = limit;
+        for (int i = 0; i < 1200; ++i) for (SimFoe& s : f) step(s, rules, { 5.f, 0.f, 0.5f });
+        CHECK(!bad);
+        CHECK(limit == 0 ? most == 4 : most == limit);
+    }
+    // Settings: saved, reset by every preset, counted by the guard.
+    scit::core::ModConfig c;
+    CHECK(c.creature_ai == 1 && c.creature_speed == 1.f && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0);
+    c.creature_ai = 2; c.creature_speed = 1.75f; c.creature_sight = 2; c.creature_attackers = 0; c.creature_tough = 2;
+    c = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+    CHECK(c.creature_ai == 2 && std::fabs(c.creature_speed - 1.75f) < 0.001f && c.creature_sight == 2 && c.creature_attackers == 0 && c.creature_tough == 2);
+    scit::core::presets::Apply(c, 0);
+    CHECK(c.creature_ai == 1 && c.creature_speed == 1.f && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0);
+    CHECK(scit::core::presets::Detect(c) == 0);
+    for (int k = 0; k < 3; ++k) {
+        scit::core::ModConfig g;
+        scit::core::presets::Apply(g, 0);
+        g.gameplay_enabled = false;
+        CHECK(scit::core::EvaluateLeaderboardCompatibility(g).leaderboard_compatible);
+        if (k == 0) g.creature_ai = 2; else if (k == 1) g.creature_speed = 1.25f; else g.creature_tough = 1;
+        CHECK(!scit::core::EvaluateLeaderboardCompatibility(g).leaderboard_compatible && scit::core::presets::Detect(g) != 0);
+    }
+    return 0;
+}
+
 // v8: game modes (ranks, route targets, records order, config, presets).
 int TestModesV8() {
     namespace mm = scit::gameplay::modemath;
@@ -1445,6 +1606,7 @@ int main() {
     if (TestMoveClips() != 0) return 1;
     if (TestStylesV7() != 0) return 1;
     if (TestModesV8() != 0) return 1;
+    if (TestCreatures() != 0) return 1;
     if (TestRandomV9() != 0) return 1;
     if (TestHardThemesV12() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);

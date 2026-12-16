@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — v20: creatures that fight back
+
+- New Mod Options group **Creatures** (Bounce kills moved there). To make room, Sound is now a page of "Screen & sound".
+  - **Aggressive** (In Adventure / Always / Off): creatures on foot (trolls, little yetis, hedgehogs, walking penguins, polar
+    bears) notice Santa, chase him, warn with a sparkle and a growl, and lunge. Stepping aside leaves them open for a moment.
+    They stay near their own path, never step off a floor, and walk back when he is gone. A guard at the right moment
+    staggers them (Adventure).
+  - **Speed** (Original to 1.75x) and **Toughness** (+1 or +2 hits) for creatures in every mode. Trolls and snowmen that may
+    stand on moving platforms keep their speed.
+  - **Sight** and **Attackers at once** for the aggressive ones.
+- Adventure: hits by kind instead of by path: hedgehog, penguin, snowman, raven and throwing yeti 2, troll and little yeti 3,
+  polar bear 4, big troll 6.
+- The lock-on pointer turns red when an aggressive creature really is about to strike.
+- Aggressive and Speed are off in online co-op. Classic and the other presets set everything back, and changes count for the
+  leaderboard guard.
+
 ## Unreleased — v19.4: the dash really fixed, Adventure moves part by part, a lock-on pointer
 
 - Fixed: on a controller a dash on the ground was also a jump, which ended it after 0.03 s. The game itself jumps with A, B,

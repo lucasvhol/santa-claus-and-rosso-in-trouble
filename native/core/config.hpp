@@ -89,6 +89,12 @@ struct ModConfig {
     bool adventure_moves = false;  // v19.2: the Adventure mode's movement, dash, ledges and sack in every mode
     // v19.4: the parts of that set, each with its own switch (only looked at while it is on).
     bool adv_analog = true, adv_dash = true, adv_ledge = true, adv_sack = true;
+    // v20 creatures (Creatures page).
+    int creature_ai = 1;           // 0 their own paths, 1 aggressive in Adventure, 2 in every mode
+    float creature_speed = 1.0f;   // 1 .. 1.75 x, every mode
+    int creature_sight = 1;        // 0 near, 1 normal, 2 far
+    int creature_attackers = 1;    // at once: 1, 2, 0 = all
+    int creature_tough = 0;        // more hits to defeat one, 0 .. 2
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
     // Experimental moves (Experimental page). Nothing below runs unless `experimental` is on.
     bool experimental = false;

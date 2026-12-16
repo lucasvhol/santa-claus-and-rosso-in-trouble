@@ -229,6 +229,17 @@ special idles), +0xA98 counts down to idling, +0xA9C / +0xAA0 time the special i
 A clip lent to table entry 5 during the call is therefore started, blended and left again by the game itself; the entry
 is put back right after the call. Start (0x4897C0) blends exactly two clips, so quick changes in a row would pop.
 
+## Creature types and waypoints (v20)
+- Type (ctor 0x436D50): id +0x38, name +0x3C (std::string), behaviour +0x54, jump height +0x80, animations vector +0xE4 (0x24
+  each: clip id +0, rate +0x1C), touch radii +0xF4 / +0xF8 with heights +0xFC / +0x100, speed +0x10C, turning speed +0x110.
+  Touching = distance to Santa's centre below radius + settings +0x9C.
+- Element: animated object +0x0C (its animator +0xB0 with the rate at +0x08, current clip +0xB4).
+- Direction is previous -> target, not where it stands -> target: steering means previous = its own position every frame.
+- Waypoint lists (behaviour 13, 0x433C21): on an exact match with the target the next point is looked up by exact place, and
+  speed +0x58 is copied from the type again. Grid walkers (9, 0x433781) take the waypoint within 4 m nearest to their yaw.
+- Rolling penguins (18) compare +0x58 with type +0x10C / +0x120 every frame and restart the clip when it differs: scale the
+  type, not only the creature.
+
 ## Jump buttons (v19.4)
 - The pad scheme (0x42B740) jumps on any of four buttons, table at 0x6901F8: 0xC, 0xD, 0x10, 0x11. The game's numbering
   (table at 0x689180, pairs of number and XInput mask) makes those A, B, LB and RB.

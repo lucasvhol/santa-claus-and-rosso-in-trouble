@@ -269,6 +269,11 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "adv_dash") res.config.adv_dash = ParseBool(val, &ok);
             else if (key == "adv_ledge") res.config.adv_ledge = ParseBool(val, &ok);
             else if (key == "adv_sack") res.config.adv_sack = ParseBool(val, &ok);
+            else if (key == "creature_ai") res.config.creature_ai = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_speed") res.config.creature_speed = std::clamp(ParseFloat(val, &ok), 1.0f, 1.75f);
+            else if (key == "creature_sight") res.config.creature_sight = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_attackers") res.config.creature_attackers = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_tough") res.config.creature_tough = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
             else if (key == "experimental") res.config.experimental = ParseBool(val, &ok);
             else if (key == "exp_bunny_hop") res.config.exp_bunny_hop = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -434,6 +439,11 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "adv_dash = " << (cfg.adv_dash ? "true" : "false") << "\n";
     out << "adv_ledge = " << (cfg.adv_ledge ? "true" : "false") << "\n";
     out << "adv_sack = " << (cfg.adv_sack ? "true" : "false") << "\n";
+    out << "creature_ai = " << cfg.creature_ai << "\n";
+    out << "creature_speed = " << cfg.creature_speed << "\n";
+    out << "creature_sight = " << cfg.creature_sight << "\n";
+    out << "creature_attackers = " << cfg.creature_attackers << "\n";
+    out << "creature_tough = " << cfg.creature_tough << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
     out << "experimental = " << (cfg.experimental ? "true" : "false") << "\n";
     out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";

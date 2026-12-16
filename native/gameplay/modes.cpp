@@ -9,6 +9,7 @@
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/ghost.hpp"
 #include "gameplay/coop.hpp"
+#include "gameplay/creature_ai.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
 #include "diagnostics/logger.hpp"
@@ -316,6 +317,7 @@ void Frame(const core::ModConfig& c, double dt) {
         g_levelPtr = nullptr;
         ghost::Clear();
         adventure::Leave();
+        creature_ai::Leave();
         fun::Frame(c, false, 0);
         // The results stay up a while if the game leaves the level for its own results screen.
         const bool keep = g_view.results && GetTickCount64() / 1000.0 - g_finishAt < 20.0;
@@ -349,6 +351,7 @@ void Frame(const core::ModConfig& c, double dt) {
     }
     Count(g_view.presents_total, g_view.presents_found, g_view.creatures_total, g_view.creatures_defeated);
     adventure::Frame(fresh, e, l);
+    creature_ai::Frame(fresh, game::Paused() || menu::IsOpen(), dt);
     fun::Frame(c, true, g_view.presents_found);
     const bool paused = game::Paused() || menu::IsOpen();
     if (!g_finished) {

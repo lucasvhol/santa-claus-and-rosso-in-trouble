@@ -9,6 +9,7 @@
 #include "anim/anim_data.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/adventure.hpp"
+#include "gameplay/creature_ai.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/pit_rescue.hpp"
 #include "gameplay/lock_math.hpp"
@@ -706,6 +707,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     };
     // v17.2 lock-on: the target, and a dodge asked for by the jump button.
     if (haveFeet) lock::Step(self);
+    creature_ai::Probe(self);   // v20
     g_sideSpeed = 0.f;
     float stickX = 0.f, stickZ = 0.f;
     analog::StickWorld(stickX, stickZ);
@@ -1215,15 +1217,12 @@ uint8_t* g_graceElem = nullptr;
 double g_graceUntil = 0.0;
 uint32_t g_stomps = 0;
 
-// A creature is hit: marked defeated, as the game marks a collected present. v17.1 Adventure: the tougher ones
-// take more and are only stunned until then. False = its memory couldn't be written.
+// A creature is hit: marked defeated, as the game marks a collected present. The ones that take more hits (Adventure,
+// v20 Toughness) are only stunned until then. False = its memory couldn't be written.
 bool HitCreature(uint8_t* elem, uint32_t flags, const game::Vec3& at, int damage) {
-    if (adventure::On()) {
-        void* type = nullptr;
-        uint32_t behaviour = 0;
-        if (!game::ReadPtr(elem + game::kElemType, type) || !type ||
-            !game::ReadU32(static_cast<uint8_t*>(type) + game::kTypeBehaviour, behaviour)) return false;
-        if (!adventure::Strike(elem, behaviour, at, damage)) return true;
+    if (!adventure::Strike(elem, at, damage)) {
+        creature_ai::Hit(elem);   // v20: a walker staggers back
+        return true;
     }
     return game::WriteU32(elem + game::kElemFlags, flags | 1u);
 }
@@ -1327,9 +1326,10 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     if (team::Down()) return 1;   // v18
     if (StompDecide(type, enemyPos)) return 1;
     if (team::Protected()) return 1;
+    uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
+    if (creature_ai::Harmless(elem) || (!adventure::On() && adventure::Stunned(elem))) return 1;   // v20: staggered, or open after its strike
     // v19.3: he strikes first. The creature a swing is aimed at can't hurt him until the swing is through.
-    if (g_aimElem && (g_atk == 1 || g_atk == 2 || g_atk == 4) && SwingTime() <= adv::HitTo(g_atk) &&
-        reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos == g_aimElem) return 1;
+    if (g_aimElem && (g_atk == 1 || g_atk == 2 || g_atk == 4) && SwingTime() <= adv::HitTo(g_atk) && elem == g_aimElem) return 1;
     game::Vec3 feet{};
     if (team::BubbleAllowed() && Playing() && game::GetPos(feet)) {
         game::Vec3 safe = feet;
@@ -1338,7 +1338,6 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
         if (team::Fell(safe, false, "a hit")) return 1;
     }
     if (!adventure::On() || !Playing() || !game::GetPos(feet)) return 0;
-    uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
     const game::Vec3 from{ enemyPos[0], enemyPos[1], enemyPos[2] };
     // v17.2 guard: the sack stops what comes from the front, a small push back.
     float gx = 0.f, gz = 1.f;
@@ -1348,7 +1347,7 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     const bool blockable = (tflags & (1u << 28)) || behaviour == 17;   // creatures and their snowballs (17 Bullet), not fire or spikes
     if (g_guard && blockable && Facing(gx, gz) && lockm::Blocks(gx, gz, from.x - feet.x, from.z - feet.z)) {
         if (adventure::Stunned(elem)) return 1;
-        adventure::Stun(elem, 0.8);
+        if (!creature_ai::Parry(elem)) adventure::Stun(elem, 0.8);
         g_knockX = -gx;
         g_knockZ = -gz;
         g_knockLeft = 0.08f;
@@ -1360,7 +1359,7 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     }
     bool knock = false;
     if (!adventure::Absorb(elem, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock)) return 0;
-    if (knock) StartKnock(feet, from);
+    if (knock) { StartKnock(feet, from); creature_ai::HurtSanta(elem); }
     return 1;
 }
 
@@ -1571,7 +1570,7 @@ void AttackHits() {
         g_lungeLeft = 0.f;
         Impact(at, g_atk >= 4);
         uint32_t after = 1;
-        if (game::ReadU32(e.elem + game::kElemFlags, after) && !(after & 1u) && hd > 0.05f) StartPush(e, dx / hd, dz / hd);
+        if (game::ReadU32(e.elem + game::kElemFlags, after) && !(after & 1u) && hd > 0.05f && !creature_ai::Managed(e.elem)) StartPush(e, dx / hd, dz / hd);
         if (g_atkLogs < 40) { ++g_atkLogs; diagnostics::Logger::Instance().Log(LogLevel::Info, "exp", "sack hit a creature (%.1f m)", double(hd)); }
         return true;
     });
