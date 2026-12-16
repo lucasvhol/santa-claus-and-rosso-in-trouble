@@ -736,6 +736,86 @@ int TestMoveClips() {
     CHECK(worst19 < 0.0134f);   // 2 cm
     for (int i = 0; i < santa_anim::kStCount; ++i) if (check(santa_anim::MakeStand(idle, bones, i), "stand")) return 1;
     if (check(santa_anim::MakeJump(walk, idle, bones), "jump") || check(santa_anim::MakeMove(santa_anim::kMvJump3, idle, bones), "flip")) return 1;
+    // v19.1: the ledge clips. Hanging, the hands stay on the edge; along it, each holds on while the body goes by.
+    {
+        size_t hand[2] = {};
+        for (size_t i = 0; i < bones.size(); ++i) { if (bones[i].name == "Bip01LHand") hand[0] = i; if (bones[i].name == "Bip01RHand") hand[1] = i; }
+        for (int i = 0; i < santa_anim::kLeCount; ++i) if (check(santa_anim::MakeLedge(walk, idle, bones, i), "ledge")) return 1;
+        const santa_anim::Clip hang = santa_anim::MakeLedge(walk, idle, bones, santa_anim::kLeHang), along = santa_anim::MakeLedge(walk, idle, bones, santa_anim::kLeShimmy);
+        float still = 0.f, slip = 0.f;
+        for (int s = 0; s < 2; ++s) {
+            const auto p0 = santa_anim::JointPositions(hang, bones, 0.f)[hand[s]];
+            CHECK(std::fabs(p0[1] * 1.5f - 1.55f) < 0.08f);          // at the edge, 1.55 m above his feet
+            for (int k = 1; k < 30; ++k) {
+                const auto p = santa_anim::JointPositions(hang, bones, float(k) / 30.f)[hand[s]];
+                for (int a = 0; a < 3; ++a) still = std::max(still, std::fabs(p[a] - p0[a]));
+            }
+            float x0 = 0.f;
+            for (int k = 0; k <= 10; ++k) {                          // holding: 60% of the cycle
+                const float held = 0.04f + 0.52f * float(k) / 10.f;
+                float u = held + (s ? 0.f : 0.5f);
+                u -= std::floor(u);
+                const float x = santa_anim::JointPositions(along, bones, u)[hand[s]][0] - santa_anim::kShimmyCycle / 1.5f * held;   // his right is -X
+                if (!k) x0 = x;
+                slip = std::max(slip, std::fabs(x - x0));
+            }
+        }
+        std::printf("  anim: hands on the edge move %.1f mm hanging, %.1f mm along it\n", double(still * 1500.f), double(slip * 1500.f));
+        CHECK(still < 0.0134f && slip < 0.0134f);                    // 2 cm
+    }
+    {   // v19.1: the Adventure dash, sprint, ledges and cues
+        namespace ad = scit::gameplay::adv;
+        namespace ex = scit::gameplay::exp;
+        for (float run : { 4.f, 6.f, 6.9f, 12.f }) CHECK(std::fabs(ad::DashTime(run * 2.2f) * run * 2.2f - 3.f) < 0.01f);
+        CHECK(ad::DashSafe(0.1f) && !ad::DashSafe(0.21f));
+        ad::Sprint sp;
+        const float dt = 1.f / 60.f;
+        sp.Step(true, true, false, dt);
+        CHECK(sp.k == 1.f);                                          // holding alone doesn't start it, a dash does
+        sp.Start();
+        for (int i = 0; i < 600; ++i) sp.Step(true, true, false, dt);
+        CHECK(sp.k == ad::kSprint);                                  // no limit
+        for (int i = 0; i < 30; ++i) sp.Step(false, true, true, dt);
+        CHECK(sp.k == ad::kSprint);                                  // a jump keeps it, also let go
+        for (int i = 0; i < 6; ++i) sp.Step(false, true, false, dt);
+        CHECK(sp.k < ad::kSprint && sp.k > 1.f);
+        for (int i = 0; i < 12; ++i) sp.Step(true, true, false, dt);
+        CHECK(sp.k == 1.f);                                          // ended: pressing again dashes first
+
+        ex::HangRule h;                                              // two control schemes, the idle one always says "no push"
+        h.Start(false);
+        bool climbed = false;
+        for (int i = 0; i < 200; ++i) climbed |= h.Climb(i % 2 == 0, true, float(i) / 120.f);
+        CHECK(!climbed);                                             // still holding on since the grab
+        for (int i = 0; i < 4; ++i) climbed |= h.Climb(false, true, 2.f);
+        CHECK(!climbed && h.Climb(true, false, 2.f));
+        h.Start(false);
+        for (int i = 0; i < 4; ++i) h.Climb(false, true, 0.05f);
+        CHECK(!h.Climb(true, false, 0.1f) && h.Climb(true, false, 0.25f));
+        h.Start(true);                                               // turned around at an edge: the stick must rest first
+        for (int i = 0; i < 10; ++i) h.Climb(false, false, 1.f);
+        CHECK(!h.Climb(true, false, 1.f));
+        for (int i = 0; i < 3; ++i) h.Climb(false, true, 1.f);
+        CHECK(h.Climb(true, false, 1.f));
+
+        CHECK(ex::ShimmyWay(0.1f, 0.9f) == 1 && ex::ShimmyWay(0.1f, -0.9f) == -1 && ex::ShimmyWay(0.9f, 0.5f) == 0 && ex::ShimmyWay(0.f, 0.3f) == 0);
+        CHECK(ex::EdgeGoesOn(5.f, 0.f, 1.f, 5.05f, 0.1f, 0.995f) && !ex::EdgeGoesOn(5.f, 0.f, 1.f, 5.3f, 0.f, 1.f) && !ex::EdgeGoesOn(5.f, 0.f, 1.f, 5.f, 1.f, 0.f));
+        CHECK(!ex::LowBlock(0.4f) && ex::LowBlock(0.5f) && ex::LowBlock(1.4f) && !ex::LowBlock(1.5f));
+        ex::Push pu;
+        int at = -1;
+        for (int i = 0; i < 30 && at < 0; ++i) if (pu.Step(true, dt)) at = i;
+        CHECK(at >= 13 && at <= 16);
+        pu.Step(false, dt);
+        CHECK(pu.t == 0.f);
+        CHECK(ex::CatchSpeed(2.f, 2.f, 6.f) && !ex::CatchSpeed(6.f, 1.f, 6.f) && !ex::CatchSpeed(2.f, 6.f, 6.f));   // about to run: never
+        namespace lk = scit::gameplay::lockm;
+        CHECK(lk::Danger(2.f, 1.f, false) && !lk::Danger(2.f, 1.f, true) && !lk::Danger(3.f, 1.f, false) && !lk::Danger(2.f, -1.f, false));
+
+        scit::core::ModConfig cc;
+        CHECK(cc.lock_cues);
+        cc.lock_cues = false;
+        CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(cc)).config.lock_cues);
+    }
     {
         namespace lo = scit::anim::loco;
         lo::Chooser ch;

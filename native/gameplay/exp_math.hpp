@@ -45,6 +45,49 @@ inline int LedgeKind(float height) {
     return height < 1.4f ? 1 : 2;
 }
 
+// v19.1 ledges. He hangs with his feet this far below the edge, this far from the wall.
+constexpr float kHangBelow = 1.55f, kHangGap = 0.42f;
+constexpr float kHangMin = 0.2f;         // s he hangs before a push toward the wall climbs
+constexpr float kShimmySpeed = 1.2f;     // m/s along the edge
+constexpr float kPushTime = 0.25f;       // s against a block before he climbs it
+constexpr float kCatchDrop = 2.5f;       // m: a drop deeper than this is caught when he walks off slowly
+constexpr float kCatchTime = 0.4f;
+
+// When hanging ends in a climb. Both of the game's control schemes report every update, the idle one always "nothing
+// pushed", so letting go only counts after three reports in a row without a push.
+struct HangRule {
+    int quiet = 0;
+    bool released = false, caught = false;   // caught: turned around at an edge, so the stick must come back to rest first
+    void Start(bool turned) { quiet = 0; released = false; caught = turned; }
+    bool Climb(bool toward, bool resting, float hung) {
+        quiet = (caught ? resting : !toward) ? quiet + 1 : 0;
+        if (quiet >= 3) released = true;
+        return toward && released && hung >= kHangMin;
+    }
+};
+// Along the edge: 1 to his right, -1 to his left, 0 stays. toward / side: the stick seen from the wall.
+inline int ShimmyWay(float toward, float side) {
+    return std::fabs(side) < 0.4f || std::fabs(side) <= std::fabs(toward) ? 0 : side > 0.f ? 1 : -1;
+}
+// Does the edge go on (its top and the wall's direction, before and after)?
+inline bool EdgeGoesOn(float top, float toX, float toZ, float nextTop, float nextX, float nextZ) {
+    return std::fabs(nextTop - top) < 0.12f && toX * nextX + toZ * nextZ > 0.9f;
+}
+// A block low enough to climb from the ground.
+inline bool LowBlock(float height) { return height >= 0.5f && height <= 1.4f; }
+// Pushing against something: true once after kPushTime, then again every kPushTime / 2.
+struct Push {
+    float t = 0.f;
+    bool Step(bool pushing, float dt) {
+        t = pushing ? t + dt : 0.f;
+        if (t < kPushTime) return false;
+        t = kPushTime * 0.5f;
+        return true;
+    }
+};
+// Walking off an edge slowly catches it. `wanted`: the speed the stick asks for, `speed`: how fast he goes.
+inline bool CatchSpeed(float wanted, float speed, float run) { return wanted < 0.5f * run && speed < 0.5f * run; }
+
 // Belly slide: acceleration along the slide direction (dx, dz, unit) on ground with normal (nx, ny, nz), or 0 on
 // ground flatter than 12 degrees or when sliding across / up the slope.
 inline float SlopeAccel(float nx, float ny, float nz, float dx, float dz, float gravity) {

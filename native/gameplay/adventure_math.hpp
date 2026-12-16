@@ -15,6 +15,27 @@ constexpr float kAimRange = 3.5f;      // m
 constexpr float kAimCos = 0.342f;      // 70 degrees to either side
 constexpr float kAimStop = 1.2f;       // m in front of the creature where the step ends
 
+// v19.1: the dash is a short dodge (the other modes keep theirs), holding the button goes on as a sprint.
+constexpr float kDashDist = 3.f;       // m, on the ground and in the air
+constexpr float kDashSafe = 0.2f;      // s of it nothing hurts him
+constexpr float kDashWait = 0.5f;      // s before the next
+constexpr float kSprint = 1.35f;       // x the run speed
+inline float DashTime(float speed) { return kDashDist / std::max(1.f, speed); }
+inline bool DashSafe(float time) { return time < kDashSafe; }
+struct Sprint {
+    bool on = false;
+    float k = 1.f;                     // x the run speed now
+    void Start() { on = true; k = kSprint; }
+    void Stop() { on = false; }
+    // In the air the speed stays as it was at the jump, also with the button let go.
+    void Step(bool held, bool moving, bool airborne, float dt) {
+        if (!held) on = false;
+        if (airborne && moving) return;
+        const float want = on && moving ? kSprint : 1.f, by = dt * (kSprint - 1.f) / 0.2f;
+        k = k < want ? std::min(want, k + by) : std::max(want, k - by);
+    }
+};
+
 struct Hearts {
     int now = kStartHearts, max = kStartHearts, pieces = 0;
     // A hit: true = survived (a heart less). On the last heart false: the game's own death happens.

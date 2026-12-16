@@ -298,6 +298,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "coop_rank") res.config.coop_rank = ParseBool(val, &ok);
             else if (key == "coop_local") res.config.coop_local = ParseBool(val, &ok);
             else if (key == "coop_partner_hue") res.config.coop_partner_hue = std::clamp(ParseFloat(val, &ok), 0.f, 360.f);
+            else if (key == "lock_cues") res.config.lock_cues = ParseBool(val, &ok);
             else if (key == "present_tracker") res.config.present_tracker = ParseBool(val, &ok);
             else if (key == "quick_restart_enabled") res.config.quick_restart_enabled = ParseBool(val, &ok);
             else if (key == "quick_restart_key") res.config.quick_restart_key = uval;
@@ -457,6 +458,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     if (cfg.coop_local) out << "coop_local = true\n";
     if (cfg.menu_tour) out << "menu_tour = true\n";
     if (cfg.coop_partner_hue != 120.f) out << "coop_partner_hue = " << cfg.coop_partner_hue << "\n";
+    out << "lock_cues = " << (cfg.lock_cues ? "true" : "false") << "\n";
     out << "present_tracker = " << (cfg.present_tracker ? "true" : "false") << "\n";
     out << "quick_restart_enabled = " << (cfg.quick_restart_enabled ? "true" : "false") << "\n";
     out << "quick_restart_key = \"" << cfg.quick_restart_key << "\"\n";

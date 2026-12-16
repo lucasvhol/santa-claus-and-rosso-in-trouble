@@ -127,6 +127,7 @@ struct ModConfig {
                                 exp_low_gravity || exp_ledge_grab || exp_slide || exp_wall_run || exp_sack_attack);
     }
     bool present_tracker = false;
+    bool lock_cues = true;         // v19.1 Adventure: the marker, ring and warning of the lock-on
     bool quick_restart_enabled = false;
     std::string quick_restart_key = "F5";
     bool practice_mode = false;

@@ -217,6 +217,10 @@ i16 at vertex +20, (v / 65534 + 0.5). `santa_claus_idle_loop_01` looks 40 degree
 run, 0.4 s) looks ahead and swings the head 30 degrees either way. `MakeSideGait` plants the left boot at the run's
 phase (`PlantPhase`), so step sounds fit and loops can take over from each other at the same phase (+0xC, +0x2C).
 
+## Two control schemes a frame (v19.1)
+The game asks its gamepad and its keyboard scheme every update, one after the other, and the idle one reports nothing
+pushed. A rule like "forward was let go" must not look at a single report (exp::HangRule waits for three quiet ones).
+
 ## The clip chooser (v19)
 0x42A4F0 works by number, not by clip: +0xA94 is the entry playing (0 walk, 1 jump, 2 fall, 3 landing, 5 idle, 6 and 7
 special idles), +0xA98 counts down to idling, +0xA9C / +0xAA0 time the special idles. Entry 5 is a single still pose.

@@ -5,6 +5,7 @@
 #include "gameplay/moves.hpp"
 #include "gameplay/lock_math.hpp"
 #include "gameplay/lock_on.hpp"
+#include "gameplay/adventure.hpp"
 #include "menu/native_menu.hpp"
 
 #include <windows.h>
@@ -88,7 +89,7 @@ void Frame() {
     float yaw = 0.f, death = -1.f, air = 0.f;
     game::Vec3 p{};
     const bool locked = lock::Held();
-    const bool can = ((c.gameplay_enabled && c.free_move) || locked) && game::InLevel() && !game::Paused() && !menu::IsOpen() && pl &&
+    const bool can = ((c.gameplay_enabled && c.free_move) || locked || adventure::On()) && game::InLevel() && !game::Paused() && !menu::IsOpen() && pl &&
                      game::ReadF(pl + game::kPlayerYaw, yaw) && game::GetPos(p) && game::ReadF(pl + game::kPlayerDeath, death) && death < 0.f;
     g_forward = false;
     if (!can) {
@@ -171,6 +172,12 @@ void Frame() {
         game::WriteF(pl + game::kPlayerYaw, yaw + Wrap(heading - yaw) * (1.f - std::exp(-16.f * dt)));
         game::WriteF(pl + game::kPlayerYawVel, 0.f);
         g_lockWalk = lockm::Walk(lockm::ToLocal(g_sx, g_sz, heading));
+        return;
+    }
+    // v19.1 Adventure, on a ledge: he stays turned to the wall, "forward" is toward it whatever way the camera looks.
+    float wallX = 0.f, wallZ = 0.f;
+    if (moves::LedgeWall(wallX, wallZ)) {
+        g_forward = g_sx * wallX + g_sz * wallZ > 0.5f;
         return;
     }
     if (m > 0.2f) {

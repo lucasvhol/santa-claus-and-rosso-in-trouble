@@ -1651,10 +1651,49 @@ void OverlayRenderer::DrawLockOn(float W, float H) {
         alpha_mul_ = 1.0f;
     }
     if (!v.show) return;
+    const float t = static_cast<float>(Now());
+    if (v.ring) {   // v19.1: around it on the floor, closing in as he locks on
+        constexpr int kSeg = 40;
+        const float in = std::clamp(v.age / 0.22f, 0.f, 1.f), open = 1.f + 1.1f * (1.f - in) * (1.f - in);
+        const float r = (v.radius + 0.25f) * open * (v.danger ? 1.f + 0.06f * std::sin(t * 16.f) : 1.f), w = 0.10f;
+        const D3DCOLOR fill = v.danger ? Argb(235, 226, 30, 18) : Argb(225, 255, 214, 96), line = Argb(170, 74, 14, 6);
+        struct P { float x, y; bool ok; };
+        auto place = [&](float a, float rad) {
+            P q{ 0.f, 0.f, true };
+            if (v.preview) { q.x = W * 0.5f + std::cos(a) * rad * S(80); q.y = H * 0.62f + std::sin(a) * rad * S(30); return q; }
+            bool seen = false;
+            q.ok = rendering::world_camera::Project({ v.foot.x + std::cos(a) * rad, v.foot.y, v.foot.z + std::sin(a) * rad }, W, H, q.x, q.y, &seen) && seen;
+            return q;
+        };
+        auto band = [&](float r0, float r1, D3DCOLOR c) {
+            for (int i = 0; i < kSeg; ++i) {
+                if (i % 10 == 9) continue;   // four arcs, turning slowly
+                const float a0 = float(i) * 6.2831853f / kSeg + t * 0.6f, a1 = a0 + 6.2831853f / kSeg;
+                const P a = place(a0, r0), b = place(a1, r0), e = place(a0, r1), d = place(a1, r1);
+                if (!a.ok || !b.ok || !e.ok || !d.ok) continue;
+                Tri(a.x, a.y, b.x, b.y, e.x, e.y, c);
+                Tri(b.x, b.y, d.x, d.y, e.x, e.y, c);
+            }
+        };
+        alpha_mul_ = 0.35f + 0.65f * in;
+        band(r - 0.03f, r + w + 0.03f, line);
+        band(r, r + w, fill);
+        alpha_mul_ = 1.0f;
+    }
     float x = W * 0.5f, y = H * 0.45f;
     bool on = true;
     if (!v.preview && (!rendering::world_camera::Project(v.head, W, H, x, y, &on) || !on)) return;
-    const float t = static_cast<float>(Now());
+    if (v.next) {   // v19.1: small and faint, the creature lock-on would take
+        const float aw = S(26), ah = S(20), o = std::max(1.f, S(1.5f)), cy = y - ah * 0.9f;
+        alpha_mul_ = 0.5f;
+        for (int i = 0; i < 4; ++i) {
+            const float a = float(i) * 1.5707963f;
+            SkinSpriteRot(skin::kArrow, x + std::cos(a) * o, cy + std::sin(a) * o, aw, ah, 1.5707963f, kLine);
+        }
+        SkinSpriteRot(skin::kArrow, x, cy, aw, ah, 1.5707963f);
+        alpha_mul_ = 1.0f;
+        return;
+    }
     const float aw = S(40), ah = S(30), o = std::max(1.5f, S(2.f));
     const float cy = y - ah * 0.9f - S(5) * (0.5f + 0.5f * std::sin(t * (v.danger ? 16.f : 5.f)));
     for (int i = 0; i < 8; ++i) {

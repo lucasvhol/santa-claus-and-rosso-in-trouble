@@ -96,6 +96,7 @@ add_library(scit_core STATIC
     native/gameplay/gameplay_qol.cpp
     native/gameplay/camera_control.cpp
     native/gameplay/moves.cpp
+    native/gameplay/ledge.cpp
     native/gameplay/modes.cpp
     native/gameplay/random_chapter.cpp
     native/gameplay/ghost.cpp

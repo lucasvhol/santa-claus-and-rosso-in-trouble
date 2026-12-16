@@ -251,8 +251,8 @@ Row SpeedRow(core::ModConfig& c) {
              } };
 }
 Row MovementRow(core::ModConfig& c) {
-    return Choice(L"Movement", { L"Classic", L"3D analog" }, [&c] { return c.free_move ? 1 : 0; },
-                  [&c](int i) { c.free_move = i == 1; });
+    return Choice(L"Movement", { L"Classic", L"3D analog" }, [&c] { return c.free_move || c.game_mode == 4 ? 1 : 0; },
+                  [&c](int i) { if (c.game_mode != 4) c.free_move = i == 1; });   // v19.1: Adventure always has it
 }
 Row FinderRow(core::ModConfig& c) {
     return Choice(L"Gift finder (LB/Tab)", { L"Off", L"Hidden first", L"Nearest" },
@@ -305,9 +305,13 @@ std::vector<Page> BuildPages() {
     // -- Moves --
     {
         Page pg{ L"Moves", {} };
-        pg.rows.push_back(Help(MovementRow(c), L"Classic moves like the original game; 3D analog lets Santa walk at any angle."));
+        pg.rows.push_back(HelpFn(MovementRow(c), [&c] {
+            return std::wstring(c.game_mode == 4 ? L"Adventure always uses 3D analog. Your choice comes back in the other modes."
+                                                 : L"Classic moves like the original game; 3D analog lets Santa walk at any angle."); }));
         pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
-        pg.rows.push_back(Help(Toggle(L"Dash (RB/Shift)", c.dash_enabled), L"A quick burst forward, on the ground and in the air."));
+        pg.rows.push_back(HelpFn(Toggle(L"Dash (RB/Shift)", c.dash_enabled), [&c] {
+            return std::wstring(c.game_mode == 4 ? L"Tap for a short dash, keep holding to sprint."
+                                                 : L"A quick burst forward, on the ground and in the air."); }));
         pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
         p.push_back(std::move(pg));
     }
@@ -465,6 +469,9 @@ std::vector<Page> BuildPages() {
                                       [&c] { return c.hud_corner; }, [&c](int i) { c.hud_corner = i; }),
                                L"Where the mod's own counters sit on screen."));
         pg.rows.push_back(Help(Toggle(L"Presents left", c.present_tracker), L"How many presents are still hidden in the level."));
+        Row cues = Toggle(L"Lock-on cues", c.lock_cues);
+        cues.visible = [&c] { return c.game_mode == 4; };
+        pg.rows.push_back(Help(cues, L"Marks the creature to lock onto, rings the locked one and warns in red."));
         pg.rows.push_back(Help(Toggle(L"Level timer", c.practice_mode), L"A clock for the current level."));
         pg.rows.push_back(Help(Toggle(L"FPS counter", c.show_fps_counter), L"Frames per second."));
         pg.rows.push_back(Help(Toggle(L"Frame time graph", c.show_frametime_graph), L"A small graph of how smoothly frames arrive."));

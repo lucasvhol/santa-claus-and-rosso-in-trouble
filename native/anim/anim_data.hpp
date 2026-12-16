@@ -157,6 +157,11 @@ inline SideGait BackRun() {
 enum StandClip { kStBreathe, kStSettle, kStLand, kStLandHard, kStCount };
 Clip MakeStand(const Clip& idle, const std::vector<Bone>& bones, int id);
 Clip MakeJump(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);   // phase = vertical speed (see the .cpp)
+// v19.1 ledges: hanging, along the edge (one cycle = kShimmyCycle metres to his right), up, up a low block, turning
+// around to catch the edge, leaping off it.
+enum LedgeClip { kLeHang = 0, kLeShimmy, kLeClimb, kLeLow, kLeCatch, kLeLeap, kLeCount };
+constexpr float kShimmyCycle = 0.48f;
+Clip MakeLedge(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones, int id);
 Clip MakeSideGait(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones, float angle, const SideGait& gait);
 // Walking backward: the stock run played backwards (as the game does) with a shorter stride, quieter
 // arms held a little out from the body, and the chest upright. Play it at (speed / run speed) / stride.

@@ -19,6 +19,7 @@ struct Input {
     float vy = 0.f, jump = 8.f;          // m/s now, and at a take-off
     float gravity = 9.2f, run = 6.f;
     bool grounded = true, pressed = false;   // pressed: jump went down a moment ago
+    bool sprint = false;                 // the Adventure sprint: its own gait, however fast he runs
     float dt = 1.f / 60.f;
 };
 struct Output {
@@ -76,7 +77,7 @@ public:
         if (in.state == 1 || (in.state >= 4 && gait_ >= 0)) {
             one_ = Pose::Stock;
             ran_ = in.ground > 0.6f * in.run ? ran_ + in.dt : ran_;
-            const int g = Gait(in.ground, gait_, kAheadEdges, 3);
+            const int g = in.sprint && in.ground > kAheadEdges[1] ? 3 : Gait(in.ground, gait_, kAheadEdges, 3);
             if (gait_ < 0 || (g != gait_ && held_ >= kGaitHold)) { gait_ = g; held_ = 0.f; }
             back_ = -1;
             out.pose = Pose::Ahead;

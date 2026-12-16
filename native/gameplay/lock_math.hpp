@@ -49,6 +49,9 @@ inline int Next(const std::vector<Cand>& list, int current, float heading, int s
     return best;
 }
 
+// v19.1: about to run into Santa: near, and coming closer by itself (m/s toward him), not while it is stunned.
+inline bool Danger(float distance, float closing, bool stunned) { return !stunned && distance < 2.5f && closing > 0.3f; }
+
 // The stick (world direction x tilt) seen from the heading: y toward the creature, x to Santa's right.
 struct Local { float x = 0.f, y = 0.f; };
 inline Local ToLocal(float sx, float sz, float heading) {

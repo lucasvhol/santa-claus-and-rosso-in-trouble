@@ -101,10 +101,13 @@ float g_sideSpeed[2] = { 1.6f, 4.5f }, g_sideRate = 1.f, g_leftPlant = 0.2f;
 // v19 Enhanced animations: the game's own walking, jumping and standing (loco_state.hpp picks one).
 santa_anim::RuntimeClip g_ahead[4], g_back[2], g_stand[santa_anim::kStCount], g_jump, g_flip;
 santa_anim::LeanTrack g_lean[4];
+santa_anim::RuntimeClip g_ledge[santa_anim::kLeCount];   // v19.1
+bool g_ledgeBuilt = false;
 float g_aheadSpeed[4] = { 1.7f, 3.6f, 6.f, 9.f }, g_backSpeed[2] = { 1.6f, 4.5f };
 bool g_enhBuilt = false, g_enhOn = false;
 loco::Chooser g_loco;
 float g_turn = 0.f, g_lastYaw = 0.f, g_leaned[4] = {};
+constexpr int kLedgeIds = 900;                   // g_lastClip for the ledge clips: kLedgeIds + LedgeClip
 constexpr int kLocoIds = 1000;                   // g_lastClip for these: kLocoIds + pose * 10 + gait
 constexpr uint32_t kPlayerInputFlags = 0x14FC;   // bit 1: the game plays footsteps for the clip
 
@@ -172,6 +175,8 @@ bool EnsureClips(void* object) {
             for (int i = 0; i < santa_anim::kStCount; ++i) g_enhBuilt &= ready(g_stand[i], santa_anim::MakeStand(g_idle, g_bones, i), "stand");
             g_enhBuilt &= ready(g_jump, santa_anim::MakeJump(walk, g_idle, g_bones), "jump");
             g_enhBuilt &= ready(g_flip, santa_anim::MakeMove(santa_anim::kMvJump3, g_idle, g_bones), "double jump");
+            g_ledgeBuilt = true;
+            for (int i = 0; i < santa_anim::kLeCount; ++i) g_ledgeBuilt &= ready(g_ledge[i], santa_anim::MakeLedge(walk, g_idle, g_bones, i), "ledge");
         }
     } catch (const std::exception& e) {
         Log(LogLevel::Warn, "move clips off: %s", e.what());
@@ -267,6 +272,7 @@ loco::Output FollowMotion(int state, float dt, const gameplay::moves::Motion& m)
     in.run = std::max(1.f, game::MoveSpeed());
     in.grounded = m.grounded;
     in.pressed = m.jump_pressed;
+    in.sprint = m.sprint > 1.2f;
     in.dt = std::clamp(dt, 0.f, 0.1f);
     return g_loco.Step(in);
 }
@@ -362,6 +368,18 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         motion = gameplay::moves::GetMotion();
         step = FollowMotion(state, dt, motion);
     }
+    if (req.ledge >= 0 && req.ledge < santa_anim::kLeCount && g_loaded && g_ledgeBuilt) {   // v19.1
+        const int id = kLedgeIds + req.ledge;
+        const bool restart = object != g_lastObject || req.serial != g_lastSerial || id != g_lastClip;
+        if (PlayCustom(object, &g_ledge[req.ledge].native, false, restart, 1.f, std::clamp(req.ledge_phase, 0.f, 0.999f), 0.1f)) {
+            g_lastObject = object;
+            g_lastSerial = req.serial;
+            g_lastClip = id;
+            g_wasCustom = true;
+            return;
+        }
+        g_ledgeBuilt = false;
+    }
     if (req.clip >= 0 && req.clip < santa_anim::kMvCount && g_loaded && g_built[req.clip]) {
         santa_anim::NativeClip* clip = &g_move[req.clip].native;
         const bool loops = santa_anim::MoveClipLoops(req.clip);
@@ -379,7 +397,7 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         strcpy_s(g_status, "custom playback failed; stock animations");
         Log(LogLevel::Warn, "custom playback failed; stock animations from now on");
     }
-    const bool wasSide = object == g_lastObject && g_lastClip >= santa_anim::kMvCount && g_lastClip < kLocoIds;
+    const bool wasSide = object == g_lastObject && g_lastClip >= santa_anim::kMvCount && g_lastClip < kLedgeIds;
     const int way = req.side && g_loaded && g_sideBuilt ? lockm::SideClip(req.angle, wasSide ? g_sideClip : -1) : -1;
     if (way >= 0) {   // v18.1
         g_sideRun = req.ground > (wasSide ? (g_sideRun ? 2.1f : 2.7f) : 2.4f);
@@ -422,7 +440,8 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
     }
     g_lastObject = object;
     if (enhanced && alive) { CallWithIdle(object, req.stock_state >= 0 ? req.stock_state : state, dt); return; }
-    CallOriginal(object, req.stock_state >= 0 ? req.stock_state : state, dt);
+    const int asked = req.stock_state >= 0 ? req.stock_state : state;
+    CallOriginal(object, asked, asked == 1 && playing ? dt * gameplay::moves::GetMotion().sprint : dt);   // v19.1: a sprint runs faster
 }
 
 extern "C" __declspec(naked) void ScitAnimThunk() {

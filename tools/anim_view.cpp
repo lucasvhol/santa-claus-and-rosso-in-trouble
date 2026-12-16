@@ -114,6 +114,9 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
     } else if (kind == "move") {                   // move:<MoveClip>
         s.clip = MakeMove(atoi(rest.c_str()), a.idle, a.bones);
         s.mps = 0.f;
+    } else if (kind.rfind("ledge", 0) == 0) {   // ledge0 .. ledge5: LedgeClip
+        s.clip = MakeLedge(a.walk, a.idle, a.bones, atoi(kind.c_str() + 5));
+        s.mps = 0.f;
     } else if (kind == "arc") {
         s.clip = MakeJump(a.walk, a.idle, a.bones);
         s.mps = 0.f;
@@ -411,6 +414,11 @@ int main(int argc, char** argv) {
         if (!MakeShot(a, specs.substr(p, e - p), s)) { fprintf(stderr, "unknown clip\n"); return 2; }
         shots.push_back(std::move(s));
         p = e + 1;
+    }
+    if (cmd == "joints") {   // joints <anything> <clip>: every bone's place at the start of the clip
+        const auto p = JointPositions(shots[0].clip, a.bones, 0.f);
+        for (size_t i = 0; i < a.bones.size(); ++i) printf("%2d <%2d %-22s %+.3f %+.3f %+.3f\n", int(i), a.bones[i].parent, a.bones[i].name.c_str(), double(p[i][0]), double(p[i][1]), double(p[i][2]));
+        return 0;
     }
     if (cmd == "feet") { for (const Shot& s : shots) Feet(a, s); return 0; }
     const int cw = getenv("CELL") ? atoi(getenv("CELL")) : 250, ch = cw * 116 / 100;

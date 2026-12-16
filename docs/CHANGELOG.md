@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — v19.1: Adventure moves more like an adventure
+
+Adventure only, except for the first line.
+
+- Fixed in every mode: hanging from a ledge could turn into a climb at once. The stick or key has to be let go and pushed
+  again, and he hangs for at least 0.2 s. New hanging and climbing clips: both hands hold the edge.
+- 3D analog movement is always on in Adventure. The Movement setting is kept for the other modes.
+- Dash: 3 m, safe for its first 0.2 s, 0.5 s before the next. Holding the button goes on as a sprint (1.35x), without
+  a limit; a jump keeps that speed. Attacking, guarding and locking on end it.
+- Lock-on cues (HUD page): a faint arrow over the creature LT would pick, a ring on the floor around the locked one, and
+  both turn red when it comes at Santa from within 2.5 m.
+- Ledges (with Ledge grab on): along the edge, up blocks of 0.5 to 1.4 m by pushing against them, a slow walk off a deep
+  edge catches it, and stick back + jump leaps off.
+
 ## Unreleased — v19.0: Enhanced animations for Santa's own moves
 
 - Fun page: **Santa animations, Original / Enhanced**. Looks only: speed, jump height and timing stay the same. On in
