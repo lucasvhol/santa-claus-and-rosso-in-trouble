@@ -52,6 +52,8 @@ struct Stock {
     std::map<int, Source> src;
     std::map<std::string, uint32_t> byName;
     std::map<uint32_t, std::pair<int, int>> donor;
+    struct Small { std::string name; float x, z; int turn; bool solid; };
+    std::map<int, std::vector<std::vector<Small>>> clusters;   // v30: what lies on one tile: (0 grass, 1 the rest) * 16 + its edges, turned to Shape's first
     std::map<std::pair<int, uint8_t>, std::map<std::pair<uint32_t, int>, int>> votes;   // family, neighbours -> (element, turns)
 
     static int Family(const std::string& n) {
@@ -117,10 +119,12 @@ struct Stock {
                 m = Normal(m);
                 for (int k = 0; k < 4; ++k) ++votes[{ f, TurnMask(m, k) }][{ r.element, (r.rotation + k) & 3 }];
             }
+            Learn(R);
             src[n] = std::move(s);
         }
         return true;
     }
+    void Learn(const std::vector<Record>& R);
     std::pair<uint32_t, int> Tile(int family, uint8_t mask, uint32_t dice) const {
         auto it = votes.find({ family, mask });
         if (it == votes.end()) it = votes.find({ family, uint8_t(mask & 0x55) });
@@ -136,10 +140,16 @@ struct Stock {
 
 // Floors besides the paved ones: which tile (and turn) goes with the neighbours +x, +z, -x, -z, up to rotation.
 // 0 alone, 1 one side, 3 a corner, 5 both ends, 7 an edge, 15 inside. From how the originals use them.
-enum Family { kStone = 0, kStoneIce = 1, kSnow = 2, kIce = 3, kIron = 4 };
+enum Family { kStone = 0, kStoneIce = 1, kSnow = 2, kIce = 3, kIron = 4, kGrass = 5 };
 struct Made { const char* name; int turn; };
-Made TileOf(int family, int shape, bool thin) {
+Made TileOf(int family, int shape, bool thin, bool walled = false) {
     switch (family) {
+    case kGrass:
+        if (walled)
+            return shape == 0 ? Made{ "Grass_Wall_Single", 0 } : shape == 1 ? Made{ "Grass_Wall_End", 2 } : shape == 3 ? Made{ thin ? "Grass_Wall_Corner" : "Grass_Wall_Full_Corner", 3 }
+                 : shape == 5 ? Made{ "Grass_Wall_Length", 1 } : shape == 7 ? Made{ "Grass_Wall_Full_T", 3 } : Made{ "Grass_Full", 0 };
+        return shape == 0 ? Made{ "Grass_Single", 0 } : shape == 1 ? Made{ "Grass_End", 3 } : shape == 3 ? Made{ thin ? "Grass_Corner" : "Grass_Full_Corner_A", 3 }
+             : shape == 5 ? Made{ "Grass_Length", 1 } : shape == 7 ? Made{ "Grass_Full_T", 3 } : Made{ "Grass_Full", 0 };
     case kSnow:
         return shape == 0 ? Made{ "Snow_single", 0 } : shape == 1 ? Made{ "Snow_End", 2 } : shape == 3 ? Made{ thin ? "Snow_Corner" : "Snow_Full_Corner_A", 3 }
              : shape == 5 ? Made{ "Snow_Length_A", 1 } : shape == 7 ? Made{ "Snow_Full_T", 3 } : Made{ "Snow_Full_A", 0 };
@@ -162,8 +172,46 @@ std::pair<int, int> Shape(int m) {
     return best;
 }
 
-struct Cell { float x, z, y; int family; float deep; bool side; };
-struct Item { Record r; bool side = false, front = false; };   // front: bricks below a floor, nowhere to stand
+// What a tile had lying on it, for every tile of the originals that had something.
+void Stock::Learn(const std::vector<Record>& R) {
+    const auto key = [](float x, float y, float z) { return std::make_tuple(int(std::lround(x * 2)), int(std::lround(y * 2)), int(std::lround(z * 2))); };
+    const auto floor = [](const std::string& n) {
+        if (n.find("Platform") != std::string::npos) return -1;
+        return n.rfind("Grass_", 0) == 0 && n.rfind("Grass_to", 0) != 0 ? 0 : n.rfind("Grass_to", 0) == 0 || n.rfind("Snow_", 0) == 0 || n.rfind("Pavement_", 0) == 0 ? 1 : -1;
+    };
+    std::map<std::tuple<int, int, int>, int> at;
+    for (const Record& r : R) if (r.kind == 1) if (const int f = floor(el.Get(r.element).name); f >= 0) at[key(r.a.x, r.a.y, r.a.z)] = f;
+    std::map<std::tuple<int, int, int>, std::vector<Small>> on;
+    for (const Record& r : R) {
+        if (r.kind != 1) continue;
+        const std::string& n = el.Get(r.element).name;
+        if (n.rfind("SnowHeap", 0) != 0 && n.rfind("Mushroom_A", 0) != 0 && n.rfind("Mushroom_B", 0) != 0 && n != "Mushroom_C" && n.rfind("Stone_", 0) != 0) continue;
+        const auto k = key(r.a.x, r.a.y, r.a.z);
+        std::tuple<int, int, int> best;
+        float near = 1.6f;
+        for (int dx = -3; dx <= 3; ++dx)
+            for (int dz = -3; dz <= 3; ++dz) {
+                const auto q = std::make_tuple(std::get<0>(k) + dx, std::get<1>(k), std::get<2>(k) + dz);
+                if (!at.count(q)) continue;
+                const float d = std::max(std::fabs(r.a.x - float(std::get<0>(q)) / 2.f), std::fabs(r.a.z - float(std::get<2>(q)) / 2.f));
+                if (d < near) { near = d; best = q; }
+            }
+        if (near < 1.6f) on[best].push_back({ n, r.a.x - float(std::get<0>(best)) / 2.f, r.a.z - float(std::get<2>(best)) / 2.f, r.rotation & 3, el.Get(r.element).Phys() });
+    }
+    for (auto& [k, set] : on) {
+        int m = 0;
+        for (int s = 0; s < 4; ++s) if (at.count({ std::get<0>(k) + 6 * kNx[s * 2], std::get<1>(k), std::get<2>(k) + 6 * kNz[s * 2] })) m |= 1 << s;
+        const auto [shape, turn] = Shape(m);
+        for (Small& d : set) {
+            for (int t = 0; t < turn; ++t) { const float x = d.x; d.x = d.z; d.z = -x; }
+            d.turn = (d.turn + turn) & 3;
+        }
+        clusters[at[k] * 16 + shape].push_back(std::move(set));
+    }
+}
+
+struct Cell { float x, z, y; int family; float deep; bool side; int look = 0; };
+struct Item { Record r; bool side = false, front = false, dress = false; int look = 0; };   // front: bricks below a floor, nowhere to stand
 struct Draft {
     std::vector<Item> items;
     std::vector<level::Path> paths;
@@ -173,6 +221,7 @@ struct Draft {
     float face = 0.f;
     std::string name;
     uint32_t woodSeed = 0;
+    bool looks = false;        // v30: the plan asks for a look along the way
     int trees = 0, houses = 0, hills = 0, vulcan = 0, giants = 0;
     float ground = -4.f;
 };
@@ -206,9 +255,28 @@ public:
     void Command(Reader r) {
         const std::string c = r.t[0];
         if (c == "side") side_ = true;
+        else if (c == "look") {
+            static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard" };
+            const std::string m = r.W();
+            for (look_ = 0; look_ < 6 && m != kLooks[look_];) ++look_;
+            if (look_ == 6) throw std::string("unknown look " + m);
+            D.looks = true;
+        } else if (c == "plat") {   // snowy slabs, 2.5 m each, towards +x or +z
+            const float y = r.F(), x = r.F(), z = r.F();
+            const int n = std::max(2, int(r.F()));
+            const bool alongX = r.More() && r.W() == "e";
+            for (int i = 0; i < n; ++i) {
+                const bool first = i == 0, end = first || i == n - 1;
+                Record q;
+                q.element = Need(end ? "SnowPlat_End" : i % 2 ? "SnowPlat_Straight_a" : "SnowPlat_Straight_b");
+                q.a = q.b = { x * kCell + (alongX ? 2.5f * float(i) : 0.f), y, z * kCell + (alongX ? 0.f : 2.5f * float(i)) };
+                q.rotation = uint8_t(alongX ? (end && !first ? 2 : 0) : (end && first ? 3 : 1));
+                Add(q);
+            }
+        }
         else if (c == "base") {
             const std::string m = r.W();
-            base_ = m == "snow" ? kSnow : m == "iron" ? kIron : m == "stone" ? kStone : throw std::string("unknown ground " + m);
+            base_ = m == "snow" ? kSnow : m == "grass" ? kGrass : m == "iron" ? kIron : m == "stone" ? kStone : throw std::string("unknown ground " + m);
         } else if (c == "log") {
             const float y = r.F();
             const float x = r.F(), z = r.F(), tx = r.F(), tz = r.F();
@@ -386,8 +454,9 @@ public:
     // Cells -> tiles with the right edges, and the brick fronts below them.
     void Tiles(BlueprintReport& rep) {
         const auto key = [](float x, float z, float y) { return std::make_tuple(int(std::lround(x * 20)), int(std::lround(z * 20)), int(std::lround(y * 10))); };
-        std::set<std::tuple<int, int, int>> at;
+        std::set<std::tuple<int, int, int>> at, snow;
         for (Cell& c : D.cells) if (!at.insert(key(c.x, c.z, c.y)).second) c.family = -1;   // laid twice
+        for (const Cell& c : D.cells) if (c.family == kSnow) snow.insert(key(c.x, c.z, c.y));
         for (const Cell& c : D.cells) {
             if (c.family < 0) continue;
             uint8_t m = 0;
@@ -399,8 +468,21 @@ public:
             else {
                 const int edges = (m & 1) | (m >> 1 & 2) | (m >> 2 & 4) | (m >> 3 & 8);
                 const auto [shape, k] = Shape(edges);
-                const Made t = TileOf(c.family, shape, shape == 3 && !(m & 0xAA));
+                const Made t = TileOf(c.family, shape, shape == 3 && !(m & 0xAA), c.deep > 2.5f);
                 tile = { S.Find(t.name), shape == 15 || shape == 0 ? int(dice & 3) : (t.turn - k) & 3 };
+                if (c.family == kGrass) {
+                    int s = -1, meets = 0;
+                    for (int i = 0; i < 4; ++i) if (snow.count(key(c.x + float(kNx[i * 2]), c.z + float(kNz[i * 2]), c.y))) { s = i; ++meets; }
+                    if (meets > 1) rep.problems.push_back("grass meets snow around a corner at " + std::to_string(c.x) + " " + std::to_string(c.z));
+                    if (meets == 1) {   // grass that turns to snow on side s; open on the left looking there: T_A, on the right: T_B
+                        const bool left = !(edges >> ((s + 1) & 3) & 1), right = !(edges >> ((s + 3) & 3) & 1);
+                        tile = { S.Find(left && right ? "Grass_to_Snow_Length" : left ? "Grass_to_Snow_Full_T_A" : right ? "Grass_to_Snow_Full_T_B" : "Grass_to_Snow_Full"), (1 - s) & 3 };
+                    } else if (shape == 15) {
+                        const int gone = ~m & 0xAA;   // one missing diagonal: an inner corner
+                        const int turn = gone == 2 ? 1 : gone == 8 ? 0 : gone == 32 ? 3 : gone == 128 ? 2 : -1;
+                        if (turn >= 0) tile = { S.Find("Grass_Full_Corner_B"), turn };
+                    }
+                }
                 if (c.family == kSnow && shape == 15) {   // a missing diagonal has a tile of its own
                     const auto v = S.votes.find({ kSnow, m });
                     if (m != 0xFF && v != S.votes.end()) tile = S.Tile(kSnow, m, 0);
@@ -425,7 +507,7 @@ public:
             else if (n == 2 && open[0] == open[2]) { shape = "Length"; turn = open[0] ? 0 : 1; }
             else if (n == 2) { shape = "Corner"; for (int t = 0; t < 4; ++t) if (open[(1 - t) & 3] && open[(2 - t) & 3]) turn = t; }
             else if (n == 3) { shape = "T"; for (int s = 0; s < 4; ++s) if (!open[s]) turn = (3 - s) & 3; }
-            if (c.family == kSnow || c.family == kIce) {   // rock, from 2 m below the top
+            if (c.family == kSnow || c.family == kIce || c.family == kGrass) {   // rock, from 2 m below the top
                 const std::string s = shape;
                 float y = c.y - 2.f;
                 for (float left = c.deep - 2.f; left > 0.5f;) {
@@ -543,6 +625,7 @@ private:
     const Stock& S;
     Draft& D;
     bool side_ = false, fill_ = false;
+    int look_ = 0;
     int base_ = kStone;
     std::vector<Late> later_;
 
@@ -553,8 +636,8 @@ private:
         return id;
     }
     static std::string Present(const std::string& c) { return std::string("Collect_Present_") + char(std::toupper(c[0])); }
-    void Add(const Record& q) { D.items.push_back({ q, side_ }); }
-    void Tile(float x, float z, float y, bool ice, float deep) { D.cells.push_back({ x, z, y, !ice ? base_ : base_ == kStone ? kStoneIce : kIce, deep, side_ }); }
+    void Add(const Record& q) { D.items.push_back({ q, side_, false, false, S.el.Get(q.element).Standable() ? look_ : 0 }); }
+    void Tile(float x, float z, float y, bool ice, float deep) { D.cells.push_back({ x, z, y, !ice ? base_ : base_ == kStone ? kStoneIce : kIce, deep, side_, look_ }); }
     void Single(const std::string& n, Reader& r, float lift) {
         Record q;
         q.element = Need(n);
@@ -600,6 +683,8 @@ float GapTo(const std::vector<Rect>& rects, float x, float z) {
     }
     return std::sqrt(best);
 }
+
+#include "random/blueprint_dress.inc"
 
 // Firs and houses around the level, never over or under a way.
 void Woods(const Stock& S, Draft& D) {
@@ -855,7 +940,11 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
             b.Tiles(rep);
             b.Settle();
         } catch (const std::string& s) { err = "plan " + std::to_string(D.number) + ": " + s; return false; }
-        Woods(S, D);
+        if (D.looks) {
+            Dresser(S, D).Run();
+            Backdrop(S, D);
+            Style(S, D, rep);
+        } else Woods(S, D);
         const Source& base = S.src.at(D.like);
         Level lv;
         lv.version = 3;

@@ -4,7 +4,7 @@
 // Units: x and z in cells of 3 m (the size of a floor tile), y in metres. One command a line, # starts a comment.
 //   level <601..604> like <NNN> time <s> face <degrees> name <text>
 //                                         the level whose settings and sky it takes; Santa starts at 0 0
-//   base <stone|snow|iron>                what floor, road and "stone" are made of from here on (snow stands on rock)
+//   base <stone|snow|iron|grass>          what floor, road and "stone" are made of from here on (snow stands on rock)
 //   floor x z nx nz y [d<metres>] [ice]   tiles, x z = the first one; d = the wall below, that deep
 //   road y x z x z ... [d<m>] [ice]       a path one tile wide along these corners
 //   hop <stone|ice|pillar|snow|snowS|iceS|iceL|ground|groundS|treeS|tree|treeB> [d<m>] x z y  x z y ...   single places to
@@ -30,6 +30,10 @@
 //   rail <n|e|s|w> x z n y                a fence of n tiles along that side
 //   sign <n|e|s|w> x z y
 //   side ... endside                      what is between is only for Santa's new moves (checked with their reach)
+//   look <bare|forest|clearing|street|roofs|yard>
+//                                         v30: what lies on and stands beside everything laid from here on, as in the originals.
+//                                         With it, the scenery of "woods" stands on the height of the way beside it.
+//   plat y x z n [e]                      n snowy slabs in a row, 2.5 m each and 4 m wide, going north (or east)
 //   woods <seed> <trees> <houses> <y> [hills <n>] [vulcan <n>] [giants <n>]   scenery around it all, on a ground at height y
 #include "random/levelgen.hpp"
 
@@ -38,6 +42,7 @@ namespace scit::random {
 struct BlueprintReport {
     int number = 0;
     std::string name;
+    int narrow = -1, nearby = 0;             // v30, with a look: % of the floor one or two tiles wide, scenery within 10 m of it
     int tiles = 0, walls = 0, records = 0, presents[3] = {}, creatures = 0, saves = 0;
     float length = 0;                        // m from the start to the exit, the shortest way
     std::vector<std::string> problems;       // empty = fine
