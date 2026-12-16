@@ -365,21 +365,45 @@ bool PatchChapterSelect(std::string& cui, std::string& note) {
     src.begin = episode[4]->begin; src.after = episode[4]->after; src.end = episode[4]->end;
     if (src.end != src.after + 54 || cui[src.begin] != 2 || U32(cui, src.begin + 1) != 0x10) { note = "chapter button format differs"; return false; }
 
-    auto y = [](int i) { return uint16_t(172 + 48 * i); };
+    // v31: rows 44 apart (as the Mod Options pages), which leaves a line for what the chosen levels are.
+    auto y = [](int i) { return uint16_t(172 + 44 * i); };
     for (int i = 0; i < 5; ++i) {
         PutU16(cui, episode[i]->after + 4, y(i));
         if (lock[i]) PutU16(cui, lock[i]->after + 4, uint16_t(y(i) - 24));
     }
     PutU16(cui, frames[0]->after + 4, 164);
-    PutU16(cui, frames[0]->after + 8, 300);   // 164 .. 464, around rows 172 .. 456
-    PutU16(cui, frames[1]->after + 4, 470);
-    PutU16(cui, frames[1]->after + 8, 64);    // 470 .. 534, Back stays at 549
-    PutU16(cui, classic->after + 4, 480);
+    PutU16(cui, frames[0]->after + 8, 280);   // 164 .. 444, around rows 172 .. 436
+    PutU16(cui, frames[1]->after + 4, 480);
+    PutU16(cui, frames[1]->after + 8, 62);    // 480 .. 542, Back stays at 549
+    PutU16(cui, classic->after + 4, 489);
 
     std::string btn = CloneButton(cui, src, "RandomChapter", y(5), kRandomNameId, kCmdRandomChapter);
     PutU32(btn, 17 + 4 + strlen("RandomChapter") + 26, 5);   // user = 5, like a sixth Episode
+    btn += Element(2, 0x01, 10, 1, 3, "LevelsInfo", 112, 448, 800, 30, kRandomNameId, 0, 0xFFFFFFFF, 0);
     cui.insert(src.end, btn);
-    PutU32(cui, w, U32(cui, w) + 1);
+    PutU32(cui, w, U32(cui, w) + 2);
+    return true;
+}
+
+// v31: the level window (NewGameChooseLevel): buttons "Level" 302 wide, 66 apart from 252, so there is room under each
+// for a small line: the level's name and the best rank.
+bool PatchLevelSelect(std::string& cui) {
+    const size_t w = FindWindow(cui, "NewGameChooseLevel");
+    std::vector<Elem> els;
+    if (w == std::string::npos || !WalkWindowElements(cui, w, els) || els.empty()) return false;
+    int levels = 0;
+    for (auto& e : els) {
+        const uint32_t user = U32(cui, e.after + 26);
+        if (e.name != "Level") continue;
+        if (user > 3 || U16(cui, e.after + 2) != 168 || U16(cui, e.after + 4) != 252 + 66 * user || U16(cui, e.after + 6) != kLevelInfoW) return false;
+        levels |= 1 << user;
+    }
+    if (levels != 15) return false;
+    std::string add;
+    for (int i = 0; i < 4; ++i)
+        add += Element(2, 0x01, 10, 1, 3, "LevelInfo" + std::to_string(i), 168, uint16_t(292 + 66 * i), kLevelInfoW, 26, kRandomNameId, 0, 0xFFFFFFFF, uint32_t(i));
+    cui.insert(els.back().end, add);
+    PutU32(cui, w, U32(cui, w) + 4);
     return true;
 }
 
@@ -417,6 +441,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     PutU32(cui, mainW, U32(cui, mainW) + 1);
     std::string chapterNote;
     r.random_row = PatchChapterSelect(cui, chapterNote);
+    if (r.random_row && !PatchLevelSelect(cui)) chapterNote = "level window differs";
 
     uint32_t windows = 0, maxTemplate = 0;
     const size_t countPos = WalkWindows(cui, windows, maxTemplate);

@@ -31,6 +31,8 @@ constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 // Text boxes (the tests check that every text fits them).
 constexpr uint16_t kLabelW = 378, kValueW = 430, kHelpW = 816, kHelpY = 512, kNoteW = 290, kListW = 640;
+constexpr uint16_t kLevelInfoW = 302;   // v31: the small line under a level button
+
 
 struct MenuFilesResult {
     bool ok = false;

@@ -100,6 +100,15 @@ std::string RecordKey(int mode) {
     return b;
 }
 
+int BestOf(int hard, int episode, int level, int mode) {
+    char b[64];
+    if (hard) std::snprintf(b, sizeof b, "hard_%d_%d_%d", hard, level, mode);
+    else std::snprintf(b, sizeof b, "level_%d_%d_%d", episode, level, mode);
+    const auto rec = LoadRecords();
+    const auto it = rec.find(b);
+    return it == rec.end() ? -1 : it->second.first;
+}
+
 // ---- counting ----
 void Count(int& pTotal, int& pFound, int& cTotal, int& cDone) {
     pTotal = pFound = cTotal = cDone = 0;
@@ -366,6 +375,7 @@ void Frame(const core::ModConfig& c, double dt) {
     g_view.active = mode != 0 && !g_finished;
 }
 
+int BestRank(int hard, int episode, int level, int mode) { return BestOf(hard, episode, level, mode); }
 void VoidRun() { g_voided = true; }
 
 View Get() {

@@ -122,7 +122,7 @@ const std::vector<int>& HardIds() {
     return ids;
 }
 std::string HardName(int id) {
-    return "Hard chapter " + std::to_string(scit::random::HardChapterOf(id)) + (scit::random::IsHard2(id) ? " (Hard 2)" : scit::random::IsNewHard(id) ? " (New)" : " (Remix)");
+    return std::string(scit::random::IsHard2(id) ? "Journeys" : scit::random::IsNewHard(id) ? "Towers" : "Remix") + " chapter " + std::to_string(scit::random::HardChapterOf(id));
 }
 
 void Notify(const std::string& text, double seconds) {
@@ -511,7 +511,7 @@ bool StartHard(int c) {
         return false;
     }
     g_want = c;
-    if (g_noBuilder) Notify("Hard chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
+    if (g_noBuilder) Notify("Towers, Journeys and Remix: scit-levels.exe is missing (reinstall the mod)", 6.0);
     else if (g_fails >= 3) Notify(HardName(c) + " could not be built (see scit-enhanced.log)", 6.0);
     else if (g_building == c) Notify("Preparing " + HardName(c) + "... about a minute", 6.0);
     else Notify(HardName(c) + " is next to be prepared, then pick it again", 6.0);

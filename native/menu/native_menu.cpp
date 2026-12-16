@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include "gameplay/mode_math.hpp"
 #include "gameplay/modes.hpp"
 #include "gameplay/coop.hpp"
 #include "gameplay/random_chapter.hpp"
@@ -76,6 +77,8 @@ constexpr uint32_t kRvaNewGameCmd   = 0x49100;   // thiscall(a, cmd, param) ret 
 constexpr int      kPickTitle = 2, kPickLevel0 = 3, kPickLock0 = 7;   // the level window's names
 constexpr int      kNewGameChapter0 = 3, kNewGameLock0 = 8;
 constexpr int      kNewGameOurRow   = 13;        // "RandomChapter" in its name list (AddButtonToFocusOrder)
+constexpr int      kNewGameInfo     = 14;        // v31: "LevelsInfo", and "LevelInfo0".. in the level window
+constexpr int      kPickInfo0       = 11;
 constexpr uint32_t kRvaOptionsSize  = 0x28E37C;  // short w, h of the Options window (1024 x 700)
 constexpr uint8_t  kDeskCmdSig[10]  = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x53, 0x8B, 0xD9, 0x56 };
 constexpr uint8_t  kPrologue[3]     = { 0x55, 0x8B, 0xEC };
@@ -388,6 +391,8 @@ std::vector<Page> BuildPages() {
             ghostRow.visible = [&c] { return c.game_mode == 3; };
             pg.rows.push_back(ghostRow);
         }
+        pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
+                               L"The light, sky and fog of the Towers and Remix chapters. Shows when a level starts."));
         Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
         pg.rows.push_back(Help(restart, L"Starts this level again from the beginning."));
@@ -496,11 +501,6 @@ std::vector<Page> BuildPages() {
                                L"How long after running off a ledge Santa can still jump."));
         pg.rows.push_back(Help(Scale(L"Air control", c.air_control_scale, 0.5f, 2.f, 0.25f), L"How much Santa can steer in the air."));
         pg.rows.push_back(Help(Toggle(L"Infinite lives", c.infinite_lives), L"Falling or getting hurt never ends the game."));
-        static const std::vector<std::string> keys = { "", "F5", "F6", "F7", "F8", "BACKSPACE" };
-        pg.rows.push_back(Help(Choice(L"Restart key", { L"Off", L"F5", L"F6", L"F7", L"F8", L"Backspace" },
-                                      [&c] { return c.quick_restart_enabled ? IndexOf(keys, c.quick_restart_key) : 0; },
-                                      [&c](int i) { c.quick_restart_enabled = i > 0; if (i > 0) c.quick_restart_key = keys[size_t(i)]; }),
-                               L"A keyboard key that restarts the level at once."));
         p.push_back(std::move(pg));
     }
 
@@ -561,6 +561,11 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Toggle(L"Invert camera Y", c.invert_camera_y), L"Turns the camera the other way up and down."));
         pg.rows.push_back(Help(Number(L"Mouse speed", c.mouse_sensitivity, 0.25f, 3.f, 0.25f, L"%.2fx"), L"How fast the mouse turns the camera."));
         pg.rows.push_back(Help(Number(L"Vibration", c.rumble_scale, 0.f, 1.f, 0.25f, L"%.0f%%", 100.f), L"Controller rumble strength."));
+        static const std::vector<std::string> keys = { "", "F5", "F6", "F7", "F8", "BACKSPACE" };
+        pg.rows.push_back(Help(Choice(L"Restart key", { L"Off", L"F5", L"F6", L"F7", L"F8", L"Backspace" },
+                                      [&c] { return c.quick_restart_enabled ? IndexOf(keys, c.quick_restart_key) : 0; },
+                                      [&c](int i) { c.quick_restart_enabled = i > 0; if (i > 0) c.quick_restart_key = keys[size_t(i)]; }),
+                               L"A keyboard key that restarts the level at once."));
         p.push_back(std::move(pg));
     }
 
@@ -616,8 +621,6 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Choice(L"Texture filtering", { L"Original", L"2x", L"4x", L"8x", L"16x" },
                                       [&c] { return IndexOf(aniso, c.anisotropy); }, [&c](int i) { c.anisotropy = aniso[size_t(i)]; }),
                                L"Sharper ground and walls at a distance."));
-        pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
-                               L"The light, sky and fog of the Hard and Remix chapters. Shows when a level starts."));
         p.push_back(std::move(pg));
     }
     {
@@ -755,9 +758,9 @@ std::vector<Page> BuildPages() {
             };
             pg.rows.push_back(r);
         }
-        Row which{ L"Levels", [&c] { return std::wstring(c.hard_new ? L"New" : L"Remix"); }, [&c](int) { c.hard_new = !c.hard_new; if (c.chapter_levels) c.chapter_levels = c.hard_new ? 1 : 2; } };   // v27
-        which.help = [] { return std::wstring(L"New: levels of their own, with new paths. Chapters without them yet show Remix. Remix: the original levels, longer and harder."); };
-        which.dynLabel = [&c] { return std::wstring(c.hard_new ? L"Levels: New" : L"Levels: Remix"); };
+        Row which{ L"Levels", [&c] { return std::wstring(c.hard_new ? L"Towers" : L"Remix"); }, [&c](int) { c.hard_new = !c.hard_new; if (c.chapter_levels) c.chapter_levels = c.hard_new ? 1 : 2; } };   // v27
+        which.help = [] { return std::wstring(L"Towers: levels of their own, built upwards. Remix: the original levels, longer and harder."); };
+        which.dynLabel = [&c] { return std::wstring(c.hard_new ? L"Levels: Towers" : L"Levels: Remix"); };
         pg.rows.push_back(which);
         p.push_back(std::move(pg));
     }
@@ -1138,7 +1141,29 @@ const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, 
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
-std::wstring LevelsRow(int which) { return which == 1 ? L"Levels: Hard" : which == 3 ? L"Levels: Hard 2" : which == 2 ? L"Levels: Remix" : L"Levels: Original"; }
+std::wstring LevelsRow(int which) { return which == 1 ? L"Levels: Towers" : which == 3 ? L"Levels: Journeys" : which == 2 ? L"Levels: Remix" : L"Levels: Original"; }
+std::wstring LevelsInfo(int which) {   // v31: what that choice is
+    return which == 1 ? L"Open levels, built upwards." : which == 3 ? L"Narrow paths through forest, town and more."
+         : which == 2 ? L"The original levels, longer and harder." : L"The game's own levels.";
+}
+// v31: the small line under a level: its name where it has one of its own, and the best rank in the mode that is on.
+std::wstring LevelInfo(const std::wstring& name, int rank) {
+    if (rank < 0) return name;
+    const std::string l = gameplay::modemath::RankLetter(rank);
+    const std::wstring letter(l.begin(), l.end());
+    return name.empty() ? L"Best: " + letter : name + L"  (" + letter + L")";
+}
+// The game numbers every named element for the focus, our texts too, and the pad only moves to the next number: take the
+// texts out and close the gap. Once per window; a text that is out already stays out.
+void SkipInGrid(uint8_t* w, int first, int count) {
+    __try {
+        const int n = std::min(*reinterpret_cast<int*>(w + 0x50), 64);
+        auto** all = *reinterpret_cast<uint8_t***>(w + 0x50 + 0x14);
+        int16_t* pos[64] = {};
+        for (int i = 0; i < n; ++i) pos[i] = all[i] ? reinterpret_cast<int16_t*>(all[i] + 0x14) : nullptr;
+        for (int k = first; k < first + count; ++k) grid::Drop(pos, n, k, reinterpret_cast<int16_t*>(w + 0x70));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 std::wstring ChapterRow(int id) {
     namespace rc = gameplay::random_chapter;
     if (!id) return L"Coming later";   // v30: Hard 2 grows chapter by chapter
@@ -1159,7 +1184,7 @@ uint8_t* LevelWindow(uint8_t* w) {   // the chapter window's own "which level" w
 void DressChapters(uint8_t* w) {
     static int last = -1;
     static double at = 0;
-    static std::wstring shown[6];
+    static std::wstring shown[7];
     const bool visible = w && !(*reinterpret_cast<uint32_t*>(w + 4) & 1);
     if (!visible) { g_newGame = nullptr; last = -1; return; }
     g_newGame = w;
@@ -1172,6 +1197,8 @@ void DressChapters(uint8_t* w) {
     at = Now();
     auto put = [&](int slot, int idx, const std::wstring& s) { if (fresh || shown[slot] != s) { shown[slot] = s; WinText(w, idx, s); } };
     put(5, kNewGameOurRow, LevelsRow(which));
+    SkipInGrid(w, kNewGameInfo, 1);
+    put(6, kNewGameInfo, LevelsInfo(which));
     for (int i = 0; i < 5; ++i) {
         if (which) {
             const int id = gameplay::random_chapter::HardId(i + 1);
@@ -1212,6 +1239,14 @@ void __fastcall NumberThunk(void* names, void*, int idx, const std::wstring* s) 
     NamesText(names, idx, s);
 }
 
+void DressLevels(uint8_t* p, int hard, int episode) {   // v31
+    SkipInGrid(p, kPickInfo0, 4);
+    for (int i = 0; i < 4; ++i) {
+        const std::wstring name = hard && scit::random::IsNewHard(hard) ? gameplay::random_chapter::HardStageName(hard, i + 1) : L"";
+        WinText(p, kPickInfo0 + i, LevelInfo(name, gameplay::modes::BestRank(hard, episode, i + 1, Cfg().game_mode)));
+    }
+}
+
 // The chapter window's own commands. With Hard or Remix chosen, a chapter opens the game's level window as episode 6,
 // under its own name and with all four levels open; picking one puts that chapter's files in place and goes on as ever.
 using PFN_WinCmd = bool(__fastcall*)(void*, void*, int, int, int);
@@ -1235,10 +1270,14 @@ bool __fastcall HookNewGameCmd(void* win, void* edx, int a, int cmd, int param) 
                 g_pickHard = id;
                 WinText(p, kPickTitle, rc::HardChapterName(id));
                 for (int i = 0; i < 4; ++i) { WinElem(p, kPickLevel0 + i, -1, 1); WinElem(p, kPickLock0 + i, 0, -1); }
+                DressLevels(p, id, 0);
             }
             Log("Chapter selection: %s, which level?", rc::IdText(id).c_str());
             return r;
         }
+        const bool r = g_realNewGameCmd(win, edx, a, cmd, param);
+        if (uint8_t* p = LevelWindow(w)) DressLevels(p, 0, param + 1);
+        return r;
     } else if (cmd == kCmdPlayLevel && g_pickHard) {
         const int id = g_pickHard;
         if (!rc::StartHard(id)) { PlayMenuSound(4); return true; }
@@ -1398,13 +1437,13 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
     if (g_newGame && g_rowsWork && !gameplay::random_chapter::RandomEnabled()) {   // v28: the chapter selection itself
         auto& c = Cfg();
         if (cmd == kCmdRandomChapter) {
-            static constexpr int kNext[] = { 1, 3, 0, 2 };   // Original, Hard, Hard 2, Remix
+            static constexpr int kNext[] = { 1, 3, 0, 2 };   // Original, Towers, Journeys, Remix
             c.chapter_levels = kNext[std::clamp(c.chapter_levels, 0, 3)];
             if (c.chapter_levels) c.hard_new = c.chapter_levels != 2;
             DressChapters(g_newGame);
             PlayMenuSound(3);
             core::PluginMain::Instance().SaveConfig();
-            Log("Chapter selection: %s levels", c.chapter_levels == 1 ? "Hard" : c.chapter_levels == 3 ? "Hard 2" : c.chapter_levels == 2 ? "Remix" : "original");
+            Log("Chapter selection: %s levels", c.chapter_levels == 1 ? "Towers" : c.chapter_levels == 3 ? "Journeys" : c.chapter_levels == 2 ? "Remix" : "original");
             return true;
         }
     }
@@ -1447,14 +1486,15 @@ void StartHardChapter(int c) {
 // main menu's and the pause menu's arrays before the game builds those windows. Appending keeps every
 // index the game uses.
 void AddButtonToFocusOrder() {
-    struct Site { uint32_t pushNames, pushCount, names; uint8_t count; const char* what; const char* button; };
-    static const Site sites[] = {
-        { 0x4255F, 0x42564, 0x38C6D0, 7, "main", "ModOptions" },             // window ctor of template 1 (MainMenu)
-        { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause", "ModOptions" },            // template 2 (IngameMenu)
-        { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", "RandomChapter" },      // template 4 (NewGame), v9
+    struct Site { uint32_t pushNames, pushCount, names; uint8_t count; const char* what; std::vector<const char*> own; };
+    static const std::vector<Site> sites = {
+        { 0x4255F, 0x42564, 0x38C6D0, 7, "main", { "ModOptions" } },             // window ctor of template 1 (MainMenu)
+        { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause", { "ModOptions" } },            // template 2 (IngameMenu)
+        { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", { "RandomChapter", "LevelsInfo" } },      // template 4 (NewGame), v9, v31
+        { 0x2ADDA, 0x2ADDF, 0x38C3D4, 11, "level", { "LevelInfo0", "LevelInfo1", "LevelInfo2", "LevelInfo3" } },   // template 20, v31
     };
-    static const char* lists[3][16];
-    for (int i = 0; i < 3; ++i) {
+    static const char* lists[4][16];
+    for (size_t i = 0; i < sites.size(); ++i) {
         const Site& s = sites[i];
         uint8_t* pn = game::Rva<uint8_t>(s.pushNames);
         uint8_t* pc = game::Rva<uint8_t>(s.pushCount);
@@ -1462,16 +1502,16 @@ void AddButtonToFocusOrder() {
         uint32_t imm;
         memcpy(&imm, pn + 1, 4);
         if (pn[0] != 0x68 || imm != uint32_t(reinterpret_cast<uintptr_t>(orig)) || pc[0] != 0x6A || pc[1] != s.count) {
-            Log("The %s menu's name list differs: %s is mouse-only there", s.what, s.button);
+            Log("The %s menu's name list differs: %s is mouse-only there", s.what, s.own[0]);
             continue;
         }
         for (int k = 0; k < s.count; ++k) lists[i][k] = orig[k];
-        lists[i][s.count] = s.button;
+        for (size_t k = 0; k < s.own.size(); ++k) lists[i][s.count + k] = s.own[k];
         const uint32_t mine = uint32_t(reinterpret_cast<uintptr_t>(&lists[i][0]));
         DWORD old;
         if (!VirtualProtect(pn, 8, PAGE_EXECUTE_READWRITE, &old)) continue;
         memcpy(pn + 1, &mine, 4);
-        pc[1] = uint8_t(s.count + 1);
+        pc[1] = uint8_t(s.count + s.own.size());
         VirtualProtect(pn, 8, old, &old);
         FlushInstructionCache(GetCurrentProcess(), pn, 8);
     }
@@ -1775,11 +1815,14 @@ std::vector<MenuText> AllTexts() {
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });
     out.push_back({ MenuText::Title, L"Hard chapters" });
-    for (int i = 0; i < 4; ++i) out.push_back({ MenuText::List, LevelsRow(i) });
+    for (int i = 0; i < 4; ++i) { out.push_back({ MenuText::List, LevelsRow(i) }); out.push_back({ MenuText::Line, LevelsInfo(i) }); }
     out.push_back({ MenuText::List, ChapterRow(0) });
     for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22 }) {
         out.push_back({ MenuText::List, gameplay::random_chapter::HardChapterName(id) + L" (failed)" });
-        for (int l = 1; l <= 4; ++l) out.push_back({ MenuText::Title, gameplay::random_chapter::HardStageName(id, l) });
+        for (int l = 1; l <= 4; ++l) {
+            out.push_back({ MenuText::Title, gameplay::random_chapter::HardStageName(id, l) });
+            out.push_back({ MenuText::Small, LevelInfo(gameplay::random_chapter::HardStageName(id, l), 0) });
+        }
         out.push_back({ MenuText::Title, gameplay::random_chapter::HardChapterName(id) });
     }
     for (const Category& c : Categories()) {

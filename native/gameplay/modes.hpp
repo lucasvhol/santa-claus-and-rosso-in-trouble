@@ -34,6 +34,8 @@ struct View {
 
 void Frame(const core::ModConfig& c, double dt);
 View Get();
+// v31: the best rank ever in this mode on a level (0 S .. 4 D), -1 = never finished. hard: the Hard chapter's id, or 0 and the episode.
+int BestRank(int hard, int episode, int level, int mode);
 // v9: this level's run gets no rank or record (it was skipped).
 void VoidRun();
 // v13 co-op: Santa (feet) stands in one of this level's exits; exitPos = its centre.

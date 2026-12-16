@@ -24,6 +24,17 @@ inline std::vector<uint32_t> Positions(int elements, const std::vector<int>& ord
     return p;
 }
 
+// v31: takes element `gone` out of the game's own numbering and closes the gap. pos: the x, y words of each named element
+// (null = not there); focus: the window's. False when it was out already.
+inline bool Drop(int16_t* const* pos, int n, int gone, int16_t* focus) {
+    if (gone < 0 || gone >= n || !pos[gone] || pos[gone][1] < 0) return false;
+    const int16_t row = pos[gone][1];
+    pos[gone][0] = pos[gone][1] = -1;
+    for (int i = 0; i < n; ++i) if (pos[i] && pos[i][1] > row) --pos[i][1];
+    if (focus && focus[1] > row) --focus[1];
+    return true;
+}
+
 // Which button keeps the focus when the rows change: the same one, else the last one above it, else the first.
 inline int Keep(const std::vector<int>& order, int focused) {
     if (order.empty()) return -1;

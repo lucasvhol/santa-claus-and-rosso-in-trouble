@@ -168,7 +168,7 @@ the calls at 0x43BCD3 and 0x43DC8F are redirected for the Hard chapters' names, 
 A chapter button (0xC) never reaches the desk: the chapter window's own OnCommand (vtable slot 1, 0x449100) locks itself and
 opens the level window at +0x78 (0x42B010(episode); names 2 title, 3-6 levels, 7-10 locks). A level there comes back to it as
 0xE (0-3), and it sends the desk 0xE with episode << 8 | level. The mod hooks that slot and opens the window as episode 6. The chapter window (vtable 0x692764) names its
-elements in order: 3-7 the chapters, 8-12 their locks, 13 our row; 0x448FA0 sets the locks from the savegame.
+elements in order: 3-7 the chapters, 8-12 their locks, 13 our row, 14 our line about the set (v31); 0x448FA0 sets the locks from the savegame.
 
 ## Environment keys in level files (v12)
 `xmas_world_environment.cpp` (parser 0x454640) reads `settings/environment_01.txt` and then the level's

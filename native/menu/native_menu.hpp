@@ -37,7 +37,7 @@ bool ContinueGame();
 
 // Every text the window can show, for the tests (does it fit its box?). Steps through the settings' values
 // and puts the settings back.
-struct MenuText { enum Kind { Title, List, Label, Value, Help, Note } kind; std::wstring text; };
+struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Line, Small } kind; std::wstring text; };
 std::vector<MenuText> AllTexts();
 
 // The game's own UI sounds: 0 click, 3 focus, 4 error.

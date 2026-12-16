@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — v31: a clearer level select
+
+- **The level sets have names that say what they are**: Original, Towers (was Hard), Journeys (was Hard 2) and Remix, with a
+  line under the list about the chosen one. Records and settings stay as they are.
+- **The level window names the levels** of Towers and Journeys under each button, with your best rank in the game mode that is on.
+  Original and Remix levels show the rank.
+- Chapter colours moved to the Play style page, Restart key to the Controls page.
+
 ## Unreleased — v30: Hard 2, narrow levels in the style of the originals
 
 - **Eight new levels**, in two chapters. At least 60% of their floor is one or two tiles wide, with trees, houses, fences and

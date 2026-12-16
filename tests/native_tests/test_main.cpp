@@ -6,6 +6,7 @@
 #include "gameplay/lock_math.hpp"
 #include "gameplay/team_math.hpp"
 #include "gameplay/modes.hpp"
+#include <fstream>
 #include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
@@ -266,6 +267,8 @@ int TestMenuFiles() {
     CHECK(r.random_row);
     CHECK(cuiOut.find(std::string("\x0D\0\0\0RandomChapter", 17)) != std::string::npos);
     CHECK(ctxOut.find(std::string("\x0B\0\0\0\x04\0\0\0H\0a\0r\0d\0", 16)) != std::string::npos);
+    // v31: what the chosen levels are, and a line under each level.
+    for (const char* nm : { "LevelsInfo", "LevelInfo0", "LevelInfo3" }) CHECK(cuiOut.find(std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm) != std::string::npos);
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -404,6 +407,23 @@ int TestMenuV17() {
     CHECK(grid::Keep(order, 6) == 5);     // its row went away: the one above
     CHECK(grid::Keep(order, 1) == 4);     // nothing above: the first
     CHECK(grid::Keep({}, 3) == -1);
+    {   // v31: a text between buttons is no step of the focus
+        int16_t e[5][2] = { { 0, 0 }, { 0, 1 }, { 0, 2 }, { 0, 3 }, { 0, 4 } }, f[2] = { 0, 3 };
+        int16_t* p[6] = { e[0], e[1], e[2], e[3], e[4], nullptr };
+        CHECK(grid::Drop(p, 6, 2, f) && e[2][0] == -1 && e[2][1] == -1 && e[1][1] == 1 && e[3][1] == 2 && e[4][1] == 3 && f[1] == 2);
+        CHECK(!grid::Drop(p, 6, 2, f) && !grid::Drop(p, 6, 5, f) && e[4][1] == 3 && f[1] == 2);
+    }
+    {   // v31: the best rank of a level in each set, per mode
+        wchar_t me[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, me, MAX_PATH);
+        std::wstring at = me;
+        at = at.substr(0, at.find_last_of(L"\\/")) + L"\\scit-records.ini";
+        std::ofstream(at) << "hard_21_2_0 = 1 61.5\nhard_1_2_0 = 4 99\nlevel_2_2_4 = 0 50\n";
+        namespace gm = scit::gameplay::modes;
+        CHECK(gm::BestRank(21, 0, 2, 0) == 1 && gm::BestRank(1, 0, 2, 0) == 4 && gm::BestRank(0, 2, 2, 4) == 0);
+        CHECK(gm::BestRank(21, 0, 2, 4) == -1 && gm::BestRank(11, 0, 2, 0) == -1 && gm::BestRank(0, 1, 2, 4) == -1);
+        DeleteFileW(at.c_str());
+    }
 
     wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -441,6 +461,8 @@ int TestMenuV17() {
         case T::Label: shown = w * kList; box = scit::menu::kLabelW; break;
         case T::Value: shown = w * kList; box = scit::menu::kValueW - kArrows; break;
         case T::Note:  shown = w * kNote; box = scit::menu::kNoteW; break;
+        case T::Line:  shown = w * kHelp; box = 800; break;    // v31: one line each
+        case T::Small: shown = w * kHelp; box = scit::menu::kLevelInfoW; break;
         case T::Help: {   // two lines, broken at the spaces
             box = scit::menu::kHelpW;
             int lines = 1;
