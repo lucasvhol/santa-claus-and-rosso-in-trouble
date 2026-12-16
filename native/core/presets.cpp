@@ -76,7 +76,7 @@ void Apply(ModConfig& c, int i) {
     c.camera_distance = s.dist;
     c.camera_height = s.height;
     c.camera_smoothing = s.smooth;
-    c.santa_anims = s.anims;
+    c.santa_anims = s.anims ? 1 : 0;
     c.free_move = s.analog;
     c.santa_dash = s.dash;
     c.santa_ledge = s.ledge;
@@ -112,7 +112,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     if (i < 0 || i >= kCount) return d;
     const Style& s = kStyles[i];
     const auto is = [&d](bool same, const wchar_t* what) { if (!same) d.push_back(what); };
-    is(c.santa_anims == s.anims, L"Animations");
+    is(c.santa_anims == (s.anims ? 1 : 0), L"Animations");
     is(c.free_move == s.analog, L"Movement");
     is(Eq(c.santa_speed, s.speed), L"Speed");
     is(c.santa_dash == s.dash, L"Dash");

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — v22.0: new steps
+
+With Animations on Enhanced:
+
+- Walk, jog, run and sprint: a boot comes down on its heel, rolls over the ball and pushes off from its toes, and swings higher.
+- Turning on the spot: small steps; the planted boot stays where it is while Santa turns over it.
+- Stopping, also out of a walk: the boot behind steps up beside the other one instead of sliding in.
+- **Enhanced v20** in the same row plays the animations exactly as they were before.
+
 ## Unreleased — v21: one Santa page, Classic +, modes that keep your settings
 
 - New Mod Options group **Santa** with one row a thing: Animations, Movement, Speed, Dash (Off / Short + sprint / Long), Ledges

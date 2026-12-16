@@ -386,9 +386,10 @@ std::vector<Page> BuildPages() {
     // -- Santa (v21): one row a thing, the same in every mode --
     {
         Page pg{ L"Santa", {} };
-        pg.rows.push_back(HelpEach(Choice(L"Animations", { L"Original", L"Enhanced" }, [&c] { return c.santa_anims ? 1 : 0; }, [&c](int i) { c.santa_anims = i == 1; }),
-                                   [&c] { return c.santa_anims ? 1 : 0; },
-                                   { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle. Looks only: he moves the same." }));
+        pg.rows.push_back(HelpEach(Choice(L"Animations", { L"Original", L"Enhanced", L"Enhanced v20" }, [&c] { return c.santa_anims; }, [&c](int i) { c.santa_anims = i; }),
+                                   [&c] { return c.santa_anims; },
+                                   { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle, and real steps. Looks only: he moves the same.",
+                                     L"Enhanced as it was in v20, before the new steps. Here to compare." }));
         pg.rows.push_back(HelpEach(Choice(L"Movement", { L"Original", L"3D analog" }, [&c] { return c.free_move ? 1 : 0; }, [&c](int i) { c.free_move = i == 1; }),
                                    [&c] { return c.free_move ? 1 : 0; },
                                    { L"As in the original game: left and right turn Santa, up runs.", L"Santa runs where the stick points, at any angle and any speed." }));
@@ -1575,7 +1576,7 @@ std::vector<MenuText> AllTexts() {
         for (int i = 0; i < core::presets::Count(); ++i) {   // v21: the line with how it is set
             core::presets::Apply(Cfg(), i);
             for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); }
-            Cfg().santa_anims = !Cfg().santa_anims;
+            Cfg().santa_anims = 2 - Cfg().santa_anims;
             Cfg().creature_speed = 1.75f;
             Cfg().creature_ai = 2;
             Cfg().creature_tough = 2;

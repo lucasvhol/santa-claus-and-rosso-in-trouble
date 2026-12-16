@@ -108,6 +108,17 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
         const SideGait g = kind == "back" ? (s.mps < 2.6f ? BackWalk() : BackRun()) : s.mps < 2.6f ? AheadWalk() : s.mps < 4.7f ? AheadJog() : s.mps < 8.f ? AheadRun() : AheadSprint();
         s.clip = MakeSideGait(a.walk, a.idle, a.bones, s.angle, g);
         s.rate = s.mps / g.speed;
+    } else if (kind == "step") {                   // v22: step:<m/s>, the new footwork
+        s.mps = float(atof(rest.c_str()));
+        const SideGait g = s.mps < 2.6f ? StepWalk() : s.mps < 4.7f ? StepJog() : s.mps < 8.f ? StepRun() : StepSprint();
+        s.clip = MakeSideGait(a.walk, a.idle, a.bones, 0.f, g);
+        s.rate = s.mps / g.speed;
+    } else if (kind == "turn") {                   // turn:l / turn:r
+        s.clip = MakeTurnSteps(a.idle, a.bones, rest != "l");
+        s.mps = 0.f;
+    } else if (kind == "stop") {                   // stop:l / stop:r, the boot ahead
+        s.clip = MakeStop(a.idle, a.bones, rest == "l");
+        s.mps = 0.f;
     } else if (kind == "stand") {                  // stand:<StandClip>
         s.clip = MakeStand(a.idle, a.bones, atoi(rest.c_str()));
         s.mps = 0.f;
@@ -160,9 +171,10 @@ void Draw(const Assets& a, const Shot& s, float phase, float moved, View view, I
     } else
     JointPose(s.clip, a.bones, s.still ? 0.999f : phase, pos, rot);
     const float cy = std::cos(view.yaw * kPi / 180), sy = std::sin(view.yaw * kPi / 180), cp = std::cos(view.pitch * kPi / 180), sp = std::sin(view.pitch * kPi / 180);
-    const float dist = 4.6f, focal = float(H) * 2.35f;
+    static const bool legs = getenv("LEGS") != nullptr;   // only the legs, closer
+    const float dist = 4.6f, focal = float(H) * (legs ? 4.6f : 2.35f), eye = legs ? 0.30f : 0.68f;
     auto cam = [&](const float* p, float* o) {   // camera behind (+Z) at yaw 0, looking at the middle of the body
-        const float x = p[0] * cy - p[2] * sy, z = p[0] * sy + p[2] * cy, y = p[1] - 0.68f;
+        const float x = p[0] * cy - p[2] * sy, z = p[0] * sy + p[2] * cy, y = p[1] - eye;
         const float zz = z * cp + y * sp, yy = y * cp - z * sp, d = dist - zz;
         o[0] = float(ox) + float(W) * 0.5f - x / d * focal;   // (left-handed: his right, -X, is on the right from behind)
         o[1] = float(oy) + float(H) * 0.5f - yy / d * focal;
@@ -177,7 +189,7 @@ void Draw(const Assets& a, const Shot& s, float phase, float moved, View view, I
             const float rx = -(float(px) - W * 0.5f) / focal, ry = -(float(py) - H * 0.5f) / focal;
             // The ray in model space.
             const float yy = ry, zz = -1.f, y = yy * cp + zz * sp, z = -yy * sp + zz * cp;
-            const float dx = rx * cy + z * sy, dz = -rx * sy + z * cy, ey = dist * sp + 0.68f, ez = dist * cp;
+            const float dx = rx * cy + z * sy, dz = -rx * sy + z * cy, ey = dist * sp + eye, ez = dist * cp;
             if (y > -1e-4f) continue;
             const float t = ey / -y, x = ez * sy + dx * t + tx * moved, zw = ez * cy + dz * t + tz * moved;
             if (t > 14.f) continue;
@@ -427,12 +439,14 @@ int main(int argc, char** argv) {
     if (cmd == "sheet") {
         const int cols = argc > 5 ? atoi(argv[5]) : 8;
         static const View views[] = { { 0, 18 }, { 180, 8 }, { 90, 8 } };   // the game's camera, from the front, from a side
-        Image im = blank(cw * cols, ch * 3 * int(shots.size()));
+        const int rows = getenv("LEGS") ? 1 : 3;
+        static const View side[] = { { 90, 5 } };
+        Image im = blank(cw * cols, ch * rows * int(shots.size()));
         for (size_t k = 0; k < shots.size(); ++k)
-            for (int r = 0; r < 3; ++r)
+            for (int r = 0; r < rows; ++r)
                 for (int c = 0; c < cols; ++c) {
                     const float ph = float(c) / cols, t = ph * shots[k].clip.duration / shots[k].rate;
-                    Draw(a, shots[k], ph, t * shots[k].mps / kScale, views[r], im, c * cw, (int(k) * 3 + r) * ch, cw, ch);
+                    Draw(a, shots[k], ph, t * shots[k].mps / kScale, rows == 1 ? side[0] : views[r], im, c * cw, (int(k) * rows + r) * ch, cw, ch);
                 }
         WriteBmp(W(argv[3]), im);
     } else if (cmd == "gif") {

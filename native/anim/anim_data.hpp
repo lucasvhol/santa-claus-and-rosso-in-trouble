@@ -122,6 +122,11 @@ struct SideGait {
     float stretch = 1.12f;         // the most a leg may lengthen to keep a boot planted
     float over = 0.f, kick = 0.f;  // a run: how much wider than its planted reach a boot swings, and the heel's kick behind
     float arms = 1.f, elbow = 0.f; // the free arm: x the upper body's swing, and degrees both elbows bend (the sack arm 40%)
+    // v22 (rolls on): the boot comes down on its heel, rolls over the ball and leaves from its toes.
+    bool rolls = false;
+    float tip = 0.f;               // degrees the toes stand up before they leave the floor
+    float knee = 0.f;              // units a boot comes higher as it swings to the front
+    float flat = 0.25f, rise = 0.45f;   // shares of the planting: the sole is down, the heel comes up
 };
 inline SideGait RunSideGait() { return {}; }
 inline SideGait WalkSideGait() {
@@ -147,6 +152,24 @@ inline SideGait AheadSprint() {
     SideGait g = AheadRun(); g.speed = 9.f; g.cycle = 0.38f; g.duty = 0.19f; g.lean = 17.f; g.push = 56.f; g.lift = 0.075f; g.bob = 0.056f;
     g.upper = 1.05f; g.arms = 1.2f; g.elbow = 8.f; g.over = 0.85f; g.kick = 0.035f; return g;
 }
+// v22: the same four with new footwork (the ones above stay as "Enhanced v20").
+inline SideGait StepWalk() {
+    SideGait g = AheadWalk(); g.rolls = true; g.duty = 0.6f; g.land = -20.f; g.push = 40.f; g.tip = 24.f; g.flat = 0.22f; g.rise = 0.48f; g.knee = 0.035f; g.tuck = 4.f; g.lift = 0.05f;
+    g.crouch = 0.026f; g.bob = 0.012f; g.twist = 8.f; g.roll = 3.f; return g;
+}
+inline SideGait StepJog() {
+    SideGait g = AheadJog(); g.rolls = true; g.land = -16.f; g.push = 54.f; g.tip = 28.f; g.flat = 0.25f; g.knee = 0.035f; g.tuck = 6.f; g.kick = 0.035f; return g;
+}
+inline SideGait StepRun() {
+    SideGait g = AheadRun(); g.rolls = true; g.land = -16.f; g.land = -20.f; g.push = 64.f; g.tip = 32.f; g.flat = 0.28f; g.knee = 0.035f; g.tuck = 2.f; g.kick = 0.05f; return g;
+}
+inline SideGait StepSprint() {
+    SideGait g = AheadSprint(); g.rolls = true; g.land = -14.f; g.land = -18.f; g.push = 70.f; g.tip = 34.f; g.flat = 0.28f; g.knee = 0.035f; g.tuck = 2.f; g.kick = 0.055f; return g;
+}
+// v22: turning on the spot in small steps, and the steps that bring the boots together after a stop.
+constexpr float kTurnSpeed = 150.f;        // degrees a second at playback rate 1
+Clip MakeTurnSteps(const Clip& idle, const std::vector<Bone>& bones, bool right);
+Clip MakeStop(const Clip& idle, const std::vector<Bone>& bones, bool leftAhead);
 inline SideGait BackWalk() {
     SideGait g = WalkSideGait(); g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = -1.f; g.land = 20.f; g.push = 6.f; g.tuck = 14.f; g.upper = 0.4f; g.trail = 0.f; return g;
 }

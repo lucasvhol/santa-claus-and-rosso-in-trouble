@@ -646,6 +646,7 @@ int TestExperimental() {
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
     CHECK(back.exp_bunny_hop == 2 && back.exp_wall_jump && back.exp_ground_pound && back.exp_super_bounce && back.exp_glide &&
           back.exp_low_gravity == 1 && back.exp_slide && back.exp_wall_run);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = true\n").config.santa_anims == 1 && scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = 2\n").config.santa_anims == 2);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nexp_bunny_hop = 9\nexp_low_gravity = -3\n").config.exp_bunny_hop == 2);
     return 0;
 }
@@ -777,6 +778,66 @@ int TestMoveClips() {
     }
     std::printf("  anim: 6 gaits ahead and back, a planted boot moves %.1f mm at most\n", double(worst19 * 1500.f));
     CHECK(worst19 < 0.0134f);   // 2 cm
+    {   // v22: "Enhanced v20" keeps exactly the clips of v20 (fingerprints taken from that version).
+        const auto print = [](const santa_anim::Clip& c) {
+            uint32_t h = 2166136261u;
+            const auto add = [&h](float v) { const int q = int(std::lround(v * 500.f)); for (int b = 0; b < 4; ++b) h = (h ^ uint32_t(q >> (8 * b) & 255)) * 16777619u; };
+            for (const auto& v : c.values) for (int i = 0; i < int(sizeof v / sizeof(float)); ++i) add(reinterpret_cast<const float*>(&v)[i]);
+            add(c.duration);
+            return h;
+        };
+        const uint32_t got[] = { print(santa_anim::MakeSideGait(walk, idle, bones, 0.f, santa_anim::AheadWalk())), print(santa_anim::MakeSideGait(walk, idle, bones, 0.f, santa_anim::AheadJog())),
+                                 print(santa_anim::MakeSideGait(walk, idle, bones, 0.f, santa_anim::AheadRun())), print(santa_anim::MakeSideGait(walk, idle, bones, 0.f, santa_anim::AheadSprint())),
+                                 print(santa_anim::MakeSideGait(walk, idle, bones, 180.f, santa_anim::BackWalk())), print(santa_anim::MakeSideGait(walk, idle, bones, 180.f, santa_anim::BackRun())),
+                                 print(santa_anim::MakeSideGait(walk, idle, bones, 90.f, santa_anim::RunSideGait())), print(santa_anim::MakeStand(idle, bones, santa_anim::kStSettle)) };
+        const uint32_t v20[] = { 0x689724d1, 0xf22b8643, 0x5c127759, 0x6e959dbf, 0x59b48792, 0xd02eef02, 0x9f053bfc, 0xbea8d51f };
+        for (int i = 0; i < 8; ++i) CHECK(got[i] == v20[i]);
+    }
+    {   // v22: the new footwork. Planted boots stay put: along the ground, and turning about his middle.
+        float go = 0.f, spin = 0.f, low = 1.f;
+        for (const santa_anim::SideGait& g : { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() }) {
+            const santa_anim::Clip c = santa_anim::MakeSideGait(walk, idle, bones, 0.f, g);
+            if (check(c, "step")) return 1;
+            for (int s = 0; s < 2; ++s) {
+                float z0 = 0.f;
+                for (int k = 0; k <= 10; ++k) {
+                    const float q = g.duty * (g.flat + (0.68f - g.flat) * float(k) / 10.f);
+                    float u = plant + (s ? 0.5f : 0.f) + q;
+                    u -= std::floor(u);
+                    const auto p = santa_anim::JointPositions(c, bones, u)[ball[s]];
+                    const float z = p[2] - g.speed / 1.5f * c.duration * q;
+                    if (!k) z0 = z;
+                    go = std::max(go, std::fabs(z - z0));
+                    CHECK(p[1] > -0.015f && p[1] < 0.035f);
+                }
+            }
+            const auto a = santa_anim::JointPositions(c, bones, 0.f), b = santa_anim::JointPositions(c, bones, 0.99999f);
+            for (size_t i = 0; i < a.size(); ++i) for (int x = 0; x < 3; ++x) CHECK(std::fabs(a[i][x] - b[i][x]) < 0.002f);
+        }
+        for (int right = 0; right < 2; ++right) {
+            const santa_anim::Clip c = santa_anim::MakeTurnSteps(idle, bones, right == 1);
+            if (check(c, "turn")) return 1;
+            for (int s = 0; s < 2; ++s) {
+                float x0 = 0.f, z0 = 0.f;
+                for (int k = 0; k <= 10; ++k) {
+                    const float q = 0.62f * (0.05f + 0.68f * float(k) / 10.f);
+                    float u = (s ? 0.5f : 0.f) + q;
+                    u -= std::floor(u);
+                    const auto at = santa_anim::JointPositions(c, bones, u);
+                    const auto mid = santa_anim::JointPositions(idle, bones, 0.f)[0];
+                    const float t = (right ? 1.f : -1.f) * santa_anim::kTurnSpeed * c.duration * q * 3.14159265f / 180.f;   // how far he has turned
+                    const float px = at[ball[s]][0] - mid[0], pz = at[ball[s]][2] - mid[2];
+                    const float x = px * std::cos(t) + pz * std::sin(t), z = -px * std::sin(t) + pz * std::cos(t);
+                    if (!k) { x0 = x; z0 = z; }
+                    spin = std::max(spin, std::hypot(x - x0, z - z0));
+                    low = std::min(low, at[ball[s]][1]);
+                }
+            }
+        }
+        for (int left = 0; left < 2; ++left) if (check(santa_anim::MakeStop(idle, bones, left == 1), "stop")) return 1;
+        std::printf("  anim: new steps, a planted boot moves %.1f mm running, %.1f mm turning on the spot\n", double(go * 1500.f), double(spin * 1500.f));
+        CHECK(go < 0.008f && spin < 0.008f && low > -0.01f);
+    }
     for (int i = 0; i < santa_anim::kStCount; ++i) if (check(santa_anim::MakeStand(idle, bones, i), "stand")) return 1;
     if (check(santa_anim::MakeJump(walk, idle, bones), "jump") || check(santa_anim::MakeMove(santa_anim::kMvJump3, idle, bones), "flip")) return 1;
     // v19.1: the ledge clips. Hanging, the hands stay on the edge; along it, each holds on while the body goes by.
@@ -899,6 +960,29 @@ int TestMoveClips() {
         CHECK(run(1).pose == lo::Pose::Ahead);              // running on: no landing pose
         in.grounded = false; in.state = 4; in.vy = 10.f;    // thrown up without a jump press (a creature, a spring): no somersault
         CHECK(run(20).pose == lo::Pose::Jump);
+        {   // v22: turning on the spot and stopping out of a walk, only with the new footwork
+            lo::Chooser n;
+            lo::Input w;
+            auto go = [&](int frames) { lo::Output o; for (int i = 0; i < frames; ++i) o = n.Step(w); return o; };
+            w.turn = 150.f;
+            CHECK(go(5).pose == lo::Pose::Idle);
+            w.steps = true;
+            CHECK(go(2).pose == lo::Pose::Turn && go(1).gait == 1);
+            w.turn = -40.f;
+            CHECK(go(1).pose == lo::Pose::Turn && go(1).gait == 0);
+            w.turn = 10.f;
+            CHECK(go(1).pose == lo::Pose::Idle);
+            w.turn = 40.f;
+            CHECK(go(1).pose == lo::Pose::Idle);
+            w.turn = 0.f; w.state = 1; w.ground = 1.7f;
+            CHECK(go(30).pose == lo::Pose::Ahead);
+            w.state = 0; w.ground = 0.f;
+            CHECK(go(1).pose == lo::Pose::Settle && go(40).pose == lo::Pose::Idle);
+            w.steps = false; w.state = 1; w.ground = 1.7f;
+            go(30);
+            w.state = 0; w.ground = 0.f;
+            CHECK(go(1).pose == lo::Pose::Idle);
+        }
         CHECK(lo::TurnLean(200.f, 6.f) == 7.f && lo::TurnLean(-50.f, 6.f) < 0.f && lo::TurnLean(200.f, 0.f) == 0.f);
     }
     {
@@ -955,7 +1039,7 @@ int TestStylesV7() {
         // Start from another style: a preset must reset everything it covers.
         ps::Apply(c, (i + 3) % ps::Count());
         c.free_move = !c.free_move;
-        c.santa_anims = !c.santa_anims;
+        c.santa_anims = 2 - c.santa_anims;
         c.santa_dash = (c.santa_dash + 1) % 3;
         c.creature_speed = 1.5f;
         c.music_source = 2;
@@ -967,7 +1051,8 @@ int TestStylesV7() {
         if (i == 0) CHECK(!c.free_move && !c.santa_anims && c.music_source == 0 && !c.AnyMove());
         else CHECK(c.free_move && c.santa_anims);
         if (i == 1) {   // Classic +: the original game but for those two
-            c.free_move = c.santa_anims = false;
+            c.free_move = false;
+            c.santa_anims = 0;
             CHECK(ps::Detect(c) == 0);
             ps::Apply(c, i);
         }

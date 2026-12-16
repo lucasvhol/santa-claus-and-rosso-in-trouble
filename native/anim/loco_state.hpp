@@ -7,10 +7,11 @@
 
 namespace scit::anim::loco {
 
-enum class Pose { Stock, Idle, Ahead, Back, Jump, Flip, Land, LandHard, Settle };
+enum class Pose { Stock, Idle, Ahead, Back, Jump, Flip, Land, LandHard, Settle, Turn };
 // The gaits: ahead 0 walk, 1 jog, 2 run, 3 sprint; back 0 walk, 1 run. Speeds in m/s.
 constexpr float kAheadEdges[3] = { 2.6f, 4.7f, 8.1f }, kBackEdge = 2.8f, kEdgeHold = 0.3f;
 constexpr float kGaitHold = 0.13f;       // s a gait plays before the next may take over (the player blends two clips)
+constexpr float kTurnFrom = 55.f, kTurnUntil = 28.f;   // degrees a second he starts and stops stepping at
 constexpr float kAirGrace = 0.12f;       // s off the ground that still count as running (bumps, steps)
 
 struct Input {
@@ -19,6 +20,8 @@ struct Input {
     float vy = 0.f, jump = 8.f;          // m/s now, and at a take-off
     float gravity = 9.2f, run = 6.f;
     bool grounded = true, pressed = false;   // pressed: jump went down a moment ago
+    float turn = 0.f;                    // degrees a second, + = to his right
+    bool steps = false;                  // v22: steps for turning on the spot and for every stop
     bool sprint = false;                 // the Adventure sprint: its own gait, however fast he runs
     float dt = 1.f / 60.f;
 };
@@ -77,6 +80,7 @@ public:
         if (in.state == 1 || (in.state >= 4 && gait_ >= 0)) {
             one_ = Pose::Stock;
             ran_ = in.ground > 0.6f * in.run ? ran_ + in.dt : ran_;
+            went_ += in.dt;
             const int g = in.sprint && in.ground > kAheadEdges[1] ? 3 : Gait(in.ground, gait_, kAheadEdges, 3);
             if (gait_ < 0 || (g != gait_ && held_ >= kGaitHold)) { gait_ = g; held_ = 0.f; }
             back_ = -1;
@@ -101,9 +105,17 @@ public:
             return out;
         }
         if (in.state != 0) { gait_ = back_ = -1; return out; }
-        if (gait_ >= 0 && ran_ > 0.4f && one_ == Pose::Stock) Start(Pose::Settle, 0.5f);
+        if (gait_ >= 0 && (ran_ > 0.4f || (in.steps && went_ > 0.25f)) && one_ == Pose::Stock) Start(Pose::Settle, in.steps && ran_ <= 0.4f ? 0.4f : 0.5f);
         gait_ = back_ = -1;
-        ran_ = 0.f;
+        ran_ = went_ = 0.f;
+        const float turn = std::fabs(in.turn);
+        turning_ = in.steps && turn > (turning_ ? kTurnUntil : kTurnFrom) && (one_ == Pose::Stock || one_ == Pose::Flip || one_ == Pose::Settle);
+        if (turning_) {
+            one_ = Pose::Stock;
+            out.pose = Pose::Turn;
+            out.gait = in.turn > 0.f ? 1 : 0;
+            return out;
+        }
         out.serial = serial_;
         if (one_ != Pose::Stock && one_ != Pose::Flip) return Timed(out);
         out.pose = Pose::Idle;
@@ -112,8 +124,8 @@ public:
 
 private:
     Pose one_ = Pose::Stock;             // the one-shot playing
-    float time_ = 0.f, length_ = 1.f, air_ = 0.f, vy_ = 0.f, fall_ = 0.f, ran_ = 0.f, held_ = 0.f;
-    bool ground_ = true, jumped_ = false;
+    float time_ = 0.f, length_ = 1.f, air_ = 0.f, vy_ = 0.f, fall_ = 0.f, ran_ = 0.f, held_ = 0.f, went_ = 0.f;
+    bool turning_ = false, ground_ = true, jumped_ = false;
     int gait_ = -1, back_ = -1;
     uint32_t serial_ = 1;
 

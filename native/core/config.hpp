@@ -106,7 +106,7 @@ struct ModConfig {
     bool exp_slide = false;        // B / Left Ctrl on the ground: belly slide, faster down slopes, long jump
     bool exp_wall_run = false;     // run along a wall in the air for a moment
     bool pit_rescue = false;       // v17.1: back on the last safe ground instead of dying in a pit
-    bool santa_anims = false;      // v19 Fun: Enhanced animations for Santa's own run, jump, idle... (off = the game's)
+    int santa_anims = 0;           // Santa's own run, jump, idle...: 0 the game's, 1 Enhanced, 2 Enhanced as in v20 (before the new steps)
     int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
     bool present_combo = false;    // v17.1 Fun: presents in quick succession count up, with sparkles and jingles
     // Game mode (Quick setup): 0 Present Hunt (the game), 1 Creature Slayer, 2 Hunt + Slay, 3 Time Attack,
