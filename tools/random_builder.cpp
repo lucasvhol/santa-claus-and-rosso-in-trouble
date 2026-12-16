@@ -172,6 +172,10 @@ int wmain(int argc, wchar_t** argv) {
             snprintf(buf, sizeof buf, "exit %d %.2f %.2f %.2f\n", l.number, double(stand[0]), double(stand[1]), double(stand[2]));
             txt += buf;
         }
+        if (drawn) {   // v28: the way as it is walked, for the Time Attack target
+            snprintf(buf, sizeof buf, "route %d %.0f\n", l.number, double(l.length));
+            txt += buf;
+        }
         if (i < rr.size()) {
             snprintf(buf, sizeof buf, "relit %d %d of %d pieces, %d pages, %d tiles swapped, %.0f ms\n", l.number, rr[i].changed, rr[i].pieces,
                      rr[i].pages, l.tilesSwapped, rr[i].ms);

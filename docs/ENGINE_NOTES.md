@@ -152,7 +152,16 @@ The checks: checkpoints and the exit within 2.7 m up and 4.8 m across, presents 
 each other, creatures on floors, and no checkpoint that the longest jumps can pass by. The native tests build every plan.
 Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New; the folder under `bin_win32\hard`, the records and
 the co-op message carry it. A New chapter's version is a hash of its plan, so a changed plan is rebuilt by itself.
+v28: what is plain reach grows with the chapter (up 2.7 + 0.08 m, across 4.8 + 0.25 m for each). "too far" names the easiest
+missing jump, as if each one told were mended. Nothing to stand on above the start (0 0): the game may put Santa on top of it.
+A New level's `chapter.txt` has `route <NNN> <m>`, its shortest way, for the Time Attack time.
 Tools: `scit_level_tool plan <game> <chapter|file> <out|->`, `parts`, `dump`, and `view` with `CAM="yaw pitch"`.
+
+## Texts and the chapter window (v28)
+The text table: desk->0x46E710(id at desk+0x298) gives it; +0x38 count, +0x60 `std::wstring[]` by string id (6-10 the chapters,
+11 our row, 89 "Level"). The stage-start window (0x43BBE0) and the stage-end window (0x43DB90) set text 0 to string 5 + episode;
+the calls at 0x43BCD3 and 0x43DC8F are redirected for the Hard stages' names. The chapter window (vtable 0x692764) names its
+elements in order: 3-7 the chapters, 8-12 their locks, 13 our row; 0x448FA0 sets the locks from the savegame.
 
 ## Environment keys in level files (v12)
 `xmas_world_environment.cpp` (parser 0x454640) reads `settings/environment_01.txt` and then the level's

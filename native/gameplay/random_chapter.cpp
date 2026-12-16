@@ -57,6 +57,7 @@ struct Info {
     std::string sections;
     float exit[5][3] = {};
     bool exitKnown[5] = {};
+    float route[5] = {};   // v28: m from the start to the exit (New Hard levels)
     std::string tag;   // the pages' name suffix (lmaps_601_00_<tag>), empty: plain names
     int hard = 0;      // v10: Hard chapter 1-5 (0 = a Random chapter)
     int version = 0;   // v10: Hard design version it was built with
@@ -74,6 +75,11 @@ bool ReadInfo(const std::wstring& path, Info& out) {
         else if (key == "tag") ss >> out.tag;
         else if (key == "hard") ss >> out.hard;
         else if (key == "version") ss >> out.version;
+        else if (key == "route") {
+            int n = 0;
+            float m = 0;
+            if (ss >> n >> m && n >= 601 && n <= 604) out.route[n - 600] = m;
+        }
         else if (key == "exit") {
             int n = 0;
             float x = 0, y = 0, z = 0;
@@ -523,6 +529,23 @@ std::wstring HardStatus(int c) {
 std::wstring HardThemeName(int c) { return scit::random::Theme(c, GameDir()).name; }
 std::wstring HardThemeBlurb(int c) { return scit::random::Theme(c, GameDir()).blurb; }
 
+std::wstring HardChapterName(int id) {
+    const std::string t = scit::random::HardChapterTitle(id);
+    return t.empty() ? HardThemeName(id) : std::wstring(t.begin(), t.end());
+}
+
+std::wstring HardStageName(int id, int level) {
+    const std::string all = scit::random::HardLevelNames(id);
+    size_t at = 0;
+    for (int i = 1; i < level && at != std::string::npos; ++i) {
+        at = all.find(", ", at);
+        if (at != std::string::npos) at += 2;
+    }
+    if (all.empty() || at == std::string::npos) return HardChapterName(id);
+    const std::string n = all.substr(at, all.find(", ", at) - at);
+    return std::wstring(n.begin(), n.end());
+}
+
 int HardId(int c) {
     const int id = scit::random::kNewHard + c;
     return core::PluginMain::Instance().GetConfig().hard_new && scit::random::HardExists(id) ? id : c;
@@ -544,6 +567,8 @@ bool ExitOf(int level, float out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = g_current.exit[level][k];
     return true;
 }
+
+float RouteOf(int level) { return level < 1 || level > 4 ? 0.f : g_current.route[level]; }
 
 std::wstring Status() {
     wchar_t b[96];

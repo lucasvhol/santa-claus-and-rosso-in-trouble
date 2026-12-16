@@ -207,7 +207,9 @@ void StartLevel(const core::ModConfig& c, const game::Vec3& start) {
             Log("level %d-%d: no exit element found; behaviours seen: %s", g_ep, g_lvl, list.c_str());
         }
     }
-    const float route = mm::RouteLength({ start.x, start.y, start.z }, cps, exits);
+    float route = mm::RouteLength({ start.x, start.y, start.z }, cps, exits);
+    // v28: straight lines between checkpoints are far too short for a way that winds around a tower.
+    if (g_ep == random_chapter::kEpisode) route = std::max(route, random_chapter::RouteOf(g_lvl));
     g_view.target = mm::TargetTime(route, std::clamp(c.ta_target_factor, 0.5f, 2.0f));
     Log("level %d-%d: %zu exit(s), %zu checkpoint(s), route %.0f m, Time Attack target %s", g_ep, g_lvl, g_exits.size(),
         cps.size(), double(route), mm::FormatTime(g_view.target).c_str());

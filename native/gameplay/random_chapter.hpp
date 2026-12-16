@@ -16,6 +16,9 @@
 namespace scit::gameplay::random_chapter {
 
 constexpr int kEpisode = 6;
+// v28: what a Hard chapter (1-5, 11-15) and its level (1-4) are called in the game's own windows.
+std::wstring HardChapterName(int id);
+std::wstring HardStageName(int id, int level);
 
 // Once at startup (exact build only): the renderer hook that gives each chapter's lightmap pages their own
 // names. The game keeps textures by name (renderer 0x51E560 -> lookup 0x51ED70, count at entry +0x3C);
@@ -44,6 +47,7 @@ bool ExitOf(int level, float out[3]);                            // the chapter 
 std::wstring Status();                      // next chapter: "Ready", "Preparing 35 s", ...
 std::wstring CurrentText();                 // "Seed 1234ABCD" or "None yet"
 
+float RouteOf(int level);   // v28: the way as it is walked, m (0: unknown)
 bool CanSkip();       // in a Random level, its exit known
 void RequestSkip();   // puts Santa on the exit once the menu has closed
 

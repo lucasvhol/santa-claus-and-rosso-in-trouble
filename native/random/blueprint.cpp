@@ -55,6 +55,8 @@ struct Stock {
     std::map<std::pair<int, uint8_t>, std::map<std::pair<uint32_t, int>, int>> votes;   // family, neighbours -> (element, turns)
 
     static int Family(const std::string& n) {
+        if (n.rfind("Snow_", 0) == 0 && n.find("Platform") == std::string::npos) return 2;
+        if (n.rfind("Grass_to_Snow", 0) == 0 || n.rfind("Ice_Full", 0) == 0 || n.rfind("Ice_Wall", 0) == 0) return 3;   // only as neighbours of snow
         if (n.rfind("Pavement_", 0) != 0 || n.find("Ground") != std::string::npos) return -1;
         return n.find("_Ice") != std::string::npos ? 1 : 0;
     }
@@ -103,11 +105,12 @@ struct Stock {
                 if (b == best.end() || cost < b->second) { best[R[i].element] = cost; donor[R[i].element] = { n, int(i) }; }
             }
             const auto key = [](float x, float y, float z) { return std::make_tuple(int(std::lround(x * 2)), int(std::lround(y * 2)), int(std::lround(z * 2))); };
-            std::set<std::tuple<int, int, int>> at;
-            for (const Record& r : R) if (r.kind == 1 && Family(el.Get(r.element).name) >= 0) at.insert(key(r.a.x, r.a.y, r.a.z));
+            std::set<std::tuple<int, int, int>> paved, snowy;
+            for (const Record& r : R) if (const int f = r.kind == 1 ? Family(el.Get(r.element).name) : -1; f >= 0) (f < 2 ? paved : snowy).insert(key(r.a.x, r.a.y, r.a.z));
             for (const Record& r : R) {
                 const int f = r.kind == 1 ? Family(el.Get(r.element).name) : -1;
                 if (f < 0) continue;
+                const auto& at = f < 2 ? paved : snowy;
                 uint8_t m = 0;
                 for (int i = 0; i < 8; ++i)
                     if (at.count(key(r.a.x + kCell * float(kNx[i]), r.a.y, r.a.z + kCell * float(kNz[i])))) m = uint8_t(m | 1u << i);
@@ -131,6 +134,34 @@ struct Stock {
     }
 };
 
+// Floors besides the paved ones: which tile (and turn) goes with the neighbours +x, +z, -x, -z, up to rotation.
+// 0 alone, 1 one side, 3 a corner, 5 both ends, 7 an edge, 15 inside. From how the originals use them.
+enum Family { kStone = 0, kStoneIce = 1, kSnow = 2, kIce = 3, kIron = 4 };
+struct Made { const char* name; int turn; };
+Made TileOf(int family, int shape, bool thin) {
+    switch (family) {
+    case kSnow:
+        return shape == 0 ? Made{ "Snow_single", 0 } : shape == 1 ? Made{ "Snow_End", 2 } : shape == 3 ? Made{ thin ? "Snow_Corner" : "Snow_Full_Corner_A", 3 }
+             : shape == 5 ? Made{ "Snow_Length_A", 1 } : shape == 7 ? Made{ "Snow_Full_T", 3 } : Made{ "Snow_Full_A", 0 };
+    case kIce:
+        return shape == 0 ? Made{ "Ice_Wall_single", 0 } : shape == 1 ? Made{ "Ice_Wall_End", 2 } : shape == 3 ? Made{ "Ice_Full_Corner_A", 1 }
+             : shape == 5 ? Made{ "Ice_Length", 0 } : shape == 7 ? Made{ "Ice_Full_T", 2 } : Made{ "Ice_Full", 0 };
+    default:
+        return shape == 0 ? Made{ "IronWay_Single", 0 } : shape == 1 || shape == 3 ? Made{ "IronWay_End", 2 } : shape == 5 ? Made{ "IronWay_Length_A", 1 }
+             : shape == 7 ? Made{ "IronWay_T", 3 } : Made{ "IronWay_Cross", 0 };
+    }
+}
+// The smallest of the four turned masks, and how far it was turned.
+std::pair<int, int> Shape(int m) {
+    std::pair<int, int> best{ 99, 0 };
+    for (int k = 0; k < 4; ++k) {
+        int w = 0;
+        for (int i = 0; i < 4; ++i) w |= (m >> ((i + k) % 4) & 1) << i;
+        best = std::min(best, { w, k });
+    }
+    return best;
+}
+
 struct Cell { float x, z, y; int family; float deep; bool side; };
 struct Item { Record r; bool side = false, front = false; };   // front: bricks below a floor, nowhere to stand
 struct Draft {
@@ -142,7 +173,7 @@ struct Draft {
     float face = 0.f;
     std::string name;
     uint32_t woodSeed = 0;
-    int trees = 0, houses = 0;
+    int trees = 0, houses = 0, hills = 0, vulcan = 0, giants = 0;
     float ground = -4.f;
 };
 
@@ -175,6 +206,45 @@ public:
     void Command(Reader r) {
         const std::string c = r.t[0];
         if (c == "side") side_ = true;
+        else if (c == "base") {
+            const std::string m = r.W();
+            base_ = m == "snow" ? kSnow : m == "iron" ? kIron : m == "stone" ? kStone : throw std::string("unknown ground " + m);
+        } else if (c == "log") {
+            const float y = r.F();
+            const float x = r.F(), z = r.F(), tx = r.F(), tz = r.F();
+            const bool alongX = std::fabs(tx - x) > 0.01f;
+            const int n = int(std::lround(std::max(std::fabs(tx - x), std::fabs(tz - z))));
+            const float s = (alongX ? tx - x : tz - z) > 0 ? 1.f : -1.f;
+            for (int i = 0; i <= n; ++i) {
+                // An end is open towards +x at turn 1; a turn takes +x to -z.
+                const bool first = i == 0, end = first || i == n;
+                const float out = first ? s : -s;   // where the rest of the trunk lies
+                static const char* const kMid[3] = { "Stump_B", "Stump_C", "Stump_A" };
+                Record q;
+                q.element = Need(end ? "Stump_End" : kMid[i % 3]);
+                q.a = q.b = { (x + (alongX ? s * float(i) : 0.f)) * kCell, y, (z + (alongX ? 0.f : s * float(i))) * kCell };
+                q.rotation = uint8_t(end ? (alongX ? (out > 0 ? 1 : 3) : (out > 0 ? 0 : 2)) : (alongX ? 1 : 0));
+                Add(q);
+            }
+        } else if (c == "spin") {
+            const std::string k = r.W();
+            Single(k == "S" ? "Tree_Small_Rotating" : k == "G" ? "Tree_Giant_Rotating" : "Tree_Rotating", r, 0.f);
+        } else if (c == "fan") Single("Propeller_3_Horz", r, 0.f);
+        else if (c == "mill") {
+            const bool north = r.W() == "n";
+            Single(north ? "Propeller_2_Vert_eineBox" : "Propeller_3_Vert_X", r, north ? 6.f : 7.f);
+            D.items.back().front = true;
+        } else if (c == "push") {
+            const bool east = r.W() == "e";
+            Record q;
+            q.element = Need(east ? "Pusher_A" : "Pusher_B");
+            q.a = r.At();
+            (east ? q.a.x : q.a.z) -= 6.f;
+            q.a.y += 2.f;
+            q.b = q.a;
+            Add(q);
+            D.items.back().front = true;
+        }
         else if (c == "endside") side_ = false;
         else if (c == "floor") {
             const float x = r.F(), z = r.F();
@@ -235,6 +305,7 @@ public:
                 later_.back().cap = cap;
             }
         }
+        else if (c == "fill") fill_ = true;
         else if (c == "row") {
             const std::string k = r.W();
             const Vec3 a = r.At(), b = r.At();
@@ -287,9 +358,9 @@ public:
             const bool alongX = s == 1 || s == 3;
             for (int i = 0; i < n; ++i) {
                 Record q;
-                q.element = Need("DECO_Fence");   // stands on its own -z side
+                q.element = Need(base_ == kIron ? "DECO_IronFence" : "DECO_Fence");   // stands on its own -z side (the iron one +x)
                 q.a = q.b = { (x + (alongX ? float(i) : 0.f)) * kCell, y, (z + (alongX ? 0.f : float(i))) * kCell };
-                q.rotation = uint8_t((3 - s) & 3);
+                q.rotation = uint8_t(((base_ == kIron ? 0 : 3) - s) & 3);
                 Add(q);
             }
         } else if (c == "sign") {
@@ -305,6 +376,10 @@ public:
             D.trees = int(r.F());
             D.houses = int(r.F());
             D.ground = r.F();
+            while (r.More()) {
+                const std::string k = r.W();
+                (k == "hills" ? D.hills : k == "vulcan" ? D.vulcan : D.giants) = int(r.F());
+            }
         } else throw std::string("unknown command: " + r.Line());
     }
 
@@ -319,7 +394,19 @@ public:
             for (int i = 0; i < 8; ++i) if (at.count(key(c.x + float(kNx[i]), c.z + float(kNz[i]), c.y))) m = uint8_t(m | 1u << i);
             m = Normal(m);
             const uint32_t dice = (uint32_t(std::lround(c.x * 7 + c.z * 13 + c.y * 3 + 4000.f)) * 2654435761u) >> 16;
-            const auto [e, k] = S.Tile(c.family, m, dice);
+            std::pair<uint32_t, int> tile;
+            if (c.family <= kStoneIce) tile = S.Tile(c.family, m, dice);
+            else {
+                const int edges = (m & 1) | (m >> 1 & 2) | (m >> 2 & 4) | (m >> 3 & 8);
+                const auto [shape, k] = Shape(edges);
+                const Made t = TileOf(c.family, shape, shape == 3 && !(m & 0xAA));
+                tile = { S.Find(t.name), shape == 15 || shape == 0 ? int(dice & 3) : (t.turn - k) & 3 };
+                if (c.family == kSnow && shape == 15) {   // a missing diagonal has a tile of its own
+                    const auto v = S.votes.find({ kSnow, m });
+                    if (m != 0xFF && v != S.votes.end()) tile = S.Tile(kSnow, m, 0);
+                }
+            }
+            const auto [e, k] = tile;
             Record q;
             q.element = e;
             q.rotation = uint8_t(k);
@@ -338,18 +425,35 @@ public:
             else if (n == 2 && open[0] == open[2]) { shape = "Length"; turn = open[0] ? 0 : 1; }
             else if (n == 2) { shape = "Corner"; for (int t = 0; t < 4; ++t) if (open[(1 - t) & 3] && open[(2 - t) & 3]) turn = t; }
             else if (n == 3) { shape = "T"; for (int s = 0; s < 4; ++s) if (!open[s]) turn = (3 - s) & 3; }
+            if (c.family == kSnow || c.family == kIce) {   // rock, from 2 m below the top
+                const std::string s = shape;
+                float y = c.y - 2.f;
+                for (float left = c.deep - 2.f; left > 0.5f;) {
+                    const bool big = left >= 6.f, last = left < 3.f;
+                    Record w;
+                    w.element = Need(big ? (s == "Corner" ? "Wall_Big_Corner" : s == "Length" || s == "T" ? "Wall_" + s + "_Big_A" : "Wall_" + s + "_Big")
+                                         : "Wall_" + s + (last || s == "Length" ? "_End" : "_A"));   // Wall_Length_A has only one face
+                    w.rotation = uint8_t(turn);
+                    w.a = w.b = { q.a.x, y, q.a.z };
+                    D.items.push_back({ w, c.side, true });
+                    ++rep.walls;
+                    y -= big ? 4.f : 2.f;
+                    left -= big ? 4.f : 2.f;
+                }
+                continue;
+            }
             const std::string base = std::string("BuildWall_") + shape;
             float y = c.y - 1.f;
             for (float left = c.deep; left > 0.5f;) {
-                const bool low = left < 1.5f, last = !low && left < 2.6f;
+                const bool low = left < 1.5f, last = !low && left < 2.6f, big = D.like >= 200 && left >= 6.f;   // chapter 1 stays as it was
                 Record w;
-                w.element = Need(base + (low ? "_A" : last ? "_End" : ""));
+                w.element = Need(base + (low ? "_A" : last ? "_End" : !big ? "" : n == 3 || (n == 2 && open[0] == open[2]) ? "_Big_A" : "_Big"));
                 w.rotation = uint8_t(turn);
                 w.a = w.b = { q.a.x, y, q.a.z };
                 D.items.push_back({ w, c.side, true });
                 ++rep.walls;
-                y -= low ? 1.f : 2.f;
-                left -= low ? 1.f : 2.f;
+                y -= low ? 1.f : big ? 4.f : 2.f;
+                left -= low ? 1.f : big ? 4.f : 2.f;
             }
         }
     }
@@ -380,14 +484,66 @@ public:
             l.r.b = l.r.a;
             D.items.push_back({ l.r, l.side });
         }
+        if (fill_) Fill();
     }
 
 private:
+    // The missing presents, each where the others are farthest away: first the green ones, then gold, then purple.
+    void Fill() {
+        std::vector<Vec3> spots, taken, hurts;
+        std::vector<Rect> solid, tmp;
+        for (const Item& i : D.items) {
+            const auto& e = S.el.Get(i.r.element);
+            const std::string& n = e.name;
+            if (n.rfind("Collect_", 0) == 0) { taken.push_back(i.r.a); continue; }
+            if (n == "Campfire" || n.find("Prick") != std::string::npos || n.find("FirePlace") != std::string::npos || n == "Platform_Exit" || n == "Sign" ||
+                n.rfind("Jumper", 0) == 0 || e.kind == levelwalk::kEnemy) hurts.push_back(i.r.a);
+            if (e.kind == levelwalk::kEnemy || i.front || !e.Phys()) continue;
+            tmp.clear();
+            levelwalk::BoxesAt(e, i.r, i.r.a, false, tmp);
+            solid.insert(solid.end(), tmp.begin(), tmp.end());
+            const bool still = n.rfind("Platform_", 0) == 0 || n.rfind("Tree_Top", 0) == 0 || (n.rfind("Stump", 0) == 0 && n != "Stump_End");
+            if (still && n != "Platform_Exit" && !i.side) spots.push_back(i.r.a);
+        }
+        for (const Cell& c : D.cells) if (c.family >= 0 && !c.side) spots.push_back({ c.x * kCell, c.family == kIce ? c.y - 0.2f : c.y, c.z * kCell });
+        taken.push_back({ 0.f, spots.empty() ? 0.f : spots[0].y + 1.f, 0.f });
+        const auto apart = [](Vec3 a, Vec3 b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + 2.f * (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); };
+        std::vector<Vec3> free;
+        for (Vec3 s : spots) {
+            bool ok = true;
+            for (Vec3 h : hurts) ok = ok && !(std::hypot(h.x - s.x, h.z - s.z) < 2.6f && std::fabs(h.y - s.y) < 3.f);
+            for (const Rect& b : solid) ok = ok && !(s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1 && b.y1 > s.y + 0.4f && b.y0 < s.y + 1.7f);
+            if (ok) free.push_back({ s.x, s.y + 1.f, s.z });
+        }
+        for (int k = 2; k >= 0; --k) {
+            const uint32_t id = Need(Present(std::string(1, char('a' + k))));
+            int have = 0;
+            for (const Item& i : D.items) have += i.r.element == id;
+            for (const int want = k == 2 ? 10 : k == 1 ? 30 : 60; have < want && !free.empty(); ++have) {
+                size_t best = 0;
+                float far = -1.f;
+                for (size_t i = 0; i < free.size(); ++i) {
+                    float d = 1e9f;
+                    for (Vec3 t : taken) d = std::min(d, apart(free[i], t));
+                    if (d > far) { far = d; best = i; }
+                }
+                if (far < 1.4f) break;   // nowhere left
+                Record q;
+                q.element = id;
+                q.a = q.b = free[best];
+                D.items.push_back({ q, false });
+                taken.push_back(free[best]);
+                free.erase(free.begin() + std::ptrdiff_t(best));
+            }
+        }
+    }
+
     struct Late { Record r; float lift = 0, cap = 1e9f; bool known = false, side = false; };
     static constexpr int kSignEast = 0;   // the turn at which the sign's arrow points east
     const Stock& S;
     Draft& D;
-    bool side_ = false;
+    bool side_ = false, fill_ = false;
+    int base_ = kStone;
     std::vector<Late> later_;
 
     uint32_t Need(const std::string& n) const {
@@ -398,7 +554,7 @@ private:
     }
     static std::string Present(const std::string& c) { return std::string("Collect_Present_") + char(std::toupper(c[0])); }
     void Add(const Record& q) { D.items.push_back({ q, side_ }); }
-    void Tile(float x, float z, float y, bool ice, float deep) { D.cells.push_back({ x, z, y, ice ? 1 : 0, deep, side_ }); }
+    void Tile(float x, float z, float y, bool ice, float deep) { D.cells.push_back({ x, z, y, !ice ? base_ : base_ == kStone ? kStoneIce : kIce, deep, side_ }); }
     void Single(const std::string& n, Reader& r, float lift) {
         Record q;
         q.element = Need(n);
@@ -423,12 +579,16 @@ private:
         q.a = { x * kCell, y, z * kCell };
         static const std::map<std::string, const char*> names = {
             { "snow", "Platform_Snow_Large" }, { "snowS", "Platform_Snow_Small" }, { "iceL", "Platform_Ice_Large" },
-            { "iceS", "Platform_Ice_Small" }, { "ground", "Platform_Ground_Large" }, { "groundS", "Platform_Ground_Small" } };
+            { "iceS", "Platform_Ice_Small" }, { "treeS", "Tree_Small" }, { "tree", "Tree" }, { "treeB", "Tree_Big" }, { "ground", "Platform_Ground_Large" }, { "groundS", "Platform_Ground_Small" } };
         auto it = names.find(kind);
         if (it == names.end()) throw std::string("unknown platform " + kind);
         q.element = Need(it->second);
         q.b = q.a;
         Add(q);
+        if (kind.rfind("tree", 0) == 0) {   // a cut trunk is open: its top is a piece of its own
+            q.element = Need(kind == "treeS" ? "Tree_Top_Small" : kind == "tree" ? "Tree_Top" : "Tree_Top_Big");
+            Add(q);
+        }
     }
 };
 
@@ -479,6 +639,9 @@ void Woods(const Stock& S, Draft& D) {
             ++n;
         }
     };
+    scatter(D.hills, { { "Hill_01_Large", 13.f }, { "Hill_01_Small", 8.5f } }, 4.f, 60.f, true);
+    scatter(D.vulcan, { { "Hill_Vulcan_01_Large", 14.f }, { "Hill_Vulcan_01_Small", 9.f } }, 4.f, 60.f, true);
+    scatter(D.giants, { { "DECO_Fir_Tree_Giant", 8.f } }, 4.f, 60.f, false);
     scatter(D.houses, { { "House_01", 5.f }, { "House_02", 6.f }, { "House_04", 10.f }, { "House_05", 5.f }, { "House_03", 6.5f } }, 3.f, 34.f, true);
     scatter(D.trees, { { "DECO_Fir_Tree", 3.f }, { "DECO_Fir_Tree_Big", 4.5f }, { "DECO_Fir_Tree_Small", 2.3f } }, 1.5f, 46.f, false);
 }
@@ -496,8 +659,9 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
     levelwalk::Limits plain = levelwalk::DefaultLimits(), moves = plain;
     plain.jumperUp = moves.jumperUp = 6.5f;   // well inside what the originals ask of a jump pad (16)
     plain.jumperGap = moves.jumperGap = 8.f;
-    plain.up = 2.7f;                          // the way itself: comfortable jumps (the originals ask for up to 3.5 and 7)
-    plain.gap = 4.8f;
+    const float harder = float(std::clamp(D.like / 100 - 1, 0, 4));
+    plain.up = 2.7f + 0.08f * harder;         // the way itself: comfortable jumps, longer ones later (the originals ask for up to 3.5 and 7)
+    plain.gap = 4.8f + 0.25f * harder;
     levelwalk::Graph g, gm;
     std::vector<char> skip(side.size());
     for (size_t i = 0; i < skip.size(); ++i) skip[i] = side[i] || front[i];
@@ -519,6 +683,42 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         }
         return false;
     };
+    // For the designer: where the way breaks off. The easiest jump from the places reached to the rest is told, then
+    // taken as possible, until every checkpoint and the exit are joined.
+    bool broken = false;
+    {
+        std::vector<int> targets;
+        for (size_t i = 0; i < lv.records.size(); ++i)
+            if (const auto k = el.Of(lv.records[i].element); k == levelwalk::kSave || k == levelwalk::kExit) targets.push_back(levelwalk::TargetNode(g, lv, el, int(i)));
+        std::vector<char> in(g.Nodes().size());
+        for (size_t i = 0; i < in.size(); ++i) in[i] = dist[i] >= 0;
+        const auto cost = [&](const levelwalk::Graph::Node& a, const levelwalk::Graph::Node& b) {
+            const float gap = levelwalk::GapXZ(a.r, b.r), up = b.r.y1 - a.r.y1;
+            if (a.jumper) return std::max(0.f, up - plain.jumperUp) * 3.f + std::max(0.f, gap - plain.jumperGap);
+            if (up > plain.up) return (up - plain.up) * 3.f + std::max(0.f, gap - plain.gap * 0.65f);
+            return std::max(0.f, gap - (up > 0 ? plain.gap * (1.f - 0.35f * up / plain.up) : plain.gap + std::min(4.f, 0.8f * std::sqrt(-up))));
+        };
+        for (int guard = 0; guard < 30; ++guard) {
+            bool done = true;
+            for (int n : targets) done = done && n >= 0 && in[size_t(n)];
+            if (done) break;
+            broken = true;
+            float best = 1e9f;
+            size_t from = 0, to = 0;
+            for (size_t i = 0; i < in.size(); ++i) {
+                if (!in[i]) continue;
+                for (size_t j = 0; j < in.size(); ++j)
+                    if (!in[j]) if (const float c = cost(g.Nodes()[i], g.Nodes()[j]); c < best) { best = c; from = i; to = j; }
+            }
+            if (best > 1e8f) break;
+            const Rect &a = g.Nodes()[from].r, &b = g.Nodes()[to].r;
+            char t[96];
+            snprintf(t, sizeof t, ": %.1f m across, %.1f m up, %.1f too much", double(levelwalk::GapXZ(a, b)), double(b.y1 - a.y1), double(best));
+            say("too far: " + Cells((a.x0 + a.x1) / 2, (a.z0 + a.z1) / 2, a.y1) + " -> " + Cells((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, b.y1) + t);
+            const auto more = g.Distances(int(to));
+            for (size_t i = 0; i < in.size(); ++i) if (more[i] >= 0) in[i] = 1;
+        }
+    }
     float last = -1.f;
     int exits = 0;
     for (size_t i = 0; i < lv.records.size(); ++i) {
@@ -527,7 +727,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         const bool present = k >= levelwalk::kPresentA && k <= levelwalk::kPresentC;
         if (present) ++rep.presents[k - levelwalk::kPresentA];
         if (k == levelwalk::kEnemy) ++rep.creatures;
-        if ((present || k == levelwalk::kLife) && !(side[i] ? picked(gm, distM, r.a) : picked(g, dist, r.a))) say("present out of reach at " + Cells(r.a));
+        if (!broken && (present || k == levelwalk::kLife) && !(side[i] ? picked(gm, distM, r.a) : picked(g, dist, r.a))) say("present out of reach at " + Cells(r.a));
         if (k != levelwalk::kSave && k != levelwalk::kExit) continue;
         const int n = levelwalk::TargetNode(g, lv, el, int(i));
         if (n < 0 || dist[size_t(n)] < 0) { say(std::string(k == levelwalk::kSave ? "checkpoint" : "exit") + " out of reach at " + Cells(r.a)); continue; }
@@ -548,7 +748,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         }
     }
     // Even with the longest jumps nobody passes a checkpoint by: the shortest way goes near each.
-    for (size_t i = 0; i < lv.records.size(); ++i) {
+    for (size_t i = 0; i < lv.records.size() && !broken; ++i) {
         if (el.Of(lv.records[i].element) != levelwalk::kExit) continue;
         const int to = levelwalk::TargetNode(gm, lv, el, int(i));
         if (to < 0) break;
@@ -575,7 +775,8 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
     for (size_t i = 0; i < lv.records.size(); ++i) {
         const Record& r = lv.records[i];
         const auto& e = el.Get(r.element);
-        if (!e.Phys() || e.name.rfind("DECO_", 0) == 0 || (e.kind == levelwalk::kEnemy && e.name.find("FirePlace") == std::string::npos)) continue;
+        if (!e.Phys() || e.name.rfind("DECO_", 0) == 0 || e.name == "Tree_Giant_Rotating" || (e.kind == levelwalk::kEnemy && e.name.find("FirePlace") == std::string::npos) ||
+            e.name.rfind("Propeller", 0) == 0 || e.name.rfind("Pusher", 0) == 0) continue;
         tmp.clear();
         for (int f = 0; f <= (e.Moves() ? 10 : 0); ++f) levelwalk::BoxesAt(e, r, between(r.a, r.b, 0.1f * float(f)), false, tmp);
         for (const Rect& b : tmp) solid.push_back({ b, int(i) });
@@ -588,6 +789,9 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             constexpr float m = 0.16f;
             if (i == j || !(p.x0 + m < q.x1 && q.x0 + m < p.x1 && p.z0 + m < q.z1 && q.z0 + m < p.z1 && p.y0 + m < q.y1 && q.y0 + m < p.y1)) continue;
             if (el.Of(lv.records[size_t(i)].element) == levelwalk::kExit || el.Of(lv.records[size_t(j)].element) == levelwalk::kExit) continue;   // stands in the floor, as in the game
+            const Record &ri = lv.records[size_t(i)], &rj = lv.records[size_t(j)];
+            const bool column = std::fabs(ri.a.x - rj.a.x) < 0.1f && std::fabs(ri.a.z - rj.a.z) < 0.1f;
+            if (column && (front[size_t(i)] || front[size_t(j)] || std::fabs(ri.a.y - rj.a.y) < 0.1f)) continue;   // a floor on its own wall, a trunk and its top
             if (!told.insert({ i, j }).second) continue;
             say(el.Get(lv.records[size_t(i)].element).name + " at " + Cells(lv.records[size_t(i)].a) + " cuts into " + el.Get(lv.records[size_t(j)].element).name + " at " +
                 Cells(lv.records[size_t(j)].a));
@@ -600,7 +804,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
     };
     for (const Record& r : lv.records) {
         const std::string& n = el.Get(r.element).name;
-        if (el.Of(r.element) != levelwalk::kEnemy || n.find("Raven") != std::string::npos || n.find("FirePlace") != std::string::npos) continue;
+        if (el.Of(r.element) != levelwalk::kEnemy || n.find("Raven") != std::string::npos || n.find("Prick") != std::string::npos || n.find("FirePlace") != std::string::npos) continue;
         std::vector<Vec3> pts = { r.a, r.b };
         if (r.path >= 0) pts = D.paths[size_t(r.path)].points;
         bool ok = true;
@@ -736,11 +940,25 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
 }
 
 std::string BlueprintOf(int chapter) {
-    static const char* const kOne[] = {
+    static const std::vector<const char*> plans[5] = {
+        {
 #include "random/blueprints/chapter1.inc"
+        },
+        {
+#include "random/blueprints/chapter2.inc"
+        },
+        {
+#include "random/blueprints/chapter3.inc"
+        },
+        {
+#include "random/blueprints/chapter4.inc"
+        },
+        {
+#include "random/blueprints/chapter5.inc"
+        },
     };
     std::string s;
-    if (chapter == 1) for (const char* p : kOne) s += p;
+    if (chapter >= 1 && chapter <= 5) for (const char* p : plans[chapter - 1]) s += p;
     return s;
 }
 
@@ -767,6 +985,11 @@ unsigned HardFingerprint() {
     uint32_t h = uint32_t(kHardVersion);
     for (int c = 1; c <= 5; ++c) h = h * 16777619u ^ uint32_t(HardVersionOf(kNewHard + c));
     return h;
+}
+
+std::string HardChapterTitle(int id) {
+    static const char* const names[] = { "Towers", "Ice", "Lifts", "Fortress", "Trial" };
+    return id > kNewHard && id <= kNewHard + 5 && HardExists(id) ? names[id - kNewHard - 1] : "";
 }
 
 std::string HardLevelNames(int id) {

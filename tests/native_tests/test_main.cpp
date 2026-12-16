@@ -1753,6 +1753,14 @@ int TestRandomV9() {
         CHECK(sr::HardVersionOf(1) == sr::kHardVersion && sr::HardVersionOf(11) > 0 && sr::HardVersionOf(11) != sr::HardVersionOf(1));
         CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
         CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
+        for (int id = 11; id <= 15; ++id) {   // v28: all five are there, with a name and four level names each
+            const std::string names = sr::HardLevelNames(id);
+            CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
+        }
+        CHECK(sr::HardChapterTitle(12) == "Ice" && sr::HardChapterTitle(2).empty());
+        CHECK(scit::core::ParseConfigToml("").config.chapter_levels == 0);
+        c.chapter_levels = 2;
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == 2);
         for (int ch = 1; ch <= 5; ++ch) {   // every plan there is: no design problem left, the game's present counts
             const std::string plan = sr::BlueprintOf(ch);
             if (plan.empty()) continue;

@@ -67,6 +67,10 @@ constexpr uint32_t kRvaBaseVtbl     = 0x28E768;  // XMas::CBaseWindow
 constexpr uint32_t kRvaFactoryVtbl  = 0x28E738;
 constexpr uint32_t kRvaNewGameVtbl  = 0x292764;  // the chapter select's window (ctor 0x448CA0)
 constexpr uint32_t kRvaButtonVtbl   = 0x2950A0;  // text button with arrows: +0x108 command, +0x164 arrow mode
+constexpr uint32_t kRvaNewGameLocks = 0x48FA0;   // thiscall: the chapters' locks from the savegame
+constexpr uint32_t kRvaGetTexts     = 0x6E710;   // thiscall desk->(table id) ret 4: the text table (+0x38 count, +0x60 std::wstring[])
+constexpr uint32_t kRvaTitleCalls[] = { 0x3BCD3, 0x3DC8F };   // SetText(0, chapter name) when a stage starts / ends
+constexpr int      kNewGameChapter0 = 3, kNewGameLock0 = 8;
 constexpr int      kNewGameOurRow   = 13;        // "RandomChapter" in its name list (AddButtonToFocusOrder)
 constexpr uint32_t kRvaOptionsSize  = 0x28E37C;  // short w, h of the Options window (1024 x 700)
 constexpr uint8_t  kDeskCmdSig[10]  = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x53, 0x8B, 0xD9, 0x56 };
@@ -1103,26 +1107,102 @@ void ApplyDisplayNow() {
 
 // v17: New Game's own factory knows only its chapters (commands 0xC / 0xD), so our "Hard" row came out with
 // the arrows tight around the text. Same arrows as its neighbours (arrow mode 1).
-void FixChapterRowArrows() {
+// v28: the same row chooses what the five chapters above it are: the game's own, the Hard ones or the Remixes.
+void WinText(uint8_t* w, int idx, const std::wstring& s) {
+    __try { Fn<void(__fastcall*)(void*, void*, int, const std::wstring*)>(kRvaElemText)(w + 0x50, nullptr, idx, &s); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+void WinElem(uint8_t* w, int idx, int visible, int enabled) {   // -1: leave it
+    __try {
+        if (visible >= 0) Fn<void(__fastcall*)(void*, void*, int, int)>(kRvaElemVisible)(w + 0x50, nullptr, idx, visible);
+        if (enabled >= 0) Fn<void(__fastcall*)(void*, void*, int, int)>(kRvaElemEnabled)(w + 0x50, nullptr, idx, enabled);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+void WinLocks(uint8_t* w) {
+    __try { Fn<void(__fastcall*)(void*, void*)>(kRvaNewGameLocks)(w, nullptr); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, in the language it runs in
     auto* desk = static_cast<uint8_t*>(game::Desk());
-    if (!desk) return;
+    __try {
+        auto* t = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, uint32_t)>(kRvaGetTexts)(desk, nullptr, *reinterpret_cast<uint32_t*>(desk + 0x298)));
+        if (!t || id >= *reinterpret_cast<uint32_t*>(t + 0x38)) return nullptr;
+        return *reinterpret_cast<const std::wstring**>(t + 0x60) + id;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+std::wstring LevelsRow(int which) { return which == 1 ? L"Levels: Hard" : which == 2 ? L"Levels: Remix" : L"Levels: Original"; }
+std::wstring ChapterRow(int id) {
+    namespace rc = gameplay::random_chapter;
+    const std::wstring s = rc::HardStatus(id);
+    // Short, the row is narrow; picking a chapter that isn't ready says the rest.
+    const bool soon = s.rfind(L"Preparing", 0) == 0 || s == L"Waiting";
+    return rc::HardChapterName(id) + (s == L"Ready" ? L"" : soon ? L" (wait)" : L" (failed)");
+}
+
+uint8_t* g_newGame = nullptr;   // the chapter window while it shows
+bool g_rowsWork = false;        // its rows are ours to name
+
+void DressChapters(uint8_t* w) {
+    static int last = -1;
+    static double at = 0;
+    static std::wstring shown[6];
+    const bool visible = w && !(*reinterpret_cast<uint32_t*>(w + 4) & 1);
+    if (!visible) { g_newGame = nullptr; last = -1; return; }
+    g_newGame = w;
+    g_rowsWork = true;
+    const int which = Cfg().chapter_levels;
+    const bool fresh = last != which;
+    if (!fresh && Now() - at < 0.25) return;
+    at = Now();
+    auto put = [&](int slot, int idx, const std::wstring& s) { if (fresh || shown[slot] != s) { shown[slot] = s; WinText(w, idx, s); } };
+    put(5, kNewGameOurRow, LevelsRow(which));
+    for (int i = 0; i < 5; ++i) {
+        if (which) {
+            put(i, kNewGameChapter0 + i, ChapterRow(gameplay::random_chapter::HardId(i + 1)));
+            WinElem(w, kNewGameLock0 + i, 0, -1);
+            WinElem(w, kNewGameChapter0 + i, -1, 1);
+        } else if (fresh) {
+            if (const std::wstring* s = GameString(uint32_t(6 + i))) put(i, kNewGameChapter0 + i, *s);
+        }
+    }
+    if (!which && fresh) WinLocks(w);
+    last = which;
+}
+
+// When a stage starts or ends the game shows its chapter's name; a Hard stage shows its own.
+void __fastcall TitleThunk(void* names, void*, int idx, const std::wstring* s) {
+    int e = 0, l = 0;
+    const int hard = gameplay::random_chapter::CurrentHard();
+    const auto set = Fn<void(__fastcall*)(void*, void*, int, const std::wstring*)>(kRvaElemText);
+    if (hard && game::SessionLevel(e, l) && e == gameplay::random_chapter::kEpisode) {
+        const std::wstring own = gameplay::random_chapter::HardStageName(hard, l);
+        set(names, nullptr, idx, &own);
+        return;
+    }
+    set(names, nullptr, idx, s);
+}
+
+uint8_t* FixChapterRowArrows() {
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    if (!desk) return nullptr;
     static bool logged = false;
     __try {
         auto* head = *reinterpret_cast<uint8_t**>(desk + 0x1C);
-        if (!head) return;
+        if (!head) return nullptr;
         int guard = 0;
         for (auto* n = *reinterpret_cast<uint8_t**>(head); n && n != head && guard < 64; n = *reinterpret_cast<uint8_t**>(n), ++guard) {
             auto* w = *reinterpret_cast<uint8_t**>(n + 8);
             if (!w || *reinterpret_cast<void**>(w) != game::Rva(kRvaNewGameVtbl)) continue;
             auto* b = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(w + 0x50, nullptr, kNewGameOurRow));
-            if (!b || *reinterpret_cast<void**>(b) != game::Rva(kRvaButtonVtbl) || *reinterpret_cast<int*>(b + 0x108) != kCmdRandomChapter) return;
+            if (!b || *reinterpret_cast<void**>(b) != game::Rva(kRvaButtonVtbl) || *reinterpret_cast<int*>(b + 0x108) != kCmdRandomChapter) return nullptr;
             if (*reinterpret_cast<int*>(b + 0x164) == 0) {
                 *reinterpret_cast<int*>(b + 0x164) = 1;
                 if (!logged) { logged = true; Log("The chapter select's extra row has the chapters' arrows"); }
             }
-            return;
+            return w;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return nullptr;
 }
 
 // v12.1: the Hard list hides the chapter select behind it (the desktop's child list at +0x1C:
@@ -1249,6 +1329,24 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
     if (cmd == kCmdModOptionsMain || cmd == kCmdModOptionsPause) {
         if (g_available) Open(cmd == kCmdModOptionsPause);
         return true;
+    }
+    if (g_newGame && g_rowsWork && !gameplay::random_chapter::RandomEnabled()) {   // v28: the chapter selection itself
+        auto& c = Cfg();
+        if (cmd == kCmdRandomChapter) {
+            c.chapter_levels = (c.chapter_levels + 1) % 3;
+            if (c.chapter_levels) c.hard_new = c.chapter_levels == 1;
+            DressChapters(g_newGame);
+            PlayMenuSound(3);
+            core::PluginMain::Instance().SaveConfig();
+            Log("Chapter selection: %s levels", c.chapter_levels == 1 ? "Hard" : c.chapter_levels == 2 ? "Remix" : "original");
+            return true;
+        }
+        if (cmd == 0x0C && c.chapter_levels && param >= 0 && param < 5) {
+            g_hardDesk = desk;
+            g_hardArg = a;
+            StartHardChapter(gameplay::random_chapter::HardId(param + 1));
+            return true;
+        }
     }
     if (cmd == kCmdRandomChapter && !gameplay::random_chapter::RandomEnabled()) {
         // v10: the "Hard" row: the Hard chapters page of the mod's window, over the chapter select.
@@ -1529,6 +1627,8 @@ void Install(bool native_window) {
     g_nativeWindow = native_window;
     g_available = native_window;
     if (native_window) AddButtonToFocusOrder();
+    for (uint32_t call : kRvaTitleCalls)
+        if (!game::PatchCall(call, kRvaElemText, reinterpret_cast<void*>(&TitleThunk))) Log("A stage title call differs: Hard stages keep the chapter's name there");
     Log("Menu command hook installed%s", native_window ? ", Mod Options button active" : " (no native window)");
 }
 
@@ -1569,7 +1669,9 @@ void OnFrame() {
         if (g_usingPad != g_notePad) SetNote();
         UpdateHelp();
     } else if (g_available && !game::InLevel()) {
-        FixChapterRowArrows();
+        DressChapters(FixChapterRowArrows());
+    } else {
+        g_newGame = nullptr;
     }
     static bool wasBack = false;
     const bool back = BackDown();
@@ -1605,6 +1707,11 @@ std::vector<MenuText> AllTexts() {
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });
     out.push_back({ MenuText::Title, L"Hard chapters" });
+    for (int i = 0; i < 3; ++i) out.push_back({ MenuText::List, LevelsRow(i) });
+    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15 }) {
+        out.push_back({ MenuText::List, gameplay::random_chapter::HardChapterName(id) + L" (failed)" });
+        for (int l = 1; l <= 4; ++l) out.push_back({ MenuText::Title, gameplay::random_chapter::HardStageName(id, l) });
+    }
     for (const Category& c : Categories()) {
         out.push_back({ MenuText::List, c.name });
         out.push_back({ MenuText::Help, c.blurb });
