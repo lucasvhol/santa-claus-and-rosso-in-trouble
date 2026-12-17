@@ -28,6 +28,7 @@ public:
     std::vector<std::string> GetRecentErrors(size_t max_count = 32) const;
     bool ExportDiagnosticReport(const std::wstring& out_path, const std::string& extra_summary) const;
     void Shutdown();
+    double TakeWriteMs();   // v43: the time spent writing lines since the last call
 
 private:
     Logger() = default;
@@ -39,6 +40,7 @@ private:
     LogLevel level_ = LogLevel::Info;
     size_t max_bytes_ = 1048576;
     size_t written_bytes_ = 0;
+    long long write_ticks_ = 0;
     std::vector<std::string> recent_lines_;
     std::vector<std::string> recent_errors_;
 };

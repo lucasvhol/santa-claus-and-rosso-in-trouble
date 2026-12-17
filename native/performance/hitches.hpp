@@ -1,0 +1,18 @@
+#pragma once
+
+// v43: the stutter record. Writes to the log how long each slow picture took in a level and where the time went.
+namespace scit::performance::hitches {
+
+enum class Made { Texture, Buffer, Shader };
+
+void Created(Made what);         // the game made something on the graphics card
+void ScreenSet(int hz, bool vsync);
+int ScreenHz();
+bool Vsync();
+
+// Once per picture. The four parts in ms: the game's own work (with the mod's hooks in it), the mod's work around the picture,
+// waiting for the screen / graphics card, waiting in the frame limiter.
+void Frame(double game, double mod, double screen, double limiter);
+void Summary();                  // the level or the game ends
+
+} // namespace scit::performance::hitches

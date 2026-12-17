@@ -20,6 +20,7 @@
 #include "input/input_manager.hpp"
 #include "overlay/overlay_renderer.hpp"
 #include "performance/frame_limiter.hpp"
+#include "performance/hitches.hpp"
 #include "rendering/world_camera.hpp"
 
 #include <sstream>
@@ -162,6 +163,7 @@ bool PluginMain::ExportDiagnostics() const {
 
 void PluginMain::Shutdown() {
     if (!initialized_) return;
+    performance::hitches::Summary();
     diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "core", "Shutting down SCIT HD Enhanced.");
     overlay::OverlayRenderer::Instance().Shutdown();
     input::InputManager::Instance().DetachWindow();

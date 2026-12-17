@@ -89,10 +89,23 @@ void Logger::Log(LogLevel level, const char* category, const char* fmt, ...) {
     }
 
     if (file_.is_open() && written_bytes_ < max_bytes_) {
+        LARGE_INTEGER a{}, b{};
+        QueryPerformanceCounter(&a);
         file_ << line << '\n';
         file_.flush();
+        QueryPerformanceCounter(&b);
+        write_ticks_ += b.QuadPart - a.QuadPart;
         written_bytes_ += std::char_traits<char>::length(line) + 1;
     }
+}
+
+double Logger::TakeWriteMs() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    LARGE_INTEGER f{};
+    QueryPerformanceFrequency(&f);
+    const double ms = f.QuadPart > 0 ? double(write_ticks_) * 1000.0 / double(f.QuadPart) : 0.0;
+    write_ticks_ = 0;
+    return ms;
 }
 
 std::vector<std::string> Logger::GetRecentLines(size_t max_count) const {

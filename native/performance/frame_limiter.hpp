@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/config.hpp"
+#include "performance/pacer.hpp"
 
 #include <array>
 #include <cstdint>
@@ -33,7 +34,9 @@ private:
 
     int64_t freq_ = 0;
     int64_t last_present_qpc_ = 0;
-    int64_t target_next_qpc_ = 0;
+    int64_t start_qpc_ = 0;
+    Pacer pacer_;
+    void* timer_ = nullptr;   // a precise Windows timer; null on systems without it (then Sleep(1))
     bool timer_period_set_ = false;
     FrameTelemetry telemetry_{};
 };

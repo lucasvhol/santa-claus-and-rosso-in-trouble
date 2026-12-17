@@ -56,6 +56,7 @@
 #include "hooks/x86_disasm_min.hpp"
 #include "input/controller_hooks.hpp"
 #include "performance/frame_limiter.hpp"
+#include "performance/pacer.hpp"
 #include "rendering/render_manager.hpp"
 
 #include <algorithm>
@@ -168,6 +169,44 @@ int TestFramePacing() {
     const double i240 = scit::performance::FrameLimiter::ComputeTargetIntervalSeconds(240, false);
     const double i150 = scit::performance::FrameLimiter::ComputeTargetIntervalSeconds(150, false);
     CHECK(i240 == i150);
+
+    // v43: the limiter (144) next to vsync. Ten minutes of pictures; none may miss a refresh the game was in time for.
+    for (const double hz : { 59.94, 60.0, 119.98, 143.85, 143.98, 144.0, 144.05, 144.5 }) {
+        scit::performance::Pacer pacer;
+        const double pace = scit::performance::PaceMs(1000.0 / 144.0, int(hz + 0.5), true), refresh = 1000.0 / hz;
+        uint32_t seed = 1;
+        auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return double(seed >> 16) / 65536.0; };
+        double now = 0.0, shown = -1.0;
+        int missed = 0;
+        while (now < 600000.0) {
+            const double at = std::ceil((now + 2.0 + rnd() * 0.6) / refresh) * refresh;
+            if (shown >= 0.0 && at - shown > refresh * 1.5) ++missed;
+            shown = at;
+            const double back = at + rnd() * 0.15;
+            now = std::max(back, pacer.Next(back, pace));
+        }
+        if (missed) std::printf("  pacing: %d refreshes missed in 10 minutes at %.2f Hz\n", missed, hz);
+        CHECK(missed == 0);
+    }
+    {   // without vsync the limit holds: 600 pictures of 1 ms work take as long as the limit says, also after a slow one
+        scit::performance::Pacer pacer;
+        const double pace = scit::performance::PaceMs(10.0, 144, false);
+        double now = 0.0;
+        for (int i = 0; i < 600; ++i) {
+            const double back = now + (i == 300 ? 80.0 : 1.0);
+            const double until = pacer.Next(back, pace);
+            CHECK(until - back < 10.0 + 1e-9);
+            if (i == 300) CHECK(until <= back);   // a slow picture is not followed by a wait
+            now = std::max(back, until);
+        }
+        CHECK(now > 5980.0 && now < 6080.0);
+    }
+    {   // the stutter record: one slow picture is found, a steady rate is not
+        scit::performance::HitchMeter m;
+        int found = 0;
+        for (int i = 0; i < 1000; ++i) found += m.Feed(i == 500 ? 25.0 : 6.9 + (i % 3) * 0.2);
+        CHECK(found == 1 && m.Usual() > 6.5 && m.Usual() < 7.6);
+    }
     return 0;
 }
 

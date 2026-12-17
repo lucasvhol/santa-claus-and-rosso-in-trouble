@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 
+#include "performance/hitches.hpp"
+
 #include <algorithm>
 #include <vector>
 
@@ -20,13 +22,16 @@ void FrameLimiter::Initialize() {
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     last_present_qpc_ = now.QuadPart;
-    target_next_qpc_ = now.QuadPart;
+    start_qpc_ = now.QuadPart;
+    // Windows 10 1803 and later; Sleep(1) can take up to 15 ms when Windows ignores the request for a finer timer.
+    if (!timer_) timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     if (timeBeginPeriod(1) == TIMERR_NOERROR) {
         timer_period_set_ = true;
     }
 }
 
 void FrameLimiter::Shutdown() {
+    if (timer_) { CloseHandle(timer_); timer_ = nullptr; }
     if (timer_period_set_) {
         timeEndPeriod(1);
         timer_period_set_ = false;
@@ -45,37 +50,27 @@ void FrameLimiter::OnFrameEnd(const core::ModConfig& cfg) {
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
 
-    const double intervalSec = ComputeTargetIntervalSeconds(cfg.fps_limit, cfg.allow_unverified_fps);
-    if (intervalSec > 0.0 && cfg.frame_pacing != core::FramePacingMode::None) {
-        const int64_t intervalTicks = static_cast<int64_t>(intervalSec * static_cast<double>(freq_));
-        if (target_next_qpc_ == 0 || now.QuadPart - target_next_qpc_ > intervalTicks * 2) {
-            target_next_qpc_ = now.QuadPart + intervalTicks;
-        } else {
-            target_next_qpc_ += intervalTicks;
-        }
-
-        if (cfg.frame_pacing == core::FramePacingMode::Hybrid) {
-            for (;;) {
-                QueryPerformanceCounter(&now);
-                const int64_t remaining = target_next_qpc_ - now.QuadPart;
-                if (remaining <= 0) break;
-                const double remMs = (static_cast<double>(remaining) * 1000.0) / static_cast<double>(freq_);
-                if (remMs > 2.0) {
-                    Sleep(1);
-                } else {
-                    YieldProcessor();
-                }
-            }
-        } else if (cfg.frame_pacing == core::FramePacingMode::Sleep) {
-            const int64_t remaining = target_next_qpc_ - now.QuadPart;
-            if (remaining > 0) {
-                const DWORD ms = static_cast<DWORD>((remaining * 1000LL) / freq_);
-                if (ms > 0) Sleep(ms);
+    const double paceMs = PaceMs(ComputeTargetIntervalSeconds(cfg.fps_limit, cfg.allow_unverified_fps) * 1000.0, hitches::ScreenHz(), hitches::Vsync());
+    if (paceMs > 0.0 && cfg.frame_pacing != core::FramePacingMode::None) {
+        const double toMs = 1000.0 / static_cast<double>(freq_);
+        const double until = pacer_.Next(static_cast<double>(now.QuadPart - start_qpc_) * toMs, paceMs);
+        const double spinMs = cfg.frame_pacing == core::FramePacingMode::Hybrid ? (timer_ ? 1.0 : 2.0) : 0.0;
+        for (;;) {
+            const double left = until - static_cast<double>(now.QuadPart - start_qpc_) * toMs;
+            if (left <= 0.0) break;
+            if (left > spinMs + 0.1) {
+                LARGE_INTEGER due{};
+                due.QuadPart = -static_cast<LONGLONG>((left - spinMs) * 10000.0);   // 100 ns units, from now
+                if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer_, 100);
+                else Sleep(1);
+                if (spinMs == 0.0) { QueryPerformanceCounter(&now); break; }
+            } else {
+                YieldProcessor();
             }
             QueryPerformanceCounter(&now);
         }
     } else {
-        target_next_qpc_ = now.QuadPart;
+        pacer_.Reset();
     }
 
     const double dtMs = (static_cast<double>(now.QuadPart - last_present_qpc_) * 1000.0) / static_cast<double>(freq_);

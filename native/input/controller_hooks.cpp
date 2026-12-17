@@ -49,12 +49,24 @@ int PadFor(DWORD index) {
     return index == 0 ? core::instance::Index() : -1;
 }
 
+// v43: asking for a controller that isn't there makes Windows look for one, which now and then takes milliseconds, and the game asks
+// for all four every picture. An empty place is asked again once a second.
+DWORD ReadPad(PFN_XInputGetState orig, int real, XINPUT_STATE* st) {
+    static ULONGLONG s_again[XUSER_MAX_COUNT] = {};
+    if (real < 0 || real >= int(XUSER_MAX_COUNT)) return orig(DWORD(real), st);
+    const ULONGLONG now = GetTickCount64();
+    if (now < s_again[real]) return ERROR_DEVICE_NOT_CONNECTED;
+    const DWORD res = orig(DWORD(real), st);
+    s_again[real] = res == ERROR_DEVICE_NOT_CONNECTED ? now + 1000 + 130 * ULONGLONG(real) : 0;
+    return res;
+}
+
 DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     auto orig = reinterpret_cast<PFN_XInputGetState>(g_orig_xinput_get_state);
     if (!orig) return ERROR_DEVICE_NOT_CONNECTED;
     const int real = PadFor(dwUserIndex);
     if (real < 0) return ERROR_DEVICE_NOT_CONNECTED;
-    DWORD res = orig(DWORD(real), pState);
+    DWORD res = ReadPad(orig, real, pState);
     WORD test = 0;
     if (dwUserIndex == 0 && pState && menu::TestPad(test)) {   // v17: the menu tour's controller check
         const DWORD packet = pState->dwPacketNumber;
@@ -89,7 +101,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
 bool ControllerHooks::PollRawPad(XINPUT_STATE& st) {
     auto orig = reinterpret_cast<PFN_XInputGetState>(g_orig_xinput_get_state);
     const int real = PadFor(0);
-    return orig && real >= 0 && orig(DWORD(real), &st) == ERROR_SUCCESS;
+    return orig && real >= 0 && ReadPad(orig, real, &st) == ERROR_SUCCESS;
 }
 
 namespace {

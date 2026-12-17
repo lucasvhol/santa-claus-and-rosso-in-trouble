@@ -102,6 +102,7 @@ add_library(scit_core STATIC
     native/diagnostics/logger.cpp
     native/display/display_manager.cpp
     native/performance/frame_limiter.cpp
+    native/performance/hitches.cpp
     native/rendering/render_manager.cpp
     native/audio/audio_config.cpp
     native/audio/music_player.cpp

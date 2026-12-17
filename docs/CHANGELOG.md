@@ -2,6 +2,9 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Steadier frame pacing** (v43): the mod's frame limiter could work against vsync and hold a picture back for one refresh now and then. It
+  now lets the screen set the pace and waits more precisely. Empty controller slots are asked once a second instead of every frame. The log
+  notes each slow frame in a level and where its time went (`[frames] stutter: ...`).
 - **Steady on moving platforms** (v42): Santa shifted and flickered on boards on ropes, and a little on movers. The game moves him 60 times a
   second but draws the platforms every frame, so a fast board slid on under him. He is now drawn at his place on the board in every
   frame, and the camera follows that. The mod's own older fix made it worse above 60 fps and is corrected.
