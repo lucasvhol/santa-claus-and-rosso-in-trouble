@@ -4,6 +4,8 @@
 
 - 3 **Glimmer Caves**: The Frozen Gate, The Mushroom Hall, The Hammer Run, The Deep Lake. Ice mushrooms and frozen pipes to
   cross, and hammers that swing over the way.
+- 4 **Raven Peaks**: The Goat Path, The Dead Wood, The Broken Bridge, The Summit. Ridges one tile wide, flipping boards and
+  long drops, with ravens over the gaps.
 
 ## Unreleased — v31: a clearer level select
 

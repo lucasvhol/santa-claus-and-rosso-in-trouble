@@ -1195,6 +1195,9 @@ std::string BlueprintOf(int id) {
         {
 #include "random/blueprints/caves.inc"
         },
+        {
+#include "random/blueprints/peaks.inc"
+        },
     };
     std::string s;
     const int c = HardChapterOf(id), at = IsHard2(id) ? 4 + c : c - 1;
@@ -1229,7 +1232,7 @@ unsigned HardFingerprint() {
 
 std::string HardChapterTitle(int id) {
     static const char* const names[2][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
-                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "", "" } };
+                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "" } };
     return IsNewHard(id) && HardExists(id) ? names[IsHard2(id)][HardChapterOf(id) - 1] : "";
 }
 
