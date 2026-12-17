@@ -127,7 +127,7 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
         s.mps = 0.f;
     } else if (kind == "move") {                   // move:<MoveClip>
         const int mv = atoi(rest.c_str());
-        s.clip = IsSwing(mv) ? MakeSwing(mv, a.walk, a.idle, a.bones) : MakeMove(mv, a.idle, a.bones);
+        s.clip = NeedsWalk(mv) ? MakeFromWalk(mv, a.walk, a.idle, a.bones) : MakeMove(mv, a.idle, a.bones);
         s.mps = 0.f;
     } else if (kind == "dash") {                   // v23: the run, the dash along the ground, the sprint
         s.jump = 3;

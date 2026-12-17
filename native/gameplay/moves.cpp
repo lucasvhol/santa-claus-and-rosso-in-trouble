@@ -141,16 +141,20 @@ bool g_forceForward = false;
 adv::Sprint g_sprint;            // v19.1 Adventure: the dash button held
 bool g_dashButton = false;
 uint32_t g_dashes = 0;
+double g_diveEnd = -1.0;         // v44: the dash in the air ended here; its clip plays on into the fall
 
 void EndDash(const char* why) {
     if (g_dash == DashState::None) return;
     if (g_dashes <= 20) Log(LogLevel::Info, "dash end (%s) after %.2f s%s", why, double(g_dashTime), Now() - g_jumpPressAt < 0.3 && g_jumpPressAt >= 0.0 ? ", jump pressed" : "");
+    // Cut short (a wall at once), the pose isn't built up yet: then the fall takes over by itself.
+    g_diveEnd = g_dash == DashState::Air && g_dashTime > 0.6f * g_dashLimit ? Now() : -1.0;
     g_dash = DashState::None;
     g_cooldown = core::Nightmare(Cfg()) && !coop::Active() ? adv::kDashWaitNightmare : AdvDash() ? adv::kDashWait : kDashCooldown;
 }
 
 void ResetDash() {
     g_dash = DashState::None;
+    g_diveEnd = -1.0;
     g_dashJump = false;
     g_airDashUsed = false;
     g_cooldown = 0.f;
@@ -322,7 +326,8 @@ void StartDash(bool ground, bool pad) {
     if (g_dashHop) GameplayQol::Instance().PressJump(pad);
     else if (ground && AdvDash()) g_dashLimit = adv::GlideTime(game::MoveSpeed() * kDashSpeedMul, adv::kSprint / kDashSpeedMul);
     g_dashAt = Now();
-    g_dashClip = ground ? santa_anim::kMvGlide : -1;
+    g_dashClip = ground ? santa_anim::kMvGlide : santa_anim::kMvDive;
+    g_diveEnd = -1.0;
     g_sprint.Stop();
     g_dashReleased = false;
     g_dashX = g_dashZ = 0.f;
@@ -334,9 +339,10 @@ void StartDash(bool ground, bool pad) {
         if (l > 0.3f) {
             g_dashX = sx / l;
             g_dashZ = sz / l;
-            if (ground && Facing(fx, fz)) {
+            if (Facing(fx, fz)) {
                 const float ahead = g_dashX * fx + g_dashZ * fz, right = g_dashZ * fx - g_dashX * fz;
-                g_dashClip = ahead > 0.7f ? santa_anim::kMvGlide : ahead < -0.7f ? santa_anim::kMvGlideB : right > 0.f ? santa_anim::kMvGlideR : santa_anim::kMvGlideL;
+                const int way = ahead > 0.7f ? 0 : ahead < -0.7f ? 3 : right > 0.f ? 1 : 2;   // ahead, right, left, back: the clips' order
+                g_dashClip = (ground ? santa_anim::kMvGlide : santa_anim::kMvDive) + way;
             }
         }
     }
@@ -2021,6 +2027,18 @@ AnimRequest GetAnimRequest() {
         AnimRequest r = make(g_dashClip, g_dashAt, 0.28f, true);
         r.phase = AdvDash() ? std::clamp(g_dashTime / std::max(0.01f, g_dashLimit), 0.f, 0.999f) : std::min(g_dashTime / 0.28f, 0.6f);
         return r;
+    }
+    // v44: the dash in the air is a dive; after it the clip brings him back into the fall, unless he does something else.
+    if (santa_anim::IsDive(g_dashClip) && Cfg().santa_anims == 1) {
+        const bool out = g_dash == DashState::None && g_diveEnd >= 0.0 && now - g_diveEnd < santa_anim::kDiveOut && AirTime() > 0.f &&
+                         g_exp == Exp::None && g_atk == 0 && !g_guard && g_jumpPressAt < g_dashAt;
+        if (g_dash == DashState::Air || out) {
+            AnimRequest r = make(g_dashClip, g_dashAt, g_dashLimit / santa_anim::kDiveHold, true);
+            r.phase = out ? santa_anim::kDiveHold + (1.f - santa_anim::kDiveHold) * float((now - g_diveEnd) / santa_anim::kDiveOut)
+                          : std::min(float(now - g_dashAt) / std::max(0.01f, g_dashLimit), 1.f) * santa_anim::kDiveHold;
+            r.phase = std::clamp(r.phase, 0.f, 0.999f);
+            return r;
+        }
     }
     if (g_guard) {
         AnimRequest r;

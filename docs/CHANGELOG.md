@@ -2,6 +2,8 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **The dash in the air is a dive** (v44): Santa throws himself forward, his free arm swept back and the sack and hat streaming behind, then
+  swings upright into the fall. Locked on, he dives ahead, back or to either side. Speed and distance are the same. Only with Animations: Enhanced.
 - **Steadier frame pacing** (v43): the mod's frame limiter could work against vsync and hold a picture back for one refresh now and then. It
   now lets the screen set the pace and waits more precisely. Empty controller slots are asked once a second instead of every frame. The log
   notes each slow frame in a level and where its time went (`[frames] stutter: ...`).

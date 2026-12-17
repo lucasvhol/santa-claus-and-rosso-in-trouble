@@ -147,8 +147,8 @@ bool EnsureClips(void* object) {
         santa_anim::Clip walk;
         if (menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", bytes) && santa_anim::Decode(bytes, walk, err)) {
             for (int id = 0; id < santa_anim::kMvCount; ++id) {   // v19.3
-                if (!santa_anim::IsSwing(id)) continue;
-                g_move[id].clip = santa_anim::MakeSwing(id, walk, g_idle, g_bones);
+                if (!santa_anim::NeedsWalk(id)) continue;
+                g_move[id].clip = santa_anim::MakeFromWalk(id, walk, g_idle, g_bones);
                 g_built[id] = santa_anim::Validate(g_move[id].clip, err);
                 if (g_built[id]) g_move[id].Bind("mod_move");
                 else Log(LogLevel::Warn, "clip %s rejected (%s)", santa_anim::MoveClipName(id), err.c_str());

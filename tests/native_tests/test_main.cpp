@@ -905,6 +905,46 @@ int TestMoveClips() {
             CHECK(slide < 0.06f);
         }
     }
+    // v44: the dive. It takes over from the jump at its top and gives back to the fall without a jolt; in between he is
+    // stretched out along the way he goes, the sack behind him, and nothing jumps from one key to the next.
+    {
+        auto joint = [&](const char* n) { for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == n) return i; return size_t(0); };
+        const size_t tip = joint("Box28"), headJ = joint("Bip01Head"), hips = joint("Bip01"), toe[2] = { joint("Bip01LToe0"), joint("Bip01RToe0") };
+        const santa_anim::Clip jump = santa_anim::MakeJump(walk, idle, bones);
+        const float ways[4][2] = { { 0.f, -1.f }, { 1.f, 0.f }, { -1.f, 0.f }, { 0.f, 1.f } };   // ahead is -z, his right +x or -x (below)
+        const float rightX = santa_anim::JointPositions(idle, bones, 0.f)[toe[1]][0] > santa_anim::JointPositions(idle, bones, 0.f)[toe[0]][0] ? 1.f : -1.f;
+        for (int w = 0; w < 4; ++w) {
+            const int id = santa_anim::kMvDive + w;
+            const santa_anim::Clip c = santa_anim::MakeDive(id, walk, idle, bones);
+            const bool ok = santa_anim::Validate(c, err);
+            if (!ok) std::printf("  dive %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
+            CHECK(ok && c.loop == 0 && c.tracks.size() == idle.tracks.size() && santa_anim::NeedsWalk(id) && !santa_anim::IsSwing(id));
+            auto apart = [&](float u, float jumpAt) {
+                const auto a = santa_anim::JointPositions(c, bones, u), b = santa_anim::JointPositions(jump, bones, jumpAt);
+                float far1 = 0.f;
+                for (size_t i = 0; i < a.size(); ++i) far1 = std::max(far1, std::hypot(a[i][0] - b[i][0], a[i][1] - b[i][1], a[i][2] - b[i][2]));
+                return far1;
+            };
+            const float in = apart(0.f, 0.5f), out = apart(0.999f, 0.64f);
+            float step = 0.f;
+            auto last = santa_anim::JointPositions(c, bones, 0.f);
+            for (int k = 1; k <= 48; ++k) {
+                const auto p = santa_anim::JointPositions(c, bones, float(k) / 48.f * 0.999f);
+                for (size_t i = 0; i < p.size(); ++i) {
+                    CHECK(std::isfinite(p[i][0]) && std::fabs(p[i][0]) < 1.8f && std::fabs(p[i][2]) < 1.8f && p[i][1] > -0.3f && p[i][1] < 2.4f);
+                    step = std::max(step, std::hypot(p[i][0] - last[i][0], p[i][1] - last[i][1], p[i][2] - last[i][2]));
+                }
+                last = p;
+            }
+            const auto p = santa_anim::JointPositions(c, bones, 0.45f);
+            const float dx = ways[w][0] * rightX, dz = ways[w][1];
+            auto along = [&](size_t i) { return (p[i][0] - p[hips][0]) * dx + (p[i][2] - p[hips][2]) * dz; };
+            std::printf("  anim: %s, head %.2f m ahead, sack %.2f, boots %.2f %.2f, largest step of a key %.0f mm, seams %.0f %.0f mm\n", santa_anim::MoveClipName(id),
+                        double(along(headJ) * 1.5f), double(along(tip) * 1.5f), double(along(toe[0]) * 1.5f), double(along(toe[1]) * 1.5f), double(step * 1500.f), double(in * 1500.f), double(out * 1500.f));
+            CHECK(along(headJ) > 0.1f && along(tip) < -0.1f && along(toe[0]) < 0.f && along(toe[1]) < 0.f);
+            CHECK(in < 0.02f && out < 0.05f && step < 0.3f);
+        }
+    }
     // v18.1: the sidesteps. A planted boot stays on its spot of the floor, the legs reach it, the two sides are alike,
     // and the loop closes.
     const float plant = santa_anim::PlantPhase(walk, bones, false);

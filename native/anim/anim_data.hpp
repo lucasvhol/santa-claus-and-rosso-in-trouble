@@ -221,6 +221,7 @@ enum MoveClip { kMvNone = -1, kMvCrouch = 0, kMvJump2, kMvJump3, kMvLong, kMvBac
                 kMvSettle,   // v5.37 coming to a stop from a run: the weight rocks forward and back, arms and sack swing on
                 kMvFinish,   // v19.3 the third swing: a full turn on the ground with the sack at arm's length
                 kMvGlide, kMvGlideR, kMvGlideL, kMvGlideB,   // v23 the dash on the ground: ahead, to his right, left, back
+                kMvDive, kMvDiveR, kMvDiveL, kMvDiveB,       // v44 the dash in the air, the same four ways
                 kMvCount };
 const char* MoveClipName(int id);
 bool MoveClipLoops(int id);
@@ -229,6 +230,15 @@ Clip MakeMove(int id, const Clip& idle, const std::vector<Bone>& bones);
 // in and stays planted. 0 ahead of him the hit passes at about a third of the clip.
 bool IsSwing(int id);
 Clip MakeSwing(int id, const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);
+// v44: the dash in the air. The dash plays 0 .. kDiveHold, the way out of it the rest in kDiveOut seconds.
+inline bool IsDive(int id) { return id >= kMvDive && id <= kMvDiveB; }
+constexpr float kDiveHold = 0.55f, kDiveOut = 0.2f;
+Clip MakeDive(int id, const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);
+// The moves made from the run as well as the idle pose.
+inline bool NeedsWalk(int id) { return IsSwing(id) || IsDive(id); }
+inline Clip MakeFromWalk(int id, const Clip& walk, const Clip& idle, const std::vector<Bone>& bones) {
+    return IsDive(id) ? MakeDive(id, walk, idle, bones) : MakeSwing(id, walk, idle, bones);
+}
 // The Speed set's high-speed run: the lively run leaning hard into the speed, quieter arms.
 inline RunStyle SpeedRunStyle() {
     // v5.26: the sprint: a strong lean, the arms quiet and low, the elbows a little bent.

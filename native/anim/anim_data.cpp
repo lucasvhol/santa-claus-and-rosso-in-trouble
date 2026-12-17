@@ -822,7 +822,7 @@ const char* MoveClipName(int id) {
                                         "pound_spin","pound_drop","pound_land","skid","ball","jumpup","land",
                                         "hang","climb","roll","sidehop_left","sidehop_right","guard","swipe1","swipe2","slam","spin_attack",
                                         "jump_attack","jump_attack_land","knockback","ready","whirl","slide","flop","flop_land","jump_arc","settle","finish",
-                                        "glide","glide_right","glide_left","glide_back"};
+                                        "glide","glide_right","glide_left","glide_back","dive","dive_right","dive_left","dive_back"};
     return id>=0 && id<kMvCount ? names[id] : "none";
 }
 bool MoveClipLoops(int id) { return id==kMvBall; }
@@ -2049,6 +2049,152 @@ Clip MakeSwing(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>&
     });
     c.loop=0;
     if(turning) CloseFullTurn(c,root);
+    return c;
+}
+
+// v44: the dash in the air. He throws himself toward where it goes: body tipped over, chin up, the free arm swept back, the
+// sack flying out behind him, boots streaming after. Then the hips drop back under him while the sack and the hat swing past.
+// It begins in the jump's pose at its highest point and ends in the one the fall goes on with, so it needs no seam.
+// 0 .. kDiveHold is the dash itself, the rest the way out of it.
+Clip MakeDive(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>& bones) {
+    const float angle=id==kMvDiveR?90.f:id==kMvDiveL?-90.f:id==kMvDiveB?180.f:0.f;
+    const float F=std::cos(angle*pi/180.f), R=std::sin(angle*pi/180.f), fwd=std::max(0.f,F), back=std::max(0.f,-F), side=std::fabs(R);
+    auto named=[&](const char* n) { for(size_t i=0;i<bones.size();++i) if(bones[i].name==n) return i; throw std::runtime_error("dive bones not found"); };
+    const size_t iRoot=named("Bip01"),iSpine=named("Bip01Spine"),iChest=named("Bip01Spine1"),iHead=named("Bip01Head");
+    const size_t leg[2][4]={{named("Bip01LThigh"),named("Bip01LCalf"),named("Bip01LFoot"),named("Bip01LToe0")},
+                            {named("Bip01RThigh"),named("Bip01RCalf"),named("Bip01RFoot"),named("Bip01RToe0")}};
+    const size_t arm[2][3]={{named("Bip01LUpperArm"),named("Bip01LForearm"),named("Bip01LHand")},{named("Bip01RUpperArm"),named("Bip01RForearm"),named("Bip01RHand")}};
+    const size_t sack[4]={named("Box25"),named("Box26"),named("Box27"),named("Box28")};
+    const Clip jump=MakeJump(walk,idle,bones);
+    auto rig=[&](const Clip& c,float u) {
+        Rig k{bones,{},{},{},{}};
+        for(const Bone& b:bones) {
+            const Track *pt=Find(c,b.hash,0),*rt=Find(c,b.hash,1);
+            k.lp.push_back(pt?Sample(c,*pt,u):Vec4{0,0,0,1});
+            k.lr.push_back(rt?Inverse(Unit(Sample(c,*rt,u))):Vec4{0,0,0,1});
+        }
+        k.Solve();
+        return k;
+    };
+    const Rig rest=rig(idle,0.f);
+    const uint32_t samples=49;
+    const Vec4 up{0,1,0,0}, way=Way(angle), tip=Cross(up,way), tipAhead=Cross(up,Way(0.f));
+    const float tilt=60.f*fwd+38.f*back+46.f*side;
+    auto mix=[](const Vec4& a,const Vec4& b,float t) { return Vec4{a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t,0}; };
+    // `back` along the way he came, `right` to his right, `high` up: a direction.
+    auto dir=[&](float behind,float right,float high) { Vec4 v=Add(Add(Vec4{0,high,0,0},way,-behind),Way(90.f),right); return Norm3(v); };
+    // Turns from a to b at an even pace. Each joint keeps the way round it began with: the shortest one can change sides
+    // while both poses move, and the hand would flip over.
+    std::array<Vec4,9> began{};
+    auto even=[&](size_t joint,const Vec4& a,const Vec4& b,float t) {
+        Vec4 d=Unit(Mul(Inverse(a),b));
+        Vec4& was=began[joint];
+        const bool fresh=was[0]==0.f&&was[1]==0.f&&was[2]==0.f&&was[3]==0.f;
+        if(fresh?d[3]<0.f:d[0]*was[0]+d[1]*was[1]+d[2]*was[2]+d[3]*was[3]<0.f) for(float& q:d) q=-q;
+        was=d;
+        const float n=std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]), half=std::atan2(n,d[3])*t, f=n>1e-5f?std::sin(half)/n:0.f;
+        return Unit(Mul(a,Vec4{d[0]*f,d[1]*f,d[2]*f,std::cos(half)}));
+    };
+    auto hold=[](float u,float in0,float in1,float out0,float out1) { return Smooth(in0,in1,u)*(1.f-Smooth(out0,out1,u)); };
+    std::vector<Rig> made;
+    for(uint32_t j=0;j<samples;++j) {
+        const float u=float(j)/float(samples-1);
+        Rig k=rig(jump,0.5f+0.14f*u);
+        const Rig base=k;
+        // The body leads, the boots follow, the arms after them, the sack and the hat last.
+        const float body=hold(u,0.f,0.17f,0.54f,0.88f), legs=hold(u,0.03f,0.24f,0.56f,0.92f), arms=hold(u,0.02f,0.22f,0.62f,0.97f);
+        const float bag=hold(u,0.04f,0.26f,0.64f,0.97f), hat=hold(u,0.06f,0.30f,0.66f,1.f);
+        const float past=Smooth(0.56f,0.78f,u), rock=std::sin(pi*std::clamp((u-0.72f)/0.28f,0.f,1.f));   // swings past; a little too far, then level
+        const float lean=tilt*body*(0.94f+0.10f*Smooth(0.17f,0.55f,u))-7.f*rock;   // still stretching while he flies
+        const Vec4 over=About(tip,lean), pinned=k.p[iSpine];
+        k.lr[iRoot]=Mul(over,base.r[iRoot]);
+        k.Solve();
+        k.SetWorld(iChest,Mul(Mul(About(tip,lean*(0.84f*fwd+1.1f*back+0.8f*side)),YawTo((14.f*fwd-10.f*back+10.f*R)*arms)),base.r[iChest]));
+        k.SetWorld(iHead,Mul(Mul(YawTo(22.f*R*body),About(tipAhead,(4.f*fwd+6.f*back)*body)),base.r[iHead]));   // eyes ahead
+        const Vec4 at=Add(Sub(pinned,k.p[iSpine]),way,0.05f*body);
+        for(int c=0;c<3;++c) k.lp[iRoot][c]+=at[c];
+        k.lp[iRoot][1]-=0.03f*body;
+        k.Solve();
+        for(int s=0;s<2;++s) {
+            const size_t fo=leg[s][2],to=leg[s][3];
+            const float full=Len(Sub(rest.p[fo],rest.p[leg[s][0]]));
+            // The near boot a little bent, the other one stretched; a small kick as he lets go.
+            const bool bent=side>0.5f?(s==0)==(R>0.f):s==0;
+            const float kick=0.05f*std::sin(pi*std::clamp(u/0.5f,0.f,1.f))*(bent?1.f:-1.f);
+            const float far1=lean+(fwd>0.5f?(bent?8.f:22.f):bent?-8.f:8.f);
+            Vec4 d=Add(Vec4{0,-std::cos(far1*pi/180.f)+kick,0,0},way,-std::sin(far1*pi/180.f));
+            d=Add(d,Way(90.f),(s?0.10f:-0.10f)*(1.f-side));
+            const Vec4 want=Add(k.p[leg[s][0]],Norm3(d),full*(bent?0.86f:1.02f));
+            const Vec4 ankle=Add(k.p[fo],Sub(want,k.p[fo]),legs), knee=Turn(Way(s?6.f:-6.f),About(tip,lean*0.8f));
+            const Vec4 foot0=k.r[fo],toe0=k.r[to];
+            PlantLeg(k,rest,leg[s],ankle,knee,1.08f);
+            const Vec4 point=Mul(About(tip,lean),About(tipAhead,bent?52.f:38.f));   // toes stretched
+            k.SetWorld(fo,Nlerp(foot0,Mul(point,rest.r[fo]),legs,true));
+            k.SetWorld(to,Nlerp(toe0,Mul(point,rest.r[to]),legs,true));
+        }
+        // The free arm back along the body; backwards both arms stay ahead of him.
+        const Vec4 sh0=k.p[arm[0][0]],sh1=k.p[arm[1][0]];
+        // To his left the free arm is the one ahead: it lies along the body, or it would go through his belly.
+        const Vec4 l=side>0.5f&&R<0.f?Norm3(Add(dir(0.41f,0.f,-1.f),Way(0.f),0.35f)):dir(1.f,-0.55f*fwd-0.45f*back-0.15f*side,-0.18f*fwd+0.1f*back+0.28f*side), r=side>0.5f&&R>0.f?dir(0.35f,0.2f,-0.45f):dir(1.f,0.42f*(fwd+back),0.02f*fwd+0.12f*back+0.1f*side);
+        const Vec4 r1=side>0.5f&&R>0.f?Norm3(Add(r,Way(180.f),0.8f)):r;
+        // The hand travels around the body from where the jump holds it. (Turning the arm from one pose to the other took
+        // the short way round, which changes sides half way.)
+        auto swing=[&](int a,const Vec4& shoulder,const Vec4& to,const Vec4& pole,float w) {
+            const Vec4 wrist=Sub(k.p[arm[a][2]],shoulder), elbow=Norm3(Sub(k.p[arm[a][1]],shoulder));
+            const float len=Len(wrist);
+            const Vec4 out1=Add(Way(a?90.f:-90.f),Way(0.f),0.3f);
+            const Vec4 d=Norm3(Add(mix(Norm3(wrist),to,w),out1,2.4f*w*(1.f-w)));
+            const Vec4 up0=k.lr[arm[a][0]],fo0=k.lr[arm[a][1]];
+            PlaceArm(k,rest,arm[a],Add(shoulder,d,len+(0.31f-len)*w),Norm3(mix(elbow,pole,w)),1.f);
+            const float turn=Smooth(0.f,0.7f,w);
+            k.lr[arm[a][0]]=even(size_t(a)*2,up0,k.lr[arm[a][0]],turn); k.lr[arm[a][1]]=even(size_t(a)*2+1,fo0,k.lr[arm[a][1]],turn);
+            k.Solve();
+        };
+        swing(0,sh0,l,Norm3(Add(Way(-90.f),up,0.5f)),arms);
+        swing(1,sh1,r1,Norm3(Add(Way(90.f),up,0.4f)),bag);
+        // The sack flies straight behind, its tip trailing the hand; on the way out it swings up past him onto the shoulder.
+        const Vec4 trail=side>0.5f&&R>0.f?Norm3(Add(dir(1.f,0.f,-0.05f),Way(180.f),0.7f)):dir(1.f,0.22f*(fwd+back),0.06f);
+        const Vec4 restOut=Norm3(Sub(rest.p[sack[2]],rest.p[sack[0]])),restSide=Way(270.f),keep=k.lr[arm[1][2]];
+        auto fly=[&](float lag) {   // lag 0 at the hand, 1 at the tip
+            const float drop=0.18f*(1.f-Smooth(0.05f+0.10f*lag,0.28f+0.12f*lag,u)), rise=0.75f*past*(1.f-0.35f*lag);
+            const float sway=0.05f*lag*std::sin(2.f*pi*1.5f*u);
+            return Norm3(Add(trail,up,rise-drop+sway));
+        };
+        auto flat=[&](const Vec4& v) { return Norm3(Cross(up,v)); };
+        const float stretch=1.f+0.16f*hold(u,0.08f,0.26f,0.5f,0.75f);
+        k.SetWorld(arm[1][2],Mul(FrameTurn(restOut,restSide,fly(0.f),flat(fly(0.f))),rest.r[arm[1][2]]));
+        k.lr[arm[1][2]]=even(4,keep,k.lr[arm[1][2]],bag);
+        k.Solve();
+        for(int i=0;i<4;++i) {
+            const size_t me=sack[i],par=size_t(bones[me].parent);
+            const Vec4 to=fly(float(i)/3.f), restDir=Norm3(i<3?Sub(rest.p[sack[i+1]],rest.p[me]):Sub(rest.p[me],rest.p[sack[2]]));
+            if(i) {
+                const Vec4 want=Add(k.p[par],fly(float(i-1)/3.f),Len(rest.lp[me])*stretch), set=Add(k.p[me],Sub(want,k.p[me]),bag);
+                k.lp[me]=Turn(Sub(set,k.p[par]),Inverse(k.r[par])); k.lp[me][3]=1.f;
+                k.Solve(me);
+            }
+            k.SetWorld(me,even(5+size_t(i),k.r[me],Mul(FrameTurn(restDir,restSide,to,flat(to)),rest.r[me]),bag*(i?1.f:0.5f)));
+        }
+        // The hat streams behind, then flops up past his head.
+        int depth=0;
+        for(size_t i=0;i+1<bones.size();++i) if(bones[i].name.find("Ponytail")!=std::string::npos) {
+            size_t child=bones.size();
+            for(size_t q=0;q<bones.size();++q) if(bones[q].parent==int(i)) { child=q; break; }
+            const Vec4 now=child<bones.size()?Sub(k.p[child],k.p[i]):Turn(Sub(rest.p[i],rest.p[size_t(bones[i].parent)]),Mul(k.r[i],Inverse(rest.r[i])));
+            const Vec4 want=Norm3(mix(back>0.5f?dir(0.35f,0.55f,0.9f-0.35f*float(depth)):dir(1.f,0.f,0.12f-0.10f*float(depth)),dir(0.7f-0.4f*back,0.f,0.75f),past));
+            k.SetWorld(i,Mul(Nlerp({0,0,0,1},FromTo(now,want),hat*0.85f,true),k.r[i]));
+            ++depth;
+        }
+        made.push_back(k);
+    }
+    Clip c=Bake(idle,samples,0.36f,false,[&](const Track& t,float u,Vec4 p){
+        const size_t i=BoneAt(bones,t.bone);
+        if(i>=bones.size()) return p;
+        const Rig& k=made[std::min(samples-1,uint32_t(u*float(samples-1)+0.5f))];
+        if(t.kind==0) { for(int q=0;q<3;++q) p[q]=k.lp[i][q]; return p; }
+        return Unit(Inverse(k.lr[i]));
+    });
+    c.loop=0;
     return c;
 }
 }
