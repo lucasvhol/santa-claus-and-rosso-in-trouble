@@ -17,5 +17,5 @@ if (Test-Path $OutDir) { Remove-Item $OutDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-Item $setup $OutDir
 $hash = (Get-FileHash (Join-Path $OutDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content (Join-Path $OutDir "SHA256SUMS.txt") "$hash  $name"
+Set-Content (Join-Path $OutDir "SHA256SUMS.txt") "$hash  $name`n" -NoNewline   # LF, so sha256sum -c reads it too
 Write-Host "Version $version, $hash"
