@@ -4,7 +4,8 @@ An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not
 
 - **The original game stays the original game.** Pick *Classic* and it plays exactly as it did.
 - **New animations and moves** for Santa: 3D movement, dash, ledge grabs, a sack swing. Each one can be switched on its own.
-- **Three new sets of chapters**: Towers, Journeys and Remix, five chapters each, next to the original levels.
+- **Three new sets of chapters**: Towers, Journeys and Remix, five chapters each, next to the original levels. *Start Game*
+  asks which ones you want to play.
 - **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Slayer, Time Attack against your own ghost,
   and the experimental Nightmare, for those who dodge and parry well.
 - **Online co-op for two** (beta) with a Steam friend.
