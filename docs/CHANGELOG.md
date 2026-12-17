@@ -3,7 +3,8 @@
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
 - **Long stutters during play** (v46): the mod locked the mouse to the window and asked Steam for co-op messages again for every picture, and either
-  can wait for other programs. Now it does so only when something changed, and once a second while you play alone. The stutter record names the part that waited.
+  can wait for other programs. Now the mouse is locked only when something
+  changed, and Steam is asked only while you play together, or once a friend's game asks to connect. The stutter record names the part that waited.
 - **A/D sidestep** (v45), a new choice under Mod Options > Advanced > Santa > Moves > *Movement*, for mouse and keyboard: A and D step sideways,
   W and S run, the mouse or the left and right arrow keys turn Santa. Works on the ground, in jumps and for the dash, in every game mode.
   Off in every style. It changes the gameplay, so no scores are sent with it.

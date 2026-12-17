@@ -292,12 +292,12 @@ void Frame(const core::ModConfig& c, double now) {
         }
     }
     // Received packets go to the core; it handles them in this frame.
-    // v46: alone, Steam is asked once a second: asking can wait for Steam's own work. A friend's first message shows up as a
-    // request to connect, and from then on it is every picture again.
-    static double s_asked = -1.0;
-    const bool ask = !g_loopback && (g_local || g_status.state != 0 || steam::Wrote(60.0) || now - s_asked >= 1.0);
-    if (ask) {
-        s_asked = now;
+    // v47: alone, Steam isn't asked at all: asking can wait for Steam's own work. A friend who joins shows up as a request to
+    // connect (a callback), and from then on it is every picture. A connection stays open for a few minutes after playing
+    // together, and a friend coming back over it makes no new request: so it goes on for that long.
+    static double s_together = -1000.0;
+    if (g_status.state != 0) s_together = now;
+    if (!g_loopback && (g_local || now - s_together < 600.0 || steam::Wrote(600.0))) {
         performance::hitches::Step("Steam messages");
         std::vector<steam::Received> in;
         wire::Receive(kChanEvents, in);
