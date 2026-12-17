@@ -5,6 +5,7 @@
 #include "core/version_detect.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "performance/hitches.hpp"
 #include "gameplay/modes.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/moves.hpp"
@@ -291,11 +292,18 @@ void Frame(const core::ModConfig& c, double now) {
         }
     }
     // Received packets go to the core; it handles them in this frame.
-    if (!g_loopback) {
+    // v46: alone, Steam is asked once a second: asking can wait for Steam's own work. A friend's first message shows up as a
+    // request to connect, and from then on it is every picture again.
+    static double s_asked = -1.0;
+    const bool ask = !g_loopback && (g_local || g_status.state != 0 || steam::Wrote(60.0) || now - s_asked >= 1.0);
+    if (ask) {
+        s_asked = now;
+        performance::hitches::Step("Steam messages");
         std::vector<steam::Received> in;
         wire::Receive(kChanEvents, in);
         wire::Receive(kChanPresence, in);
         for (const auto& r : in) scit_coop_packet(g_core, r.from, uint8_t(r.is_friend), reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
+        performance::hitches::Step("co-op");
     }
 
     bool inLevel = false;

@@ -48,6 +48,7 @@ uint64_t ParseJoin(const std::string& text);
 
 bool Send(uint64_t to, const std::string& data, bool reliable, int channel);
 struct Received { std::string data; uint64_t from = 0; bool is_friend = false; };   // v34: from = who Steam says sent it (0: unknown)
+bool Wrote(double within);          // v46: a friend's game asked to connect in the last `within` seconds
 void Receive(int channel, std::vector<Received>& out);      // appends; at most 64 per call
 void Accept(uint64_t from);
 void Close(uint64_t with);

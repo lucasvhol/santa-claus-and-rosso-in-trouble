@@ -216,17 +216,33 @@ void DisplayManager::RestoreWindowStyle() {
     saved_.valid = false;
 }
 
+// v46: Windows is only asked when something changed. ClipCursor waits for every other program that is busy with windows or the
+// mouse; asked for every picture, it could hold the game up.
 void DisplayManager::UpdateCursorConfinement(HWND hwnd, bool confine, bool overlay_open) {
+    static bool s_held = false;
+    static RECT s_want{}, s_got{};
+    static ULONGLONG s_checked = 0;
     if (!confine || overlay_open || !hwnd || GetForegroundWindow() != hwnd) {
-        ClipCursor(nullptr);
+        if (s_held) ClipCursor(nullptr);
+        s_held = false;
         return;
     }
     RECT r{};
-    if (GetClientRect(hwnd, &r)) {
-        ClientToScreen(hwnd, reinterpret_cast<POINT*>(&r.left));
-        ClientToScreen(hwnd, reinterpret_cast<POINT*>(&r.right));
-        ClipCursor(&r);
+    if (!GetClientRect(hwnd, &r)) return;
+    ClientToScreen(hwnd, reinterpret_cast<POINT*>(&r.left));
+    ClientToScreen(hwnd, reinterpret_cast<POINT*>(&r.right));
+    bool set = !s_held || !EqualRect(&r, &s_want);
+    const ULONGLONG now = GetTickCount64();
+    if (!set && now - s_checked >= 500) {   // another program can have let it go
+        s_checked = now;
+        RECT is{};
+        set = GetClipCursor(&is) && !EqualRect(&is, &s_got);
     }
+    if (!set) return;
+    s_held = ClipCursor(&r) != 0;
+    s_want = r;
+    s_checked = now;
+    if (!GetClipCursor(&s_got)) s_got = r;   // Windows cuts it to the screens
 }
 
 } // namespace scit::display

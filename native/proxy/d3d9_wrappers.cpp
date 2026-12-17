@@ -309,16 +309,26 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         performance::FrameLimiter::Instance().OnFrameEnd(cfg);
         const double t3 = NowMs();
         const double dtSec = performance::FrameLimiter::Instance().GetTelemetry().last_frame_ms / 1000.0;
+        performance::hitches::Step("settings");
         gameplay::GameplayQol::Instance().UpdateFrame(cfg, dtSec);
+        performance::hitches::Step("game modes");
         gameplay::modes::Frame(cfg, dtSec);
+        performance::hitches::Step("co-op");
         gameplay::coop::Frame(cfg, GetTickCount64() / 1000.0);
+        performance::hitches::Step("score guard");
         core::score_guard::Frame(cfg);   // v34
+        performance::hitches::Step("chapters");
         gameplay::random_chapter::Frame(GetTickCount64() / 1000.0);
+        performance::hitches::Step("camera");
         gameplay::CameraControl::Instance().UpdateFrame(cfg);
+        performance::hitches::Step("menu");
         menu::OnFrame();
+        performance::hitches::Step("checkpoint list");
         gameplay::travel::OnFrame();
+        performance::hitches::Step("mouse lock");
         display::DisplayManager::Instance().UpdateCursorConfinement(
             focus_hwnd_, cfg.confine_cursor, input::InputManager::Instance().IsOverlayOpen());
+        performance::hitches::Step(nullptr);
         const double t4 = NowMs();
         performance::hitches::Frame(t0 - s_end, t1 - t0, t4 - t3, t2 - t1, t3 - t2);
         s_end = t4;

@@ -27,6 +27,31 @@ double g_total = 0.0, g_worst = 0.0;
 int g_frames = 0, g_by[4] = {};
 uint64_t g_cycles = 0, g_tsc = 0, g_reads = 0, g_readBytes = 0;
 
+// v46: the part of the mod's work that took longest.
+const char* g_step = nullptr;
+const char* g_slowStep = nullptr;
+double g_stepAt = 0.0, g_slowMs = 0.0;
+
+double Ms() {
+    static const double k = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return 1000.0 / double(f.QuadPart); }();
+    LARGE_INTEGER n{};
+    QueryPerformanceCounter(&n);
+    return double(n.QuadPart) * k;
+}
+
+// v46: a second thread that only wakes every few ms. Late together with the game = the whole PC (or the whole game) stood
+// still; on time = the game's thread waited for something of its own.
+std::atomic<double> g_beat{ 0.0 }, g_beatGap{ 0.0 };
+DWORD WINAPI Beat(void*) {
+    double last = Ms();
+    for (;;) {
+        Sleep(4);
+        const double now = Ms();
+        if (now - last > g_beatGap.load()) g_beatGap = now - last;
+        g_beat = last = now;
+    }
+}
+
 bool Foreground() {
     DWORD pid = 0;
     if (const HWND w = GetForegroundWindow()) GetWindowThreadProcessId(w, &pid);
@@ -34,6 +59,13 @@ bool Foreground() {
 }
 
 } // namespace
+
+void Step(const char* name) {
+    const double now = Ms();
+    if (g_step && now - g_stepAt > g_slowMs) { g_slowMs = now - g_stepAt; g_slowStep = g_step; }
+    g_step = name;
+    g_stepAt = now;
+}
 
 void Created(Made what) { ++g_made[int(what)]; }
 
@@ -70,6 +102,12 @@ void Frame(double game, double modBefore, double modAfter, double screen, double
     g_cycles = cycles; g_tsc = tsc; g_reads = io.ReadOperationCount; g_readBytes = io.ReadTransferCount;
     int made[3];
     for (int i = 0; i < 3; ++i) made[i] = g_made[i].exchange(0);
+    static const HANDLE s_beat = [] { g_beat = Ms(); return CreateThread(nullptr, 64 * 1024, Beat, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr); }();
+    const double pause = s_beat ? std::max(g_beatGap.exchange(0.0), Ms() - g_beat.load()) : 0.0;
+    const char* slow = g_slowStep ? g_slowStep : "-";
+    const double slowMs = g_slowMs;
+    g_slowStep = nullptr;
+    g_slowMs = 0.0;
     const double logMs = diagnostics::Logger::Instance().TakeWriteMs();
 
     const bool inLevel = game::Ready() && game::InLevel();
@@ -96,8 +134,8 @@ void Frame(double game, double modBefore, double modAfter, double screen, double
     ++g_by[most];
     if (++g_lines > kMaxLines) return;
     diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "frames",
-        "stutter: %.1f ms (usually %.1f): game %.1f, mod %.1f + %.1f, screen %.1f, limiter %.1f; thread busy %.0f%%, log %.1f ms, %u reads (%u KB), new: %d textures, %d buffers, %d shaders",
-        ms, usual, game, modBefore, modAfter, screen, limiter, busy * 100.0, logMs, reads, kb, made[0], made[1], made[2]);
+        "stutter: %.1f ms (usually %.1f): game %.1f, mod %.1f + %.1f, screen %.1f, limiter %.1f; thread busy %.0f%%, log %.1f ms, %u reads (%u KB), new: %d textures, %d buffers, %d shaders; slowest part of the mod: %s %.1f ms; a second thread paused %.1f ms",
+        ms, usual, game, modBefore, modAfter, screen, limiter, busy * 100.0, logMs, reads, kb, made[0], made[1], made[2], slow, slowMs, pause);
 }
 
 } // namespace scit::performance::hitches

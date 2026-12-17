@@ -13,6 +13,8 @@ bool Vsync();
 // Once per picture. The four parts in ms: the game's own work (with the mod's hooks in it), the mod's work around the picture,
 // waiting for the screen / graphics card, waiting in the frame limiter.
 void Frame(double game, double modBefore, double modAfter, double screen, double limiter);
+// v46: the mod's work after the picture starts this part of it (nullptr: done). The slowest one is named in the record.
+void Step(const char* name);
 void Summary();                  // the level or the game ends
 
 } // namespace scit::performance::hitches

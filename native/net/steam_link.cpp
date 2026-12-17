@@ -188,6 +188,7 @@ public:
 // (and tells a friend why not). Its one field is the SteamNetworkingIdentity.
 bool IsFriend(uint64_t id);
 void AcceptId(uint64_t id);
+ULONGLONG g_wroteAt = 0;
 class SessionRequest final : public CallbackBase {
 public:
     void Run(void* param) override {
@@ -195,7 +196,7 @@ public:
         if (!param || !Copy(param, from)) return;
         const bool ok = from && IsFriend(from);
         Log(ok ? "Steam: a friend's game asks to connect: accepted%s" : "Steam: a connection from someone who isn't a friend: ignored%s", "");
-        if (ok) AcceptId(from);
+        if (ok) { AcceptId(from); g_wroteAt = GetTickCount64(); }
     }
     static bool Copy(void* param, uint64_t& from) {
         __try {
@@ -371,6 +372,8 @@ bool Send(uint64_t to, const std::string& data, bool reliable, int channel) {
     // k_nSteamNetworkingSend_Reliable 8, _AutoRestartBrokenSession 32 (unreliable is 0).
     return SafeSend(to, data.data(), uint32_t(data.size()), (reliable ? 8 : 0) | 32, channel) == 1;   // k_EResultOK
 }
+
+bool Wrote(double within) { return g_wroteAt && double(GetTickCount64() - g_wroteAt) < within * 1000.0; }
 
 void Receive(int channel, std::vector<Received>& out) {
     if (!g_ok) return;
