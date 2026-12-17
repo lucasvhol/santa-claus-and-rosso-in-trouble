@@ -31,6 +31,7 @@
 #include "random/blueprint.hpp"
 #include "random/hard_version.hpp"
 #include "gameplay/ghost.hpp"
+#include "gameplay/ride_math.hpp"
 #include "rendering/camera_math.hpp"
 #include "net/scit_coop.h"
 #include "audio/audio_config.hpp"
@@ -271,7 +272,7 @@ int TestMenuFiles() {
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
     // v12: hub + pages in one window: frames, hub buttons, the help text.
-    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn5", "FrameBtn13", "Value7", "Help", "Note", "Pages" }) {
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn2", "FrameBtn03", "Value7", "Help", "Note", "Pages" }) {
         const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
         CHECK(cuiOut.find(want) != std::string::npos);
     }
@@ -350,11 +351,10 @@ int TestMenuFiles() {
         CHECK(view("list", { "FrameHub" + std::to_string(n) }, many({}, "Hub", 0, n), { "Title", "Help", "Note", "Back" }));
         CHECK(view("page", { "FramePage" + std::to_string(n) }, many(many({}, "Label", 0, n), "Value", 0, n), { "Pages", "Help", "Note", "Back" }));
     }
-    for (int set = 0; set < 2; ++set) for (int b = 1; b <= 3; ++b) {   // 3 or 4 settings, the buttons below them
-        CHECK(view("first page", { "FramePage" + std::to_string(3 + set), "FrameBtn" + std::to_string(set) + std::to_string(b) },
-                   many(many(many({}, "Label", 0, 3 + set), "Value", 0, 3 + set), "Btn", 3 * set, b), { "Title", "Help", "Note", "Back" }));
-        for (int k = 0; k < 3; ++k) CHECK(own["Btn" + std::to_string(3 * set + k)].cmd == uint32_t(scit::menu::kCmdButton + 3 * set + k));
-    }
+    for (int b = 1; b <= 3; ++b)   // 4 settings, the buttons below them
+        CHECK(view("first page", { "FramePage4", "FrameBtn0" + std::to_string(b) }, many(many(many({}, "Label", 0, 4), "Value", 0, 4), "Btn", 0, b),
+                   { "Title", "Help", "Note", "Back" }));
+    for (int k = 0; k < 3; ++k) CHECK(own["Btn" + std::to_string(k)].cmd == uint32_t(scit::menu::kCmdButton + k));
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -2004,7 +2004,7 @@ int TestCreatures() {
         size_t rows = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8);
-            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == 4 && m.shown >= 5);   // 3 or 4 settings: kButtonSets
+            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == 4 && m.shown >= 6);   // 4 settings: kButtonAfter
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
             for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op") {
@@ -2014,7 +2014,7 @@ int TestCreatures() {
                 ++rows;
             }
         }
-        for (const wchar_t* k : { L"Mod Options/Game mode", L"Mod Options/Difficulty", L"Mod Options/Santa's style", L"Mod Options/Race your best run", L"Mod Options/Co-op",
+        for (const wchar_t* k : { L"Mod Options/Game mode", L"Mod Options/Difficulty", L"Mod Options/Santa's style", L"Mod Options/Animations", L"Helpers/Race your best run", L"Mod Options/Co-op",
                                   L"Mod Options/Restart level", L"Mod Options/Advanced", L"Santa/Animations", L"Santa/Dash style", L"Santa/Bunny hop", L"Creatures/Bounce kills",
                                   L"Creatures/Where", L"Creatures/Rush", L"Creatures/Toughness", L"Helpers/Pit rescue", L"Camera & controls/Vibration", L"Screen/Window", L"Screen/Ranks",
                                   L"Screen/Chapter colours", L"Screen/Lock-on cues", L"Sound/Soundtrack" })
@@ -2930,6 +2930,74 @@ static int TestInstaller() {
     return 0;
 }
 
+// v42: the game's own order: the fixed steps (Santa, then the physics reaches the platform's last place), then the platform
+// moves on by the frame's time, then the picture.
+static int TestRide() {
+    namespace rd = scit::gameplay::ride;
+    constexpr double kPi = 3.14159265358979;
+    const auto turn = [](char axis, double a, rd::V3 at) {
+        const double s = std::sin(a / 2), c = std::cos(a / 2);
+        return rd::FromQuat(axis == 'x' ? s : 0, axis == 'y' ? s : 0, axis == 'z' ? s : 0, c, at);
+    };
+    struct Platform { const char* name; std::function<rd::Frame(double)> at; rd::V3 stand; };
+    const Platform platforms[] = {
+        { "board on ropes", [&](double t) { return turn('z', kPi / 6 * std::sin(2 * kPi * t / 6), { 3, 40, -7 }); }, { 1.5, -22.6, 0.4 } },
+        { "mover", [&](double t) { return turn('y', 0, { 3.3 * t, 2, 0 }); }, { 0.5, 0, 0.5 } },
+        { "rising mover", [&](double t) { return turn('y', 0, { 0, 2 + 3.3 * t, 0 }); }, { 0.5, 0, 0.5 } },
+        { "spinning trunk", [&](double t) { return turn('y', -130 * kPi / 180 * t, { 1, 2, 3 }); }, { 2.5, 0, 0 } },
+    };
+    {   // there and back, and the same handedness as the game's axes
+        const rd::Frame f = turn('y', kPi / 2, { 1, 2, 3 });
+        CHECK(rd::Len(f.World({ 0, 0, 1 }) - rd::V3{ 2, 2, 3 }) < 1e-9 && rd::Len(f.Local(f.World({ 4, 5, 6 })) - rd::V3{ 4, 5, 6 }) < 1e-9 && f.Sane());
+    }
+    for (const Platform& p : platforms) for (int fps : { 30, 60, 75, 120, 144, 240, 0 }) for (double walk : { 0.0, 4.0 }) {   // 0 = uneven
+        rd::Follow follow;
+        rd::Frame target = p.at(0), phys = target;
+        rd::V3 local = p.stand, feet = target.World(local), lastDrawn, lastPlace;
+        double t = 0, left = 0, worst = 0, worstReal = 0, snap = 0;
+        bool on = false;
+        rd::V3 lastReal;
+        for (int n = 0; t < 6.0; ++n) {
+            const double dt = fps ? 1.0 / fps : 1.0 / (90 + 60 * std::sin(n * 1.7));
+            int steps = 0;
+            for (left += dt; left > 0.95 / 60 && steps < 3; left -= 1.0 / 60, ++steps) {
+                on = t > 1.0 && t < 5.0;                       // lands after 1 s, jumps off after 5
+                if (t < 5.0) {
+                    if (on) local.x += walk * std::cos(t * 2) / 60;
+                    feet = phys.World(local);
+                }
+                follow.Step(on ? &p : nullptr, phys, feet);
+                phys = target;
+            }
+            t += dt;
+            target = p.at(t);
+            const rd::V3 before = follow.Offset(), drawn = feet + follow.Picture(dt, steps, on ? &target : nullptr, feet);
+            const rd::V3 place = target.Local(drawn), real = target.Local(feet);
+            if (t > 1.3 && t < 5.0) {
+                worst = std::max(worst, rd::Len(place - lastPlace) - walk * dt);
+                worstReal = std::max(worstReal, rd::Len(real - lastReal) - walk * dt);
+            }
+            if (t > 5.05) snap = std::max(snap, rd::Len(follow.Offset() - before) - dt * 12);
+            if (t > 5.2) CHECK(rd::Len(follow.Offset()) < 1e-9 && !follow.Active());
+            lastPlace = place;
+            lastReal = real;
+            lastDrawn = drawn;
+        }
+        CHECK(worst < 0.012);        // the game itself: up to 17 cm at 144 fps, see the line below
+        if (walk == 0.0) CHECK(worst < 1e-6);
+        CHECK(snap < 0.02);
+        if (fps == 144 && walk == 0.0) std::printf("  ride, %s at 144 fps: %.1f cm from picture to picture, %.1f without the fix\n", p.name, worst * 100, worstReal * 100);
+    }
+    {   // a respawn far away is not a ride
+        rd::Follow follow;
+        const rd::Frame f = turn('y', 0, { 0, 0, 0 });
+        follow.Step(&f, f, { 1, 0, 0 });
+        follow.Picture(1.0 / 60, 1, &f, { 1, 0, 0 });
+        CHECK(rd::Len(follow.Picture(1.0 / 60, 0, &f, { 50, 0, 0 })) < 1e-9);
+    }
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -2954,6 +3022,7 @@ int main() {
     if (TestRandomV9() != 0) return 1;
     if (TestHardThemesV12() != 0) return 1;
     if (TestScoreGuard() != 0) return 1;
+    if (TestRide() != 0) return 1;
     if (TestMusic() != 0) return 1;
     if (TestInstaller() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);

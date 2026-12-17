@@ -1,5 +1,5 @@
 #pragma once
-// v8 game modes (v17.1: + Adventure, see adventure.hpp) on the game's own levels: Present Hunt (the game), Creature Slayer, Hunt + Slay and Time
+// v8 game modes (v17.1: + Adventure, see adventure.hpp) on the game's own levels: Original Game (was Present Hunt), Creature Hunt, Full Hunt and Time
 // Attack, each ranked S-D at the level's exit, with a best per level and mode in scit-records.ini.
 // Game thread only (the frame update). Reads level elements and draws; it never changes the level.
 #include <string>

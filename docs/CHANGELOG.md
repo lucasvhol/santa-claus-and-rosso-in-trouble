@@ -2,6 +2,12 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Steady on moving platforms** (v42): Santa shifted and flickered on boards on ropes, and a little on movers. The game moves him 60 times a
+  second but draws the platforms every frame, so a fast board slid on under him. He is now drawn at his place on the board in every
+  frame, and the camera follows that. The mod's own older fix made it worse above 60 fps and is corrected.
+- **Animations on the first page** of Mod Options (v42), also still under Advanced > Santa > Look. *Race your best run* moved to Advanced > Helpers.
+- **Clearer game modes** (v42): *Present Hunt* is now *Original Game*, *Creature Slayer* is *Creature Hunt* and *Hunt + Slay* is *Full Hunt*.
+  Each description says what to do. Settings, ranks and bests stay as they are.
 - **Start Game asks which levels first** (v41): Original, Towers, Journeys or Remix, each with a line about it. Then New Game shows only
   that set's five chapters. The "Levels" row among the chapters is gone, and for the original levels the window is the game's own again.
   Cancel goes one step back. Classic Mode shows with the original levels only.

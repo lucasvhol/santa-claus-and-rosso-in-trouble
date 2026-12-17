@@ -34,11 +34,13 @@ namespace {
 using diagnostics::LogLevel;
 namespace mm = modemath;
 
-const wchar_t* kNames[kModeCount + 1] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack", L"Adventure", L"Nightmare", L"True Nightmare" };
-const wchar_t* kGoals[kModeCount] = { L"Find the presents (the game)", L"Defeat every creature (X/F sack)",
-                                      L"Presents and creatures", L"Reach the exit fast: S-D ranks",
-                                      L"Hearts, lock-on and heart pieces to find",
-                                      L"Experimental: fast creatures rush you, dodge and parry" };
+const wchar_t* kNames[kModeCount + 1] = { L"Original Game", L"Creature Hunt", L"Full Hunt", L"Time Attack", L"Adventure", L"Nightmare", L"True Nightmare" };
+const wchar_t* kGoals[kModeCount] = { L"Collect the presents and reach the exit.",
+                                      L"Defeat every creature, with the sack (X / F) or by jumping on them.",
+                                      L"Collect every present and defeat every creature.",
+                                      L"Reach the exit as fast as you can. Ranks from D to S.",
+                                      L"Hearts, lock-on and creatures that fight back. Find the heart pieces.",
+                                      L"Experimental and very hard: fast creatures rush you. Dodge and parry." };
 
 void Log(const char* fmt, ...) {
     char buf[256];

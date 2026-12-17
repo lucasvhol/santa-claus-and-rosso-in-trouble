@@ -29,8 +29,8 @@ constexpr int kSetRows        = 4;   // v41: "Choose your levels", before New Ga
 // v41: the first page's buttons stand in a box of their own below the settings. That box follows the settings' box,
 // so there is one set of buttons for each height it can have: 3 or 4 settings.
 constexpr int kButtonRows     = 3;
-constexpr int kButtonSets     = 2;
-constexpr int kButtonAfter    = 3;   // settings above the first set
+constexpr int kButtonSets     = 1;
+constexpr int kButtonAfter    = 4;   // settings above the first set
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next

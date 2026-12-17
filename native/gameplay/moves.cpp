@@ -13,6 +13,7 @@
 #include "gameplay/creature_brain.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/pit_rescue.hpp"
+#include "gameplay/ride.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/lock_math.hpp"
 #include "gameplay/lock_on.hpp"
@@ -529,45 +530,21 @@ Hooked g_hooked[2];
 int g_numHooked = 0;
 std::atomic<uint32_t> g_steps{ 0 };
 
-// v9.2 fix: riding moving boards (swings, movers, rotating trunks). PhysX carries a standing controller
-// with the board (Controller::move 0x56AE90 -> ride 0x56A8D0), but measured from a contact point it only
-// stores when it finds a new touched object, once per scene step; walking on a swing left Santa behind.
-// The mod holds Santa's place on the board itself: his position in the board's frame (the touched shape's
-// world pose, the same call PhysX uses: 0x56DED0), moved by his own walking, and each step he is put where
-// that point is now. What PhysX carried in the last step (measured) is taken off, so it is never doubled.
-constexpr uint32_t kRvaShapeGlobalPose = 0x16DED0;   // cdecl PxTransform* (PxTransform* out, PxShape*, PxRigidActor*)
+// v9.2, v42: riding moving boards (swings, movers, rotating trunks). PhysX carries a standing controller with the board by
+// the motion of a contact point it stores (Controller::move 0x56AE90 -> ride 0x56A8D0), so walking on a swing left Santa
+// behind. The mod holds Santa's place on the board itself: his position in the board's frame, moved by his own walking, and
+// each step he is put where that point is now. What PhysX is about to carry comes off, so it is never doubled. v9.2 took the
+// last step's carry for it, but the boards move by the frame and the steps are fixed: at 144 fps one step carries two
+// frames' worth and the next three, so he was pushed to and fro. v42 works it out (ride::NextCarry).
 constexpr uint16_t kPxRigidDynamic = 5;               // PxConcreteType::eRIGID_DYNAMIC (dynamic and kinematic actors)
 constexpr float kRideSnap = 0.15f;                    // extra downward reach on a moving board (santa-patcher's swing fix)
-struct PxTransform { float qx, qy, qz, qw, px, py, pz; };
-using ShapePoseFn = PxTransform*(__cdecl*)(PxTransform*, void*, void*);
-bool ShapePose(void* shape, void* actor, PxTransform& out) {
-    __try {
-        reinterpret_cast<ShapePoseFn>(game::Base() + kRvaShapeGlobalPose)(&out, shape, actor);
-        return std::isfinite(out.px) && std::isfinite(out.qw);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-// q * v * q^-1 and its inverse.
-void Rotate(const PxTransform& t, const double v[3], double o[3], bool inverse) {
-    const double qx = inverse ? -t.qx : t.qx, qy = inverse ? -t.qy : t.qy, qz = inverse ? -t.qz : t.qz, qw = t.qw;
-    const double tx = 2 * (qy * v[2] - qz * v[1]), ty = 2 * (qz * v[0] - qx * v[2]), tz = 2 * (qx * v[1] - qy * v[0]);
-    o[0] = v[0] + qw * tx + (qy * tz - qz * ty);
-    o[1] = v[1] + qw * ty + (qz * tx - qx * tz);
-    o[2] = v[2] + qw * tz + (qx * ty - qy * tx);
-}
-void ToWorld(const PxTransform& t, const double l[3], double w[3]) {
-    Rotate(t, l, w, false);
-    w[0] += t.px; w[1] += t.py; w[2] += t.pz;
-}
-void ToLocal(const PxTransform& t, const double w[3], double l[3]) {
-    const double d[3] = { w[0] - t.px, w[1] - t.py, w[2] - t.pz };
-    Rotate(t, d, l, true);
-}
 struct Board {
-    void* shape = nullptr;
-    double local[3] = {};     // where Santa should be, in the board's frame
-    double physx[2] = {};     // what PhysX carried in the last step (x, z)
+    void* actor = nullptr;
+    ride::V3 local;           // where Santa should be, in the board's frame
     int logLeft = 0;
 } g_board;
+int g_carryRight = 0, g_carryWrong = 0;    // PhysX's carry as worked out, against the measured one
+bool CarryTrusted() { return g_carryWrong < 20 || g_carryWrong < g_carryRight; }
 int g_posCheck = 0;                        // controller getPosition: 0 unchecked, 1 usable, -1 not
 using GetPosFn = const double*(__fastcall*)(const void* self, void* edx);
 bool ControllerPos(void* self, double out[3]) {
@@ -592,7 +569,9 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     PxVec3 d = *disp;
     const float dt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
     // v9.2 fix: moving boards (see Board).
-    PxTransform boardPose{};
+    ride::Frame boardPose;
+    ride::Carry boardPhysx;
+    void* boardActor = nullptr;
     bool board = false, boardSnap = false;
     double boardP0[3] = {};
     {
@@ -601,14 +580,18 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         uint32_t type = 0;
         board = (st.collisionFlags & eCOLLISION_DOWN) && st.touchedShape && st.touchedActor && !st.standOnAnotherCCT &&
                 game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, type) && uint16_t(type) == kPxRigidDynamic &&
-                g_posCheck >= 0 && ShapePose(st.touchedShape, st.touchedActor, boardPose) && ControllerPos(self, boardP0);
-        if (board && st.touchedShape != g_board.shape) {
+                g_posCheck >= 0 && ride::ActorFrame(st.touchedActor, boardPose) && ControllerPos(self, boardP0);
+        if (board) boardPhysx = ride::NextCarry(self, st.touchedShape, st.touchedActor);
+        if (board) boardActor = st.touchedActor;
+        if (board && boardActor != g_board.actor) {
             g_board = Board{};
-            g_board.shape = st.touchedShape;
-            ToLocal(boardPose, boardP0, g_board.local);
+            g_board.actor = boardActor;
+            // He landed on it in the last step and it moved since: his place is where PhysX carries him now.
+            const ride::V3 at{ boardP0[0], boardP0[1], boardP0[2] };
+            g_board.local = boardPose.Local(boardPhysx.sideways ? at + boardPhysx.delta : at);
             g_board.logLeft = 4;
         }
-        if (!board) g_board.shape = nullptr;
+        if (!board) g_board.actor = nullptr;
         boardSnap = board && !(st.isMovingUp || disp->y > 0.f);
     }
     const bool on = Active().dash != 0;
@@ -1047,13 +1030,16 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
 
     g_groundSpeed = std::sqrt(d.x * d.x + d.z * d.z) / dt;   // v19
     double walk[2] = { d.x, d.z }, boardCarry[2] = { 0, 0 };
+    const ride::V3 physx = boardPhysx.sideways ? boardPhysx.delta : ride::V3{};
+    const bool holdPlace = board && boardPhysx.known && CarryTrusted();
     if (board) {
-        double want[3];
-        ToWorld(boardPose, g_board.local, want);
-        boardCarry[0] = (want[0] - boardP0[0]) - g_board.physx[0];
-        boardCarry[1] = (want[2] - boardP0[2]) - g_board.physx[1];
-        const double c2 = boardCarry[0] * boardCarry[0] + boardCarry[1] * boardCarry[1];
-        if (c2 > 0.6 * 0.6) boardCarry[0] = boardCarry[1] = 0;   // too far: a respawn or a push, start again below
+        if (holdPlace) {
+            const ride::V3 want = boardPose.World(g_board.local);
+            boardCarry[0] = (want.x - boardP0[0]) - physx.x;
+            boardCarry[1] = (want.z - boardP0[2]) - physx.z;
+            const double c2 = boardCarry[0] * boardCarry[0] + boardCarry[1] * boardCarry[1];
+            if (c2 > 0.6 * 0.6) boardCarry[0] = boardCarry[1] = 0;   // too far: a respawn or a push, start again below
+        }
         d.x += float(boardCarry[0]);
         d.z += float(boardCarry[1]);
         if (boardSnap && d.y <= 0.f) d.y -= kRideSnap;   // keeps contact: the sweep stops at the board's top
@@ -1069,24 +1055,28 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
                 Log(LogLevel::Info, "board: controller position %s", ok ? "readable" : "unreadable (boards left to the game)");
             }
             // PhysX's own carry this step: the move beyond what was asked.
-            g_board.physx[0] = (p1[0] - boardP0[0]) - double(d.x);
-            g_board.physx[1] = (p1[2] - boardP0[2]) - double(d.z);
-            double want[3];
-            ToWorld(boardPose, g_board.local, want);
-            const double target[3] = { want[0] + walk[0], p1[1], want[2] + walk[1] };
-            const double ex = p1[0] - target[0], ez = p1[2] - target[2];
+            const double carried[2] = { (p1[0] - boardP0[0]) - double(d.x), (p1[2] - boardP0[2]) - double(d.z) };
+            const bool blocked = (r->bits & eCOLLISION_SIDES) != 0;
+            if (boardPhysx.known && !blocked) {
+                const double ox = carried[0] - physx.x, oz = carried[1] - physx.z;
+                const bool trusted = CarryTrusted();
+                ++(ox * ox + oz * oz < 0.02 * 0.02 ? g_carryRight : g_carryWrong);
+                if (trusted && !CarryTrusted())
+                    Log(LogLevel::Warn, "board: PhysX carries differently than worked out (%d of %d steps): left to the game", g_carryWrong, g_carryWrong + g_carryRight);
+            }
+            const ride::V3 want = boardPose.World(g_board.local), target{ want.x + walk[0], p1[1], want.z + walk[1] };
+            const double ex = p1[0] - target.x, ez = p1[2] - target.z;
             // Blocked (a wall, the board's edge) or pushed: Santa's place on the board is where he is now.
-            const bool resync = (r->bits & eCOLLISION_SIDES) || ex * ex + ez * ez > 0.3 * 0.3 ||
-                                g_board.physx[0] * g_board.physx[0] + g_board.physx[1] * g_board.physx[1] > 0.6 * 0.6;
-            if (resync) g_board.physx[0] = g_board.physx[1] = 0;
-            ToLocal(boardPose, resync ? p1 : target, g_board.local);
+            const bool resync = !holdPlace || blocked || ex * ex + ez * ez > 0.3 * 0.3;
+            g_board.local = boardPose.Local(resync ? ride::V3{ p1[0], p1[1], p1[2] } : target);
             if (g_board.logLeft > 0) {
                 --g_board.logLeft;
-                Log(LogLevel::Info, "board: carry (%.3f %.3f), PhysX carried (%.3f %.3f), walk (%.3f %.3f)%s", boardCarry[0], boardCarry[1],
-                    g_board.physx[0], g_board.physx[1], walk[0], walk[1], resync ? ", place reset" : "");
+                Log(LogLevel::Info, "board: carry (%.3f %.3f), PhysX (%.3f %.3f), worked out (%.3f %.3f)%s, walk (%.3f %.3f)%s", boardCarry[0], boardCarry[1],
+                    carried[0], carried[1], physx.x, physx.z, boardPhysx.known ? "" : " unknown", walk[0], walk[1], resync ? ", place reset" : "");
             }
         }
     }
+    ride::AfterStep(self, boardSnap ? boardActor : nullptr);
     const uint8_t bits = r ? r->bits : 0;
     g_sideBlocked = (bits & eCOLLISION_SIDES) != 0;
 

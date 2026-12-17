@@ -6,11 +6,11 @@ An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not
 - **New animations and moves** for Santa: 3D movement, dash, ledge grabs, a sack swing. Each one can be switched on its own.
 - **Three new sets of chapters**: Towers, Journeys and Remix, five chapters each, next to the original levels. *Start Game*
   asks which ones you want to play.
-- **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Slayer, Time Attack against your own ghost,
+- **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Hunt, Full Hunt, Time Attack against your own ghost,
   and the experimental Nightmare, for those who dodge and parry well.
 - **Online co-op for two** (beta) with a Steam friend.
 - All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu. Its first page has what matters
-  (game mode, difficulty, Santa's style, co-op); every detail is under *Advanced*.
+  (game mode, difficulty, Santa's style, animations, co-op); every detail is under *Advanced*.
 
 ## Install
 
@@ -40,7 +40,7 @@ Windows blocks the mod and it can't be used.
 
   | Together | Paused while you play together |
   |---|---|
-  | Presents, checkpoints, defeated creatures and lives are shared | Adventure, Nightmare, the Slayer modes and Time Attack: you play Present Hunt |
+  | Presents, checkpoints, defeated creatures and lives are shared | Every other game mode: you play the Original Game |
   | Each player's own moves, animations, camera, suit and music | Creatures that chase, rush or throw, and their extra speed and toughness |
   | The original levels, and Towers, Journeys and Remix chapters ready on both PCs | Ranks, bests and ghosts (the Team style has a rank of its own) |
   | Team style: bubbles, twin presents, a shared exit | Levels of the Random chapter |

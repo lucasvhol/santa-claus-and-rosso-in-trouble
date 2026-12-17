@@ -4,6 +4,7 @@
 #include "game/game_api.hpp"
 #include "gameplay/analog_move.hpp"
 #include "gameplay/moves.hpp"
+#include "gameplay/ride.hpp"
 #include "menu/native_menu.hpp"
 
 #include <windows.h>
@@ -63,6 +64,14 @@ extern "C" void __cdecl ScitCameraBefore() {
     float camYaw = p[3];
     const bool analogCam = analog::CameraYaw(camYaw);
     const bool smoothing = cfg.camera_smoothing > 0.01f;
+    memcpy(g_real, p, sizeof p);
+    const bool riding = ride::Active();          // v42: on a moving platform it follows him where he is drawn
+    if (riding) {
+        const ride::V3 o = ride::Offset();
+        p[0] += float(o.x);
+        p[1] += float(o.y);
+        p[2] += float(o.z);
+    }
     float out[4] = { p[0], p[1], p[2], camYaw };
     float outAir = air;
 
@@ -79,7 +88,7 @@ extern "C" void __cdecl ScitCameraBefore() {
         const uint32_t steps = moves::PhysicsSteps();
         const uint32_t newSteps = steps - lastSteps;
         lastSteps = steps;
-        if (moves::StepCounterLive()) dt = float(newSteps > 6 ? 6 : newSteps) / 60.f;
+        if (moves::StepCounterLive() && !riding) dt = float(newSteps > 6 ? 6 : newSteps) / 60.f;
 
         const float dx = p[0] - g_smooth[0], dy = p[1] - g_smooth[1], dz = p[2] - g_smooth[2];
         // Respawn, teleport, level start or dying: snap instead of gliding across the level.
@@ -101,10 +110,9 @@ extern "C" void __cdecl ScitCameraBefore() {
         }
     } else {
         g_haveSmooth = false;
-        if (!analogCam) return;
+        if (!analogCam && !riding) return;
     }
 
-    memcpy(g_real, p, sizeof p);
     g_real[4] = air;
     g_swapPlayer = pl;
     game::WriteF(pl + game::kPlayerPos, out[0]);

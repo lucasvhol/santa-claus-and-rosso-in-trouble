@@ -215,17 +215,31 @@ Trailer: u32 (theme?), u32 time, vec3 spawn (every original: x = z = 0), f32 sta
 no lightmap entries (lit live); snow / ice platforms have one. `SantaLevelTool hazards` lists how the originals
 place every hazard and moving piece.
 
-## Moving boards (v9.2)
+## Moving boards (v9.2, v42)
 Swings (`CCTBehaviour RideOn`, kinematic pendulums), movers and rotating trunks are dynamic actors (concrete
 type 5). PhysX's ride (Controller::move 0x56AE90 calls 0x56A8D0) carries a standing controller by the motion
 of a contact point it stores in the controller (+0x118.., refreshed only when the touched object is found
 again, once per scene timestamp), so a walking Santa was left behind. `PxControllerState::deltaXP` is that
 stored offset, not the step's motion: v9.1 added it and over-carried.
-v9.2 (moves.cpp) keeps Santa's place in the touched shape's frame: the shape's world pose comes from the same
-call PhysX uses (cdecl 0x56DED0: out PxTransform, shape, actor). Each step the move gets (place now) − (Santa
-now) − (what PhysX carried last step); after the move the place becomes his new position minus nothing but
-his own walking. Blocked sideways or more than 0.3 m off: the place resets to where he is. Plus 0.15 m of
-downward reach to keep contact. Log lines `board: ...` for the first steps of each board contact.
+v9.2 (moves.cpp) keeps Santa's place in the board's frame and puts him there each step, plus 0.15 m of downward reach to keep
+contact. Blocked sideways or more than 0.3 m off: the place resets to where he is.
+
+**Order of a frame** (0x4228F0): the physics wrapper 0x4FC0E0 takes the frame's dt and does 0 to 3 steps of 1/60 s, each Santa's move
+(0x558AF0, `PxController::move` at 0x559A75) and then `simulate`. After that the world update 0x453A10: the elements move by the
+*frame's* dt (0x433690), Santa's update 0x426680 (copies his place to player+0x1518, sets his model), the camera 0x4241A0. A kinematic
+body's setters (0x552540 place, 0x552790 rotation) store the pose in the body at once (+0x1C three axes, +0x40 place; that is what is
+drawn) and give it to PhysX as a target for the next step. So the drawn board is ahead of Santa by a varying part of a step: at 144 fps
+up to 17 cm of shift from picture to picture on a swing (12 m/s), 5 cm on a mover (3.3 m/s). v9.2 doubled that, since it took the last
+step's carry for the next one, and a step carries two or three frames' worth.
+
+**v42**: ride.cpp hooks the call that places his model (0x427907 -> 0x490300, matrix = 9 floats + place; the model is player+0x1590, its
+shadow comes from it too) and adds the way to his place on the board as drawn. Between steps his own walking on it is shown evenly
+(ride_math.hpp `Follow`), and getting on and off blends over 0.1 s. The camera gets the same place. PhysX's next carry is worked out
+(`ride::NextCarry`): Controller = capsule controller + 8, shape +0xF0, actor +0xFC, contact point in the shape's frame +0x118 and in
+the world +0x124, scene +0x1E0, the time stamp of the last ride +0x1E4 (one carry per stamp, scene vtable slot 7). Actor `userData`
+(+8) is the game's body: +0x58 the actor, +0x10 = 2 kinematic, +0x4C the ride behaviour (0 none, 1 ride, 2 slide, 3 both, 4 user).
+Sideways carry only with bit 0. Log: `board: ...` for the first steps of a contact (PhysX's carry measured and worked out), and
+`ride: ...` at the end of each ride with the largest shift, with and without the fix.
 
 ## Scene rays and animation (v7)
 Rays: `PxController::getScene()` = Santa's controller vtable slot 19; `PxScene::raycast` = scene vtable slot 86

@@ -354,11 +354,11 @@ std::wstring PresetHelp(const core::ModConfig& c) {
     return L"Your own mix: " + std::wstring(core::presets::Name(i)) + L", with other " + List({ d.begin(), d.end() }, hint.empty() ? 4 : 2) + L".  It is kept when you try a style." + hint;
 }
 std::wstring ModeHelp(const core::ModConfig& c) {
-    if (gameplay::coop::Active() && c.game_mode) return L"Paused while you play together: it is Present Hunt for both of you.";   // v38
-    const std::wstring t = std::wstring(gameplay::modes::Goal(c.game_mode)) + L".  ";
-    if (core::Nightmare(c)) return t + L"Brings the sack and the dash.";
-    if (SackGiven(c)) return t + L"This mode always has the sack and bounce kills.";
-    return t + L"Picking a mode keeps your settings.";
+    if (gameplay::coop::Active() && c.game_mode) return L"Paused while you play together: it is the Original Game for both of you.";   // v38
+    const std::wstring t = gameplay::modes::Goal(c.game_mode);
+    if (c.game_mode == 3) return t + L" Racing your best run is under Advanced > Helpers.";
+    if (core::Nightmare(c)) return t + L" Brings the sack and the dash.";
+    return t;
 }
 // What is set now, for the list of groups.
 std::wstring SantaNow(const core::ModConfig& c) {
@@ -397,6 +397,14 @@ std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
     std::vector<Page> p;
 
+    // One of the biggest changes of the mod, so v42 shows it on the first page too.
+    const auto animations = [&c] {
+        return HelpEach(Choice(L"Animations", { L"Original", L"Enhanced", L"Enhanced v20" }, [&c] { return c.santa_anims; }, [&c](int i) { c.santa_anims = i; }),
+                        [&c] { return c.santa_anims; },
+                        { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle, and real steps. Looks only: he moves the same.",
+                          L"Enhanced as it was in v20, before the new steps. Here to compare." });
+    };
+
     // -- The first page (v40): what matters; everything else is under Advanced --
     {
         Page pg{ L"Mod Options", {} };
@@ -426,11 +434,7 @@ std::vector<Page> BuildPages() {
         };
         pg.rows.push_back(both);
         pg.rows.push_back(HelpFn(Row{ L"Santa's style", [&c] { return PresetNow(c); }, [&c](int dir) { g_presets.Step(c, dir); } }, [&c] { return PresetHelp(c); }));
-        {   // v10: the level's best Time Attack run as a ghost marker
-            Row ghostRow = Help(Toggle(L"Race your best run", c.ta_ghost), L"Shows where your best Time Attack run was at this moment.");
-            ghostRow.visible = [&c] { return c.game_mode == 3; };
-            pg.rows.push_back(ghostRow);
-        }
+        pg.rows.push_back(animations());   // v42: also under Santa > Look
         // v41: what is pressed stands below what is set.
         const auto press = [&pg](Row r, const wchar_t* text) { r.button = true; pg.rows.push_back(Help(std::move(r), text)); };
         const auto nothing = [] { return std::wstring(); };
@@ -450,10 +454,7 @@ std::vector<Page> BuildPages() {
     // -- Santa (v21): one row a thing, the same in every mode. v33: Look changes nothing about how he plays, Moves does --
     {
         Page pg{ L"Look", {} };
-        pg.rows.push_back(HelpEach(Choice(L"Animations", { L"Original", L"Enhanced", L"Enhanced v20" }, [&c] { return c.santa_anims; }, [&c](int i) { c.santa_anims = i; }),
-                                   [&c] { return c.santa_anims; },
-                                   { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle, and real steps. Looks only: he moves the same.",
-                                     L"Enhanced as it was in v20, before the new steps. Here to compare." }));
+        pg.rows.push_back(animations());
         pg.rows.push_back(HelpEach(Toggle(L"Feet on the ground", c.feet_ground), [&c] { return c.feet_ground ? 1 : 0; },
                                    { L"Santa's boots stay level, as in the original game.", L"Santa's boots fit slopes and stairs. Looks only: he moves the same." }));
         pg.rows.push_back(Help(Choice(L"Suit colour", { L"Original", L"Green", L"Blue", L"Gold", L"Rainbow" },
@@ -579,6 +580,8 @@ std::vector<Page> BuildPages() {
                                L"How long after running off a ledge Santa can still jump."));
         pg.rows.push_back(Help(Scale(L"Air control", c.air_control_scale, 0.5f, 2.f, 0.25f), L"How much Santa can steer in the air."));
         pg.rows.push_back(Help(Toggle(L"Infinite lives", c.infinite_lives), L"Falling or getting hurt never ends the game."));
+        pg.rows.push_back(Needs(Help(Toggle(L"Race your best run", c.ta_ghost), L"Shows where your best Time Attack run was at this moment."),   // v10
+                                [&c] { return c.game_mode == 3; }, L"Only counts in Time Attack."));
         p.push_back(std::move(pg));
     }
 
@@ -790,7 +793,7 @@ std::vector<Page> BuildPages() {
         say(L"Presents, lives", L"Shared", L"Presents, checkpoints, defeated creatures and lives count for both.");
         say(L"Moves and looks", L"Your own", L"Dash, sack, ledges, animations, 3D movement, camera, suit and music: each player's own settings.");
         say(L"Levels", L"All but Random", L"The original levels, and Towers, Journeys and Remix chapters that are ready on both PCs.");
-        say(L"Game mode", L"Present Hunt", L"Adventure, Nightmare, the Slayer modes and Time Attack pause while you play together.");
+        say(L"Game mode", L"Original Game", L"Every other mode pauses while you play together.");
         say(L"Creatures", L"Original", L"No chasing, rushing, throwing or extra speed and toughness while you play together.");
         say(L"Ranks and bests", L"Team rank only", L"Nothing is saved as a best. The Team style has a rank of its own.");
         p.push_back(std::move(pg));
@@ -2072,7 +2075,7 @@ std::vector<MenuText> AllTexts() {
         for (Hint h : { Hint::Sets, Hint::List, Hint::First, Hint::Page, Hint::Pages }) out.push_back({ MenuText::Note, HintText(pad, h) });
     out.push_back({ MenuText::Value, L"Paused in co-op" });   // v38
     out.push_back({ MenuText::Help, L"Playing together, creatures keep to their original paths." });
-    out.push_back({ MenuText::Help, L"Paused while you play together: it is Present Hunt for both of you." });
+    out.push_back({ MenuText::Help, L"Paused while you play together: it is the Original Game for both of you." });
     for (Page& p : Pages()) {
         if (p.live && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
