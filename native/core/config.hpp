@@ -101,6 +101,8 @@ struct ModConfig {
     int creature_knock = 0;        // v37: their hits throw Santa back: 0 never off an edge, 1 off ledges too, 2 far
     int creature_quick = 0;        // v37: shorter warnings and rests, 0 .. 2
     int creature_damage = 1;       // v37: hearts a hit costs in Adventure, 1 .. 2
+    int creature_rush = 0;         // v38: runs at Santa that throw him: 0 off, 1 sometimes, 2 often
+    int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
     bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
     // Extra moves.
@@ -192,6 +194,23 @@ inline ActiveMoves ResolveMoves(const ModConfig& c) {
     if (!c.gameplay_enabled) return {};
     return { c.santa_dash, c.santa_ledge, c.santa_sack, c.santa_ledge || c.santa_sack || c.AnyExtraMove(), c.exp_bunny_hop, c.exp_low_gravity,
              c.exp_wall_jump, c.exp_ground_pound, c.exp_super_bounce, c.exp_glide, c.exp_slide, c.exp_wall_run };
+}
+
+// v17.1 Adventure and v38 Nightmare: hearts, lock-on, pieces, creatures that fight.
+inline bool AdventureLike(int mode) { return mode == 4 || mode == 5; }
+inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
+// v38: what holds for the creatures right now: the settings, or Nightmare's own, or (playing together) the original game's.
+struct CreatureSet {
+    bool fights = false, fierce = false, nightmare = false;
+    int reach = 0, sight = 1, attackers = 1, tough = 0, knock = 0, quick = 0, damage = 1, rush = 0;   // rush 3: Nightmare
+    float speed = 1.f;
+};
+constexpr int kEveryHeart = 99;
+inline CreatureSet ResolveCreatures(const ModConfig& c, bool together) {
+    if (together) return {};
+    if (Nightmare(c)) return { true, true, true, 3, 2, 2, 0, 1, 2, c.nightmare_hit >= 2 ? kEveryHeart : c.nightmare_hit + 1, 3, 1.6f };
+    return { c.creature_fight != 0 && (c.creature_where == 1 || c.game_mode == 4), c.creature_fight == 2, false, c.creature_reach, c.creature_sight,
+             c.creature_attackers, c.creature_tough, c.creature_knock, c.creature_quick, c.creature_damage, c.creature_rush, c.creature_speed };
 }
 
 struct ConfigLoadResult {

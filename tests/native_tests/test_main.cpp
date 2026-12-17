@@ -1283,7 +1283,7 @@ int TestStylesV7() {
             ModConfig c;
             ps::Apply(c, i);
             c.game_mode = 4; c.santa_dash = 2; c.santa_dash_style = 1; c.creature_where = 1; c.creature_speed = 1.5f; c.creature_attackers = 2; c.creature_tough = 1;
-            c.creature_knock = 2; c.creature_quick = 1; c.creature_damage = 2; c.ranks = !c.ranks;
+            c.creature_knock = 2; c.creature_quick = 1; c.creature_rush = 1; c.creature_damage = 2; c.ranks = !c.ranks;
             c.creature_sight = 2; c.creature_reach = 1; c.suit_colour = 3; c.present_combo = true; c.music_source = 2; c.coop_style = 1; c.jump_buffering = true;
             c.jump_buffer_ms = 80; c.coyote_time_override = true; c.coyote_time_ms = 300; c.air_control_scale = 0.75f; c.infinite_lives = true; c.fov_degrees = 90.f;
             c.camera_distance = 1.2f; c.camera_height = 1.3f; c.camera_smoothing = 0.66f; c.santa_anims = 2; c.feet_ground = false; c.santa_ledge = 1; c.santa_sack = 1;
@@ -1739,6 +1739,92 @@ int TestCreatures() {
         a.creature_reach = 1;
         CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config.creature_reach == 1);
     }
+    {   // v38 the rush
+        br::Rules rr;
+        rr.sight = 13.f;
+        CHECK(br::Parries(1.0, 0.75, -1.0) && !br::Parries(1.0, 0.75, -1.0, br::kParryTight) && br::Parries(1.0, 0.85, -1.0, br::kParryTight));
+        const bool was = bad;
+        for (int rush : { 1, 2, 3 }) for (bool fierce : { false, true }) for (float walk : { 1.2f, 1.9f, 3.f, 6.f, 12.f }) {
+            rr.rush = rush;
+            rr.fierce = fierce || rush == 3;
+            rr.pace = br::PaceOf(rush == 3 ? 2 : 0);
+            // way: 0 stands, 1 dashes aside when its direction is fixed, 2 dashes as soon as it runs and then stands.
+            for (int way = 0; way < 3; ++way) {
+                SimFoe f = make(0.f, walk);
+                active = 0;
+                br::V santa{ 9.f, 0.f, 0.f };
+                float closest = 99.f, gone = 0.f, flash = -1.f, touch = -1.f, t = 0.f, side = 0.f;
+                bool ran = false;
+                for (int i = 0; i < 900 && !(ran && f.b.st != br::St::Charge); ++i, t += dt) {
+                    const int signs = f.signs;
+                    step(f, rr, santa);
+                    if (f.b.st != br::St::Charge || !f.b.rushing) continue;
+                    if (!ran) side = f.pos.z > 0.f ? -1.f : 1.f;
+                    ran = true;
+                    if (f.signs > signs) flash = t;
+                    if (way && (way == 2 || f.b.fixed) && gone < 3.6f) { santa.z += side * 13.f * dt; gone += 13.f * dt; }   // a dash
+                    const float now = br::HDist(f.pos, santa);
+                    closest = std::min(closest, now);
+                    if (touch < 0.f && now <= reach) touch = t;
+                }
+                CHECK(ran && f.b.st == br::St::Recover);
+                CHECK(way == 1 ? closest > reach : closest <= reach);
+                if (way == 0) CHECK(flash >= 0.f && touch - flash >= 0.3f);
+                for (int i = 0; i < 2400; ++i) step(f, rr, { 40.f, 0.f, 0.f });
+                CHECK(onPath(f) && active == 0);
+            }
+            // Strikes in Nightmare: the flash is at least as long as ever.
+            SimFoe f = make(0.f, walk);
+            active = 0;
+            int lunges = 0;
+            for (int i = 0; i < 1800; ++i) {
+                step(f, rr, { 5.f, 0.f, 0.6f });
+                if (f.lunges > lunges) { lunges = f.lunges; if (rr.fierce) CHECK(f.own - f.signAt >= br::kSign - 0.02f); }
+            }
+        }
+        bad = was;                                           // its warning times are for the normal pace
+        hole = true;                                         // never over an edge, whatever he does
+        for (int run = 0; run < 16; ++run) {
+            rr.rush = 1 + run % 3;
+            rr.fierce = run % 2 == 0;
+            rr.pace = 1.f;
+            SimFoe f = make(run % 3 == 0 ? 5.5f : run % 3 == 1 ? -5.5f : 0.f, run % 2 ? 1.9f : 6.f);
+            active = 0;
+            br::V santa{ 0.f, 0.f, 0.f };
+            for (int i = 0; i < 3000; ++i) {
+                if (i % 70 == 0) santa = { rnd(-11.f, 11.f), 0.f, rnd(-5.5f, 5.5f) };
+                step(f, rr, santa);
+                CHECK(floorAt(f.pos.x, f.pos.z));
+            }
+        }
+        hole = false;
+        CHECK(br::RushRest(1) > br::RushRest(2) && br::RushRest(2) > br::RushRest(3));
+        // Nightmare: its own creatures, the settings untouched; playing together: the original ones.
+        namespace co = scit::core;
+        co::ModConfig c;
+        co::presets::Apply(c, 0);
+        CHECK(!co::ResolveCreatures(c, false).fights && co::ResolveCreatures(c, false).rush == 0);
+        const std::string before = co::SerializeConfigToml(c);
+        c.game_mode = 5;
+        for (int hit : { 0, 1, 2 }) {
+            c.nightmare_hit = hit;
+            const auto s = co::ResolveCreatures(c, false);
+            CHECK(s.fights && s.fierce && s.nightmare && s.rush == 3 && s.reach == 3 && s.quick == 2 && s.attackers == 2 && s.knock == 1 && std::fabs(s.speed - 1.6f) < 1e-4f);
+            CHECK(s.damage == (hit == 2 ? co::kEveryHeart : hit + 1));
+            CHECK(scit::gameplay::modes::RecordMode(c) == (hit == 2 ? scit::gameplay::modes::kTrueNightmare : 5));
+            const auto back = co::ParseConfigToml(co::SerializeConfigToml(c)).config;
+            CHECK(back.game_mode == 5 && back.nightmare_hit == hit);
+            const auto t = co::ResolveCreatures(c, true);
+            CHECK(!t.fights && t.rush == 0 && t.knock == 0 && t.tough == 0 && t.speed == 1.f && t.damage == 1);
+        }
+        CHECK(!co::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);
+        c.game_mode = 0;
+        c.nightmare_hit = 0;
+        CHECK(co::SerializeConfigToml(c) == before);
+        c.creature_where = 1; c.creature_rush = 2;
+        CHECK(co::ResolveCreatures(c, false).rush == 2 && co::presets::Changed(c));
+        CHECK(co::ParseConfigToml(co::SerializeConfigToml(c)).config.creature_rush == 2);
+    }
     {   // v37: knockback, reactions, damage, difficulty, ranks
         namespace av = scit::gameplay::adv;
         namespace ps = scit::core::presets;
@@ -1774,7 +1860,7 @@ int TestCreatures() {
                 ps::SetCreatureLevel(a, l);
                 CHECK(ps::CreatureLevel(a) == l && ps::Changed(a));
                 const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config;
-                CHECK(ps::CreatureLevel(back) == l && back.creature_knock == l && back.creature_quick == l && back.creature_damage == (l == 2 ? 2 : 1));
+                CHECK(ps::CreatureLevel(back) == l && back.creature_knock == l && back.creature_quick == l && back.creature_rush == l && back.creature_damage == (l == 2 ? 2 : 1));
             }
             ps::SetCreatureLevel(a, 0);
             CHECK(ps::CreatureLevel(a) == 0);
@@ -1841,7 +1927,7 @@ int TestModesV8() {
     c.santa_sack = 1; c.ta_target_factor = 1.3f;
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
     CHECK(back.game_mode == 3 && back.santa_sack == 1 && std::fabs(back.ta_target_factor - 1.3f) < 0.001f);
-    CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 4);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 5);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nta_target_factor = 7\n").config.ta_target_factor == 2.0f);
     // Classic resets the mode to Present Hunt; other styles keep it; Adventurer brings the sack.
     namespace ps = scit::core::presets;

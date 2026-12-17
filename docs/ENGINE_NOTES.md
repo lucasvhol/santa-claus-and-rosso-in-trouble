@@ -370,3 +370,11 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
   0x422C87. `WatchDesk` puts a plain jump there. `OnCommand` runs only at the first click, too late for the title screen.
 - **Keyboard state**: the input manager (`[scheme+4]`) reads 256 bytes into `mgr+0x4C0`. The mod's hook on the device's vtable was not
   reached in the user's game (reason unknown), so `KeyHold` is fed from that buffer in the scheme's slot 3 unless the hook has been seen.
+
+## v38: rush and Nightmare
+
+- `core::ResolveCreatures(config, together)` is the one place that says which creature rules hold: the settings, Nightmare's, or the
+  original ones in co-op. Game code reads the creature settings through it.
+- A rush is the Windup and Charge states with `Body::rushing`: it turns at most `kRushTurn` rad/s until it is `kRushFix` m out of reach. The
+  flash comes `kChargeSign` s before the touch, so before the direction is fixed at its usual speeds. All numbers: top of `creature_brain.hpp`.
+- `modes::RecordMode`: True Nightmare's bests are stored as mode 6, which is no mode of its own.

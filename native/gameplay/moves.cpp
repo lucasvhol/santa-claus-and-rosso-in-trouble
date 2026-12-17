@@ -107,7 +107,16 @@ bool g_forwardHeld = false;
 
 // v21: the same in every mode. Adv...: the forms first made for the Adventure mode (short dash + sprint, all the ledge
 // moves, the three wide swings).
-core::ActiveMoves Active() { return core::ResolveMoves(Cfg()); }
+core::ActiveMoves Active() {
+    auto m = core::ResolveMoves(Cfg());
+    if (core::Nightmare(Cfg()) && !coop::Active()) {   // v38: the mode brings the sack and the dash
+        m.sack = std::max(m.sack, 1);
+        if (!m.dash) m.dash = 1;
+        m.experimental = true;
+    }
+    return m;
+}
+float ParryWindow() { return core::Nightmare(Cfg()) ? brain::kParryTight : brain::kParryWindow; }
 bool AdvDash() { return Active().dash == 1; }
 bool AdvLedge() { return Active().ledge == 2; }
 bool AdvSack() { return Active().sack == 2; }
@@ -1273,7 +1282,7 @@ void Impact(const game::Vec3& at, bool strong) {
 // v24 Fierce: a swing pressed just before the strike arrives turns it away.
 double g_swingPress = -1.0, g_swingBefore = -1.0;
 bool TrySwingParry(uint8_t* elem, float dx, float dz) {   // from Santa to the creature
-    if (g_atk < 1 || g_atk > 4 || !brain::Parries(Now(), g_swingPress, g_swingBefore)) return false;
+    if (g_atk < 1 || g_atk > 4 || !brain::Parries(Now(), g_swingPress, g_swingBefore, ParryWindow())) return false;
     float fx = 0.f, fz = 1.f;
     const float l = std::sqrt(dx * dx + dz * dz);
     if (g_atk < 3 && l > 0.3f && Facing(fx, fz) && (dx * fx + dz * fz) / l < 0.3f) return false;   // from behind
@@ -1312,7 +1321,7 @@ Ball* FindBall(uint8_t* elem) {
 }
 bool BallBack(uint8_t* elem) { const Ball* b = FindBall(elem); return b && b->back; }
 bool TryReturnBall(uint8_t* elem, const game::Vec3& at, const game::Vec3& feet) {
-    if (g_atk < 1 || g_atk > 4 || BallBack(elem) || !brain::Parries(Now(), g_swingPress, g_swingBefore)) return false;
+    if (g_atk < 1 || g_atk > 4 || BallBack(elem) || !brain::Parries(Now(), g_swingPress, g_swingBefore, ParryWindow())) return false;
     const float dx = at.x - feet.x, dz = at.z - feet.z, l = std::sqrt(dx * dx + dz * dz);
     float fx = 0.f, fz = 1.f;
     if (g_atk < 3 && l > 0.5f && Facing(fx, fz) && (dx * fx + dz * fz) / l < 0.2f) return false;
@@ -1485,9 +1494,13 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
         if (team::Fell(safe, false, "a hit")) return 1;
     }
     const auto& cfg = core::PluginMain::Instance().GetConfig();
-    const int thrown = coop::Active() ? 0 : cfg.creature_knock;   // v37
+    const core::CreatureSet rules = core::ResolveCreatures(cfg, coop::Active());
+    float rushX = 0.f, rushZ = 0.f;
+    const bool rushed = creature_ai::Rushing(elem, &rushX, &rushZ);   // v38: always thrown far, the way it ran
+    const int thrown = rushed ? 2 : rules.knock;   // v37
     if ((!adventure::On() && !thrown) || !Playing() || !game::GetPos(feet)) return 0;
     const game::Vec3 from{ enemyPos[0], enemyPos[1], enemyPos[2] };
+    const game::Vec3 away = rushed ? game::Vec3{ feet.x - rushX, feet.y, feet.z - rushZ } : from;
     // v17.2 guard: the sack stops what comes from the front, a small push back.
     float gx = 0.f, gz = 1.f;
     uint32_t tflags = 0, behaviour = 0;
@@ -1499,13 +1512,13 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
         if (!blockable) return 0;
         if (Now() < g_knockSafeUntil) return 1;
         g_knockSafeUntil = Now() + adv::kProtect;
-        StartKnock(feet, from, how);
+        StartKnock(feet, away, how);
         creature_ai::HurtSanta(elem);
         game::PlaySound("Player_Hurt", &feet, 1.0f);
         ExpLog("thrown back %.1f m", double(how.Reach()));
         return 1;
     }
-    if (g_guard && blockable && Facing(gx, gz) && lockm::Blocks(gx, gz, from.x - feet.x, from.z - feet.z)) {
+    if (g_guard && blockable && !(rushed && rules.nightmare) && Facing(gx, gz) && lockm::Blocks(gx, gz, from.x - feet.x, from.z - feet.z)) {
         if (adventure::Stunned(elem)) return 1;
         if (!creature_ai::Parry(elem)) adventure::Stun(elem, 0.8);
         g_knockX = -gx;
@@ -1520,8 +1533,8 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     }
     bool knock = false;
     if (!adventure::Absorb(elem, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock,
-                           blockable ? cfg.creature_damage : 1)) return 0;
-    if (knock) { StartKnock(feet, from, how); creature_ai::HurtSanta(elem); }
+                           blockable ? rules.damage : 1)) return 0;
+    if (knock) { StartKnock(feet, away, how); creature_ai::HurtSanta(elem); }
     return 1;
 }
 
@@ -1730,6 +1743,7 @@ void AttackHits() {
         if (!spin && haveFacing && hd > 0.5f && (dx * fx + dz * fz) / hd < 0.5f) return true;   // 120 degrees in front
         const game::Vec3 at{ e.pos.x, e.pos.y + yoff, e.pos.z };
         if (TrySwingParry(e.elem, dx, dz)) { g_swingHit.push_back(e.elem); return true; }   // v24: this swing turned it away, the next one hits
+        if (creature_ai::Rushing(e.elem)) return true;   // v38: only a parry stops a rush
         if (!HitCreature(e.elem, e.flags, at, g_atk >= 4 ? 2 : 1)) return true;
         g_swingHit.push_back(e.elem);
         g_graceElem = e.elem;

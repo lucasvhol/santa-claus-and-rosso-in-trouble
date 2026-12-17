@@ -3,7 +3,7 @@ cmake_policy(SET CMP0141 NEW)
 project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
-set(SCIT_VERSION "1.0.0-beta.4")
+set(SCIT_VERSION "1.0.0-beta.5")
 set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")

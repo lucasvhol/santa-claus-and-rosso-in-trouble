@@ -236,7 +236,7 @@ void PresetsEnd() {
 }
 std::wstring PresetNow(const core::ModConfig& c) { return core::presets::Changed(c) ? std::wstring(L"My settings") : std::wstring(core::presets::Name(core::presets::Base(c))); }
 // The preset made for a mode, or -1.
-int FitFor(int mode) { return mode == 3 ? core::presets::kSpeedrunner : mode == 4 ? core::presets::kAdventure : -1; }
+int FitFor(int mode) { return mode == 3 ? core::presets::kSpeedrunner : core::AdventureLike(mode) ? core::presets::kAdventure : -1; }
 
 // The feature groups' master switches follow their settings, so the menu has no "enable" rows.
 using core::presets::NormalizeMasters;
@@ -305,9 +305,22 @@ Row HelpEach(Row r, std::function<int()> cur, std::vector<std::wstring> texts) {
     r.help = [cur = std::move(cur), texts = std::move(texts)] { const int i = cur(); return i >= 0 && i < int(texts.size()) ? texts[size_t(i)] : std::wstring(); };
     return r;
 }
-// The Slayer modes can't be won without the sack: they bring the swipes when it is off.
-bool SackGiven(const core::ModConfig& c) { return c.game_mode == 1 || c.game_mode == 2; }
+// The Slayer modes and Nightmare can't be won without the sack: they bring the swipes when it is off.
+bool SackGiven(const core::ModConfig& c) { return c.game_mode == 1 || c.game_mode == 2 || core::Nightmare(c); }
+int DashNow(const core::ModConfig& c) { return core::Nightmare(c) && !c.santa_dash ? 1 : c.santa_dash; }   // v38
 int SackNow(const core::ModConfig& c) { return SackGiven(c) ? std::max(1, c.santa_sack) : c.santa_sack; }
+
+// v38: a creature row that doesn't count right now says so and can't be changed.
+const wchar_t* CreaturesLocked(const core::ModConfig& c) { return gameplay::coop::Active() ? L"Paused in co-op" : core::Nightmare(c) ? L"Nightmare" : nullptr; }
+void LockCreatures(Row& r) {
+    r.value = [v = r.value] { const wchar_t* w = CreaturesLocked(Cfg()); return w ? std::wstring(w) : v(); };
+    r.step = [s = r.step](int dir) { if (!CreaturesLocked(Cfg())) s(dir); };
+    r.help = [h = r.help]() -> std::wstring {
+        if (gameplay::coop::Active()) return L"Playing together, creatures keep to their original paths.";
+        if (core::Nightmare(Cfg())) return L"Nightmare has its own creatures. Your settings come back in the other modes.";
+        return h ? h() : std::wstring();
+    };
+}
 
 std::wstring List(const std::vector<std::wstring>& parts, size_t most) {
     std::wstring s;
@@ -322,7 +335,9 @@ std::wstring PresetHelp(const core::ModConfig& c) {
     return L"Your own mix: " + std::wstring(core::presets::Name(i)) + L", with other " + List({ d.begin(), d.end() }, 4) + L".  It is kept when you try a preset.";
 }
 std::wstring ModeHelp(const core::ModConfig& c) {
+    if (gameplay::coop::Active() && c.game_mode) return L"Paused while you play together: it is Present Hunt for both of you.";   // v38
     const std::wstring t = std::wstring(gameplay::modes::Goal(c.game_mode)) + L".  ";
+    if (core::Nightmare(c)) return t + L"Brings the sack and the dash.";
     if (SackGiven(c)) return t + L"This mode always has the sack and bounce kills.";
     return t + L"Picking a mode keeps your settings.";
 }
@@ -332,16 +347,18 @@ std::wstring PlayNow(const core::ModConfig& c) {
 }
 std::wstring SantaNow(const core::ModConfig& c) {
     std::vector<std::wstring> v{ c.santa_anims ? L"Enhanced animations" : L"original animations", c.free_move ? L"3D analog" : L"original movement" };
-    v.push_back(c.santa_dash == 0 ? L"dash off" : c.santa_dash == 1 ? L"short dash" : L"long dash");
+    v.push_back(DashNow(c) == 0 ? L"dash off" : DashNow(c) == 1 ? L"short dash" : L"long dash");
     if (c.santa_ledge) v.push_back(L"ledges");
     if (SackNow(c)) v.push_back(L"sack");
     if (c.AnyExtraMove()) v.push_back(L"extra moves");
     return List(v, 9);
 }
 std::wstring CreaturesNow(const core::ModConfig& c) {
+    if (core::Nightmare(c)) return L"set by Nightmare";
     std::vector<std::wstring> v{ c.creature_fight == 0 || (!c.creature_where && c.game_mode != 4) ? L"original paths" : std::wstring(c.creature_fight == 2 ? L"fierce" : L"normal") + (c.creature_where ? L" in every mode" : L"") };
     if (c.creature_speed > 1.001f) v.push_back(L"speed " + Fmt(L"%.4gx", double(c.creature_speed)));
     if (c.creature_tough) v.push_back(L"+" + std::to_wstring(c.creature_tough) + (c.creature_tough == 1 ? L" hit" : L" hits"));
+    if (c.creature_rush) v.push_back(L"rushes");
     if (c.creature_knock) v.push_back(L"knockback");
     if (c.stomp_kills) v.push_back(L"bounce kills");
     return List(v, 9);
@@ -381,6 +398,11 @@ std::vector<Page> BuildPages() {
             ghostRow.visible = [&c] { return c.game_mode == 3; };
             pg.rows.push_back(ghostRow);
         }
+        Row cost = HelpEach(Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; }),
+                            [&c] { return c.nightmare_hit; },
+                            { L"Creatures take one heart a hit.", L"Creatures take two hearts a hit.", L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart." });
+        cost.visible = [&c] { return core::Nightmare(c); };
+        pg.rows.push_back(cost);
         pg.rows.push_back(Help(Toggle(L"Ranks", c.ranks), L"S to D at the exit and under the levels. Off: Time Attack shows only the time. Your bests are kept either way."));
         pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
                                L"The light, sky and fog of the Towers and Remix chapters. Shows when a level starts."));
@@ -412,14 +434,14 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.free_move ? 1 : 0; },
                                    { L"As in the original game: left and right turn Santa, up runs.", L"Santa runs where the stick points, at any angle and speed. Works in every game mode." }));
         pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
-        pg.rows.push_back(HelpEach(Choice(L"Dash (RB/Shift)", { L"Off", L"Short + sprint", L"Long" }, [&c] { return c.santa_dash; }, [&c](int i) { c.santa_dash = i; }),
-                                   [&c] { return c.santa_dash; },
+        pg.rows.push_back(HelpEach(Choice(L"Dash (RB/Shift)", { L"Off", L"Short + sprint", L"Long" }, [&c] { return DashNow(c); }, [&c](int i) { c.santa_dash = i ? i : core::Nightmare(c) ? 1 : 0; }),
+                                   [&c] { return DashNow(c); },
                                    { L"No dash, as in the original game.", L"Tap RB / Shift for a short dash, keep holding to sprint.",
                                      L"A long burst for as long as you hold RB / Shift. Works once in the air too." }));
         Row style = HelpEach(Choice(L"Dash style", { L"Hop", L"Ground" }, [&c] { return c.santa_dash_style; }, [&c](int i) { c.santa_dash_style = i; }),
                              [&c] { return c.santa_dash_style; },
                              { L"A dash from the ground starts with a jump. In the air and locked on it stays level.", L"A dash from the ground glides along it. Jump yourself to take the speed along." });
-        style.visible = [&c] { return c.santa_dash != 0; };
+        style.visible = [&c] { return DashNow(c) != 0; };
         pg.rows.push_back(style);
         pg.rows.push_back(HelpEach(Choice(L"Ledges", { L"Off", L"Grab + climb", L"Full" }, [&c] { return c.santa_ledge; }, [&c](int i) { c.santa_ledge = i; }),
                                    [&c] { return c.santa_ledge; },
@@ -462,6 +484,7 @@ std::vector<Page> BuildPages() {
                          L"How far they see ahead. Close by they also hear him on every side: walk slowly with the stick to be quiet.");
         sight.visible = fights;
         pg.rows.push_back(sight);
+        for (size_t i = 1; i < pg.rows.size(); ++i) LockCreatures(pg.rows[i]);   // all but Bounce kills
         p.push_back(std::move(pg));
     }
     {   // v37: how hard they are, at once or one by one
@@ -493,6 +516,13 @@ std::vector<Page> BuildPages() {
                         L"How many strike at the same time. The others wait a few steps away.");
         many.visible = fights;
         pg.rows.push_back(many);
+        Row rush = HelpFn(Choice(L"Rush", { L"Off", L"Sometimes", L"Often" }, [&c] { return c.creature_rush; }, [&c](int i) { c.creature_rush = i; }), [&c]() -> std::wstring {
+            if (!c.creature_rush) return L"Creatures don't run at Santa from afar.";
+            return std::wstring(L"They run at Santa and throw him far, also off ledges. Dodge late, or ") +
+                   (SackNow(c) ? L"parry: swing (X / F) at the bright flash." : L"parry. That needs the Sack: turn it on on the Moves page.");
+        });
+        rush.visible = fights;
+        pg.rows.push_back(rush);
         pg.rows.push_back(HelpEach(Choice(L"Knockback", { L"Stops at edges", L"Off ledges", L"Far" }, [&c] { return c.creature_knock; }, [&c](int i) { c.creature_knock = i; }),
                                    [&c] { return c.creature_knock; },
                                    { L"In Adventure a hit pushes Santa back, but never over an edge.",
@@ -503,7 +533,8 @@ std::vector<Page> BuildPages() {
         static const std::vector<int> tough = { 0, 1, 2 };
         pg.rows.push_back(Help(Choice(L"Toughness", { L"Original", L"+1 hit", L"+2 hits" }, [&c] { return IndexOf(tough, c.creature_tough); },
                                       [&c](int i) { c.creature_tough = i; }),
-                               L"How many more hits it takes to defeat a creature, in every mode."));
+                               L"How many more hits it takes to defeat a creature, in every mode. Not in online co-op."));
+        for (Row& row : pg.rows) LockCreatures(row);
         p.push_back(std::move(pg));
     }
 
@@ -643,7 +674,7 @@ std::vector<Page> BuildPages() {
                                L"Where the mod's own counters sit on screen."));
         pg.rows.push_back(Help(Toggle(L"Presents left", c.present_tracker), L"How many presents are still hidden in the level."));
         Row cues = Toggle(L"Lock-on cues", c.lock_cues);
-        cues.visible = [&c] { return c.game_mode == 4; };
+        cues.visible = [&c] { return core::AdventureLike(c.game_mode); };
         pg.rows.push_back(Help(cues, L"Marks the creature you would lock onto, and the pointer warns in red."));
         pg.rows.push_back(Help(Toggle(L"Level timer", c.practice_mode), L"A clock for the current level."));
         pg.rows.push_back(Help(Toggle(L"FPS counter", c.show_fps_counter), L"Frames per second."));
@@ -722,6 +753,21 @@ std::vector<Page> BuildPages() {
             return std::wstring(co::SessionState() == 3 ? L"Ends the session; you both keep playing on your own." : L"Stops waiting for your friend.");
         };
         pg.rows.push_back(leave);
+        p.push_back(std::move(pg));
+    }
+
+    // -- What works together (v38) --
+    {
+        Page pg{ L"Together", {} };
+        const auto say = [&pg](const wchar_t* label, const wchar_t* value, const wchar_t* text) {
+            pg.rows.push_back(Help(Row{ label, [value] { return std::wstring(value); }, [](int) {} }, text));
+        };
+        say(L"Presents, lives", L"Shared", L"Presents, checkpoints, defeated creatures and lives count for both.");
+        say(L"Moves and looks", L"Your own", L"Dash, sack, ledges, animations, 3D movement, camera, suit and music: each player's own settings.");
+        say(L"Levels", L"All but Random", L"The original levels, and Towers, Journeys and Remix chapters that are ready on both PCs.");
+        say(L"Game mode", L"Present Hunt", L"Adventure, Nightmare, the Slayer modes and Time Attack pause while you play together.");
+        say(L"Creatures", L"Original", L"No chasing, rushing, throwing or extra speed and toughness while you play together.");
+        say(L"Ranks and bests", L"Team rank only", L"Nothing is saved as a best. The Team style has a rank of its own.");
         p.push_back(std::move(pg));
     }
 
@@ -806,7 +852,7 @@ std::vector<Category>& Categories() {
             { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures", L"Challenge" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };
+            { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures", L"Challenge" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style", L"Together" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1294,7 +1340,7 @@ void DressLevels(uint8_t* p, int hard, int episode) {   // v31
     SkipInGrid(p, kPickInfo0, 4);
     for (int i = 0; i < 4; ++i) {
         const std::wstring name = hard && scit::random::IsNewHard(hard) ? gameplay::random_chapter::HardStageName(hard, i + 1) : L"";
-        WinText(p, kPickInfo0 + i, LevelInfo(name, Cfg().ranks ? gameplay::modes::BestRank(hard, episode, i + 1, Cfg().game_mode) : -1));
+        WinText(p, kPickInfo0 + i, LevelInfo(name, Cfg().ranks ? gameplay::modes::BestRank(hard, episode, i + 1, gameplay::modes::RecordMode(Cfg())) : -1));
     }
 }
 
@@ -1923,6 +1969,9 @@ std::vector<MenuText> AllTexts() {
             out.push_back({ MenuText::Note, HintText(pad, View::Hub, flag) });
             out.push_back({ MenuText::Note, HintText(pad, View::Page, false) });
         }
+    out.push_back({ MenuText::Value, L"Paused in co-op" });   // v38
+    out.push_back({ MenuText::Help, L"Playing together, creatures keep to their original paths." });
+    out.push_back({ MenuText::Help, L"Paused while you play together: it is Present Hunt for both of you." });
     for (Page& p : Pages()) {
         if (p.live && !p.hardList && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
@@ -1937,7 +1986,7 @@ std::vector<MenuText> AllTexts() {
                 continue;
             }
             out.push_back({ MenuText::Label, LabelOf(r) });
-            for (int mode : { 0, 1, 4 }) {   // the mode changes some rows
+            for (int mode : { 0, 1, 4, 5 }) {   // the mode changes some rows
             Cfg().game_mode = mode;
             for (int i = 0; i < 24; ++i) {
                 out.push_back({ MenuText::Value, r.value() });

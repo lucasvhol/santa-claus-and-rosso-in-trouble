@@ -12,6 +12,7 @@ void Probe(void* controller);                        // inside Santa's controlle
 bool Managed(uint8_t* elem);                         // off its own path right now
 bool Harmless(uint8_t* elem);                        // staggered, or open after a strike
 bool Danger(uint8_t* elem);                          // about to strike, or striking
+bool Rushing(uint8_t* elem, float* dx = nullptr, float* dz = nullptr);   // v38: and which way
 bool Charging(uint8_t* elem);                        // v37: running at him
 bool Hit(uint8_t* elem);                             // survived a hit: staggers. False = not a walker
 bool Parry(uint8_t* elem);                           // guarded against its strike

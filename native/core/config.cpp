@@ -312,6 +312,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_knock") res.config.creature_knock = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_quick") res.config.creature_quick = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_damage") res.config.creature_damage = std::clamp(ParseInt(val, &ok), 1, 2);
+            else if (key == "creature_rush") res.config.creature_rush = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "nightmare_hit") res.config.nightmare_hit = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "ranks") { res.config.ranks = ParseBool(val, &ok); sawRanks = true; }
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
             else if (key == "experimental") { old.experimental = ParseBool(val, &ok); old.seen = true; }
@@ -326,7 +328,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "exp_wall_run") res.config.exp_wall_run = ParseBool(val, &ok);
             else if (key == "move_anims") ParseBool(val, &ok);   // gone in v21: the moves always have their animations
             else if (key == "exp_sack_attack") { old.exp_sack_attack = ParseBool(val, &ok); old.seen = true; }
-            else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 4);
+            else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 5);
             else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
             else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 2); sawAnims = true; }
             else if (key == "feet_ground") { res.config.feet_ground = ParseBool(val, &ok); sawFeet = true; }
@@ -499,6 +501,8 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "creature_knock = " << cfg.creature_knock << "\n";
     out << "creature_quick = " << cfg.creature_quick << "\n";
     out << "creature_damage = " << cfg.creature_damage << "\n";
+    out << "creature_rush = " << cfg.creature_rush << "\n";
+    out << "nightmare_hit = " << cfg.nightmare_hit << "\n";
     out << "ranks = " << (cfg.ranks ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
     out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";

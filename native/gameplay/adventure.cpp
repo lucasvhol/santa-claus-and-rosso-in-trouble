@@ -65,7 +65,7 @@ int HitsOf(const uint8_t* elem) {
     void* type = nullptr;
     uint32_t id = 0;
     if (!game::ReadPtr(elem + game::kElemType, type) || !type || !game::ReadU32(static_cast<uint8_t*>(type) + game::kTypeId, id)) return 1;
-    return brain::Hits(id, On(), core::PluginMain::Instance().GetConfig().creature_tough);
+    return brain::Hits(id, On(), core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active()).tough);
 }
 
 void Scan() {
@@ -86,7 +86,7 @@ void Scan() {
 } // namespace
 
 bool On() {
-    return core::PluginMain::Instance().GetConfig().game_mode == 4 && !coop::Active() && game::InLevel();
+    return core::AdventureLike(core::PluginMain::Instance().GetConfig().game_mode) && !coop::Active() && game::InLevel();
 }
 
 bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3&, bool dashing, bool& knock, int hearts) {
@@ -106,7 +106,9 @@ bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3&, bool dashi
 
 bool Strike(uint8_t* elem, const game::Vec3& at, int damage, bool twice, bool stuns) {
     Foe& f = g_foes[elem];
+    const bool finish = twice && On() && core::Nightmare(core::PluginMain::Instance().GetConfig());   // v38: after a parry
     f.hits += (On() ? damage : damage >= 3 ? 2 : 1) * (twice ? 2 : 1);   // outside Adventure one hit is one hit (a ground pound two)
+    if (finish) f.hits += HitsOf(elem) <= 3 ? 3 : damage;   // the small ones at once, x3 on the big ones
     if (f.hits < HitsOf(elem)) {
         if (stuns) f.stunUntil = Now() + adv::kStun;
         return false;

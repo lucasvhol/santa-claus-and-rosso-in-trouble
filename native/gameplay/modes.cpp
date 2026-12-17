@@ -34,10 +34,11 @@ namespace {
 using diagnostics::LogLevel;
 namespace mm = modemath;
 
-const wchar_t* kNames[kModeCount] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack", L"Adventure" };
+const wchar_t* kNames[kModeCount + 1] = { L"Present Hunt", L"Creature Slayer", L"Hunt + Slay", L"Time Attack", L"Adventure", L"Nightmare", L"True Nightmare" };
 const wchar_t* kGoals[kModeCount] = { L"Find the presents (the game)", L"Defeat every creature (X/F sack)",
                                       L"Presents and creatures", L"Reach the exit fast: S-D ranks",
-                                      L"Hearts, lock-on and heart pieces to find" };
+                                      L"Hearts, lock-on and heart pieces to find",
+                                      L"Experimental: fast creatures rush you, dodge and parry" };
 
 void Log(const char* fmt, ...) {
     char buf[256];
@@ -268,7 +269,9 @@ void Finish(int mode) {
     switch (mode) {
     case 1: v.rank = mm::RankFromShare(cs); break;
     case 2:
-    case 4: v.rank = mm::RankFromBoth(ps, cs); break;
+    case 4:
+    case 5:
+    case kTrueNightmare: v.rank = mm::RankFromBoth(ps, cs); break;
     case 3: v.rank = mm::RankFromTime(v.time, v.target); break;
     default: v.rank = mm::RankFromShare(ps); break;
     }
@@ -308,7 +311,7 @@ bool NearestExit(const game::Vec3& from, game::Vec3& at, float& radius) {
 }
 bool AtExitNow(const float feet[3], float exitPos[3]) { return ExitNear(feet, exitPos); }
 
-const wchar_t* Name(int m) { return m >= 0 && m < kModeCount ? kNames[m] : L"?"; }
+const wchar_t* Name(int m) { return m >= 0 && m <= kModeCount ? kNames[m] : L"?"; }
 const wchar_t* Goal(int m) { return m >= 0 && m < kModeCount ? kGoals[m] : L""; }
 
 // v21: the goal and its rules only; the player's moves, animations and helpers stay as they are.
@@ -316,10 +319,15 @@ void Select(core::ModConfig& c, int mode) {
     c.game_mode = std::clamp(mode, 0, kModeCount - 1);
 }
 
+int RecordMode(const core::ModConfig& c) {
+    const int m = std::clamp(c.game_mode, 0, kModeCount - 1);
+    return m == 5 && c.nightmare_hit >= 2 ? kTrueNightmare : m;
+}
+
 void Frame(const core::ModConfig& c, double dt) {
     // v11: playing together is the game's own mode (Story), without ranks or records (presents are shared).
     const bool together = coop::Active();
-    const int mode = together ? 0 : std::clamp(c.game_mode, 0, kModeCount - 1);
+    const int mode = together ? 0 : RecordMode(c);
     g_view.mode = mode;
     if (!game::Ready() || !game::InLevel()) {
         if (g_started && !g_finished && TouchedExit()) {   // the game can leave the level in the frame that finishes it

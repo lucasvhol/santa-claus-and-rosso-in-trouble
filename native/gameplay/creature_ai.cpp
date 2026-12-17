@@ -169,7 +169,7 @@ void Write(Slot& s, const brain::Out& o) {
         audio::music::ArmPitch(0.75f);
         game::PlaySound("Goblin_Idle", &head, 1.0f);
         audio::music::DisarmPitch();
-        Log("%u charges from %.1f m", s.id, double(brain::HDist(s.b.pos, g_santa)));
+        Log("%u %s from %.1f m", s.id, s.b.rushing ? "rushes" : "charges", double(brain::HDist(s.b.pos, g_santa)));
         break;
     case brain::Cue::Strike: {   // the sign to swing
         game::SpawnPresentSparkle(head, 0);
@@ -265,10 +265,12 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     const bool together = coop::Active();
     if (newLevel) { Clear(); g_wasDead = false; g_logs = 0; }   // the old creatures are gone
     g_speedWait -= dtReal;
-    ApplySpeed(together ? 1.f : std::clamp(c.creature_speed, 1.f, 1.75f), newLevel);
+    const core::CreatureSet set = core::ResolveCreatures(c, together);   // v38
+    ApplySpeed(std::clamp(set.speed, 1.f, 1.75f), newLevel);
 
-    g_rules.on = !together && c.creature_fight != 0 && (c.creature_where == 1 || adventure::On());
-    g_rules.fierce = c.creature_fight == 2;
+    g_rules.on = set.fights;
+    g_rules.fierce = set.fierce;
+    g_rules.rush = set.rush;
     {   // v24: a loud moment is heard a little longer than it lasts
         static int held = 0;
         static double left = 0.0;
@@ -277,11 +279,11 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (now >= held || left <= 0.0) { held = now; left = 0.4; }
         g_rules.noise = held;
     }
-    g_rules.sight = brain::SightOf(c.creature_sight);
-    g_rules.jump = (c.creature_reach & 1) != 0;
-    g_rules.toss = (c.creature_reach & 2) != 0 && game::CanThrowSnowball();
-    g_rules.attackers = c.creature_attackers;
-    g_rules.pace = brain::PaceOf(c.creature_quick);
+    g_rules.sight = brain::SightOf(set.sight);
+    g_rules.jump = (set.reach & 1) != 0;
+    g_rules.toss = (set.reach & 2) != 0 && game::CanThrowSnowball();
+    g_rules.attackers = set.attackers;
+    g_rules.pace = brain::PaceOf(set.quick);
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
     game::Vec3 me{};
@@ -341,11 +343,18 @@ void Probe(void* controller) {
 
 bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem)); }
 bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Harmless(s->b); }
+bool Rushing(uint8_t* elem, float* dx, float* dz) {
+    const Slot* s = Find(elem);
+    if (!s || s->b.st != brain::St::Charge || !s->b.rushing) return false;
+    if (dx) *dx = s->b.dir.x;
+    if (dz) *dz = s->b.dir.z;
+    return true;
+}
 bool Charging(uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.st == brain::St::Charge; }
 bool Danger(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Danger(s->b); }
 
 bool Fierce(uint8_t* elem) { return g_rules.on && g_rules.fierce && Find(elem); }
-bool Unmoved(uint8_t* elem) { const Slot* s = Find(elem); return s && g_rules.on && g_rules.fierce && brain::Danger(s->b); }
+bool Unmoved(uint8_t* elem) { const Slot* s = Find(elem); return s && g_rules.on && (g_rules.fierce || s->b.rushing) && brain::Danger(s->b); }
 bool TakeOpen(uint8_t* elem) {
     Slot* s = Find(elem);
     if (!s || s->b.st != brain::St::Stagger || !s->b.open) return false;
@@ -354,11 +363,11 @@ bool TakeOpen(uint8_t* elem) {
 }
 bool SwingParry(uint8_t* elem) {
     Slot* s = Find(elem);
-    if (!s || !g_rules.on || !g_rules.fierce || !brain::Parryable(s->b)) return false;
-    const bool charge = s->b.st == brain::St::Charge;
+    if (!s || !g_rules.on || !(g_rules.fierce || s->b.rushing) || !brain::Parryable(s->b)) return false;
+    const bool charge = s->b.st == brain::St::Charge, rush = s->b.rushing;
     brain::Stagger(s->b, g_santa, brain::kSwingStagger, 0.8f, g_active);
     s->b.open = true;
-    Log("%u parried with the sack%s", s->id, charge ? " out of its charge" : "");
+    Log("%u parried with the sack%s", s->id, rush ? " out of its rush" : charge ? " out of its charge" : "");
     return true;
 }
 

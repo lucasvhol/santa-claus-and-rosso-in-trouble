@@ -1796,12 +1796,12 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
     const float kClock = S(30), kGS = S(16);
     const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
     const D3DCOLOR kLate = Argb(255, 255, 120, 96);
-    if (v.mode == 1 || v.mode == 2 || v.mode == 4) {
+    if (v.mode == 1 || v.mode == 2 || v.mode >= 4) {
         if (!hud_tex_) return;
         int row = 3;   // under the game's three kinds of presents
         if (v.creatures_total > 0) HudRow(W, H, row++, hudart::kDanger, v.creatures_defeated, v.creatures_defeated >= v.creatures_total);
         const auto a = gameplay::adventure::Get();
-        if (v.mode == 4 && a.pieces_total > 0) HudRow(W, H, row++, hudart::kPiece, a.pieces_total - a.pieces_left, a.pieces_left <= 0);
+        if (v.mode >= 4 && a.pieces_total > 0) HudRow(W, H, row++, hudart::kPiece, a.pieces_total - a.pieces_left, a.pieces_left <= 0);
     } else if (v.mode == 3) {
         const bool ranks = core::PluginMain::Instance().GetConfig().ranks;   // v37
         const bool late = ranks && v.time > v.target;
@@ -1990,8 +1990,8 @@ void OverlayRenderer::DrawModeResults(float W, float H) {
     if (!letters && v.mode != 3) return;
     const std::string title = team ? std::string("Team  -  rank") : Fmt(letters ? "%ls  -  rank" : "%ls", gameplay::modes::Name(v.mode));
     std::string info;
-    if (v.mode == 0 || v.mode == 2 || v.mode == 4) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
-    if (v.mode == 1 || v.mode == 2 || v.mode == 4) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
+    if (v.mode == 0 || v.mode == 2 || v.mode >= 4) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
+    if (v.mode == 1 || v.mode == 2 || v.mode >= 4) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
     info += "Time " + mm::FormatTime(v.result_time);
     if (v.mode == 3 && letters) info += "  (S: " + mm::FormatTime(v.target) + ")";
     const std::string best = team ? (v.team_falls == 0 ? std::string("Never both down!") : Fmt("Both down: %d", v.team_falls)) : v.new_best ? std::string("New best!")

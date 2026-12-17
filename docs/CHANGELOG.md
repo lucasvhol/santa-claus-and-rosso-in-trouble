@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
+
+- **Rush** (Creatures > Challenge): Off, Sometimes or Often. A creature calls, runs at Santa from up to 10 m away and follows
+  him; only for the last 2.5 m is its direction fixed. Dodge or dash late, or parry with a swing at the bright flash. Otherwise
+  he is thrown far, also off ledges. Off in every preset, Sometimes in Hard, Often in Brutal.
+- **Nightmare**, an experimental game mode: Adventure with fast creatures that rush, strike in a row, leap and throw. It brings the
+  sack and the dash. The parry window is shorter and guarding doesn't stop a rush, but a hit after a parry defeats most creatures
+  at once. **A hit costs** one heart, two, or everything: *True Nightmare*, with bests of its own.
+- **Co-op > Together** lists what works when you play together and what pauses, and paused rows say so.
+- Extra toughness pauses in co-op too: the two games could disagree about a creature.
+
 ## 1.0.0-beta.4 (v37): ranks at the real finish, creatures that throw you off ledges
 
 - **The rank comes when Santa touches the exit**, not a few metres before it, so presents on the exit itself count.

@@ -10,7 +10,8 @@ namespace scit::core { struct ModConfig; }
 
 namespace scit::gameplay::modes {
 
-constexpr int kModeCount = 5;
+constexpr int kModeCount = 6;
+constexpr int kTrueNightmare = kModeCount;   // v38: not a mode of its own, but its bests are
 const wchar_t* Name(int mode);
 const wchar_t* Goal(int mode);
 // Selecting a mode in the menu: Time Attack also applies the Speedrunner style once, Adventure its own.
@@ -32,6 +33,7 @@ struct View {
     int team_falls = -1;        // v18: the team's rank (no record): times both were down, else -1
 };
 
+int RecordMode(const core::ModConfig& c);   // the mode the bests go by
 void Frame(const core::ModConfig& c, double dt);
 View Get();
 // v31: the best rank ever in this mode on a level (0 S .. 4 D), -1 = never finished. hard: the Hard chapter's id, or 0 and the episode.

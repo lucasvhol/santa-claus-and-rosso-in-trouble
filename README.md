@@ -5,7 +5,8 @@ An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not
 - **The original game stays the original game.** Pick *Classic* and it plays exactly as it did.
 - **New animations and moves** for Santa: 3D movement, dash, ledge grabs, a sack swing. Each one can be switched on its own.
 - **Three new sets of chapters**: Towers, Journeys and Remix, five chapters each, next to the original levels.
-- **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Slayer, and Time Attack against your own ghost.
+- **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Slayer, Time Attack against your own ghost,
+  and the experimental Nightmare, for those who dodge and parry well.
 - **Online co-op for two** (beta) with a Steam friend.
 - All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu.
 
@@ -34,6 +35,14 @@ Windows blocks the mod and it can't be used.
   *Classic + 3D* adds 3D movement, *Recommended* adds new moves and helpers. Your own mix is kept as *My settings*.
 - **Co-op is a beta.** It is well tested on one PC and in simulations, but hardly between two. Both players need the mod in
   the same version. Invite a friend under *Mod Options > Co-op*, or let them pick *Join Game* on you in Steam.
+
+  | Together | Paused while you play together |
+  |---|---|
+  | Presents, checkpoints, defeated creatures and lives are shared | Adventure, Nightmare, the Slayer modes and Time Attack: you play Present Hunt |
+  | Each player's own moves, animations, camera, suit and music | Creatures that chase, rush or throw, and their extra speed and toughness |
+  | The original levels, and Towers, Journeys and Remix chapters ready on both PCs | Ranks, bests and ghosts (the Team style has a rank of its own) |
+  | Team style: bubbles, twin presents, a shared exit | Levels of the Random chapter |
+
 - **Leaderboards**: *Classic* and *Classic + looks* send scores as the game does. Once you play with anything that changes
   the gameplay, or in the mod's own chapters, no scores are sent until you start the game again.
 - **Music**: *Mod Options > Screen & sound > Soundtrack* plays the game's music, ten Christmas carols that come with the mod (*Christmas
