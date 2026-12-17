@@ -1,3 +1,4 @@
+#include "gameplay/random_chapter.hpp"
 #include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
@@ -8,6 +9,7 @@
 #include "gameplay/lock_math.hpp"
 #include "gameplay/team_math.hpp"
 #include "gameplay/modes.hpp"
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -269,17 +271,90 @@ int TestMenuFiles() {
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
     // v12: hub + pages in one window: frames, hub buttons, the help text.
-    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameHard", "TitleHard", "Hub0", "Hub6", "Hard4", "Value7", "Help", "Note", "Pages" }) {
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn5", "FrameBtn13", "Value7", "Help", "Note", "Pages" }) {
         const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
         CHECK(cuiOut.find(want) != std::string::npos);
     }
     CHECK(cuiOut.find(std::string("\x06\0\0\0Value8", 10)) == std::string::npos);
-    // v9: the chapter select's sixth row; v10: its name in string id 11 is "Hard".
-    CHECK(r.random_row);
-    CHECK(cuiOut.find(std::string("\x0D\0\0\0RandomChapter", 17)) != std::string::npos);
-    CHECK(ctxOut.find(std::string("\x0B\0\0\0\x04\0\0\0H\0a\0r\0d\0", 16)) != std::string::npos);
-    // v31: what the chosen levels are, and a line under each level.
-    for (const char* nm : { "LevelsInfo", "LevelInfo0", "LevelInfo3" }) CHECK(cuiOut.find(std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm) != std::string::npos);
+    CHECK(r.chapters);
+    CHECK(ctxOut.find(std::string("\x0B\0\0\0\x04\0\0\0H\0a\0r\0d\0", 16)) != std::string::npos);   // what the game calls chapter 6
+    for (const char* nm : { "LevelInfo0", "LevelInfo3", "FrameClassic" }) CHECK(cuiOut.find(std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm) != std::string::npos);
+    // v41: the windows as the game reads them: name -> its elements.
+    struct El { std::string name; int x, y, w, h; uint32_t cmd, user; };
+    const auto windows = [](const std::string& s) {
+        std::map<std::string, std::vector<El>> out;
+        const auto u32 = [&s](size_t p) { uint32_t v = 0; if (p + 4 <= s.size()) std::memcpy(&v, s.data() + p, 4); return v; };
+        const auto u16 = [&s](size_t p) { uint16_t v = 0; if (p + 2 <= s.size()) std::memcpy(&v, s.data() + p, 2); return int(v); };
+        const size_t start = s.find(std::string("\0\0\0\0\x09\0\0\0<default>", 17));
+        if (start == std::string::npos) return out;
+        size_t p = start;
+        std::function<void(std::vector<El>&)> element = [&](std::vector<El>& to) {
+            p += 17 + size_t(u16(p + 15)) * 6;
+            const uint32_t n = u32(p);
+            const size_t a = p + 4 + n;
+            to.push_back({ s.substr(p + 4, n), u16(a + 2), u16(a + 4), u16(a + 6), u16(a + 8), u32(a + 18), u32(a + 26) });
+            const uint32_t kids = u32(a + 50);
+            p = a + 54;
+            std::vector<El> inner;
+            for (uint32_t k = 0; k < kids && p < s.size(); ++k) element(inner);
+        };
+        for (uint32_t w = 0, count = u32(start - 4); w < count && p < s.size(); ++w) {
+            const uint32_t n = u32(p + 4);
+            auto& to = out[s.substr(p + 8, n)];
+            p += 8 + n;
+            const uint32_t els = u32(p);
+            p += 4;
+            for (uint32_t e = 0; e < els && p < s.size(); ++e) element(to);
+            p += 4 + size_t(u32(p)) * 36;
+        }
+        if (p != s.size()) out.clear();
+        return out;
+    };
+    auto was = windows(cui), now = windows(cuiOut);
+    // The game's chapter window: the same places and commands, only the box around Classic Mode has a name now.
+    CHECK(was["NewGame"].size() == 14 && now["NewGame"].size() == 14);
+    int named = 0;
+    for (size_t k = 0; k < 14; ++k) {
+        const El &a = was["NewGame"][k], &b = now["NewGame"][k];
+        CHECK(a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.cmd == b.cmd && a.user == b.user);
+        if (a.name != b.name) { ++named; CHECK(a.name == "Frame" && b.name == "FrameClassic" && b.y == 452); }
+    }
+    CHECK(named == 1);
+    // The mod's window, view by view: nothing on top of anything else, rows inside their box, all on the parchment.
+    std::map<std::string, El> own;
+    for (const El& e : now["ModOptions"]) { CHECK(own.count(e.name) == 0); own[e.name] = e; }
+    const auto view = [&](const std::string& what, std::vector<std::string> boxes, std::vector<std::string> inside, std::vector<std::string> rest) {
+        std::vector<El> els;
+        const auto overlap = [](const El& a, const El& b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; };
+        bool ok = true;
+        for (const auto& n : inside) {
+            ok = ok && own.count(n);
+            const El& e = own[n];
+            int in = 0;
+            for (const auto& b : boxes) { const El& f = own[b]; in += e.x >= f.x && e.y >= f.y && e.x + e.w <= f.x + f.w && e.y + e.h <= f.y + f.h; }
+            ok = ok && in == 1;
+            els.push_back(e);
+        }
+        for (const auto& n : rest) { ok = ok && own.count(n); els.push_back(own[n]); for (const auto& b : boxes) ok = ok && !overlap(own[n], own[b]); }
+        for (size_t a = 0; a < boxes.size(); ++a) for (size_t b = a + 1; b < boxes.size(); ++b) ok = ok && !overlap(own[boxes[a]], own[boxes[b]]);
+        for (size_t a = 0; a < els.size(); ++a) {
+            ok = ok && els[a].x >= 64 && els[a].y >= 66 && els[a].x + els[a].w <= 960 && els[a].y + els[a].h <= 638;
+            for (size_t b = a + 1; b < els.size(); ++b) ok = ok && !overlap(els[a], els[b]);
+        }
+        if (!ok) std::printf("  menu view with an overlap: %s\n", what.c_str());
+        return ok;
+    };
+    const auto many = [](std::vector<std::string> to, const std::string& n, int from, int count) { for (int i = 0; i < count; ++i) to.push_back(n + std::to_string(from + i)); return to; };
+    CHECK(view("levels", { "FrameSets" }, many({}, "Set", 0, 4), { "TitleSets", "Help", "Note", "Back" }));
+    for (int n = 1; n <= 8; ++n) {
+        CHECK(view("list", { "FrameHub" + std::to_string(n) }, many({}, "Hub", 0, n), { "Title", "Help", "Note", "Back" }));
+        CHECK(view("page", { "FramePage" + std::to_string(n) }, many(many({}, "Label", 0, n), "Value", 0, n), { "Pages", "Help", "Note", "Back" }));
+    }
+    for (int set = 0; set < 2; ++set) for (int b = 1; b <= 3; ++b) {   // 3 or 4 settings, the buttons below them
+        CHECK(view("first page", { "FramePage" + std::to_string(3 + set), "FrameBtn" + std::to_string(set) + std::to_string(b) },
+                   many(many(many({}, "Label", 0, 3 + set), "Value", 0, 3 + set), "Btn", 3 * set, b), { "Title", "Help", "Note", "Back" }));
+        for (int k = 0; k < 3; ++k) CHECK(own["Btn" + std::to_string(3 * set + k)].cmd == uint32_t(scit::menu::kCmdButton + 3 * set + k));
+    }
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -507,7 +582,6 @@ int TestMenuV17() {
         case T::Label: shown = w * kList; box = scit::menu::kLabelW; break;
         case T::Value: shown = w * kList; box = scit::menu::kValueW - kArrows; break;
         case T::Note:  shown = w * kNote; box = scit::menu::kNoteW; break;
-        case T::Line:  shown = w * kHelp; box = 800; break;    // v31: one line each
         case T::Small: shown = w * kHelp; box = scit::menu::kLevelInfoW; break;
         case T::Help: {   // two lines, broken at the spaces
             box = scit::menu::kHelpW;
@@ -1930,6 +2004,8 @@ int TestCreatures() {
         size_t rows = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8);
+            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == 4 && m.shown >= 5);   // 3 or 4 settings: kButtonSets
+            else CHECK(m.buttons == 0);
             if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
             for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op") {
                 const std::wstring key = m.group + L"/" + row;
@@ -1944,6 +2020,21 @@ int TestCreatures() {
                                   L"Screen/Chapter colours", L"Screen/Lock-on cues", L"Sound/Soundtrack" })
             CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
         std::printf("  menu: %d settings, 7 of them on the first page\n", int(rows));
+    }
+    {   // v41: "Choose your levels": each choice brings its own five chapters
+        auto& c = scit::core::PluginMain::Instance().GetConfig();
+        const auto saved = c;
+        const int first[] = { 0, scit::random::kNewHard, scit::random::kHard2, 0 };   // Original, Towers, Journeys, Remix
+        for (int row = 0; row < 4; ++row) {
+            scit::menu::UseLevels(scit::menu::LevelSet(row));
+            CHECK((c.chapter_levels == 0) == (row == 0));
+            CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == c.chapter_levels);   // remembered
+            if (row) for (int ch = 1; ch <= 5; ++ch) {
+                CHECK(scit::gameplay::random_chapter::HardId(ch) == first[row] + ch);
+                CHECK(scit::random::HardExists(first[row] + ch));
+            }
+        }
+        c = saved;
     }
     {   // v37: knockback, reactions, damage, difficulty, ranks
         namespace av = scit::gameplay::adv;

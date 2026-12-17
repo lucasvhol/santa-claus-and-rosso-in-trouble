@@ -2,6 +2,11 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Start Game asks which levels first** (v41): Original, Towers, Journeys or Remix, each with a line about it. Then New Game shows only
+  that set's five chapters. The "Levels" row among the chapters is gone, and for the original levels the window is the game's own again.
+  Cancel goes one step back. Classic Mode shows with the original levels only.
+- **Buttons look like buttons** (v41): Co-op, Restart level and Advanced stand in a box of their own below the settings, instead of
+  settings that say "Open".
 - **Mod Options starts simple** (v40): one short page with Game mode, Difficulty, Santa's style, Co-op and Restart level. Every detail is
   under *Advanced*, in six groups, each setting in one place. Back always goes one step, LB / RB stay inside a group, and a setting
   that does nothing at the moment says why. *Difficulty* (Calm, Normal, Hard, Brutal) sets the creatures for the mode you play.

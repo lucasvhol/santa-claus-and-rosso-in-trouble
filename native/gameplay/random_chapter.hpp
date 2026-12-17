@@ -1,7 +1,7 @@
 #pragma once
 // v9 Random chapter, the game side.
 //
-// The chapter select has a sixth row, "Random" (menu_files.cpp). Picking it starts episode 6, levels
+// Off in this build (kRandomEnabled); the Hard chapters below use the same slot: episode 6, levels
 // 601-604, which the game loads from loose files under bin_win32 (it reads files on disk before its paks).
 // Those files are made by scit-levels.exe (tools/random_builder.cpp) in its own process: four levels
 // stitched from the 20 chapter levels, every one checked walkable from start to exit, cut ground closed
@@ -33,11 +33,10 @@ bool Start();
 // v10 Hard chapters: chapter c (1-5) of the original game made longer and harder (levelgen::BuildHardChapter),
 // built once by scit-levels.exe into bin_win32\hard\<c> and copied into the episode-6 slot when picked.
 // v27: StartHard, HardStatus and CurrentHard take and give ids: 1-5 Remix, 11-15 New (random/hard_version.hpp).
-bool RandomEnabled();             // false in this build: the chapter select's sixth row is "Hard"
+bool HaveChapters();              // v41: there are, or will be, chapters besides the original ones
 bool StartHard(int c);            // the chapter in place (true), or a notice why not
 std::wstring HardStatus(int c);   // "Ready", "Preparing 40 s", "Waiting", ...
 std::wstring HardThemeName(int c);    // v12: "Moonlit Night" (scit-hard-themes.ini may rename it)
-std::wstring HardThemeBlurb(int c);   // v12: one sentence about the chapter's look
 int HardId(int c);                // v27: chapter c as the list shows it now (New where it exists, or Remix)
 int CurrentHard();                // the Hard chapter in the slot (0: none)
 

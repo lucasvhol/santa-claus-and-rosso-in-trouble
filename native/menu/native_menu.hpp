@@ -41,10 +41,14 @@ bool ContinueGame();
 
 // Every text the window can show, for the tests (does it fit its box?). Steps through the settings' values
 // and puts the settings back.
-struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Line, Small } kind; std::wstring text; };
+struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Small } kind; std::wstring text; };
 std::vector<MenuText> AllTexts();
-struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0; };   // v40: for the tests
+struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0, buttons = 0; };   // v40: for the tests
 std::vector<MenuPlace> Outline();
+
+// v41: "Choose your levels": row 0-3 -> the chapter_levels setting, and choosing one.
+int LevelSet(int row);
+void UseLevels(int which);
 
 // The game's own UI sounds: 0 click, 3 focus, 4 error.
 void UiSound(int id);

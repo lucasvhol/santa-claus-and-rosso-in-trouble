@@ -85,29 +85,33 @@ constexpr uint32_t kRvaNumberCall   = 0x3BD65;                // SetText(1, "Lev
 constexpr uint32_t kRvaNewGameCmd   = 0x49100;   // thiscall(a, cmd, param) ret 0xC, slot 1 of its vtable: a chapter (0xC) opens the
                                                  // level window at +0x78, a level there (0xE) goes to the desk as episode << 8 | level
 constexpr int      kPickTitle = 2, kPickLevel0 = 3, kPickLock0 = 7;   // the level window's names
-constexpr int      kNewGameChapter0 = 3, kNewGameLock0 = 8;
-constexpr int      kNewGameOurRow   = 13;        // "RandomChapter" in its name list (AddButtonToFocusOrder)
-constexpr int      kNewGameInfo     = 14;        // v31: "LevelsInfo", and "LevelInfo0".. in the level window
-constexpr int      kPickInfo0       = 11;
+// The chapter window's names: title, Cancel, Classic Mode, five chapters, five locks; 13 is ours (AddButtonToFocusOrder).
+constexpr int      kNewGameTitle = 0, kNewGameBack = 1, kNewGameClassic = 2, kNewGameChapter0 = 3, kNewGameLock0 = 8, kNewGameClassicBox = 13;
+constexpr int      kPickInfo0       = 11;        // v31: "LevelInfo0".. in the level window
+constexpr uint32_t kDeskNewGame     = 0x2D0;     // the chapter window, made once
+constexpr uint32_t kDeskSubmenu     = 0x2E4;     // which of the main menu's windows is open: 1 the chapters, 6 none
+constexpr uint32_t kStrNewGame = 4, kStrChapter1 = 6, kStrConfirm = 0x35, kStrCancel = 0x36;
 constexpr uint32_t kRvaOptionsSize  = 0x28E37C;  // short w, h of the Options window (1024 x 700)
 constexpr uint8_t  kDeskCmdSig[10]  = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x53, 0x8B, 0xD9, 0x56 };
 constexpr uint8_t  kPrologue[3]     = { 0x55, 0x8B, 0xEC };
 
 constexpr int kCmdContinue = 6;     // pause menu "Continue"
+constexpr int kCmdNewGame = 0, kCmdChapter = 0xC, kCmdClassic = 0xD;
 constexpr int kCmdPlayLevel = 0xE;  // level select: param = episode << 8 | level
 
 // Element indexes = positions in our name table (unique names, so the game's lookup is exact).
 // v12.1: a frame per row count (FrameHub<n>, FramePage<n>), so the frame fits its rows.
-constexpr int kTitle = 0, kTitleHard = 1, kLabel0 = 2, kValue0 = kLabel0 + kNativeRows, kHub0 = kValue0 + kNativeRows,
-              kHard0 = kHub0 + kHubRows, kFrameHub1 = kHard0 + kHardRows, kFramePage1 = kFrameHub1 + kHubRows,
-              kFrameHard = kFramePage1 + kNativeRows, kHelp = kFrameHard + 1, kNote = kHelp + 1, kBack = kNote + 1, kPages = kBack + 1, kElems = kPages + 1;
+constexpr int kTitle = 0, kTitleSets = 1, kLabel0 = 2, kValue0 = kLabel0 + kNativeRows, kHub0 = kValue0 + kNativeRows,
+              kSet0 = kHub0 + kHubRows, kBtn0 = kSet0 + kSetRows, kButtons = kButtonSets * kButtonRows, kFrameHub1 = kBtn0 + kButtons,
+              kFramePage1 = kFrameHub1 + kHubRows, kFrameBtn0 = kFramePage1 + kNativeRows, kFrameSets = kFrameBtn0 + kButtons,
+              kHelp = kFrameSets + 1, kNote = kHelp + 1, kBack = kNote + 1, kPages = kBack + 1, kElems = kPages + 1;
 const char** ElemNames() {
     static std::vector<std::string> s;
     static const char* p[kElems] = {};
     if (s.empty()) {
         s.resize(kElems);
         s[kTitle] = "Title";
-        s[kTitleHard] = "TitleHard";
+        s[kTitleSets] = "TitleSets";
         for (int i = 0; i < kNativeRows; ++i) {
             s[size_t(kLabel0 + i)] = "Label" + std::to_string(i);
             s[size_t(kValue0 + i)] = "Value" + std::to_string(i);
@@ -117,8 +121,12 @@ const char** ElemNames() {
             s[size_t(kHub0 + i)] = "Hub" + std::to_string(i);
             s[size_t(kFrameHub1 + i)] = "FrameHub" + std::to_string(i + 1);
         }
-        for (int i = 0; i < kHardRows; ++i) s[size_t(kHard0 + i)] = "Hard" + std::to_string(i);
-        s[kFrameHard] = "FrameHard";
+        for (int i = 0; i < kSetRows; ++i) s[size_t(kSet0 + i)] = "Set" + std::to_string(i);
+        for (int i = 0; i < kButtons; ++i) {
+            s[size_t(kBtn0 + i)] = "Btn" + std::to_string(i);
+            s[size_t(kFrameBtn0 + i)] = "FrameBtn" + std::to_string(i / kButtonRows) + std::to_string(i % kButtonRows + 1);
+        }
+        s[kFrameSets] = "FrameSets";
         s[kHelp] = "Help";
         s[kNote] = "Note";
         s[kBack] = "Back";
@@ -136,19 +144,15 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
-enum class View { Hub, Page };
-View     g_view = View::Hub;          // v12: the category list or one page
+enum class View { Hub, Page, Sets };
+View     g_view = View::Hub;          // v12: the list under Advanced or one page; v41: "Choose your levels"
 constexpr int kAdvanced = 6, kMainGroup = 6, kCoopGroup = 7;   // v40: Categories(): the list under Advanced, then the first page and Co-op
 int      g_cat = kMainGroup;                   // v12: the category the page belongs to
 int      g_helpFor = -2;              // v12: the element the help text was last written for
 std::vector<int> g_order;             // v17: the buttons on screen, top to bottom = the focus grid's rows
 int      g_lastFocus = -1;            // v17: the button last focused or under the mouse
 bool     g_usingPad = false, g_notePad = false;   // v17: what the hints are for, and what they show now
-std::vector<void*> g_hidden;          // v12.1: the chapter select, hidden while the Hard list is open
-bool     g_hardOnly = false;          // v10: opened from the chapter select's "Hard" row: the Hard page only
-void*    g_hardDesk = nullptr;        // the chapter select's desk and argument, for starting episode 6
-int      g_hardArg = 0;
-void StartHardChapter(int c);
+bool     g_fromSets = false;          // v41: the chapters came after the choice of levels: Cancel goes back to it
 void PlayMenuSound(int which);
 double   g_openedAt = 0;
 std::atomic<WORD> g_pad{ 0 };
@@ -183,11 +187,12 @@ struct Row {
     std::function<bool()> visible;          // empty = always
     bool display = false;                   // needs the device reset (applied shortly after the last change)
     bool action = false;                    // runs something; the window closes
+    bool button = false;                    // v41: pressed, not set: a button in the box below the settings
     std::function<std::wstring()> dynLabel; // v11: a label that changes (a friend's name)
     std::function<std::wstring()> help;     // v12: the help text while the row has the focus
     std::function<void()> open;             // v40: opens another page; the window stays
 };
-struct Page { const wchar_t* name; std::vector<Row> rows; bool hardList = false; bool live = false; };
+struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
 
 std::wstring OnOff(bool b) { return b ? L"On" : L"Off"; }
@@ -426,17 +431,19 @@ std::vector<Page> BuildPages() {
             ghostRow.visible = [&c] { return c.game_mode == 3; };
             pg.rows.push_back(ghostRow);
         }
-        Row coop = Help(Row{ L"Co-op", [] { return std::wstring(gameplay::coop::Active() ? L"Playing" : L"Open"); }, [](int) {} },
-                        L"Beta: play together with a Steam friend who has the game and this mod.");
+        // v41: what is pressed stands below what is set.
+        const auto press = [&pg](Row r, const wchar_t* text) { r.button = true; pg.rows.push_back(Help(std::move(r), text)); };
+        const auto nothing = [] { return std::wstring(); };
+        Row coop{ L"Co-op", nothing, [](int) {} };
+        coop.dynLabel = [] { return std::wstring(gameplay::coop::Active() ? L"Co-op (playing)" : L"Co-op"); };
         coop.open = [] { OpenGroup(kCoopGroup); };
-        pg.rows.push_back(coop);
-        Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
+        press(coop, L"Beta: play together with a Steam friend who has the game and this mod.");
+        Row restart{ L"Restart level", nothing, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
-        pg.rows.push_back(Help(restart, L"Starts this level again from the beginning."));
-        Row more = Help(Row{ L"Advanced", [] { return std::wstring(L"Open"); }, [](int) {} },
-                        L"Every detail: Santa's look and moves, creatures, helpers, camera, controls, screen and sound.");
+        press(restart, L"Starts this level again from the beginning.");
+        Row more{ L"Advanced", nothing, [](int) {} };
         more.open = [] { ShowHub(0); };
-        pg.rows.push_back(more);
+        press(more, L"Every detail: Santa's look and moves, creatures, helpers, camera, controls, screen and sound.");
         p.push_back(std::move(pg));
     }
 
@@ -724,10 +731,9 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
-    // -- Hard chapters (v10): only from the chapter select's "Hard" row; v12: each with a look of its own --
     // -- Co-op (v11; v13: the Rust core): the Steam friends playing the game right now --
     {
-        Page pg{ L"Co-op", {}, false, true };
+        Page pg{ L"Co-op", {}, true };
         namespace co = gameplay::coop;
         pg.rows.push_back(HelpFn(Row{ L"Status", [] { return co::StatusText(); }, [](int) {} }, [] {
             return std::wstring(co::Active() ? L"The one who invited leads; the other follows them into each level."
@@ -792,7 +798,7 @@ std::vector<Page> BuildPages() {
 
     // -- Co-op style (v18): the leader's settings count for both; the partner sees them --
     {
-        Page pg{ L"Co-op style", {}, false, true };
+        Page pg{ L"Co-op style", {}, true };
         namespace co = gameplay::coop;
         auto rules = [&c] {
             return co::Leading() ? ScRules{ uint8_t(c.coop_style == 1), uint8_t(c.coop_bubble), uint8_t(c.coop_bubble_limit), uint8_t(c.coop_bounce),
@@ -828,29 +834,6 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
-    {
-        Page pg{ L"Hard chapters", {}, true, true };
-        static const wchar_t* kHardNames[] = { L"", L"Chapter 1", L"Chapter 2", L"Chapter 3", L"Chapter 4", L"Chapter 5" };
-        namespace rc = gameplay::random_chapter;
-        for (int ch = 1; ch <= 5; ++ch) {
-            Row r{ kHardNames[ch], [ch] { return rc::HardId(ch) ? rc::HardStatus(rc::HardId(ch)) : std::wstring(L"Coming later"); }, [ch](int) { if (const int id = rc::HardId(ch)) StartHardChapter(id); else PlayMenuSound(4); } };
-            r.action = true;
-            r.dynLabel = [ch] { return std::wstring(L"Chapter ") + std::to_wstring(ch) + L": " + rc::HardThemeName(ch); };
-            r.help = [ch, &c] {
-                const std::string names = scit::random::HardLevelNames(rc::HardId(ch));
-                if (!names.empty()) return rc::HardThemeBlurb(ch) + L"  " + std::wstring(names.begin(), names.end()) + L".";
-                if (c.hard_new) return rc::HardThemeBlurb(ch) + L"  Its new levels aren't made yet, so this plays the Remix ones.";
-                return rc::HardThemeBlurb(ch) +
-                       L"  Longer levels with stretches from other chapters, new traps and creatures, fewer checkpoints.";
-            };
-            pg.rows.push_back(r);
-        }
-        Row which{ L"Levels", [&c] { return std::wstring(c.hard_new ? L"Towers" : L"Remix"); }, [&c](int) { c.hard_new = !c.hard_new; if (c.chapter_levels) c.chapter_levels = c.hard_new ? 1 : 2; } };   // v27
-        which.help = [] { return std::wstring(L"Towers: levels of their own, built upwards. Remix: the original levels, longer and harder."); };
-        which.dynLabel = [&c] { return std::wstring(c.hard_new ? L"Levels: Towers" : L"Levels: Remix"); };
-        pg.rows.push_back(which);
-        p.push_back(std::move(pg));
-    }
     return p;
 }
 std::vector<Page>& Pages() { static std::vector<Page> p = BuildPages(); return p; }
@@ -877,7 +860,7 @@ std::vector<Category>& Categories() {
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
-                    if (!Pages()[i].hardList && wcscmp(Pages()[i].name, nm) == 0 &&
+                    if (wcscmp(Pages()[i].name, nm) == 0 &&
                         std::find(v[k].pages.begin(), v[k].pages.end(), int(i)) == v[k].pages.end())
                         v[k].pages.push_back(int(i));
         return v;
@@ -891,7 +874,9 @@ std::wstring PageTitle(const Category& k, const Page& page, int mine, int count)
     if (count > 1) t += L"  " + std::to_wstring(mine) + L"/" + std::to_wstring(count);
     return t;
 }
-std::vector<Row*> g_shown;   // the current page's visible rows, row r = g_shown[r - 1]
+std::vector<Row*> g_shown;     // the current page's visible settings, top to bottom
+std::vector<Row*> g_buttons;   // v41: and the buttons below them
+int g_buttonSet = 0;           // which of the two places they stand at
 
 // ---- game calls (SEH-guarded) -----------------------------------------------------------------------
 void SetText(int idx, const std::wstring& s) {
@@ -929,29 +914,32 @@ bool GameCommand(int cmd, int param) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-const Page& HardPage() {
-    for (const Page& p : Pages()) if (p.hardList) return p;
-    return Pages().back();
+const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, in the language it runs in
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    __try {
+        auto* t = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, uint32_t)>(kRvaGetTexts)(desk, nullptr, *reinterpret_cast<uint32_t*>(desk + 0x298)));
+        if (!t || id >= *reinterpret_cast<uint32_t*>(t + 0x38)) return nullptr;
+        return *reinterpret_cast<const std::wstring**>(t + 0x60) + id;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
-// The list's buttons: the categories, or the Hard chapters (v17: rows of their own, as New Game's chapters).
-int HubCount() { return g_hardOnly ? std::min(int(HardPage().rows.size()), kHardRows) : kAdvanced; }
-int List0() { return g_hardOnly ? kHard0 : kHub0; }
+
+// ---- v41: which levels the chapters are. Asked before New Game; chapter_levels 0 original, 1 Towers, 2 Remix, 3 Journeys. ----
+const wchar_t* SetName(int which) { return which == 1 ? L"Towers" : which == 3 ? L"Journeys" : which == 2 ? L"Remix" : L"Original"; }
+const wchar_t* SetInfo(int which) {
+    return which == 1 ? L"Open levels, built upwards." : which == 3 ? L"Narrow paths through forest, town and more."
+         : which == 2 ? L"The original levels, longer and harder." : L"The game's own levels.";
+}
+int SetRowOf(int which) { for (int i = 0; i < kSetRows; ++i) if (LevelSet(i) == which) return i; return 0; }
 
 bool Shows(int page) {   // a page with at least one row to show
     for (Row& r : Pages()[size_t(page)].rows) if (!r.visible || r.visible()) return true;
     return false;
 }
-// A chapter that isn't built yet says so in the help text (in the row it would run under the arrows).
-std::wstring HardHelp(const Row& r) {
-    if (!r.action) return r.help();   // v27: New / Remix
-    const std::wstring st = r.value();
-    return st == L"Ready" ? r.help() : L"This chapter: " + st + L".  The levels are built once, in the background.";
-}
 // The hints name the buttons of what was used last.
-enum class Hint { Chapters, List, First, Page, Pages };
+enum class Hint { Sets, List, First, Page, Pages };
 std::wstring HintText(bool pad, Hint h) {
     switch (h) {
-    case Hint::Chapters: return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
+    case Hint::Sets:     return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
     case Hint::List:     return pad ? L"A: open    B: back" : L"Enter: open    Esc: back";
     case Hint::First:    return pad ? L"B: close" : L"Esc: close";
     case Hint::Page:     return pad ? L"B: back" : L"Esc: back";
@@ -1025,7 +1013,8 @@ int PagesHere() {   // of this group, with something to show
     return n;
 }
 Hint HintNow() {
-    if (g_view == View::Hub) return g_hardOnly ? Hint::Chapters : Hint::List;
+    if (g_view == View::Sets) return Hint::Sets;
+    if (g_view == View::Hub) return Hint::List;
     return g_cat == kMainGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
 }
 
@@ -1035,29 +1024,28 @@ void SetNote() {
 }
 
 void Refresh() {
-    const bool hub = g_view == View::Hub;
+    const bool hub = g_view == View::Hub, sets = g_view == View::Sets;
     g_shown.clear();
+    g_buttons.clear();
     int rows = 0;
     std::vector<int> order;
-    if (hub) {
-        rows = HubCount();
+    for (int i = 0; i < kSetRows; ++i) {
+        ShowElem(kSet0 + i, sets);
+        if (sets) { SetText(kSet0 + i, SetName(LevelSet(i))); order.push_back(kSet0 + i); }
+    }
+    if (hub || sets) {
+        rows = hub ? kAdvanced : 0;
         for (int i = 0; i < kHubRows; ++i) {
-            const bool on = !g_hardOnly && i < rows;
-            ShowElem(kHub0 + i, on);
-            if (on) { SetText(kHub0 + i, Categories()[size_t(i)].name); order.push_back(kHub0 + i); }
-        }
-        for (int i = 0; i < kHardRows; ++i) {
-            const bool on = g_hardOnly && i < rows;
-            ShowElem(kHard0 + i, on);
-            if (on) { SetText(kHard0 + i, LabelOf(HardPage().rows[size_t(i)])); order.push_back(kHard0 + i); }
+            ShowElem(kHub0 + i, i < rows);
+            if (i < rows) { SetText(kHub0 + i, Categories()[size_t(i)].name); order.push_back(kHub0 + i); }
         }
         for (int r = 0; r < kNativeRows; ++r) { ShowElem(kLabel0 + r, false); ShowElem(kValue0 + r, false); }
-        SetText(g_hardOnly ? kTitleHard : kTitle, g_hardOnly ? L"Hard chapters" : L"Advanced");
+        SetText(sets ? kTitleSets : kTitle, sets ? L"Choose your levels" : L"Advanced");
     } else {
         for (int i = 0; i < kHubRows; ++i) ShowElem(kHub0 + i, false);
-        for (int i = 0; i < kHardRows; ++i) ShowElem(kHard0 + i, false);
         Page& page = Pages()[size_t(g_page)];
-        for (Row& r : page.rows) if (!r.visible || r.visible()) g_shown.push_back(&r);
+        for (Row& r : page.rows) if (!r.visible || r.visible()) (r.button ? g_buttons : g_shown).push_back(&r);
+        if (g_buttons.size() > size_t(kButtonRows)) g_buttons.resize(size_t(kButtonRows));
         rows = std::min(int(g_shown.size()), kNativeRows);
         // Pages of this category with something to show (LB / RB), and where this one is among them.
         int count = 0, mine = 0;
@@ -1078,15 +1066,23 @@ void Refresh() {
             order.push_back(kValue0 + r);
         }
     }
+    g_buttonSet = std::clamp(rows - kButtonAfter, 0, kButtonSets - 1);
+    for (int i = 0; i < kButtons; ++i) {
+        const int k = i % kButtonRows;
+        const bool here = i / kButtonRows == g_buttonSet, on = here && k < int(g_buttons.size());
+        ShowElem(kBtn0 + i, on);
+        ShowElem(kFrameBtn0 + i, here && k + 1 == int(g_buttons.size()));
+        if (on) { SetText(kBtn0 + i, LabelOf(*g_buttons[size_t(k)])); order.push_back(kBtn0 + i); }
+    }
     order.push_back(kBack);
-    const bool hard = hub && g_hardOnly;
-    ShowElem(kTitle, !hard);
-    ShowElem(kPages, !hub && PagesHere() > 1);
-    ShowElem(kTitleHard, hard);
-    ShowElem(kFrameHard, hard);
+    if (const std::wstring* s = GameString(sets ? kStrCancel : kStrConfirm)) SetText(kBack, *s);
+    ShowElem(kTitle, !sets);
+    ShowElem(kTitleSets, sets);
+    ShowElem(kFrameSets, sets);
+    ShowElem(kPages, g_view == View::Page && PagesHere() > 1);
     rows = std::max(rows, 1);
-    for (int n = 1; n <= kHubRows; ++n) ShowElem(kFrameHub1 + n - 1, hub && !hard && n == rows);
-    for (int n = 1; n <= kNativeRows; ++n) ShowElem(kFramePage1 + n - 1, !hub && n == rows);
+    for (int n = 1; n <= kHubRows; ++n) ShowElem(kFrameHub1 + n - 1, hub && n == rows);
+    for (int n = 1; n <= kNativeRows; ++n) ShowElem(kFramePage1 + n - 1, g_view == View::Page && n == rows);
     SetNote();
     ShowElem(kNote, true);
     WriteGrid(order);
@@ -1094,11 +1090,14 @@ void Refresh() {
 }
 
 std::wstring HelpText(int f) {
+    if (g_view == View::Sets) return f >= kSet0 && f < kSet0 + kSetRows ? SetInfo(LevelSet(f - kSet0)) : L"";
     if (g_view == View::Hub) {
-        const int i = f - List0();
-        const bool row = i >= 0 && i < HubCount();
-        if (g_hardOnly) return row ? HardHelp(HardPage().rows[size_t(i)]) : std::wstring(L"The five chapters, longer and harder, each with a look of its own.");
-        return row ? HubHelp(Categories()[size_t(i)]) : std::wstring(L"Every setting applies at once and is saved when you leave.");
+        const int i = f - kHub0;
+        return i >= 0 && i < kAdvanced ? HubHelp(Categories()[size_t(i)]) : std::wstring(L"Every setting applies at once and is saved when you leave.");
+    }
+    if (f >= kBtn0 && f < kBtn0 + kButtons) {
+        const size_t k = size_t((f - kBtn0) % kButtonRows);
+        return k < g_buttons.size() && g_buttons[k]->help ? g_buttons[k]->help() : std::wstring();
     }
     if (f >= kValue0 && f < kValue0 + kNativeRows && size_t(f - kValue0) < g_shown.size()) {
         const Row* r = g_shown[size_t(f - kValue0)];
@@ -1118,7 +1117,13 @@ void UpdateHelp() {
 void ShowHub(int focusRow) {
     g_view = View::Hub;
     Refresh();
-    g_lastFocus = List0() + std::clamp(focusRow, 0, HubCount() - 1);
+    g_lastFocus = kHub0 + std::clamp(focusRow, 0, kAdvanced - 1);
+    FocusElem(g_lastFocus);
+}
+void ShowSets() {   // v41: on the levels played last
+    g_view = View::Sets;
+    Refresh();
+    g_lastFocus = kSet0 + SetRowOf(Cfg().chapter_levels);
     FocusElem(g_lastFocus);
 }
 void ShowPage(int page, int focusRow = 0) {
@@ -1141,12 +1146,12 @@ void OpenGroup(int group) {
 void ShowFirst(const wchar_t* from = nullptr) {
     OpenGroup(kMainGroup);
     if (!from) return;
-    for (size_t i = 0; i < g_shown.size(); ++i) if (g_shown[i]->label == from) { g_lastFocus = kValue0 + int(i); FocusElem(g_lastFocus); }
+    for (size_t i = 0; i < g_buttons.size(); ++i) if (g_buttons[i]->label == from) { g_lastFocus = kBtn0 + g_buttonSet * kButtonRows + int(i); FocusElem(g_lastFocus); }
 }
 
 // LB / RB: the next page of this group with something to show, round and round.
 void ChangePage(int dir, bool arrows = false) {
-    if (g_hardOnly || g_view != View::Page || PagesHere() < 2) return;
+    if (g_view != View::Page || PagesHere() < 2) return;
     const std::vector<int>& pages = Categories()[size_t(g_cat)].pages;
     int at = std::max(0, IndexOf(pages, g_page));
     for (size_t guard = 0; guard < pages.size(); ++guard) {
@@ -1242,7 +1247,7 @@ bool Create() {
         MakePageArrows(static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(win + 0x50, nullptr, kPages)));
         // v17: the lists' arrows stand at the row's edges and point inwards, as on New Game's chapters (its
         // factory 0x448EC0 gives them mode 1; the plain factory's 0 puts the arrows tight around the text).
-        for (int i = 0; i < kHubRows + kHardRows; ++i)
+        for (int i = 0; i < kHubRows + kSetRows + kButtons; ++i)
             if (auto* b = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(win + 0x50, nullptr, kHub0 + i)))
                 *reinterpret_cast<int*>(b + 0x164) = 1;
         diagnostics::Logger::Instance().Log(LogLevel::Info, "menu", "Native window created (%d of %d value buttons)", found, kNativeRows);
@@ -1261,9 +1266,7 @@ void ApplyDisplayNow() {
     Log("Display settings changed: resetting the device through the game's own recovery");
 }
 
-// v17: New Game's own factory knows only its chapters (commands 0xC / 0xD), so our "Hard" row came out with
-// the arrows tight around the text. Same arrows as its neighbours (arrow mode 1).
-// v28: the same row chooses what the five chapters above it are: the game's own, the Hard ones or the Remixes.
+// ---- the game's own chapter and level windows -------------------------------------------------------
 void WinText(uint8_t* w, int idx, const std::wstring& s) {
     __try { Fn<void(__fastcall*)(void*, void*, int, const std::wstring*)>(kRvaElemText)(w + 0x50, nullptr, idx, &s); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -1276,20 +1279,6 @@ void WinElem(uint8_t* w, int idx, int visible, int enabled) {   // -1: leave it
 }
 void WinLocks(uint8_t* w) {
     __try { Fn<void(__fastcall*)(void*, void*)>(kRvaNewGameLocks)(w, nullptr); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-}
-const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, in the language it runs in
-    auto* desk = static_cast<uint8_t*>(game::Desk());
-    __try {
-        auto* t = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, uint32_t)>(kRvaGetTexts)(desk, nullptr, *reinterpret_cast<uint32_t*>(desk + 0x298)));
-        if (!t || id >= *reinterpret_cast<uint32_t*>(t + 0x38)) return nullptr;
-        return *reinterpret_cast<const std::wstring**>(t + 0x60) + id;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
-}
-
-std::wstring LevelsRow(int which) { return which == 1 ? L"Levels: Towers" : which == 3 ? L"Levels: Journeys" : which == 2 ? L"Levels: Remix" : L"Levels: Original"; }
-std::wstring LevelsInfo(int which) {   // v31: what that choice is
-    return which == 1 ? L"Open levels, built upwards." : which == 3 ? L"Narrow paths through forest, town and more."
-         : which == 2 ? L"The original levels, longer and harder." : L"The game's own levels.";
 }
 // v31: the small line under a level: its name where it has one of its own, and the best rank in the mode that is on.
 std::wstring LevelInfo(const std::wstring& name, int rank) {
@@ -1318,32 +1307,63 @@ std::wstring ChapterRow(int id) {
     return rc::HardChapterName(id) + (s == L"Ready" ? L"" : soon ? L" (wait)" : L" (failed)");
 }
 
-uint8_t* g_newGame = nullptr;   // the chapter window while it shows
-bool g_rowsWork = false;        // its rows are ours to name
+// The game's chapter window, if it is the one we know, with our name in its list.
+uint8_t* ChapterWindow() {
+    void* w = nullptr;
+    uint32_t vt = 0, names = 0;
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    if (!desk || !game::ReadPtr(desk + kDeskNewGame, w) || !w) return nullptr;
+    auto* p = static_cast<uint8_t*>(w);
+    if (!game::ReadU32(p, vt) || vt != uint32_t(reinterpret_cast<uintptr_t>(game::Rva(kRvaNewGameVtbl)))) return nullptr;
+    return game::ReadU32(p + 0x50, names) && names == uint32_t(kNewGameClassicBox + 1) ? p : nullptr;
+}
+int Submenu() { uint32_t s = 6; return game::Desk() && game::ReadU32(static_cast<uint8_t*>(game::Desk()) + kDeskSubmenu, s) ? int(s) : 6; }
+bool ElemEnabled(uint8_t* w, int idx) {
+    __try {
+        auto* e = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(w + 0x50, nullptr, idx));
+        return e && !(*reinterpret_cast<uint32_t*>(e + 4) & 0x40u);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Numbers a game window's focus steps: the elements in `order` from top to bottom, everything else out.
+void WinGrid(uint8_t* w, const std::vector<int>& order, bool first) {
+    const int* list = order.data();
+    const int count = int(order.size());
+    __try {
+        const int n = std::min(*reinterpret_cast<int*>(w + 0x50), 64);
+        auto** all = *reinterpret_cast<uint8_t***>(w + 0x50 + 0x14);
+        for (int i = 0; i < n; ++i) {
+            if (!all[i]) continue;
+            uint32_t pos = grid::kNone;
+            for (int k = 0; k < count; ++k) if (list[k] == i) pos = grid::Pos(k);
+            *reinterpret_cast<uint32_t*>(all[i] + 0x14) = pos;
+        }
+        if (first) *reinterpret_cast<uint32_t*>(w + 0x70) = grid::Pos(0);   // the desktop takes it over when the window shows
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 
 uint8_t* LevelWindow(uint8_t* w) {   // the chapter window's own "which level" window, while it shows
     auto* p = *reinterpret_cast<uint8_t**>(w + 0x78);
     return p && !(*reinterpret_cast<uint32_t*>(p + 4) & 1) ? p : nullptr;
 }
 
-void DressChapters(uint8_t* w) {
+// Names the five chapters after the chosen set. now: at once, also while the window is hidden; first: with the focus on the first chapter.
+void DressChapters(bool now = false, bool first = false) {
     static int last = -1;
     static double at = 0;
-    static std::wstring shown[7];
-    const bool visible = w && !(*reinterpret_cast<uint32_t*>(w + 4) & 1);
-    if (!visible) { g_newGame = nullptr; last = -1; return; }
-    g_newGame = w;
-    g_rowsWork = true;
-    uint8_t* pick = LevelWindow(w);
-    if (pick) { last = -1; return; }   // the level window is in front: the chapters are locked behind it
-    const int which = Cfg().chapter_levels;
-    const bool fresh = last != which;
+    static std::wstring shown[6];
+    uint8_t* w = ChapterWindow();
+    if (!w || (!now && ((*reinterpret_cast<uint32_t*>(w + 4) & 1) || LevelWindow(w)))) { last = -1; return; }   // behind the level window they are locked
+    const int which = std::clamp(Cfg().chapter_levels, 0, 3);
+    const bool fresh = now || last != which;
     if (!fresh && Now() - at < 0.25) return;
     at = Now();
     auto put = [&](int slot, int idx, const std::wstring& s) { if (fresh || shown[slot] != s) { shown[slot] = s; WinText(w, idx, s); } };
-    put(5, kNewGameOurRow, LevelsRow(which));
-    SkipInGrid(w, kNewGameInfo, 1);
-    put(6, kNewGameInfo, LevelsInfo(which));
+    if (which) put(5, kNewGameTitle, SetName(which));
+    else if (const std::wstring* s = GameString(kStrNewGame)) put(5, kNewGameTitle, *s);
+    WinElem(w, kNewGameClassic, !which, !which);   // Classic Mode plays the original levels
+    WinElem(w, kNewGameClassicBox, !which, -1);
+    if (!which && fresh) WinLocks(w);
+    std::vector<int> order;
     for (int i = 0; i < 5; ++i) {
         if (which) {
             const int id = gameplay::random_chapter::HardId(i + 1);
@@ -1351,10 +1371,15 @@ void DressChapters(uint8_t* w) {
             WinElem(w, kNewGameLock0 + i, id ? 0 : 1, -1);
             WinElem(w, kNewGameChapter0 + i, -1, id ? 1 : 0);
         } else if (fresh) {
-            if (const std::wstring* s = GameString(uint32_t(6 + i))) put(i, kNewGameChapter0 + i, *s);
+            if (const std::wstring* s = GameString(kStrChapter1 + uint32_t(i))) put(i, kNewGameChapter0 + i, *s);
         }
+        if (fresh && ElemEnabled(w, kNewGameChapter0 + i)) order.push_back(kNewGameChapter0 + i);
     }
-    if (!which && fresh) WinLocks(w);
+    if (fresh) {
+        if (!which) order.push_back(kNewGameClassic);
+        order.push_back(kNewGameBack);
+        WinGrid(w, order, first);
+    }
     last = which;
 }
 
@@ -1462,7 +1487,7 @@ bool __fastcall HookNewGameCmd(void* win, void* edx, int a, int cmd, int param) 
     auto* w = static_cast<uint8_t*>(win);
     if (cmd == 0x0C) {
         g_pickHard = 0;
-        if (Cfg().chapter_levels && !rc::RandomEnabled() && param >= 0 && param < 5) {
+        if (Cfg().chapter_levels && param >= 0 && param < 5) {
             const int id = rc::HardId(param + 1);
             if (!id) { PlayMenuSound(4); return true; }
             if (rc::HardStatus(id) != L"Ready") {   // says why, and has it built next
@@ -1488,61 +1513,17 @@ bool __fastcall HookNewGameCmd(void* win, void* edx, int a, int cmd, int param) 
         if (!rc::StartHard(id)) { PlayMenuSound(4); return true; }
         Log("Starting %s", (rc::IdText(id) + ", level " + std::to_string(param + 1)).c_str());
     }
-    return g_realNewGameCmd(win, edx, a, cmd, param);
-}
-
-uint8_t* FixChapterRowArrows() {
-    auto* desk = static_cast<uint8_t*>(game::Desk());
-    if (!desk) return nullptr;
-    static bool logged = false;
-    __try {
-        auto* head = *reinterpret_cast<uint8_t**>(desk + 0x1C);
-        if (!head) return nullptr;
-        int guard = 0;
-        for (auto* n = *reinterpret_cast<uint8_t**>(head); n && n != head && guard < 64; n = *reinterpret_cast<uint8_t**>(n), ++guard) {
-            auto* w = *reinterpret_cast<uint8_t**>(n + 8);
-            if (!w || *reinterpret_cast<void**>(w) != game::Rva(kRvaNewGameVtbl)) continue;
-            auto* b = static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(w + 0x50, nullptr, kNewGameOurRow));
-            if (!b || *reinterpret_cast<void**>(b) != game::Rva(kRvaButtonVtbl) || *reinterpret_cast<int*>(b + 0x108) != kCmdRandomChapter) return nullptr;
-            if (*reinterpret_cast<int*>(b + 0x164) == 0) {
-                *reinterpret_cast<int*>(b + 0x164) = 1;
-                if (!logged) { logged = true; Log("The chapter select's extra row has the chapters' arrows"); }
-            }
-            return w;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    return nullptr;
-}
-
-// v12.1: the Hard list hides the chapter select behind it (the desktop's child list at +0x1C:
-// std::list nodes, window at +8; visible = flags +4 bit 0 clear) and shows it again on close.
-void HideOtherWindows() {
-    g_hidden.clear();
-    auto* desk = static_cast<uint8_t*>(game::Desk());
-    if (!desk) return;
-    auto setVisible = Fn<void(__fastcall*)(void*, void*, int)>(kRvaSetVisible);
-    __try {
-        auto* head = *reinterpret_cast<uint8_t**>(desk + 0x1C);
-        int guard = 0;
-        for (auto* n = *reinterpret_cast<uint8_t**>(head); n && n != head && guard < 64; n = *reinterpret_cast<uint8_t**>(n), ++guard) {
-            auto* w = *reinterpret_cast<uint8_t**>(n + 8);
-            if (!w || w == g_win || (*reinterpret_cast<uint32_t*>(w + 4) & 1)) continue;
-            g_hidden.push_back(w);
-        }
-        for (void* w : g_hidden) setVisible(w, nullptr, 0);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { g_hidden.clear(); }
-}
-void ShowOtherWindows() {
-    auto setVisible = Fn<void(__fastcall*)(void*, void*, int)>(kRvaSetVisible);
-    for (void* w : g_hidden) { __try { setVisible(w, nullptr, 1); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
-    g_hidden.clear();
+    const bool levels = cmd == kCmdBack && LevelWindow(w);
+    const bool r = g_realNewGameCmd(win, edx, a, cmd, param);
+    if (levels) DressChapters(true);   // the chapters are in front again, with the savegame's locks: ours at once
+    return r;
 }
 
 void Close(bool save) {
     if (!g_open) return;
     g_open = false;
+    const bool options = g_view != View::Sets;
     SetWindowVisible(false);
-    ShowOtherWindows();
     SetGameMenusEnabled(true);
     PlayMenuSound(0);
     ApplyDisplayNow();
@@ -1551,32 +1532,47 @@ void Close(bool save) {
     if (save) core::PluginMain::Instance().SaveConfig();
     g_holdKeys.Begin(Now());   // the closing Esc / B must not reach the game
     g_holdPad.Begin(Now());
-    Log("Mod Options closed (%s menu), settings saved", g_fromPause ? "pause" : "main");
+    if (options) Log("Mod Options closed (%s menu), settings saved", g_fromPause ? "pause" : "main");
 }
 
-bool Open(bool fromPause) {
+bool Open(bool fromPause, bool sets = false) {   // sets: "Choose your levels" instead of Mod Options
     if (!g_tried) { g_tried = true; if (!Create()) { g_available = false; return false; } }
     if (!g_win) return false;
     if (g_open) return true;
     g_fromPause = fromPause;
-    g_hardOnly = false;
     SetGameMenusEnabled(false);
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
     g_openedAt = Now();
+    if (sets) {
+        ShowSets();
+        Log("Choose your levels");
+        return true;
+    }
     PresetsBegin();
     ShowFirst();
     PlayMenuSound(0);
     Log("Mod Options opened from the %s menu", fromPause ? "pause" : "main");
     return true;
 }
+// v41: a set was chosen: the game's own New Game window opens with its chapters.
+void PickSet(int row) {
+    UseLevels(LevelSet(row));
+    Close(false);
+    core::PluginMain::Instance().SaveConfig();
+    Log("Levels: %s", Cfg().chapter_levels == 1 ? "Towers" : Cfg().chapter_levels == 3 ? "Journeys" : Cfg().chapter_levels == 2 ? "Remix" : "Original");
+    DressChapters(true, true);   // before it shows: the focus is taken over then
+    if (!GameCommand(kCmdNewGame, 0)) return;
+    DressChapters(true);         // and after: showing it sets the savegame's locks
+    g_fromSets = true;
+}
+void BackToSets() { g_fromSets = false; Open(false, true); }
 
 bool RowCommand(int cmd) {
     const int r = (cmd - kCmdRow) / 2, dir = (cmd - kCmdRow) % 2 ? 1 : -1;
     if (g_view != View::Page) return true;
     if (size_t(r) < g_shown.size()) {
         Row* row = g_shown[size_t(r)];
-        if (row->open) { const auto open = row->open; open(); PlayMenuSound(0); return true; }   // v40
         if (row->action) {
             Close(true);
             row->step(dir);
@@ -1596,10 +1592,20 @@ bool RowCommand(int cmd) {
     return true;
 }
 
+bool ButtonCommand(int i) {   // v41
+    if (g_view != View::Page || i / kButtonRows != g_buttonSet || size_t(i % kButtonRows) >= g_buttons.size()) return true;
+    Row* row = g_buttons[size_t(i % kButtonRows)];
+    if (row->open) { row->open(); PlayMenuSound(0); return true; }
+    Close(true);
+    row->step(1);
+    return true;
+}
+
 // Back / B / Esc, v40: always one step: a page to the list under Advanced, that list and Co-op to the first page.
-// The first page, and the Hard chapters opened by the chapter select, close.
+// The first page and the choice of levels close.
 void GoBack() {
-    if (g_hardOnly || (g_view == View::Page && g_cat == kMainGroup)) { Close(true); return; }
+    if (g_view == View::Sets) { Close(false); return; }
+    if (g_view == View::Page && g_cat == kMainGroup) { Close(true); return; }
     if (g_view == View::Hub) ShowFirst(L"Advanced");
     else if (g_cat == kCoopGroup) ShowFirst(L"Co-op");
     else ShowHub(g_cat);
@@ -1607,21 +1613,8 @@ void GoBack() {
 }
 
 bool HubCommand(int i) {
+    if (g_view == View::Sets) { if (i >= 0 && i < kSetRows) PickSet(i); return true; }
     if (g_view != View::Hub) return true;
-    if (g_hardOnly) {   // a Hard chapter picked: the window closes, the chapter starts
-        if (size_t(i) >= HardPage().rows.size()) return true;
-        Row r = HardPage().rows[size_t(i)];
-        if (!r.action) {   // v27: the New / Remix switch stays in the list
-            r.step(1);
-            Log("Hard %s", Cfg().hard_new ? "levels: New" : "levels: Remix");
-            Refresh();
-            PlayMenuSound(3);
-            return true;
-        }
-        Close(true);
-        r.step(1);
-        return true;
-    }
     if (i < 0 || i >= kAdvanced) return true;
     OpenGroup(i);
     PlayMenuSound(0);
@@ -1635,56 +1628,24 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         if (cmd >= kCmdRow && cmd < kCmdRow + 2 * kNativeRows) return RowCommand(cmd);
         if (cmd == kCmdPage || cmd == kCmdPage + 1) { ChangePage(cmd == kCmdPage ? -1 : 1, true); return true; }
         if (cmd >= kCmdHub && cmd < kCmdHub + kHubRows) return HubCommand(cmd - kCmdHub);
+        if (cmd >= kCmdButton && cmd < kCmdButton + kButtons) return ButtonCommand(cmd - kCmdButton);
     }
     if (cmd == kCmdModOptionsMain || cmd == kCmdModOptionsPause) {
         if (g_available) Open(cmd == kCmdModOptionsPause);
         return true;
     }
-    if (g_newGame && g_rowsWork && !gameplay::random_chapter::RandomEnabled()) {   // v28: the chapter selection itself
-        auto& c = Cfg();
-        if (cmd == kCmdRandomChapter) {
-            static constexpr int kNext[] = { 1, 3, 0, 2 };   // Original, Towers, Journeys, Remix
-            c.chapter_levels = kNext[std::clamp(c.chapter_levels, 0, 3)];
-            if (c.chapter_levels) c.hard_new = c.chapter_levels != 2;
-            DressChapters(g_newGame);
-            PlayMenuSound(3);
-            core::PluginMain::Instance().SaveConfig();
-            Log("Chapter selection: %s levels", c.chapter_levels == 1 ? "Towers" : c.chapter_levels == 3 ? "Journeys" : c.chapter_levels == 2 ? "Remix" : "original");
-            return true;
-        }
+    // v41: Start Game asks which levels first, and the chapters' Cancel comes back to that.
+    if (cmd == kCmdNewGame) {
+        g_fromSets = false;
+        if (g_available && g_realNewGameCmd && ChapterWindow() && gameplay::random_chapter::HaveChapters() && Open(false, true)) return true;
+        Cfg().chapter_levels = 0;   // nothing to choose from: the original levels, as ever
+        DressChapters(true, true);
     }
-    if (cmd == kCmdRandomChapter && !gameplay::random_chapter::RandomEnabled()) {
-        // v10: the "Hard" row: the Hard chapters page of the mod's window, over the chapter select.
-        g_hardDesk = desk;
-        g_hardArg = a;
-        if (g_available && Open(false)) {
-            g_hardOnly = true;
-            HideOtherWindows();
-            ShowHub(0);
-            Log("Hard chapters opened from the chapter select");
-        }
-        return true;
-    }
-    if (cmd == kCmdRandomChapter) {
-        // v9: the chapter's files in place first, then episode 6 exactly like the game's chapter buttons.
-        if (!gameplay::random_chapter::Start()) { PlayMenuSound(4); return true; }
-        Log("Starting the Random chapter (episode 6)");
-        return g_realCmd(desk, edx, a, 0x0C, gameplay::random_chapter::kEpisode - 1);
-    }
-    return g_realCmd(desk, edx, a, cmd, param);
-}
-
-// v10: a Hard chapter picked (the window has closed): its files in place, then episode 6 exactly like the
-// game's chapter buttons.
-void StartHardChapter(int c) {
-    if (!gameplay::random_chapter::StartHard(c)) { PlayMenuSound(4); return; }
-    char what[48];
-    std::snprintf(what, sizeof what, "Starting Hard chapter %d (episode 6)", c);
-    Log("%s", what);
-    void* desk = g_hardDesk ? g_hardDesk : game::Desk();
-    if (!g_realCmd || !desk) return;
-    __try { g_realCmd(desk, nullptr, g_hardArg, 0x0C, gameplay::random_chapter::kEpisode - 1); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { Log("starting the Hard chapter faulted"); }
+    if (cmd == kCmdChapter || cmd == kCmdClassic || cmd == kCmdPlayLevel) g_fromSets = false;
+    const bool chapters = cmd == kCmdBack && g_fromSets && Submenu() == 1;
+    const bool r = g_realCmd(desk, edx, a, cmd, param);
+    if (chapters) BackToSets();
+    return r;
 }
 
 // Keyboard / controller focus. A menu window only lets focus visit the elements named in its name table
@@ -1696,7 +1657,7 @@ void AddButtonToFocusOrder() {
     static const std::vector<Site> sites = {
         { 0x4255F, 0x42564, 0x38C6D0, 7, "main", { "ModOptions" } },             // window ctor of template 1 (MainMenu)
         { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause", { "ModOptions" } },            // template 2 (IngameMenu)
-        { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", { "RandomChapter", "LevelsInfo" } },      // template 4 (NewGame), v9, v31
+        { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", { "FrameClassic" } },       // template 4 (NewGame), v41
         { 0x2ADDA, 0x2ADDF, 0x38C3D4, 11, "level", { "LevelInfo0", "LevelInfo1", "LevelInfo2", "LevelInfo3" } },   // template 20, v31
     };
     static const char* lists[4][16];
@@ -1807,6 +1768,7 @@ int g_padAt = -1, g_padStage = 0, g_padBad = 0;
 double g_padSince = 0;
 std::atomic<int> g_testPad{ -1 };   // -1 = not running, else the buttons held
 
+bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param);
 void BuildPadTest() {
     g_pads.clear();
     g_padBad = 0;
@@ -1816,6 +1778,10 @@ void BuildPadTest() {
     auto at = [](int elem) { return [elem] { return FocusedElem() == elem; }; };
     const int hub = kAdvanced;
     add(XINPUT_GAMEPAD_DPAD_DOWN, "first page: down", at(kValue0 + 1), L"", [] { ShowFirst(); });
+    add(XINPUT_GAMEPAD_DPAD_DOWN, "first page: down from the settings to the buttons", [] { return FocusedElem() == kBtn0 + g_buttonSet * kButtonRows; }, L"pad-first",
+        [] { FocusElem(kValue0 + int(g_shown.size()) - 1); });
+    add(XINPUT_GAMEPAD_DPAD_UP, "first page: up from OK to the last button", [] { return FocusedElem() == kBtn0 + g_buttonSet * kButtonRows + int(g_buttons.size()) - 1; }, L"",
+        [] { FocusElem(kBack); });
     add(XINPUT_GAMEPAD_A, "first page: A on Advanced opens the list", [] { return g_view == View::Hub; }, L"", [] { ShowFirst(L"Advanced"); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + 1), L"", [] { ShowHub(0); });
     for (int i = 2; i < hub; ++i) add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + i));
@@ -1836,8 +1802,22 @@ void BuildPadTest() {
     add(XINPUT_GAMEPAD_DPAD_LEFT, "arrows: left turns it back", [] { return g_page == turned && FocusedElem() == kPages; });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "arrows: down to the first row", at(kValue0));
     add(XINPUT_GAMEPAD_B, "page: B, back to the list", [] { return g_view == View::Hub && g_open; });
-    add(XINPUT_GAMEPAD_B, "list: B, back to the first page on Advanced", [] { return g_open && g_view == View::Page && g_cat == kMainGroup && FocusedElem() > kValue0; });
+    add(XINPUT_GAMEPAD_B, "list: B, back to the first page on Advanced", [] { return g_open && g_view == View::Page && g_cat == kMainGroup && FocusedElem() >= kBtn0; });
     add(XINPUT_GAMEPAD_A, "first page: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
+    // v41: Start Game, the choice of levels, the chapters, and back out.
+    static int levels = 0;
+    add(XINPUT_GAMEPAD_DPAD_DOWN, "choose your levels: down", at(kSet0 + 1), L"pad-levels", [] {
+        levels = Cfg().chapter_levels;
+        UseLevels(0);
+        HookDeskCommand(game::Desk(), nullptr, 0, kCmdNewGame, 0);
+    });
+    add(XINPUT_GAMEPAD_A, "choose your levels: A opens the chapters", [] { return !g_open && Submenu() == 1 && Cfg().chapter_levels == LevelSet(1); }, L"pad-chapters");
+    add(XINPUT_GAMEPAD_B, "chapters: B, back to the choice", [] { return g_open && g_view == View::Sets && FocusedElem() == kSet0 + 1; });
+    add(XINPUT_GAMEPAD_B, "choose your levels: B closes", [] {
+        UseLevels(levels);
+        core::PluginMain::Instance().SaveConfig();
+        return !g_open && Submenu() == 6;
+    });
 }
 
 // True while it runs. One step: set up, hold the button 0.12 s, let go, look 0.35 s later.
@@ -1915,7 +1895,8 @@ void RunTour() {
         } else {
             g_cat = s.cat;
             ShowPage(s.page);
-            FocusElem(kValue0 + s.row);
+            const size_t at = size_t(s.row + (PagesHere() > 1 ? 1 : 0));   // the page arrows are the first step
+            if (at < g_order.size()) FocusElem(g_order[at]);
         }
         g_helpFor = -2;
         g_tourWait = 8;   // frames for the texts and help to settle
@@ -1987,6 +1968,7 @@ bool RequestRestartLevel() {
 
 bool StartLevel(int episode, int level) {
     if (!g_realCmd || !game::Desk() || episode < 1 || episode > 255 || level < 1 || level > 255) return false;
+    g_fromSets = false;
     __try { g_realCmd(game::Desk(), nullptr, 0, 0x0E, (episode << 8) | level); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1994,15 +1976,19 @@ bool StartLevel(int episode, int level) {
 void OnFrame() {
     // v11: a live page (Co-op) shows changes as they happen.
     static double lastLive = 0;
-    if (g_open && (g_hardOnly || (g_view == View::Page && Pages()[size_t(g_page)].live)) && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
+    if (g_open && g_view == View::Sets && game::InLevel()) Close(false);   // v41: a co-op partner started a level
+    if (g_open && g_view == View::Page && Pages()[size_t(g_page)].live && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
     if (g_open) {
         TrackInput();
         if (g_usingPad != g_notePad) SetNote();
         UpdateHelp();
     } else if (g_available && !game::InLevel()) {
-        DressChapters(FixChapterRowArrows());
-    } else {
-        g_newGame = nullptr;
+        DressChapters();
+        // The chapters closed without their Cancel command: the same step back.
+        static int was = 6;
+        const int now = Submenu();
+        if (g_fromSets && was == 1 && now == 6 && game::WindowVisible(game::kDeskMainMenu)) BackToSets();
+        was = now;
     }
     NameLevel();   // v40
     static bool wasBack = false;
@@ -2035,13 +2021,19 @@ void OnFrame() {
     RunTour();
 }
 
+int LevelSet(int row) { static constexpr int k[kSetRows] = { 0, 1, 3, 2 }; return k[std::clamp(row, 0, kSetRows - 1)]; }   // Original, Towers, Journeys, Remix
+void UseLevels(int which) {
+    Cfg().chapter_levels = which;
+    if (which) Cfg().hard_new = which != 2;
+}
+
 std::vector<MenuText> AllTexts() {
     std::vector<MenuText> out;
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });
-    out.push_back({ MenuText::Title, L"Hard chapters" });
+    out.push_back({ MenuText::Title, L"Choose your levels" });
     out.push_back({ MenuText::Title, L"Advanced" });
-    for (int i = 0; i < 4; ++i) { out.push_back({ MenuText::List, LevelsRow(i) }); out.push_back({ MenuText::Line, LevelsInfo(i) }); }
+    for (int i = 0; i < kSetRows; ++i) { out.push_back({ MenuText::List, SetName(i) }); out.push_back({ MenuText::Title, SetName(i) }); out.push_back({ MenuText::Help, SetInfo(i) }); }
     out.push_back({ MenuText::List, ChapterRow(0) });
     for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {
         if (!scit::random::HardExists(id)) continue;
@@ -2077,30 +2069,21 @@ std::vector<MenuText> AllTexts() {
             out.push_back({ MenuText::Title, PageTitle(c, Pages()[size_t(pi)], 2, int(c.pages.size())) });
     }
     for (bool pad : { false, true })
-        for (Hint h : { Hint::Chapters, Hint::List, Hint::First, Hint::Page, Hint::Pages }) out.push_back({ MenuText::Note, HintText(pad, h) });
+        for (Hint h : { Hint::Sets, Hint::List, Hint::First, Hint::Page, Hint::Pages }) out.push_back({ MenuText::Note, HintText(pad, h) });
     out.push_back({ MenuText::Value, L"Paused in co-op" });   // v38
     out.push_back({ MenuText::Help, L"Playing together, creatures keep to their original paths." });
     out.push_back({ MenuText::Help, L"Paused while you play together: it is Present Hunt for both of you." });
     for (Page& p : Pages()) {
-        if (p.live && !p.hardList && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
+        if (p.live && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
-            if (p.hardList) {
-                for (bool fresh : { true, false }) {
-                    Cfg().hard_new = fresh;
-                    out.push_back({ MenuText::List, LabelOf(r) });
-                    out.push_back({ MenuText::Help, r.help() });
-                    out.push_back({ MenuText::Help, HardHelp(r) });
-                }
-                Cfg() = saved;
-                continue;
-            }
+            if (r.button) { out.push_back({ MenuText::List, LabelOf(r) }); out.push_back({ MenuText::Help, r.help() }); continue; }
             out.push_back({ MenuText::Label, LabelOf(r) });
             for (int mode : { 0, 1, 4, 5 }) {   // the mode changes some rows
             Cfg().game_mode = mode;
             for (int i = 0; i < 24; ++i) {
                 out.push_back({ MenuText::Value, r.value() });
                 if (r.help) out.push_back({ MenuText::Help, r.help() });
-                if (r.action || r.open) break;
+                if (r.action) break;
                 r.step(i < 12 ? 1 : -1);
             }
             }
@@ -2115,7 +2098,7 @@ std::vector<MenuPlace> Outline() {
     for (const Category& k : Categories())
         for (int pi : k.pages) {
             MenuPlace m{ k.name, Pages()[size_t(pi)].name, {}, 0 };
-            for (const Row& r : Pages()[size_t(pi)].rows) { m.rows.push_back(r.label); m.shown += !r.visible || r.visible() ? 1 : 0; }
+            for (const Row& r : Pages()[size_t(pi)].rows) { m.rows.push_back(r.label); m.buttons += r.button ? 1 : 0; m.shown += !r.visible || r.visible() ? 1 : 0; }
             out.push_back(std::move(m));
         }
     return out;

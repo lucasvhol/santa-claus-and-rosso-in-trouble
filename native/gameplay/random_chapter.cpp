@@ -499,7 +499,10 @@ bool Start() {
     return false;
 }
 
-bool RandomEnabled() { return kRandomEnabled; }
+bool HaveChapters() {
+    for (int c : HardIds()) if (g_hardReady[c]) return true;
+    return !g_noBuilder;
+}
 
 bool StartHard(int c) {
     if (!scit::random::HardExists(c)) return false;
@@ -532,7 +535,6 @@ std::wstring HardStatus(int c) {
 }
 
 std::wstring HardThemeName(int c) { return scit::random::Theme(c, GameDir()).name; }
-std::wstring HardThemeBlurb(int c) { return scit::random::Theme(c, GameDir()).blurb; }
 
 std::string IdText(int id) { return HardName(id); }
 

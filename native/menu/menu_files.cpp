@@ -39,8 +39,7 @@ const struct { const char* code; const char16_t* text; } kLabels[] = {
     { "ukr", u"Налаштування мода" },
 };
 
-// Name of the sixth chapter-select row (string id kRandomNameId, empty in the game): v9 "Random",
-// v10 "Hard" (the Hard chapters; Random is off).
+// What the game itself calls chapter 6 (string id kRandomNameId, empty in the game).
 const struct { const char* code; const char16_t* text; } kRandomLabels[] = {
     { "eng", u"Hard" },        { "ger", u"Schwer" },      { "fre", u"Difficile" },
     { "ita", u"Difficile" },   { "spa", u"Difícil" },     { "por", u"Difícil" },
@@ -239,10 +238,10 @@ std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16
 }
 
 // "ModOptions" (v12): the hub, the pages and the Hard list in one window, built from the game's own widgets so
-// the mod knows every element's index by name: FrameHub1..8, FramePage1..8, FrameHard, Title, TitleHard,
-// Label0..7, Value0..7, Hub0..7, Hard0..5, Help, Note, Back, Pages (see native_menu.cpp). Layout in the game's
+// the mod knows every element's index by name: FrameHub1..8, FramePage1..8, FrameSets, FrameBtn<set><n>, Title, TitleSets,
+// Label0..7, Value0..7, Hub0..7, Set0..3, Btn0..5, Help, Note, Back, Pages (see native_menu.cpp). Layout in the game's
 // 1024 x 700 menu space, inside the parchment of FrameTemplateDefault (64..960 x 66..638).
-// v17: one help line at a fixed place above OK; the Hard list stands exactly where New Game's chapters do.
+// v17: one help line at a fixed place above OK. v41: the choice of levels stands exactly where New Game's chapters do.
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     std::string els;
     int count = 0;
@@ -252,12 +251,16 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
         add(FrameElement("FrameHub" + std::to_string(n), 184, 136, 656, uint16_t(16 + 44 * n)));   // like the chapter list (v13: 44 apart, as the pages)
     for (int n = 1; n <= kNativeRows; ++n)
         add(FrameElement("FramePage" + std::to_string(n), 84, 136, 856, uint16_t(16 + 44 * n)));
-    // New Game's own places (PatchChapterSelect): title 106, rows from 172 every 48, the frame 8 around them.
-    add(FrameElement("FrameHard", 184, 164, 656, uint16_t(12 + 48 * kHardRows)));
+    // New Game's own places: title 106, rows from 176 every 52, the frame 8 around them.
+    add(FrameElement("FrameSets", 184, 168, 656, uint16_t(8 + 52 * kSetRows)));
+    // v41: the buttons' box, 16 below the settings' box.
+    for (int s = 0; s < kButtonSets; ++s)
+        for (int n = 1; n <= kButtonRows; ++n)
+            add(FrameElement("FrameBtn" + std::to_string(s) + std::to_string(n), 84, uint16_t(168 + 44 * (kButtonAfter + s)), 856, uint16_t(16 + 44 * n)));
     add(Element(2, 0x00, 5, 1, 3, "Title", 192, 88, 640, 44, textId, 0, 0xFFFFFFFF, 0));
     // v36: the page arrows: a selector without a text around the title, its arrows just outside the title's box.
     add(Element(2, 0x10, 9, 3, 3, "Pages", 148, 88, 728, 44, textId, uint32_t(kCmdPage), 1, 0));
-    add(Element(2, 0x00, 5, 1, 3, "TitleHard", 192, 106, 640, 54, textId, 0, 0xFFFFFFFF, 0));
+    add(Element(2, 0x00, 5, 1, 3, "TitleSets", 192, 106, 640, 54, textId, 0, 0xFFFFFFFF, 0));
     for (int i = 0; i < kNativeRows; ++i)
         add(Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 110, uint16_t(148 + 44 * i), kLabelW, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1)));
     for (int i = 0; i < kNativeRows; ++i)
@@ -266,9 +269,12 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     for (int i = 0; i < kHubRows; ++i)   // the chapter select's Episode buttons: 640 wide (v13: 44 apart, 8 of them fit)
         add(Element(2, 0x10, 9, 3, 3, "Hub" + std::to_string(i), 192, uint16_t(144 + 44 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
-    for (int i = 0; i < kHardRows; ++i)
-        add(Element(2, 0x10, 9, 3, 3, "Hard" + std::to_string(i), 192, uint16_t(172 + 48 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
+    for (int i = 0; i < kSetRows; ++i)
+        add(Element(2, 0x10, 9, 3, 3, "Set" + std::to_string(i), 192, uint16_t(176 + 52 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
+    for (int i = 0; i < kButtonSets * kButtonRows; ++i)
+        add(Element(2, 0x10, 9, 3, 3, "Btn" + std::to_string(i), 192, uint16_t(176 + 44 * (kButtonAfter + i / kButtonRows + i % kButtonRows)), 640, 44, textId,
+                    uint32_t(kCmdButton + i), 1, uint32_t(i)));
     // The Help screen's text, centred between the tallest frame (ends at 504) and OK.
     add(Element(2, 0x01, 10, 1, 3, "Help", 104, kHelpY, kHelpW, 52, textId, 0, 0xFFFFFFFF, 0));
     // Button hints in the row labels' font, small, left of OK.
@@ -311,13 +317,12 @@ bool WriteWholeFileAtomic(const std::wstring& path, const std::string& data) {
     return true;
 }
 
-// ---- chapter select: a sixth row "Random" (v9) ------------------------------------------------------
+// ---- chapter select ---------------------------------------------------------------------------------
 // NewGame (template 4): Episode buttons (cmd 0xC, user 0..4) at y 176 + 52 i inside Frame (168, h 268),
 // EpisodeLock icons 24 above their button, then Frame (452, h 68) around ClassicMode (464), Back at 549.
-// The frame template's bottom border starts at 600, so the six rows go 48 apart instead of 52 and Back
-// stays where it is. The new button is a plain button with its own name (the game builds its Episode
-// class only for cmd 0xC / 0xD), so the game's lock loop (0x448FA0) never touches it; native_menu.cpp
-// adds the name to the window's focus order. (From the earlier santa-patcher project, menupatch.cpp.)
+// v41: which levels these are is asked before it opens, so nothing is added or moved any more. Only the box around
+// Classic Mode gets a name of its own, to be hidden with it: Classic Mode plays the original levels.
+constexpr const char* kClassicBox = "FrameClassic";
 struct Elem { std::string name; size_t begin = 0, after = 0, end = 0; };
 
 bool WalkWindowElements(const std::string& s, size_t countPos, std::vector<Elem>& out) {
@@ -345,45 +350,15 @@ bool PatchChapterSelect(std::string& cui, std::string& note) {
     const size_t w = FindWindow(cui, "NewGame");
     std::vector<Elem> els;
     if (w == std::string::npos || !WalkWindowElements(cui, w, els)) { note = "NewGame window not found"; return false; }
-    const Elem* episode[5] = {};
-    const Elem* lock[5] = {};
-    std::vector<const Elem*> frames;
-    const Elem* classic = nullptr;
+    int episodes = 0;
+    const Elem* box = nullptr;
     for (auto& e : els) {
-        const uint32_t user = U32(cui, e.after + 26);
-        if (e.name == "Episode" && user < 5) episode[user] = &e;
-        else if (e.name == "EpisodeLock" && user < 5) lock[user] = &e;
-        else if (e.name == "Frame") frames.push_back(&e);
-        else if (e.name == "ClassicMode") classic = &e;
-        else if (e.name == "RandomChapter") { note = "Random chapter already there"; return false; }
+        if (e.name == "Episode" && U32(cui, e.after + 26) < 5) episodes |= 1 << U32(cui, e.after + 26);
+        else if (e.name == "Frame" && U16(cui, e.after + 4) == 452) box = &e;
     }
-    for (int i = 0; i < 5; ++i) if (!episode[i]) { note = "chapter buttons not as expected"; return false; }
-    if (frames.size() != 2 || !classic || U16(cui, frames[0]->after + 4) != 168 || U16(cui, frames[1]->after + 4) != 452 ||
-        U16(cui, episode[4]->after + 4) != 384 || U16(cui, classic->after + 4) != 464) {
-        note = "chapter select layout differs";
-        return false;
-    }
-    Button src;
-    src.begin = episode[4]->begin; src.after = episode[4]->after; src.end = episode[4]->end;
-    if (src.end != src.after + 54 || cui[src.begin] != 2 || U32(cui, src.begin + 1) != 0x10) { note = "chapter button format differs"; return false; }
-
-    // v31: rows 44 apart (as the Mod Options pages), which leaves a line for what the chosen levels are.
-    auto y = [](int i) { return uint16_t(172 + 44 * i); };
-    for (int i = 0; i < 5; ++i) {
-        PutU16(cui, episode[i]->after + 4, y(i));
-        if (lock[i]) PutU16(cui, lock[i]->after + 4, uint16_t(y(i) - 24));
-    }
-    PutU16(cui, frames[0]->after + 4, 164);
-    PutU16(cui, frames[0]->after + 8, 280);   // 164 .. 444, around rows 172 .. 436
-    PutU16(cui, frames[1]->after + 4, 480);
-    PutU16(cui, frames[1]->after + 8, 62);    // 480 .. 542, Back stays at 549
-    PutU16(cui, classic->after + 4, 489);
-
-    std::string btn = CloneButton(cui, src, "RandomChapter", y(5), kRandomNameId, kCmdRandomChapter);
-    PutU32(btn, 17 + 4 + strlen("RandomChapter") + 26, 5);   // user = 5, like a sixth Episode
-    btn += Element(2, 0x01, 10, 1, 3, "LevelsInfo", 112, 448, 800, 30, kRandomNameId, 0, 0xFFFFFFFF, 0);
-    cui.insert(src.end, btn);
-    PutU32(cui, w, U32(cui, w) + 2);
+    if (episodes != 31 || !box) { note = "chapter select layout differs"; return false; }
+    const std::string name = kClassicBox;
+    cui.replace(box->after - 5 - 4, 4 + 5, Le32(uint32_t(name.size())) + name);
     return true;
 }
 
@@ -442,8 +417,8 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     cui.insert(credits.end, mainBtn);
     PutU32(cui, mainW, U32(cui, mainW) + 1);
     std::string chapterNote;
-    r.random_row = PatchChapterSelect(cui, chapterNote);
-    if (r.random_row && !PatchLevelSelect(cui)) chapterNote = "level window differs";
+    r.chapters = PatchChapterSelect(cui, chapterNote);
+    if (r.chapters && !PatchLevelSelect(cui)) { r.chapters = false; chapterNote = "level window differs"; }
 
     uint32_t windows = 0, maxTemplate = 0;
     const size_t countPos = WalkWindows(cui, windows, maxTemplate);
@@ -462,7 +437,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     char buf[96];
     snprintf(buf, sizeof buf, "menu entry + native window added (string id %u)", r.string_id);
     r.note = buf;
-    r.note += r.random_row ? "; Random chapter row added" : "; Random chapter row skipped: " + chapterNote;
+    r.note += r.chapters ? "; chapter and level windows ready" : "; new chapters off: " + chapterNote;
     return r;
 }
 

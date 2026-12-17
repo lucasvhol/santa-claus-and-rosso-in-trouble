@@ -15,8 +15,7 @@ namespace scit::menu {
 constexpr int kCmdModOptionsMain  = 0x40;
 constexpr int kCmdModOptionsPause = 0x41;
 constexpr int kCmdBack            = 0x12;   // the game's own Options "Confirm" / back command
-// v9: the chapter select's sixth row, "Random" (string id 11, empty in every language of the game).
-constexpr int kCmdRandomChapter   = 0x42;
+// String id 11 is empty in every language of the game; it would name a sixth chapter, so it says "Hard".
 constexpr uint32_t kRandomNameId  = 11;
 
 // The native settings window: one more .cui template ("ModOptions") after the game's 0..20.
@@ -26,10 +25,16 @@ constexpr uint32_t kRandomNameId  = 11;
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
-constexpr int kHardRows       = 6;   // v17: the Hard chapters have rows of their own (New Game's geometry)
+constexpr int kSetRows        = 4;   // v41: "Choose your levels", before New Game, in New Game's geometry
+// v41: the first page's buttons stand in a box of their own below the settings. That box follows the settings' box,
+// so there is one set of buttons for each height it can have: 3 or 4 settings.
+constexpr int kButtonRows     = 3;
+constexpr int kButtonSets     = 2;
+constexpr int kButtonAfter    = 3;   // settings above the first set
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next
+constexpr int kCmdButton      = 0x88;   // v41: + kButtonRows * set + button
 // Text boxes (the tests check that every text fits them).
 constexpr uint16_t kLabelW = 378, kValueW = 430, kHelpW = 816, kHelpY = 512, kNoteW = 290, kListW = 640;
 constexpr uint16_t kLevelInfoW = 302;   // v31: the small line under a level button
@@ -38,7 +43,7 @@ constexpr uint16_t kLevelInfoW = 302;   // v31: the small line under a level but
 struct MenuFilesResult {
     bool ok = false;
     bool native_window = false;
-    bool random_row = false;     // v9: "Random" added to the chapter select
+    bool chapters = false;       // v41: the chapter select's Classic Mode box has a name, the level select its lines
     uint32_t string_id = 0;
     std::string note;
 };
