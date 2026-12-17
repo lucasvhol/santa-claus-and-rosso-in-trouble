@@ -1783,7 +1783,7 @@ int TestRandomV9() {
         CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
         CHECK(sr::HardExists(21) && sr::HardExists(22) && sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
         CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23) == "Glimmer Caves");
-        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
+        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }

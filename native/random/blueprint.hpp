@@ -38,8 +38,8 @@
 //   tube y x z x z                        a frozen pipe, narrow and round, straight from one cell to the other
 //   drum <n|e> <S|M|L|XL> x z y           a drum lying north / east that rolls; y = its top (9 / 15 m thin, 12 / 18 m thick)
 //   hammer <n|e> x z y                    swings across a way that runs north / east over this floor
-//   buffer x z y                          a piston that shoots up in a gap of the way
-//   stamp x z y                           a block that stamps on this tile
+//   buffer x z y                          a piston that shoots up; so far only beside the way, its travel is not measured
+//   stamp x z y                           a block that stamps on this tile; not used yet, for the same reason
 //   woods <seed> <trees> <houses> <y> [hills <n>] [vulcan <n>] [giants <n>]   scenery around it all, on a ground at height y
 #include "random/levelgen.hpp"
 

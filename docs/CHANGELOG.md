@@ -6,6 +6,9 @@
   cross, and hammers that swing over the way.
 - 4 **Raven Peaks**: The Goat Path, The Dead Wood, The Broken Bridge, The Summit. Ridges one tile wide, flipping boards and
   long drops, with ravens over the gaps.
+- 5 **The Clockwork**: The Loading Dock, The Drums, The Great Gears, The Last Delivery. Iron walks between cogwheels, rolling
+  drums, propellers, hammers and blocks that push.
+- All five chapters of the Journeys are there now. The earlier levels are unchanged.
 
 ## Unreleased — v31: a clearer level select
 

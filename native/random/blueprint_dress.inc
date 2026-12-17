@@ -344,8 +344,8 @@ struct Dresser {
                     Add((std::string(big ? "Cogwheel_Vertical_" : "Cogwheel_Little_Vertical_") + (left ? "Left" : "Right") + (alongX ? "" : "_X")).c_str(), { x, mid, z }, 0);
                 }
             }
-            if (Unit() < 0.55f) painted(2.5f, 7.f, 4.f, 7.f, 9.5f);
-            if (Unit() < 0.3f) painted(13.f, 9.f, 4.f, 8.f, 13.f);
+            if (Unit() < 0.55f) painted(2.5f, 7.f, 4.f, 9.f, 12.f);
+            if (Unit() < 0.3f) painted(13.f, 9.f, 4.f, 10.f, 14.f);
             if (Unit() < 0.2f) { const auto [x, z] = place(out + 1.8f + 1.5f * Unit(), Between(-1, 1)); Put("Kamin", x, z, y - Between(0.f, 2.f), 0.8f, 2.f, 0); }
             break;
         }

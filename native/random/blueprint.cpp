@@ -86,6 +86,11 @@ struct Stock {
                 const bool x = n.size() > 2 && n.compare(n.size() - 2, 2, "_X") == 0;
                 e.boxes = { { 0, 0, x ? half : wide, x ? wide : half, -r, r } };
             } else if (n == "Capsule_End" || n == "Capsule_Length_A" || n == "Capsule_Length_B" || n == "Capsule_Single") e.boxes = { { 0, 0, 1.5f, 1.5f, -2.8f, 0.f } };
+            else if (n.rfind("Cogwheel", 0) == 0) {
+                const float r = n.find("Little") != std::string::npos ? 3.9f : 7.7f, thick = r * 0.2f;
+                const bool x = n.compare(n.size() - 2, 2, "_X") == 0;
+                e.boxes = { { 0, 0, x ? thick : r, x ? r : thick, -r, r } };
+            }
             else if (n == "Mushroom_Ice_A") e.boxes = { { 0, 0, 1.7f, 1.7f, 0.f, 3.1f } };
             else if (n == "Mushroom_Ice_B") e.boxes = { { 0, 0, 2.7f, 2.7f, 0.f, 4.7f } };
             else if (n == "Mushroom_Ice_C") e.boxes = { { 0, 0, 3.6f, 3.6f, 0.f, 6.4f } };
@@ -989,7 +994,11 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         for (const Record& r : lv.records) {
             const std::string& n = el.Get(r.element).name;
             const float down = n.rfind("Hammer", 0) == 0 ? 18.f : n == "Buffer" ? 8.f : n == "Pusher_C" ? 9.f : 0.f;
-            if (down > 0.f) machines.push_back({ { r.a.x, r.a.y - down, r.a.z }, n });
+            if (down <= 0.f) continue;
+            const Vec3 m{ r.a.x, r.a.y - down, r.a.z };
+            bool near = n != "Buffer";   // a piston well beside the way is only there to look at
+            for (const Cell& c : D.cells) near = near || (c.family >= 0 && std::fabs(c.y - m.y) < 3.f && std::max(std::fabs(c.x * kCell - m.x), std::fabs(c.z * kCell - m.z)) < 4.4f);
+            if (near) machines.push_back({ m, n });
         }
         for (size_t i = 0; i < machines.size(); ++i) {
             const Vec3 m = machines[i].first;
@@ -1198,6 +1207,9 @@ std::string BlueprintOf(int id) {
         {
 #include "random/blueprints/peaks.inc"
         },
+        {
+#include "random/blueprints/clockwork.inc"
+        },
     };
     std::string s;
     const int c = HardChapterOf(id), at = IsHard2(id) ? 4 + c : c - 1;
@@ -1232,7 +1244,7 @@ unsigned HardFingerprint() {
 
 std::string HardChapterTitle(int id) {
     static const char* const names[2][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
-                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "" } };
+                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "The Clockwork" } };
     return IsNewHard(id) && HardExists(id) ? names[IsHard2(id)][HardChapterOf(id) - 1] : "";
 }
 
