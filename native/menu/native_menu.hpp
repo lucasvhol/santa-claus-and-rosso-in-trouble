@@ -43,6 +43,8 @@ bool ContinueGame();
 // and puts the settings back.
 struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Line, Small } kind; std::wstring text; };
 std::vector<MenuText> AllTexts();
+struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0; };   // v40: for the tests
+std::vector<MenuPlace> Outline();
 
 // The game's own UI sounds: 0 click, 3 focus, 4 error.
 void UiSound(int id);

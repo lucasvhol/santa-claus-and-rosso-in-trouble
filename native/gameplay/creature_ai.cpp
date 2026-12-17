@@ -9,6 +9,7 @@
 #include "gameplay/adventure.hpp"
 #include "gameplay/coop.hpp"
 #include "gameplay/creature_brain.hpp"
+#include "gameplay/safe_start.hpp"
 #include "gameplay/moves.hpp"
 
 #include <cmath>
@@ -224,6 +225,17 @@ void Drop(size_t i) {
     g_slots.pop_back();
 }
 void Clear() { g_slots.clear(); g_active = 0; g_scanWait = 0.0; }
+SafeStart g_safe;   // v40
+bool FrontView(const game::Vec3& me) {
+    auto* w = static_cast<uint8_t*>(game::World());
+    uint8_t* pl = game::Player();
+    void* cam = nullptr;
+    float ex = 0.f, ez = 0.f, yaw = 0.f;
+    if (!w || !pl || !game::ReadPtr(w + game::kWorldCamera, cam) || !cam) return false;
+    auto* c = static_cast<uint8_t*>(cam);
+    return game::ReadF(c + 0x28, ex) && game::ReadF(c + 0x30, ez) && game::ReadF(pl + game::kPlayerYaw, yaw) && SeesFront(ex, ez, me.x, me.z, yaw);   // its eye
+}
+
 void AllHome() { for (Slot& s : g_slots) Write(s, brain::Home(s.b, g_active)); }
 
 void Scan() {
@@ -266,7 +278,7 @@ bool Follows(Slot& s, V pos, float dt) {
 void Frame(bool newLevel, bool paused, double dtReal) {
     const auto& c = Cfg();
     const bool together = coop::Active();
-    if (newLevel) { Clear(); g_wasDead = false; g_logs = 0; }   // the old creatures are gone
+    if (newLevel) { Clear(); g_wasDead = false; g_logs = 0; Shelter(); }   // the old creatures are gone
     g_speedWait -= dtReal;
     const core::CreatureSet set = core::ResolveCreatures(c, together);   // v38
     ApplySpeed(std::clamp(set.speed, 1.f, 1.75f), newLevel);
@@ -313,9 +325,19 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     }
     const bool dead = game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f;
     if (dead && !g_wasDead) AllHome();
+    if (!dead && g_wasDead) Shelter();   // v40: back at the checkpoint
     g_wasDead = dead;
     if (dead || paused || dtReal <= 0.0) return;
     const float dt = float(std::min(dtReal, 0.05));
+    {   // v40
+        const bool on = g_safe.On(), opening = on && g_safe.Opening(true), front = on && FrontView(me);
+        float air = 0.f;
+        game::ReadF(pl + game::kPlayerAirTime, air);
+        g_safe.Tick(dt, me.x, me.z, air > 0.f, front);
+        if (opening && on && !g_safe.Opening(front) && g_safe.left + dt >= SafeStart::kTime) Log("safe start: he can look around after %.1f s", double(g_safe.total));
+        if (on && !g_safe.On()) Log("safe start over after %.1f s", double(g_safe.total));
+        g_rules.wait = g_safe.On();
+    }
     g_scanWait -= dt;
     if (g_rules.on && g_scanWait <= 0.0) { g_scanWait = 0.4; Scan(); }
     for (size_t i = 0; i < g_slots.size();) {
@@ -337,6 +359,15 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         ++i;
     }
 }
+
+void Shelter() {
+    game::Vec3 me{};
+    game::GetPos(me);
+    if (g_rules.on) AllHome();
+    g_safe.Begin(me.x, me.z);
+}
+void EndShelter() { g_safe.End(); g_rules.wait = false; }
+bool Sheltered() { return g_rules.on && g_safe.On(); }
 
 void Leave() {
     if (!g_slots.empty()) Clear();

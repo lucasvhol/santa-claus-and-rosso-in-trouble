@@ -65,6 +65,22 @@ int CreatureLevel(const ModConfig& c) {
     return -1;
 }
 
+static bool FightsHere(const ModConfig& c) { return c.creature_fight != 0 && (c.creature_where == 1 || c.game_mode == 4); }
+void SetDifficulty(ModConfig& c, int d) {
+    SetCreatureLevel(c, d - 1);
+    if (d <= 0) {
+        if (c.game_mode == 4) c.creature_fight = 0;
+        else c.creature_where = 0;           // Adventure keeps its own
+        return;
+    }
+    if (c.creature_fight == 0) c.creature_fight = 1;
+    if (c.game_mode != 4) c.creature_where = 1;
+}
+int Difficulty(const ModConfig& c) {
+    const int l = CreatureLevel(c);
+    return FightsHere(c) ? (l < 0 ? -1 : l + 1) : l == 0 ? 0 : -1;
+}
+
 int Count() { return kCount; }
 const wchar_t* Name(int i) { return i >= 0 && i < kCount ? kStyles[i].name : L"Custom"; }
 const wchar_t* Blurb(int i) { return i >= 0 && i < kCount ? kStyles[i].blurb : L"Your own mix"; }

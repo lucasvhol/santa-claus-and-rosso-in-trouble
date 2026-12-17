@@ -9,6 +9,11 @@ void Frame(bool newLevel, bool paused, double dt);   // from modes::Frame, in a 
 void Leave();                                        // not in a level
 void Probe(void* controller);                        // inside Santa's controller move: the only place for rays
 
+// v40 the safe start (safe_start.hpp), only where creatures fight.
+void Shelter();                                      // he was just put somewhere
+void EndShelter();                                   // he swings: it's over
+bool Sheltered();                                    // creatures and their snowballs can't hurt him
+
 bool Managed(uint8_t* elem);                         // off its own path right now
 bool Harmless(uint8_t* elem);                        // staggered, or open after a strike
 bool Danger(uint8_t* elem);                          // about to strike, or striking

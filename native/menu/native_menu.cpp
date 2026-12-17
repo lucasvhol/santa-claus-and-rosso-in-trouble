@@ -76,6 +76,11 @@ constexpr uint32_t kRvaButtonArrows = 0x560D0;   // thiscall(a, rect*, rect*, bo
 constexpr uint32_t kRvaNewGameLocks = 0x48FA0;   // thiscall: the chapters' locks from the savegame
 constexpr uint32_t kRvaGetTexts     = 0x6E710;   // thiscall desk->(table id) ret 4: the text table (+0x38 count, +0x60 std::wstring[])
 constexpr uint32_t kRvaTitleCalls[] = { 0x3BCD3, 0x3DC8F };   // SetText(0, chapter name): pause menu, level completed
+constexpr uint32_t kRvaStartCalls[] = { 0x2D615, 0x2DE29 };   // v40: GetText(5, episode): the name over a chapter's first level
+constexpr uint32_t kRvaGetText      = 0x2ACE0;   // thiscall desk->GetText(int base, int plus) ret 8, const std::wstring*
+constexpr uint32_t kRvaCaption      = 0x2DAF0;   // thiscall desk->ShowCaption(const std::wstring*) ret 4, xmm2 s in all, xmm3 s before
+constexpr uint8_t  kCaptionSig[10]  = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xB1, 0xF0, 0x02, 0x00, 0x00 };
+constexpr uint32_t kDeskCaption     = 0x2F0;     // its window: flags +4 (bit 0 hidden), +0x74 s before, +0x70 s shown
 constexpr uint32_t kRvaNumberCall   = 0x3BD65;                // SetText(1, "Level N"): pause menu
 constexpr uint32_t kRvaNewGameCmd   = 0x49100;   // thiscall(a, cmd, param) ret 0xC, slot 1 of its vtable: a chapter (0xC) opens the
                                                  // level window at +0x78, a level there (0xE) goes to the desk as episode << 8 | level
@@ -133,7 +138,8 @@ uint8_t* g_win = nullptr;
 int      g_page = 0;
 enum class View { Hub, Page };
 View     g_view = View::Hub;          // v12: the category list or one page
-int      g_cat = 0;                   // v12: the category the page belongs to
+constexpr int kAdvanced = 6, kMainGroup = 6, kCoopGroup = 7;   // v40: Categories(): the list under Advanced, then the first page and Co-op
+int      g_cat = kMainGroup;                   // v12: the category the page belongs to
 int      g_helpFor = -2;              // v12: the element the help text was last written for
 std::vector<int> g_order;             // v17: the buttons on screen, top to bottom = the focus grid's rows
 int      g_lastFocus = -1;            // v17: the button last focused or under the mouse
@@ -179,6 +185,7 @@ struct Row {
     bool action = false;                    // runs something; the window closes
     std::function<std::wstring()> dynLabel; // v11: a label that changes (a friend's name)
     std::function<std::wstring()> help;     // v12: the help text while the row has the focus
+    std::function<void()> open;             // v40: opens another page; the window stays
 };
 struct Page { const wchar_t* name; std::vector<Row> rows; bool hardList = false; bool live = false; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
@@ -305,6 +312,11 @@ Row HelpEach(Row r, std::function<int()> cur, std::vector<std::wstring> texts) {
     r.help = [cur = std::move(cur), texts = std::move(texts)] { const int i = cur(); return i >= 0 && i < int(texts.size()) ? texts[size_t(i)] : std::wstring(); };
     return r;
 }
+// v40: a row that does nothing as things are stays where it is, and its help text says why.
+Row Needs(Row r, std::function<bool()> ok, const wchar_t* why) {
+    r.help = [h = std::move(r.help), ok = std::move(ok), w = std::wstring(why)] { return !ok() ? w : h ? h() : std::wstring(); };
+    return r;
+}
 // The Slayer modes and Nightmare can't be won without the sack: they bring the swipes when it is off.
 bool SackGiven(const core::ModConfig& c) { return c.game_mode == 1 || c.game_mode == 2 || core::Nightmare(c); }
 int DashNow(const core::ModConfig& c) { return core::Nightmare(c) && !c.santa_dash ? 1 : c.santa_dash; }   // v38
@@ -331,8 +343,10 @@ std::wstring List(const std::vector<std::wstring>& parts, size_t most) {
 std::wstring PresetHelp(const core::ModConfig& c) {
     const int i = core::presets::Base(c);
     const auto d = core::presets::Differences(c, i);
-    if (d.empty()) return std::wstring(core::presets::Blurb(i)) + (g_presets.has ? L".  My settings stays in this list until you change something here." : L".  A preset sets how Santa plays; the mode stays.");
-    return L"Your own mix: " + std::wstring(core::presets::Name(i)) + L", with other " + List({ d.begin(), d.end() }, 4) + L".  It is kept when you try a preset.";
+    const int fit = FitFor(c.game_mode);      // v40: was a row of its own
+    const std::wstring hint = fit >= 0 && fit != i ? std::wstring(L"  ") + core::presets::Name(fit) + L" is made for this mode." : std::wstring();
+    if (d.empty()) return std::wstring(core::presets::Blurb(i)) + (!hint.empty() ? L"." + hint : g_presets.has ? L".  My settings stays in this list until you change something." : L".  A style sets how Santa plays; the mode stays.");
+    return L"Your own mix: " + std::wstring(core::presets::Name(i)) + L", with other " + List({ d.begin(), d.end() }, hint.empty() ? 4 : 2) + L".  It is kept when you try a style." + hint;
 }
 std::wstring ModeHelp(const core::ModConfig& c) {
     if (gameplay::coop::Active() && c.game_mode) return L"Paused while you play together: it is Present Hunt for both of you.";   // v38
@@ -342,9 +356,6 @@ std::wstring ModeHelp(const core::ModConfig& c) {
     return t + L"Picking a mode keeps your settings.";
 }
 // What is set now, for the list of groups.
-std::wstring PlayNow(const core::ModConfig& c) {
-    return std::wstring(gameplay::modes::Name(c.game_mode)) + L", " + PresetNow(c);
-}
 std::wstring SantaNow(const core::ModConfig& c) {
     std::vector<std::wstring> v{ c.santa_anims ? L"Enhanced animations" : L"original animations", c.free_move ? L"3D analog" : L"original movement" };
     v.push_back(DashNow(c) == 0 ? L"dash off" : DashNow(c) == 1 ? L"short dash" : L"long dash");
@@ -375,40 +386,57 @@ std::wstring HelpersNow(const core::ModConfig& c) {
 
 // v12 layout: the hub lists the categories; a category is one or two pages (LB / RB between pages).
 // Every setting is on exactly one page.
+void ShowHub(int focusRow);
+void OpenGroup(int group);
 std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
     std::vector<Page> p;
 
-    // -- Play style --
+    // -- The first page (v40): what matters; everything else is under Advanced --
     {
-        Page pg{ L"Play style", {} };
+        Page pg{ L"Mod Options", {} };
         std::vector<std::wstring> modes;
         for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
         pg.rows.push_back(HelpFn(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }),
                                  [&c] { return ModeHelp(c); }));
-        pg.rows.push_back(HelpFn(Row{ L"Preset", [&c] { return PresetNow(c); }, [&c](int dir) { g_presets.Step(c, dir); } }, [&c] { return PresetHelp(c); }));
-        Row fit{ L"Matching preset", [&c] { return std::wstring(L"Use it"); },
-                 [&c](int) { if (FitFor(c.game_mode) >= 0) g_presets.Pick(c, FitFor(c.game_mode)); },
-                 [&c] { return FitFor(c.game_mode) >= 0 && core::presets::Base(c) != FitFor(c.game_mode); } };
-        pg.rows.push_back(HelpFn(fit, [&c] {
-            return std::wstring(L"Sets the preset ") + core::presets::Name(FitFor(c.game_mode)) + L", made for this mode. Your own mix stays in the Preset list as My settings.";
-        }));
+        // Difficulty, or in Nightmare what a hit costs: one row in the same place.
+        Row level = Choice(L"Difficulty", { L"Calm", L"Normal", L"Hard", L"Brutal" }, [&c] { return core::presets::Difficulty(c); }, [&c](int i) { core::presets::SetDifficulty(c, i); });
+        Row cost = Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; });
+        Row both{ L"Difficulty",
+                  [&c, level, cost] { return gameplay::coop::Active() ? std::wstring(L"Paused in co-op") : core::Nightmare(c) ? cost.value() : level.value(); },
+                  [&c, level, cost](int dir) { if (!gameplay::coop::Active()) (core::Nightmare(c) ? cost : level).step(dir); } };
+        both.dynLabel = [&c] { return std::wstring(core::Nightmare(c) ? L"A hit costs" : L"Difficulty"); };
+        both.help = [&c]() -> std::wstring {
+            if (gameplay::coop::Active()) return L"Playing together, creatures keep to their original paths.";
+            if (core::Nightmare(c)) return c.nightmare_hit == 0 ? L"Creatures take one heart a hit." : c.nightmare_hit == 1 ? L"Creatures take two hearts a hit."
+                                         : L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart.";
+            const bool hearts = c.game_mode == 4;
+            switch (core::presets::Difficulty(c)) {
+            case 0: return L"Creatures keep to their own paths, as in the original game.";
+            case 1: return hearts ? L"Creatures notice Santa, chase him and strike after a warning." : L"Creatures chase Santa and strike after a warning. Without hearts a touch costs a life.";
+            case 2: return L"Fierce and faster creatures, two attack at once, they rush at Santa and can throw him off a ledge.";
+            case 3: return L"They all attack at once, hardly warn, rush often and throw Santa far.";
+            default: return L"Your own mix, from Advanced > Creatures. Left or right picks one of the levels instead.";
+            }
+        };
+        pg.rows.push_back(both);
+        pg.rows.push_back(HelpFn(Row{ L"Santa's style", [&c] { return PresetNow(c); }, [&c](int dir) { g_presets.Step(c, dir); } }, [&c] { return PresetHelp(c); }));
         {   // v10: the level's best Time Attack run as a ghost marker
             Row ghostRow = Help(Toggle(L"Race your best run", c.ta_ghost), L"Shows where your best Time Attack run was at this moment.");
             ghostRow.visible = [&c] { return c.game_mode == 3; };
             pg.rows.push_back(ghostRow);
         }
-        Row cost = HelpEach(Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; }),
-                            [&c] { return c.nightmare_hit; },
-                            { L"Creatures take one heart a hit.", L"Creatures take two hearts a hit.", L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart." });
-        cost.visible = [&c] { return core::Nightmare(c); };
-        pg.rows.push_back(cost);
-        pg.rows.push_back(Help(Toggle(L"Ranks", c.ranks), L"S to D at the exit and under the levels. Off: Time Attack shows only the time. Your bests are kept either way."));
-        pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
-                               L"The light, sky and fog of the Towers and Remix chapters. Shows when a level starts."));
+        Row coop = Help(Row{ L"Co-op", [] { return std::wstring(gameplay::coop::Active() ? L"Playing" : L"Open"); }, [](int) {} },
+                        L"Beta: play together with a Steam friend who has the game and this mod.");
+        coop.open = [] { OpenGroup(kCoopGroup); };
+        pg.rows.push_back(coop);
         Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
         pg.rows.push_back(Help(restart, L"Starts this level again from the beginning."));
+        Row more = Help(Row{ L"Advanced", [] { return std::wstring(L"Open"); }, [](int) {} },
+                        L"Every detail: Santa's look and moves, creatures, helpers, camera, controls, screen and sound.");
+        more.open = [] { ShowHub(0); };
+        pg.rows.push_back(more);
         p.push_back(std::move(pg));
     }
 
@@ -441,8 +469,7 @@ std::vector<Page> BuildPages() {
         Row style = HelpEach(Choice(L"Dash style", { L"Hop", L"Ground" }, [&c] { return c.santa_dash_style; }, [&c](int i) { c.santa_dash_style = i; }),
                              [&c] { return c.santa_dash_style; },
                              { L"A dash from the ground starts with a jump. In the air and locked on it stays level.", L"A dash from the ground glides along it. Jump yourself to take the speed along." });
-        style.visible = [&c] { return DashNow(c) != 0; };
-        pg.rows.push_back(style);
+        pg.rows.push_back(Needs(style, [&c] { return DashNow(c) != 0; }, L"Only counts when the Dash is on."));
         pg.rows.push_back(HelpEach(Choice(L"Ledges", { L"Off", L"Grab + climb", L"Full" }, [&c] { return c.santa_ledge; }, [&c](int i) { c.santa_ledge = i; }),
                                    [&c] { return c.santa_ledge; },
                                    { L"Santa can't hold on to ledges, as in the original game.", L"Santa catches a ledge he just misses and pulls himself up.",
@@ -460,43 +487,35 @@ std::vector<Page> BuildPages() {
 
     // -- Creatures (v20) --
     {
-        Page pg{ L"Creatures", {} };
+        Page pg{ L"Behaviour", {} };
         pg.rows.push_back(Help(Toggle(L"Bounce kills", c.stomp_kills), L"Jumping on a creature defeats it and bounces Santa up."));
         pg.rows.push_back(HelpFn(Choice(L"Fighting", { L"Calm", L"Normal", L"Fierce" }, [&c] { return c.creature_fight; }, [&c](int i) { c.creature_fight = i; }), [&c] {
             return std::wstring(c.creature_fight == 0 ? L"Creatures keep to their own paths." :
                                 c.creature_fight == 1 ? L"The ones on foot chase Santa and strike once after a warning." :
                                 SackNow(c) ? L"They charge and strike in a row. Swing (X / F) at the bright flash to parry; the next hit counts double."
-                                           : L"They charge and strike in a row. Parrying needs the Sack: turn it on on Santa's Moves page."); }));
+                                           : L"They charge and strike in a row. Parrying needs the Sack: turn it on under Santa > Moves."); }));
         Row where = HelpEach(Choice(L"Where", { L"In Adventure", L"Every mode" }, [&c] { return c.creature_where; }, [&c](int i) { c.creature_where = i; }),
                              [&c] { return c.creature_where; },
                              { L"Creatures fight only in the Adventure mode.", L"Creatures fight in every mode. Without hearts a touch costs a life. Not in online co-op." });
-        where.visible = [&c] { return c.creature_fight != 0; };
-        pg.rows.push_back(where);
+        pg.rows.push_back(Needs(where, [&c] { return c.creature_fight != 0; }, L"Only counts when Fighting isn't Calm."));
+        const auto fights = [&c] { return core::ResolveCreatures(c, false).fights; };
+        const wchar_t* why = L"Only counts when creatures fight: set Difficulty on the first page to Normal or higher.";
         Row high = HelpEach(Choice(L"Out of reach", { L"Wait", L"Jump", L"Throw", L"Both" }, [&c] { return c.creature_reach; }, [&c](int i) { c.creature_reach = i; }),
                             [&c] { return c.creature_reach; },
                             { L"If they can't get to Santa, they wait and go home.", L"If they can't walk to Santa, they leap up to him or down after him.",
                               L"If they can't get to Santa, they throw snowballs. A well-timed swing (X / F) sends one back.",
                               L"If they can't walk to Santa, they leap after him or throw snowballs. A well-timed swing (X / F) sends one back." });
-        high.visible = [&c] { return c.creature_fight != 0; };
-        pg.rows.push_back(high);
-        const auto fights = [&c] { return c.creature_fight != 0; };
+        pg.rows.push_back(Needs(high, fights, why));
         Row sight = Help(Choice(L"Sight", { L"Near (6 m)", L"Normal (9 m)", L"Far (13 m)" }, [&c] { return c.creature_sight; }, [&c](int i) { c.creature_sight = i; }),
                          L"How far they see ahead. Close by they also hear him on every side: walk slowly with the stick to be quiet.");
-        sight.visible = fights;
-        pg.rows.push_back(sight);
+        pg.rows.push_back(Needs(sight, fights, why));
         for (size_t i = 1; i < pg.rows.size(); ++i) LockCreatures(pg.rows[i]);   // all but Bounce kills
         p.push_back(std::move(pg));
     }
-    {   // v37: how hard they are, at once or one by one
-        Page pg{ L"Challenge", {} };
-        const auto fights = [&c] { return c.creature_fight != 0; };
-        pg.rows.push_back(HelpFn(Choice(L"Difficulty", { L"Normal", L"Hard", L"Brutal" }, [&c] { return core::presets::CreatureLevel(c); },
-                                        [&c](int i) { core::presets::SetCreatureLevel(c, i); }, L"Own mix"), [&c]() -> std::wstring {
-            const int l = core::presets::CreatureLevel(c);
-            return l < 0 ? L"Your own mix of the rows below." : l == 0 ? L"Sets the rows below: as fast and as strong as they always were."
-                 : l == 1 ? L"Sets the rows below: fierce and faster, two attack at once, and their hits can throw Santa off a ledge."
-                          : L"Sets the rows below: they all attack at once, hardly warn, take two hearts and throw Santa far.";
-        }));
+    {   // v37: how strong they are, one by one; v40: at once = Difficulty on the first page
+        Page pg{ L"Strength", {} };
+        const auto fights = [&c] { return core::ResolveCreatures(c, false).fights; };
+        const wchar_t* why = L"Only counts when creatures fight: set Difficulty on the first page to Normal or higher.";
         static const std::vector<float> speeds = { 1.f, 1.25f, 1.5f, 1.75f };
         pg.rows.push_back(Help(Choice(L"Speed", { L"Original", L"1.25x", L"1.5x", L"1.75x" },
                                       [&c] {
@@ -508,28 +527,25 @@ std::vector<Page> BuildPages() {
         Row quick = HelpEach(Choice(L"Reactions", { L"Normal", L"Quick", L"Very quick" }, [&c] { return c.creature_quick; }, [&c](int i) { c.creature_quick = i; }),
                              [&c] { return c.creature_quick; },
                              { L"They warn before every strike and rest after it.", L"Shorter warnings and shorter rests.", L"Hardly a warning, hardly a rest." });
-        quick.visible = fights;
-        pg.rows.push_back(quick);
+        pg.rows.push_back(Needs(quick, fights, why));
         static const std::vector<int> count = { 1, 2, 0 };
         Row many = Help(Choice(L"Attackers at once", { L"One", L"Two", L"All" }, [&c] { return IndexOf(count, c.creature_attackers); },
                                [&c](int i) { c.creature_attackers = count[size_t(i)]; }),
                         L"How many strike at the same time. The others wait a few steps away.");
-        many.visible = fights;
-        pg.rows.push_back(many);
+        pg.rows.push_back(Needs(many, fights, why));
         Row rush = HelpFn(Choice(L"Rush", { L"Off", L"Sometimes", L"Often" }, [&c] { return c.creature_rush; }, [&c](int i) { c.creature_rush = i; }), [&c]() -> std::wstring {
             if (!c.creature_rush) return L"Creatures don't run at Santa from afar.";
             return std::wstring(L"They run at Santa and throw him far, also off ledges. Dodge late, or ") +
-                   (SackNow(c) ? L"parry: swing (X / F) at the bright flash." : L"parry. That needs the Sack: turn it on on the Moves page.");
+                   (SackNow(c) ? L"parry: swing (X / F) at the bright flash." : L"parry. That needs the Sack: turn it on under Santa > Moves.");
         });
-        rush.visible = fights;
-        pg.rows.push_back(rush);
+        pg.rows.push_back(Needs(rush, fights, why));
         pg.rows.push_back(HelpEach(Choice(L"Knockback", { L"Stops at edges", L"Off ledges", L"Far" }, [&c] { return c.creature_knock; }, [&c](int i) { c.creature_knock = i; }),
                                    [&c] { return c.creature_knock; },
                                    { L"In Adventure a hit pushes Santa back, but never over an edge.",
                                      L"A hit throws Santa back, also off a ledge. Without hearts the hit itself costs no life, only the fall does.",
                                      L"A hit throws Santa far, a charge even further. Without hearts the hit itself costs no life, only the fall does." }));
-        pg.rows.push_back(Help(Choice(L"Damage", { L"One heart", L"Two hearts" }, [&c] { return c.creature_damage - 1; }, [&c](int i) { c.creature_damage = i + 1; }),
-                               L"What a creature's hit costs in the Adventure mode."));
+        pg.rows.push_back(Needs(Help(Choice(L"Damage", { L"One heart", L"Two hearts" }, [&c] { return c.creature_damage - 1; }, [&c](int i) { c.creature_damage = i + 1; }),
+                               L"What a creature's hit costs in the Adventure mode."), [&c] { return c.game_mode == 4; }, L"Only counts in the Adventure mode, where Santa has hearts."));
         static const std::vector<int> tough = { 0, 1, 2 };
         pg.rows.push_back(Help(Choice(L"Toughness", { L"Original", L"+1 hit", L"+2 hits" }, [&c] { return IndexOf(tough, c.creature_tough); },
                                       [&c](int i) { c.creature_tough = i; }),
@@ -615,7 +631,7 @@ std::vector<Page> BuildPages() {
 
     // -- Screen & HUD --
     {
-        Page pg{ L"Screen", {} };
+        Page pg{ L"Display", {} };
         Row mode = Choice(L"Window", { L"Original", L"Fullscreen", L"Borderless", L"Windowed" },
                           [&c] {
                               switch (c.window_mode) {
@@ -668,17 +684,20 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
     {
-        Page pg{ L"HUD", {} };
+        Page pg{ L"On-screen info", {} };
         pg.rows.push_back(Help(Choice(L"Mod info position", { L"Top left", L"Top right", L"Bottom left", L"Bottom right" },
                                       [&c] { return c.hud_corner; }, [&c](int i) { c.hud_corner = i; }),
                                L"Where the mod's own counters sit on screen."));
         pg.rows.push_back(Help(Toggle(L"Presents left", c.present_tracker), L"How many presents are still hidden in the level."));
         Row cues = Toggle(L"Lock-on cues", c.lock_cues);
-        cues.visible = [&c] { return core::AdventureLike(c.game_mode); };
-        pg.rows.push_back(Help(cues, L"Marks the creature you would lock onto, and the pointer warns in red."));
+        pg.rows.push_back(Needs(Help(cues, L"Marks the creature you would lock onto, and the pointer warns in red."), [&c] { return core::AdventureLike(c.game_mode); },
+                                L"Only counts in Adventure and Nightmare, which have the lock-on."));
         pg.rows.push_back(Help(Toggle(L"Level timer", c.practice_mode), L"A clock for the current level."));
         pg.rows.push_back(Help(Toggle(L"FPS counter", c.show_fps_counter), L"Frames per second."));
         pg.rows.push_back(Help(Toggle(L"Frame time graph", c.show_frametime_graph), L"A small graph of how smoothly frames arrive."));
+        pg.rows.push_back(Help(Toggle(L"Ranks", c.ranks), L"S to D at the exit and under the levels. Off: Time Attack shows only the time. Your bests are kept either way."));
+        pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
+                               L"The light, sky and fog of the Towers and Remix chapters. Shows when a level starts."));
         p.push_back(std::move(pg));
     }
 
@@ -843,16 +862,18 @@ std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now()
 std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
-            { L"Play style", L"What you play for, and the presets for how Santa plays.", [] { return PlayNow(Cfg()); }, {} },
             { L"Santa", L"His look and his moves, in every game mode.", [] { return SantaNow(Cfg()); }, {} },
-            { L"Creatures", L"How they act, how fast and how tough they are.", [] { return CreaturesNow(Cfg()); }, {} },
+            { L"Creatures", L"How they act and how strong they are, one by one.", [] { return CreaturesNow(Cfg()); }, {} },
             { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {}, {} },
-            { L"Screen & sound", L"Window, frame rate, what shows on screen, soundtrack and volumes.", {}, {} },
-            { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },
+            { L"Screen", L"Window, frame rate and what shows on screen.", {}, {} },
+            { L"Sound", L"The soundtrack and the volumes.", {}, {} },
+            { L"Mod Options", L"Every setting applies at once and is saved when you leave.", {}, {} },        // kMainGroup
+            { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },   // kCoopGroup
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures", L"Challenge" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style", L"Together" } };
+            { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
+            { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -862,6 +883,13 @@ std::vector<Category>& Categories() {
         return v;
     }();
     return cats;
+}
+static_assert(kAdvanced <= kHubRows);
+// v40: where a page is: "Creatures: Strength  2/2".
+std::wstring PageTitle(const Category& k, const Page& page, int mine, int count) {
+    std::wstring t = wcscmp(k.name, page.name) ? std::wstring(k.name) + L": " + page.name : std::wstring(page.name);
+    if (count > 1) t += L"  " + std::to_wstring(mine) + L"/" + std::to_wstring(count);
+    return t;
 }
 std::vector<Row*> g_shown;   // the current page's visible rows, row r = g_shown[r - 1]
 
@@ -906,7 +934,7 @@ const Page& HardPage() {
     return Pages().back();
 }
 // The list's buttons: the categories, or the Hard chapters (v17: rows of their own, as New Game's chapters).
-int HubCount() { return g_hardOnly ? std::min(int(HardPage().rows.size()), kHardRows) : std::min(int(Categories().size()), kHubRows); }
+int HubCount() { return g_hardOnly ? std::min(int(HardPage().rows.size()), kHardRows) : kAdvanced; }
 int List0() { return g_hardOnly ? kHard0 : kHub0; }
 
 bool Shows(int page) {   // a page with at least one row to show
@@ -920,12 +948,15 @@ std::wstring HardHelp(const Row& r) {
     return st == L"Ready" ? r.help() : L"This chapter: " + st + L".  The levels are built once, in the background.";
 }
 // The hints name the buttons of what was used last.
-std::wstring HintText(bool pad, View view, bool hard) {
-    if (view == View::Hub) {
-        if (hard) return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
-        return pad ? L"A: open    B: close" : L"Enter: open    Esc: close";
+enum class Hint { Chapters, List, First, Page, Pages };
+std::wstring HintText(bool pad, Hint h) {
+    switch (h) {
+    case Hint::Chapters: return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
+    case Hint::List:     return pad ? L"A: open    B: back" : L"Enter: open    Esc: back";
+    case Hint::First:    return pad ? L"B: close" : L"Esc: close";
+    case Hint::Page:     return pad ? L"B: back" : L"Esc: back";
+    default:             return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
     }
-    return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
 }
 
 uint8_t* ElemPtr(int idx) {
@@ -988,9 +1019,19 @@ int FocusedElem() {
     return std::find(g_order.begin(), g_order.end(), g_lastFocus) != g_order.end() ? g_lastFocus : -1;
 }
 
+int PagesHere() {   // of this group, with something to show
+    int n = 0;
+    for (int pi : Categories()[size_t(g_cat)].pages) n += Shows(pi) || pi == g_page ? 1 : 0;
+    return n;
+}
+Hint HintNow() {
+    if (g_view == View::Hub) return g_hardOnly ? Hint::Chapters : Hint::List;
+    return g_cat == kMainGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
+}
+
 void SetNote() {
     g_notePad = g_usingPad;
-    SetText(kNote, HintText(g_usingPad, g_view, g_hardOnly));
+    SetText(kNote, HintText(g_usingPad, HintNow()));
 }
 
 void Refresh() {
@@ -1011,7 +1052,7 @@ void Refresh() {
             if (on) { SetText(kHard0 + i, LabelOf(HardPage().rows[size_t(i)])); order.push_back(kHard0 + i); }
         }
         for (int r = 0; r < kNativeRows; ++r) { ShowElem(kLabel0 + r, false); ShowElem(kValue0 + r, false); }
-        SetText(g_hardOnly ? kTitleHard : kTitle, g_hardOnly ? L"Hard chapters" : L"Mod Options");
+        SetText(g_hardOnly ? kTitleHard : kTitle, g_hardOnly ? L"Hard chapters" : L"Advanced");
     } else {
         for (int i = 0; i < kHubRows; ++i) ShowElem(kHub0 + i, false);
         for (int i = 0; i < kHardRows; ++i) ShowElem(kHard0 + i, false);
@@ -1025,11 +1066,8 @@ void Refresh() {
             ++count;
             if (pi == g_page) mine = count;
         }
-        wchar_t buf[96];
-        if (count > 1) swprintf_s(buf, L"%ls  %d/%d", page.name, mine, count);
-        else swprintf_s(buf, L"%ls", page.name);
-        SetText(kTitle, buf);
-        order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
+        SetText(kTitle, PageTitle(Categories()[size_t(g_cat)], page, mine, count));
+        if (count > 1) order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
         for (int r = 0; r < kNativeRows; ++r) {
             const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
             ShowElem(kLabel0 + r, row != nullptr);
@@ -1043,7 +1081,7 @@ void Refresh() {
     order.push_back(kBack);
     const bool hard = hub && g_hardOnly;
     ShowElem(kTitle, !hard);
-    ShowElem(kPages, !hub);
+    ShowElem(kPages, !hub && PagesHere() > 1);
     ShowElem(kTitleHard, hard);
     ShowElem(kFrameHard, hard);
     rows = std::max(rows, 1);
@@ -1083,29 +1121,39 @@ void ShowHub(int focusRow) {
     g_lastFocus = List0() + std::clamp(focusRow, 0, HubCount() - 1);
     FocusElem(g_lastFocus);
 }
-void ShowPage(int page) {
+void ShowPage(int page, int focusRow = 0) {
     g_view = View::Page;
     g_page = page;
     Refresh();
-    g_lastFocus = kValue0;
-    FocusElem(kValue0);
+    g_lastFocus = kValue0 + std::clamp(focusRow, 0, std::max(0, std::min(int(g_shown.size()), kNativeRows) - 1));
+    FocusElem(g_lastFocus);
+}
+// v40: a group's first page with something to show.
+void OpenGroup(int group) {
+    const Category& cat = Categories()[size_t(group)];
+    if (cat.pages.empty()) return;
+    g_cat = group;
+    int first = cat.pages.front();
+    for (int pi : cat.pages) if (Shows(pi)) { first = pi; break; }
+    ShowPage(first);
+}
+// The first page, on the row it was left from.
+void ShowFirst(const wchar_t* from = nullptr) {
+    OpenGroup(kMainGroup);
+    if (!from) return;
+    for (size_t i = 0; i < g_shown.size(); ++i) if (g_shown[i]->label == from) { g_lastFocus = kValue0 + int(i); FocusElem(g_lastFocus); }
 }
 
-// LB / RB: the next page of this category with something to show, else the next category's first.
+// LB / RB: the next page of this group with something to show, round and round.
 void ChangePage(int dir, bool arrows = false) {
-    if (g_hardOnly || g_view != View::Page) return;
-    // The flat order of every category's pages.
-    std::vector<std::pair<int, int>> order;   // (category, page)
-    for (size_t k = 0; k < Categories().size(); ++k)
-        for (int pi : Categories()[k].pages) order.push_back({ int(k), pi });
-    int at = 0;
-    for (size_t i = 0; i < order.size(); ++i) if (order[i].second == g_page && order[i].first == g_cat) at = int(i);
-    for (size_t guard = 0; guard < order.size(); ++guard) {
-        at = Wrap(at + dir, int(order.size()));
-        if (Shows(order[size_t(at)].second)) break;
+    if (g_hardOnly || g_view != View::Page || PagesHere() < 2) return;
+    const std::vector<int>& pages = Categories()[size_t(g_cat)].pages;
+    int at = std::max(0, IndexOf(pages, g_page));
+    for (size_t guard = 0; guard < pages.size(); ++guard) {
+        at = Wrap(at + dir, int(pages.size()));
+        if (Shows(pages[size_t(at)])) break;
     }
-    g_cat = order[size_t(at)].first;
-    ShowPage(order[size_t(at)].second);
+    ShowPage(pages[size_t(at)]);
     if (arrows) { g_lastFocus = kPages; FocusElem(kPages); }   // the arrows keep the focus for the next press
     PlayMenuSound(3);
 }
@@ -1336,6 +1384,66 @@ void __fastcall NumberThunk(void* names, void*, int idx, const std::wstring* s) 
     NamesText(names, idx, s);
 }
 
+// v40: the name over a chapter's first level, when it starts: the game's own words only know "Hard".
+const std::wstring* __fastcall StartNameThunk(void* desk, void*, int base, int plus) {
+    int l = 0;
+    const int hard = base == 5 ? HardPlaying(l) : 0;
+    if (hard) {
+        static std::wstring own;
+        own = gameplay::random_chapter::HardChapterName(hard);
+        return &own;
+    }
+    return Fn<const std::wstring*(__fastcall*)(void*, void*, int, int)>(kRvaGetText)(desk, nullptr, base, plus);
+}
+bool ShowCaption(const std::wstring& text, float before) {   // the same lettering, for a level's own name
+    void* desk = game::Desk();
+    void* call_to = game::Rva(kRvaCaption);
+    if (!desk || memcmp(call_to, kCaptionSig, sizeof kCaptionSig) != 0) return false;
+    const std::wstring* words = &text;
+    const float all = 5.6f;   // as the game's own
+    __try {
+        __asm {
+            movss xmm2, all
+            movss xmm3, before
+            mov ecx, desk
+            push words
+            call call_to
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Each new level says its name: at once, or after the chapter's name at a first level.
+void NameLevel() {
+    static int wasE = 0, wasL = 0;
+    static void* wasP = nullptr;
+    static bool due = false;
+    static double since = 0;
+    int e = 0, l = 0;
+    if (!game::InLevel() || !game::SessionLevel(e, l)) { wasE = 0; due = false; return; }
+    void* p = game::Level();
+    int n = 0;
+    const int hard = HardPlaying(n);
+    const bool first = l == 1;
+    if (e != wasE || l != wasL || p != wasP) {
+        wasE = e; wasL = l; wasP = p;
+        due = hard && (!first || scit::random::IsNewHard(hard));   // Remix levels have the chapter's name only
+        since = Now();
+    }
+    if (!due || !hard || Now() - since < 0.2) return;
+    if (first) {   // the chapter's name is on screen: wait for it
+        void* win = nullptr;
+        uint32_t flags = 0;
+        if (Now() - since < 3.0 || !game::ReadPtr(static_cast<uint8_t*>(game::Desk()) + kDeskCaption, win) || !win ||
+            !game::ReadU32(static_cast<uint8_t*>(win) + 4, flags) || !(flags & 1u)) return;
+    }
+    due = false;
+    const std::wstring name = gameplay::random_chapter::HardStageName(hard, l);
+    const bool ok = ShowCaption(name, first ? 0.3f : 2.0f);
+    std::string plain;
+    for (wchar_t c : name) plain += char(c);
+    Log(ok ? "Level name shown: %s" : "The caption differs: no level name for %s", plain.c_str());
+}
+
 void DressLevels(uint8_t* p, int hard, int episode) {   // v31
     SkipInGrid(p, kPickInfo0, 4);
     for (int i = 0; i < 4; ++i) {
@@ -1451,15 +1559,13 @@ bool Open(bool fromPause) {
     if (!g_win) return false;
     if (g_open) return true;
     g_fromPause = fromPause;
-    g_page = 0;
-    g_cat = 0;
     g_hardOnly = false;
     SetGameMenusEnabled(false);
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
     g_openedAt = Now();
     PresetsBegin();
-    ShowHub(0);
+    ShowFirst();
     PlayMenuSound(0);
     Log("Mod Options opened from the %s menu", fromPause ? "pause" : "main");
     return true;
@@ -1470,6 +1576,7 @@ bool RowCommand(int cmd) {
     if (g_view != View::Page) return true;
     if (size_t(r) < g_shown.size()) {
         Row* row = g_shown[size_t(r)];
+        if (row->open) { const auto open = row->open; open(); PlayMenuSound(0); return true; }   // v40
         if (row->action) {
             Close(true);
             row->step(dir);
@@ -1489,11 +1596,14 @@ bool RowCommand(int cmd) {
     return true;
 }
 
-// v12: Back / B / Esc: from a page back to the list (its category in focus); from the list, or from the
-// Hard chapters opened by the chapter select, the window closes.
+// Back / B / Esc, v40: always one step: a page to the list under Advanced, that list and Co-op to the first page.
+// The first page, and the Hard chapters opened by the chapter select, close.
 void GoBack() {
-    if (g_view == View::Page) { ShowHub(g_cat); PlayMenuSound(0); return; }
-    Close(true);
+    if (g_hardOnly || (g_view == View::Page && g_cat == kMainGroup)) { Close(true); return; }
+    if (g_view == View::Hub) ShowFirst(L"Advanced");
+    else if (g_cat == kCoopGroup) ShowFirst(L"Co-op");
+    else ShowHub(g_cat);
+    PlayMenuSound(0);
 }
 
 bool HubCommand(int i) {
@@ -1512,13 +1622,8 @@ bool HubCommand(int i) {
         r.step(1);
         return true;
     }
-    if (size_t(i) >= Categories().size()) return true;
-    const Category& cat = Categories()[size_t(i)];
-    if (cat.pages.empty()) return true;
-    g_cat = i;
-    int first = cat.pages.front();
-    for (int pi : cat.pages) if (Shows(pi)) { first = pi; break; }   // the first page with something to show
-    ShowPage(first);
+    if (i < 0 || i >= kAdvanced) return true;
+    OpenGroup(i);
     PlayMenuSound(0);
     return true;
 }
@@ -1682,7 +1787,7 @@ std::wstring ShotName(int n, const std::wstring& what) {
 void BuildTour() {
     g_tour.clear();
     int n = 0;
-    for (size_t k = 0; k < Categories().size(); ++k)
+    for (size_t k = 0; k < size_t(kAdvanced); ++k)
         g_tour.push_back({ int(k), -1, 0, ShotName(n++, std::wstring(L"hub-") + Categories()[k].name) });
     for (size_t k = 0; k < Categories().size(); ++k)
         for (int pi : Categories()[k].pages) {
@@ -1709,27 +1814,30 @@ void BuildPadTest() {
         g_pads.push_back({ b, what, std::move(before), std::move(ok), std::move(shot) });
     };
     auto at = [](int elem) { return [elem] { return FocusedElem() == elem; }; };
-    const int hub = std::min(int(Categories().size()), kHubRows);
+    const int hub = kAdvanced;
+    add(XINPUT_GAMEPAD_DPAD_DOWN, "first page: down", at(kValue0 + 1), L"", [] { ShowFirst(); });
+    add(XINPUT_GAMEPAD_A, "first page: A on Advanced opens the list", [] { return g_view == View::Hub; }, L"", [] { ShowFirst(L"Advanced"); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + 1), L"", [] { ShowHub(0); });
     for (int i = 2; i < hub; ++i) add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + i));
     add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down to OK", at(kBack), L"pad-ok");
     add(XINPUT_GAMEPAD_DPAD_UP, "list: up from OK", at(kHub0 + hub - 1));
-    add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == 2 && FocusedElem() == kValue0; },
-        L"pad-page", [] { FocusElem(kHub0 + 2); });
+    add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == 1 && FocusedElem() == kValue0; },
+        L"pad-page", [] { FocusElem(kHub0 + 1); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "page: down", at(kValue0 + 1));
-    static int fight = 0;   // the Creatures page: row 2 is Fighting
+    static int fight = 0;   // the creatures' Behaviour page: row 2 is Fighting
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "page: right changes the value", [] { return Cfg().creature_fight != fight; }, L"",
         [] { fight = Cfg().creature_fight; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().creature_fight == fight; });
-    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == 2; });
-    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, the next page", [] { return g_view == View::Page && g_cat == 3; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == 1 && g_page == Categories()[1].pages[1]; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, round to its first page", [] { return g_view == View::Page && g_cat == 1 && g_page == Categories()[1].pages[0]; });
     add(XINPUT_GAMEPAD_DPAD_UP, "page: up to the page arrows", at(kPages), L"pad-arrows");
     static int turned = 0;
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "arrows: right turns the page", [] { return g_page != turned && FocusedElem() == kPages; }, L"", [] { turned = g_page; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "arrows: left turns it back", [] { return g_page == turned && FocusedElem() == kPages; });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "arrows: down to the first row", at(kValue0));
     add(XINPUT_GAMEPAD_B, "page: B, back to the list", [] { return g_view == View::Hub && g_open; });
-    add(XINPUT_GAMEPAD_A, "list: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
+    add(XINPUT_GAMEPAD_B, "list: B, back to the first page on Advanced", [] { return g_open && g_view == View::Page && g_cat == kMainGroup && FocusedElem() > kValue0; });
+    add(XINPUT_GAMEPAD_A, "first page: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
 }
 
 // True while it runs. One step: set up, hold the button 0.12 s, let go, look 0.35 s later.
@@ -1843,6 +1951,8 @@ void Install(bool native_window) {
         } else Log("The chapter window's commands differ: it starts the original levels only");
     }
     if (!game::PatchCall(kRvaNumberCall, kRvaElemText, reinterpret_cast<void*>(&NumberThunk))) Log("The level number's call differs");
+    for (uint32_t call : kRvaStartCalls)
+        if (!game::PatchCall(call, kRvaGetText, reinterpret_cast<void*>(&StartNameThunk))) Log("A level start's name call differs: it says Hard there");
     for (uint32_t call : kRvaTitleCalls)
         if (!game::PatchCall(call, kRvaElemText, reinterpret_cast<void*>(&TitleThunk))) Log("A stage title call differs: Hard stages keep the chapter's name there");
     Log("Menu command hook installed%s", native_window ? ", Mod Options button active" : " (no native window)");
@@ -1894,6 +2004,7 @@ void OnFrame() {
     } else {
         g_newGame = nullptr;
     }
+    NameLevel();   // v40
     static bool wasBack = false;
     const bool back = BackDown();
     if (g_open && Now() - g_openedAt > 0.15 && back && !wasBack) GoBack();
@@ -1929,6 +2040,7 @@ std::vector<MenuText> AllTexts() {
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });
     out.push_back({ MenuText::Title, L"Hard chapters" });
+    out.push_back({ MenuText::Title, L"Advanced" });
     for (int i = 0; i < 4; ++i) { out.push_back({ MenuText::List, LevelsRow(i) }); out.push_back({ MenuText::Line, LevelsInfo(i) }); }
     out.push_back({ MenuText::List, ChapterRow(0) });
     for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {
@@ -1945,7 +2057,7 @@ std::vector<MenuText> AllTexts() {
         out.push_back({ MenuText::Help, c.blurb });
         for (int i = 0; i < core::presets::Count(); ++i) {   // v21: the line with how it is set
             core::presets::Apply(Cfg(), i);
-            for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); }
+            for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); out.push_back({ MenuText::Help, PresetHelp(Cfg()) }); }
             Cfg().santa_anims = 2 - Cfg().santa_anims;
             Cfg().creature_speed = 1.75f;
             Cfg().creature_fight = 2;
@@ -1957,18 +2069,15 @@ std::vector<MenuText> AllTexts() {
             Cfg().santa_sack = 2;
             Cfg().exp_wall_jump = Cfg().pit_rescue = Cfg().checkpoint_travel = true;
             out.push_back({ MenuText::Help, HubHelp(c) });
-            out.push_back({ MenuText::Help, PresetHelp(Cfg()) });
+            for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, PresetHelp(Cfg()) }); }
             out.push_back({ MenuText::Value, PresetNow(Cfg()) });
         }
         Cfg() = saved;
         for (int pi : c.pages)
-            out.push_back({ MenuText::Title, c.pages.size() > 1 ? std::wstring(Pages()[size_t(pi)].name) + L"  4/4" : std::wstring(Pages()[size_t(pi)].name) });
+            out.push_back({ MenuText::Title, PageTitle(c, Pages()[size_t(pi)], 2, int(c.pages.size())) });
     }
     for (bool pad : { false, true })
-        for (bool flag : { false, true }) {
-            out.push_back({ MenuText::Note, HintText(pad, View::Hub, flag) });
-            out.push_back({ MenuText::Note, HintText(pad, View::Page, false) });
-        }
+        for (Hint h : { Hint::Chapters, Hint::List, Hint::First, Hint::Page, Hint::Pages }) out.push_back({ MenuText::Note, HintText(pad, h) });
     out.push_back({ MenuText::Value, L"Paused in co-op" });   // v38
     out.push_back({ MenuText::Help, L"Playing together, creatures keep to their original paths." });
     out.push_back({ MenuText::Help, L"Paused while you play together: it is Present Hunt for both of you." });
@@ -1991,13 +2100,24 @@ std::vector<MenuText> AllTexts() {
             for (int i = 0; i < 24; ++i) {
                 out.push_back({ MenuText::Value, r.value() });
                 if (r.help) out.push_back({ MenuText::Help, r.help() });
-                if (r.action) break;
+                if (r.action || r.open) break;
                 r.step(i < 12 ? 1 : -1);
             }
             }
             Cfg() = saved;
         }
     }
+    return out;
+}
+
+std::vector<MenuPlace> Outline() {
+    std::vector<MenuPlace> out;
+    for (const Category& k : Categories())
+        for (int pi : k.pages) {
+            MenuPlace m{ k.name, Pages()[size_t(pi)].name, {}, 0 };
+            for (const Row& r : Pages()[size_t(pi)].rows) { m.rows.push_back(r.label); m.shown += !r.visible || r.visible() ? 1 : 0; }
+            out.push_back(std::move(m));
+        }
     return out;
 }
 

@@ -380,3 +380,11 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - v39 `brain::Hunt(rules, Santa's run speed)`: everything Nightmare's creatures do differently, in one function. Speeds are shares of
   `game::MoveSpeed()`: chase 1.1, lunge 1.4, charge 1.6, rush 2.0. In the hunt a rush fixes its direction by time (`kFixTime`), not distance.
 - `modes::RecordMode`: True Nightmare's bests are stored as mode 6, which is no mode of its own.
+
+## v40: level start
+- `CDesktop` GetText 0x42ACE0 (thiscall, base id, plus; ret 8) is called with (5, episode) at 0x42D615 and 0x42DE29, only when level = 1, and its text
+  goes to ShowCaption 0x42DAF0 (thiscall, `std::wstring*`, ret 4; xmm2 = s in all, 5.6; xmm3 = s before, 2.0). The caption window is at
+  desk+0x2F0: +0x6C in all, +0x70 shown so far, +0x74 still to wait; it hides itself (flags +4 bit 0). Its update is 0x43C0F0.
+- Camera state `[cam+0]`: 0 is the normal camera, 3 the demo camera. There is no state for the opening view: cam+4 (its yaw) eases to Santa's.
+  So `SafeStart` compares the eye (cam+0x28, +0x30) with Santa's facing, and waits for him to land: he starts up to 18 m up.
+- Mod Options: `Categories()` holds the list under Advanced, then the first page and Co-op (`kMainGroup`, `kCoopGroup`). `Row::open` opens a page.

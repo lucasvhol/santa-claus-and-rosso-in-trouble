@@ -2,7 +2,13 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
-- **Rush** (Creatures > Challenge): Off, Sometimes or Often. A creature calls, runs at Santa from up to 10 m away and follows
+- **Mod Options starts simple** (v40): one short page with Game mode, Difficulty, Santa's style, Co-op and Restart level. Every detail is
+  under *Advanced*, in six groups, each setting in one place. Back always goes one step, LB / RB stay inside a group, and a setting
+  that does nothing at the moment says why. *Difficulty* (Calm, Normal, Hard, Brutal) sets the creatures for the mode you play.
+- **The new levels say their names** when they start: the chapter's, then the level's. It said "Hard" before.
+- **A safe start**: creatures don't notice or hurt Santa until he has landed, the camera is behind him and 1.5 s have passed. The same
+  after a respawn and checkpoint travel. A swing of the sack ends it. Only where creatures fight; fire, spikes and pits always count.
+- **Rush** (Advanced > Creatures > Strength): Off, Sometimes or Often. A creature calls, runs at Santa from up to 10 m away and follows
   him; only for the last 2.5 m is its direction fixed. Dodge or dash late, or parry with a swing at the bright flash. Otherwise
   he is thrown far, also off ledges. Off in every preset, Sometimes in Hard, Often in Brutal.
 - **Nightmare**, an experimental game mode: Adventure with fast creatures that rush, strike in a row, leap and throw. It brings the

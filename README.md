@@ -8,7 +8,8 @@ An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not
 - **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Slayer, Time Attack against your own ghost,
   and the experimental Nightmare, for those who dodge and parry well.
 - **Online co-op for two** (beta) with a Steam friend.
-- All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu.
+- All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu. Its first page has what matters
+  (game mode, difficulty, Santa's style, co-op); every detail is under *Advanced*.
 
 ## Install
 
@@ -31,7 +32,7 @@ Windows blocks the mod and it can't be used.
 
 ## Good to know
 
-- **Presets**, under *Mod Options > Play style*: *Classic* is the original game, *Classic + looks* adds only the new animations,
+- **Santa's style**, on the first page of *Mod Options*: *Classic* is the original game, *Classic + looks* adds only the new animations,
   *Classic + 3D* adds 3D movement, *Recommended* adds new moves and helpers. Your own mix is kept as *My settings*.
 - **Co-op is a beta.** It is well tested on one PC and in simulations, but hardly between two. Both players need the mod in
   the same version. Invite a friend under *Mod Options > Co-op*, or let them pick *Join Game* on you in Steam.
@@ -45,7 +46,7 @@ Windows blocks the mod and it can't be used.
 
 - **Leaderboards**: *Classic* and *Classic + looks* send scores as the game does. Once you play with anything that changes
   the gameplay, or in the mod's own chapters, no scores are sent until you start the game again.
-- **Music**: *Mod Options > Screen & sound > Soundtrack* plays the game's music, ten Christmas carols that come with the mod (*Christmas
+- **Music**: *Mod Options > Advanced > Sound* plays the game's music, ten Christmas carols that come with the mod (*Christmas
   MIDI*), or your own files: *Add my music* in the installer copies them to `scit-music` in the game's folder. Own files in
   `scit-music\midi` replace the carols.
 - **The soundtrack of the 2002 game isn't included.** It belongs to its makers, who still sell the game. If you have it, *Add my

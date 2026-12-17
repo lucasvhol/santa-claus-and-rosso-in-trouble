@@ -1,3 +1,4 @@
+#include "gameplay/creature_ai.hpp"
 #include "gameplay/travel.hpp"
 #include "input/key_hold.hpp"
 #include "core/plugin_main.hpp"
@@ -202,6 +203,7 @@ void Teleport(int idx) {
     const game::Vec3 to = g_points[size_t(idx)].stand;
     if (game::Teleport(to)) {
         Log("travelled to %s (%.1f %.1f %.1f)", idx == 0 ? "the level start" : "a checkpoint", double(to.x), double(to.y), double(to.z));
+        creature_ai::Shelter();   // v40
         analog::ResetCamera();
         for (auto& p : g_points) p.nextGlow = 0.0;
     } else {

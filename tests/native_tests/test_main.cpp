@@ -1,3 +1,4 @@
+#include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
@@ -1873,6 +1874,76 @@ int TestCreatures() {
         c.creature_where = 1; c.creature_rush = 2;
         CHECK(co::ResolveCreatures(c, false).rush == 2 && co::presets::Changed(c));
         CHECK(co::ParseConfigToml(co::SerializeConfigToml(c)).config.creature_rush == 2);
+    }
+    {   // v40: the safe start
+        using scit::gameplay::SafeStart;
+        using scit::gameplay::SeesFront;
+        const auto until = [&](float fall, float front, float walkAt, float most = 20.f) {   // s until it is over
+            SafeStart s;
+            s.Begin(0.f, 0.f);
+            float t = 0.f;
+            for (; s.On() && t < most; t += dt) s.Tick(dt, 0.f, walkAt >= 0.f && t > walkAt ? (t - walkAt) * 6.f : 0.f, t < fall && t > 0.05f, t < front);
+            return t;
+        };
+        CHECK(std::fabs(until(0.f, 0.f, -1.f) - 1.6f) < 0.1f);      // nothing to wait for: 1.5 s
+        CHECK(std::fabs(until(1.6f, 0.f, -1.f) - 3.1f) < 0.1f);     // dropped in from 18 m: from the landing on
+        CHECK(std::fabs(until(1.6f, 3.f, -1.f) - 4.5f) < 0.1f);     // and the camera still shows his front
+        CHECK(std::fabs(until(1.6f, 99.f, 2.f) - 3.65f) < 0.15f);   // he runs towards the camera: that counts as ready
+        CHECK(std::fabs(until(99.f, 99.f, -1.f) - 8.f) < 0.1f);     // never longer
+        SafeStart s;
+        CHECK(!s.On());
+        s.Begin(0.f, 0.f);
+        s.End();                                                    // a swing
+        CHECK(!s.On());
+        CHECK(!SeesFront(0.f, -7.f, 0.f, 0.f, 0.f) && SeesFront(0.f, 7.f, 0.f, 0.f, 0.f) && !SeesFront(-7.f, 0.f, 0.f, 0.f, 90.f) && SeesFront(7.f, 0.f, 0.f, 0.f, 90.f));
+        // Nobody notices him while it lasts, even next to him; then they do.
+        br::Rules w;
+        w.fierce = true; w.rush = 3; w.pace = br::PaceOf(3); w.wait = true;
+        br::Hunt(w, 6.9f);
+        SimFoe f = make(0.f, 1.9f);
+        active = 0;
+        for (int i = 0; i < 300; ++i) { step(f, w, { 2.5f, 0.f, 0.6f }); CHECK(!f.b.engaged); }
+        w.wait = false;
+        for (int i = 0; i < 300 && !f.b.engaged; ++i) step(f, w, { 2.5f, 0.f, 0.6f });
+        CHECK(f.b.engaged);
+    }
+    {   // v40: Difficulty on the first page
+        namespace co = scit::core;
+        for (int style = 0; style < co::presets::Count(); ++style) for (int mode : { 0, 1, 2, 3, 4 }) {
+            co::ModConfig c;
+            co::presets::Apply(c, style);
+            c.game_mode = mode;
+            if (mode != 4) CHECK(co::presets::Difficulty(c) == 0);          // every style starts with the original paths there
+            for (int d : { 1, 3, 2, 0, 1, 0 }) {
+                co::presets::SetDifficulty(c, d);
+                CHECK(co::presets::Difficulty(c) == d);
+                CHECK(co::ResolveCreatures(c, false).fights == (d > 0));
+                CHECK(co::presets::Difficulty(co::ParseConfigToml(co::SerializeConfigToml(c)).config) == d);
+            }
+            if (mode != 4) CHECK(co::presets::Detect(c) == (mode == 0 || style ? style : 0));   // calm again = the style again
+            c.creature_speed = 1.75f;
+            CHECK(co::presets::Difficulty(c) == -1);
+        }
+    }
+    {   // v40: the menu: every setting once, at most 8 rows a page
+        std::vector<std::wstring> seen;
+        size_t rows = 0;
+        for (const auto& m : scit::menu::Outline()) {
+            CHECK(m.shown <= 8);
+            if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
+            for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op") {
+                const std::wstring key = m.group + L"/" + row;
+                CHECK(std::find(seen.begin(), seen.end(), key) == seen.end());
+                seen.push_back(key);
+                ++rows;
+            }
+        }
+        for (const wchar_t* k : { L"Mod Options/Game mode", L"Mod Options/Difficulty", L"Mod Options/Santa's style", L"Mod Options/Race your best run", L"Mod Options/Co-op",
+                                  L"Mod Options/Restart level", L"Mod Options/Advanced", L"Santa/Animations", L"Santa/Dash style", L"Santa/Bunny hop", L"Creatures/Bounce kills",
+                                  L"Creatures/Where", L"Creatures/Rush", L"Creatures/Toughness", L"Helpers/Pit rescue", L"Camera & controls/Vibration", L"Screen/Window", L"Screen/Ranks",
+                                  L"Screen/Chapter colours", L"Screen/Lock-on cues", L"Sound/Soundtrack" })
+            CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
+        std::printf("  menu: %d settings, 7 of them on the first page\n", int(rows));
     }
     {   // v37: knockback, reactions, damage, difficulty, ranks
         namespace av = scit::gameplay::adv;

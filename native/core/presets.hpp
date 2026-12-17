@@ -16,6 +16,9 @@ constexpr int kClassicAnims = 1, kClassicPlus = 2, kSpeedrunner = 4, kAdventure 
 // v37: the creatures' numbers at once: 0 as they come, 1 hard, 2 brutal; -1 = an own mix.
 void SetCreatureLevel(ModConfig& c, int level);
 int CreatureLevel(const ModConfig& c);
+// v40: the first page's Difficulty for the mode being played: 0 calm (their original paths), 1 normal, 2 hard, 3 brutal; -1 = an own mix.
+void SetDifficulty(ModConfig& c, int d);
+int Difficulty(const ModConfig& c);
 int Count();
 const wchar_t* Name(int i);
 const wchar_t* Blurb(int i);        // one short line for the menu; i < 0 = custom

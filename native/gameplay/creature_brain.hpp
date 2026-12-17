@@ -94,6 +94,7 @@ inline bool Walker(uint32_t id) {
 
 struct Rules {
     bool on = true;
+    bool wait = false;                       // v40: nobody notices him yet
     float sight = 9.f;
     int attackers = 1;                       // at once; 0 = all
     int noise = -1;                          // HearAt; -1 = deaf
@@ -330,7 +331,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
     if (!r.on && b.engaged && b.st != St::Return) Set(b, St::Return, active);
     switch (b.st) {
     case St::Patrol: {
-        if (!r.on || b.rest > 0.f || !b.floorKnown || b.noFloor || !b.los || d > r.sight || dy > (tries ? r.noticeUp : 2.5f)) break;
+        if (!r.on || r.wait || b.rest > 0.f || !b.floorKnown || b.noFloor || !b.los || d > r.sight || dy > (tries ? r.noticeUp : 2.5f)) break;
         const V facing = HDir(prev, target);
         const bool sees = HDist(prev, target) < 0.05f || facing.x * to.x + facing.z * to.z > 0.5f || d < reach + 1.f ||
                           (r.noise >= 0 && d < HearAt(r.sight, r.noise, reach));   // v24

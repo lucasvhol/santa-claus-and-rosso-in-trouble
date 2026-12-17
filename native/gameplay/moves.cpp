@@ -1475,6 +1475,12 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     if (StompDecide(type, enemyPos)) return 1;
     if (team::Protected()) return 1;
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
+    if (creature_ai::Sheltered()) {   // v40: creatures and their snowballs (17), never fire, spikes or a pit
+        uint32_t tf = 0, how = 0;
+        game::ReadU32(type + game::kTypeFlags, tf);
+        game::ReadU32(type + game::kTypeBehaviour, how);
+        if ((tf & (1u << 28)) || how == 17) return 1;
+    }
     if (IsBall(elem)) {   // v26
         game::Vec3 me{};
         if (BallBack(elem) || (game::GetPos(me) && TryReturnBall(elem, { enemyPos[0], enemyPos[1], enemyPos[2] }, me))) return 1;
@@ -1699,6 +1705,7 @@ void PushFrame() {
 }
 
 void StartAttack(int kind) {
+    creature_ai::EndShelter();   // v40
     g_atk = kind;
     g_atkAt = Now();
     g_hitAt = -1.0;
