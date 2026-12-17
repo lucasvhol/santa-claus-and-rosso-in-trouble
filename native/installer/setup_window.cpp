@@ -1,0 +1,340 @@
+// v34 SCIT-HD-Enhanced-Setup.exe: one window to install, update and uninstall the mod (logic: setup_core.cpp).
+// Without a window, for checks: --install | --uninstall | --status  --dir <folder> [--preset <name>] [--set-aside]
+// [--chapters] [--delete-mine]; the exit code is 0 when it worked.
+#include "installer/setup_core.hpp"
+#include "core/version_text.hpp"
+
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+
+#include <cstdio>
+#include <thread>
+
+using namespace scit;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr wchar_t kTitle[] = L"SCIT HD Enhanced Setup";
+enum Id { kDir = 100, kBrowse, kState, kClassic, kLooks, kRecommended, kKeep, kChapters, kInstall, kUninstall, kClose, kBar, kNote };
+constexpr UINT kMsgProgress = WM_APP + 1, kMsgDone = WM_APP + 2;
+
+HWND g_wnd = nullptr;
+HFONT g_font = nullptr, g_bold = nullptr;
+int g_dpi = 96;
+fs::path g_dir;
+setup::Look g_look;
+std::atomic<bool> g_cancel{ false };
+bool g_busy = false;
+std::thread g_worker;
+setup::Build g_built = setup::Build::Done;
+std::wstring g_buildError;
+
+int D(int v) { return MulDiv(v, g_dpi, 96); }
+HWND Item(int id) { return GetDlgItem(g_wnd, id); }
+void Text(int id, const std::wstring& s) {   // only a changed text is drawn again
+    wchar_t now[1024] = {};
+    GetWindowTextW(Item(id), now, 1024);
+    if (s != now) SetWindowTextW(Item(id), s.c_str());
+}
+std::wstring Wide(const std::string& s) { return { s.begin(), s.end() }; }
+
+setup::File Payload(int id, const wchar_t* name) {
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    return { name, r ? LockResource(LoadResource(nullptr, r)) : nullptr, r ? SizeofResource(nullptr, r) : 0 };
+}
+std::vector<setup::File> Payloads() { return { Payload(101, L"d3d9.dll"), Payload(102, L"scit-levels.exe") }; }
+bool PayloadsOk() { for (const auto& f : Payloads()) if (!f.data || !f.size) return false; return true; }
+
+// A question or a message in Windows' own style. Returns the button.
+int Ask(const wchar_t* head, const std::wstring& text, PCWSTR icon, std::vector<TASKDIALOG_BUTTON> buttons = {}, const wchar_t* check = nullptr, BOOL* checked = nullptr) {
+    TASKDIALOGCONFIG c{ sizeof c };
+    c.hwndParent = g_wnd;
+    c.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    c.pszWindowTitle = kTitle;
+    c.pszMainIcon = icon;
+    c.pszMainInstruction = head;
+    c.pszContent = text.c_str();
+    c.cButtons = UINT(buttons.size());
+    c.pButtons = buttons.data();
+    c.dwCommonButtons = buttons.empty() ? TDCBF_OK_BUTTON : TDCBF_CANCEL_BUTTON;
+    c.pszVerificationText = check;
+    int hit = 0;
+    if (FAILED(TaskDialogIndirect(&c, &hit, nullptr, checked))) hit = MessageBoxW(g_wnd, text.c_str(), head, buttons.empty() ? MB_OK : MB_OKCANCEL) == IDOK && !buttons.empty() ? buttons[0].nButtonID : IDCANCEL;
+    return hit;
+}
+
+void Refresh() {
+    g_look = g_dir.empty() ? setup::Look{} : setup::Inspect(g_dir);
+    const bool ours = g_look.proxy == setup::Proxy::Ours;
+    std::wstring s;
+    if (g_dir.empty()) s = L"The game wasn't found. Choose its folder with Browse.";
+    else if (!g_look.game) s = L"The game isn't in this folder.";
+    else if (!g_look.knownVersion) s = L"This version of the game isn't supported. The mod is made for the Steam version of July 2023, and would stay off.";
+    else if (ours) {
+        s = g_look.version.empty() ? L"An older version of the mod is installed." : L"Installed: version " + Wide(core::VersionText(g_look.version)) + L".";
+        if (g_look.version != SCIT_ENHANCED_VERSION) s += L" This is version " + Wide(core::VersionText()) + L".";
+    } else s = L"Game found. The mod isn't installed yet.";
+    if (g_look.game && g_look.running) s += L"\nThe game is running: close it first.";
+    Text(kState, s);
+    const bool can = g_look.game && g_look.knownVersion && !g_busy;
+    Text(kInstall, !ours ? L"Install" : g_look.version == SCIT_ENHANCED_VERSION ? L"Install again" : L"Update");
+    EnableWindow(Item(kInstall), can);
+    EnableWindow(Item(kUninstall), g_look.game && !g_busy && (ours || g_look.leftovers));
+    for (int id : { kClassic, kLooks, kRecommended }) EnableWindow(Item(id), can && !g_look.settings);
+    ShowWindow(Item(kKeep), g_look.settings ? SW_SHOW : SW_HIDE);
+    const int missing = g_look.chapters - g_look.chaptersReady;
+    EnableWindow(Item(kChapters), can && missing > 0);
+    Text(kChapters, missing > 0 ? L"Build the extra chapters now (" + std::to_wstring((setup::kChapterBytes * missing) >> 20) + L" MB, takes a few minutes)"
+                                : std::wstring(L"The extra chapters are built"));
+    for (int id : { kDir, kBrowse }) EnableWindow(Item(id), !g_busy);
+    Text(kClose, g_busy ? L"Cancel" : L"Close");
+    ShowWindow(Item(kBar), g_busy ? SW_SHOW : SW_HIDE);
+}
+
+void Browse() {
+    IFileOpenDialog* d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return;
+    DWORD o = 0;
+    d->GetOptions(&o);
+    d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    d->SetTitle(L"The folder with SantaClausInTrouble.exe");
+    if (SUCCEEDED(d->Show(g_wnd))) {
+        IShellItem* it = nullptr;
+        PWSTR p = nullptr;
+        if (SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) { g_dir = p; CoTaskMemFree(p); Text(kDir, g_dir.wstring()); Text(kNote, L""); Refresh(); }
+        if (it) it->Release();
+    }
+    d->Release();
+}
+
+// True if the folder can be changed. Otherwise offers to start again with administrator rights.
+bool Writable() {
+    if (g_look.writable) return true;
+    if (Ask(L"Windows protects this folder", L"Changing the game's folder needs administrator rights here. Start this setup again with them?", TD_SHIELD_ICON, { { 100, L"Start again" } }) != 100) return false;
+    wchar_t me[1024] = {};
+    GetModuleFileNameW(nullptr, me, 1024);
+    const std::wstring args = L"--dir \"" + g_dir.wstring() + L"\"";
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(g_wnd, L"runas", me, args.c_str(), nullptr, SW_SHOWNORMAL)) > 32) DestroyWindow(g_wnd);
+    return false;
+}
+
+bool GameClosed() {
+    while (g_look.running) {
+        if (Ask(L"The game is running", L"Close Santa Claus in Trouble, then continue.", TD_WARNING_ICON, { { 100, L"Continue" } }) != 100) return false;
+        Refresh();
+    }
+    return true;
+}
+
+void Finished() {
+    std::wstring t = L"Start the game from Steam as usual. The title screen shows the mod's version, and everything can be changed under Mod Options.";
+    if (g_built == setup::Build::Cancelled) t += L"\n\nThe extra chapters that are missing are built while you play.";
+    if (g_built == setup::Build::Failed || g_built == setup::Build::NoSpace) t += L"\n\nThe extra chapters aren't complete: " + g_buildError + L" The rest of the mod works. The game tries again while you play.";
+    Text(kNote, L"The mod is installed.");
+    Ask(L"The mod is installed", t, g_built == setup::Build::Failed || g_built == setup::Build::NoSpace ? TD_WARNING_ICON : TD_INFORMATION_ICON);
+}
+
+void DoInstall() {
+    Refresh();
+    if (!IsWindowEnabled(Item(kInstall)) || !GameClosed() || !Writable()) return;
+    setup::InstallOptions o;
+    o.preset = IsDlgButtonChecked(g_wnd, kClassic) ? "Classic" : IsDlgButtonChecked(g_wnd, kLooks) ? "Classic + looks" : "Recommended";
+    if (g_look.proxy == setup::Proxy::Other) {
+        if (Ask(L"Another mod is here", L"This folder has a d3d9.dll of another mod (for example ReShade or DXVK). Both can't be active at once.\n\n"
+                                        L"Setup can set it aside as d3d9.dll.before-scit. Uninstalling this mod puts it back.", TD_WARNING_ICON, { { 100, L"Set it aside and install" } }) != 100) return;
+        o.setAside = true;
+    }
+    const bool chapters = IsWindowEnabled(Item(kChapters)) && IsDlgButtonChecked(g_wnd, kChapters);
+    std::wstring error;
+    if (!setup::Install(g_dir, Payloads(), o, error)) { Refresh(); Ask(L"The mod wasn't installed", error + L"\n\nNothing was changed.", TD_ERROR_ICON); return; }
+    g_built = setup::Build::Done;
+    if (!chapters) { Refresh(); Finished(); return; }
+    g_busy = true;
+    g_cancel = false;
+    Refresh();
+    Text(kNote, L"The mod is installed. Building the extra chapters...");
+    if (g_worker.joinable()) g_worker.join();
+    g_worker = std::thread([dir = g_dir, wnd = g_wnd] {
+        g_built = setup::BuildChapters(dir, g_cancel, [wnd](double f, int done, int total) { PostMessageW(wnd, kMsgProgress, WPARAM(f * 1000), MAKELPARAM(done, total)); }, g_buildError);
+        PostMessageW(wnd, kMsgDone, 0, 0);
+    });
+}
+
+void DoUninstall() {
+    Refresh();
+    if (!IsWindowEnabled(Item(kUninstall)) || !GameClosed() || !Writable()) return;
+    BOOL mine = FALSE;
+    if (Ask(L"Remove the mod?", L"This removes the mod, its menus and the extra chapters. Your saved game and your own music files stay.", TD_WARNING_ICON, { { 100, L"Uninstall" } },
+            L"Also delete my mod settings, records and ghosts", &mine) != 100) return;
+    std::wstring error;
+    const bool ok = setup::Uninstall(g_dir, mine != FALSE, error);
+    Refresh();
+    Text(kNote, ok ? L"The mod is removed." : L"");
+    if (ok) Ask(L"The mod is removed", L"The game is as it was before.", TD_INFORMATION_ICON);
+    else Ask(L"Not everything could be removed", error + L"\n\nClose other programs and try again.", TD_ERROR_ICON);
+}
+
+void Cancel() {
+    if (!g_busy) { DestroyWindow(g_wnd); return; }
+    g_cancel = true;
+    EnableWindow(Item(kClose), FALSE);
+    Text(kNote, L"Stopping...");
+}
+
+HWND Make(const wchar_t* cls, const wchar_t* text, DWORD style, int id, int x, int y, int w, int h, HFONT font = nullptr) {
+    HWND c = CreateWindowExW(wcscmp(cls, L"EDIT") == 0 ? WS_EX_CLIENTEDGE : 0, cls, text, WS_CHILD | WS_VISIBLE | style, D(x), D(y), D(w), D(h), g_wnd,
+                             reinterpret_cast<HMENU>(INT_PTR(id)), GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(c, WM_SETFONT, WPARAM(font ? font : g_font), TRUE);
+    return c;
+}
+constexpr int kW = 560, kH = 470;
+
+void Fill() {
+    const std::wstring head = L"SCIT HD Enhanced " + Wide(core::VersionText());
+    Make(L"STATIC", head.c_str(), SS_NOPREFIX, 0, 20, 16, 520, 28, g_bold);
+    Make(L"STATIC", L"An unofficial mod for Santa Claus in Trouble (HD)", SS_NOPREFIX, 0, 20, 46, 520, 20);
+    Make(L"STATIC", L"Game folder", 0, 0, 20, 80, 520, 18);
+    Make(L"EDIT", g_dir.c_str(), ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP, kDir, 20, 100, 420, 25);
+    Make(L"BUTTON", L"B&rowse...", WS_TABSTOP, kBrowse, 448, 99, 92, 27);
+    Make(L"STATIC", L"", SS_NOPREFIX, kState, 20, 134, 520, 40);
+    Make(L"BUTTON", L"How should the game play at first?", BS_GROUPBOX, 0, 20, 180, 520, 118);
+    Make(L"BUTTON", L"&Classic: the original game, exactly as it was", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, kClassic, 34, 202, 490, 20);
+    Make(L"BUTTON", L"Classic + &looks: the original game with the new animations", BS_AUTORADIOBUTTON, kLooks, 34, 226, 490, 20);
+    Make(L"BUTTON", L"R&ecommended: new moves, easier jumps and a present finder", BS_AUTORADIOBUTTON, kRecommended, 34, 250, 490, 20);
+    Make(L"STATIC", L"Your settings are kept. Change them in the game under Mod Options.", 0, kKeep, 34, 273, 490, 18);
+    Make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, kChapters, 20, 310, 520, 20);
+    Make(L"STATIC", L"Without this, the game builds them in the background while you play.", 0, 0, 38, 332, 500, 18);
+    Make(PROGRESS_CLASSW, L"", 0, kBar, 20, 362, 520, 14);
+    SendMessageW(Item(kBar), PBM_SETRANGE32, 0, 1000);
+    Make(L"STATIC", L"", SS_NOPREFIX, kNote, 20, 382, 520, 20);
+    Make(L"BUTTON", L"&Uninstall...", WS_GROUP | WS_TABSTOP, kUninstall, 20, 420, 110, 30);
+    Make(L"BUTTON", L"&Install", BS_DEFPUSHBUTTON | WS_TABSTOP, kInstall, 312, 420, 110, 30);
+    Make(L"BUTTON", L"Close", WS_TABSTOP, kClose, 430, 420, 110, 30);
+    CheckRadioButton(g_wnd, kClassic, kRecommended, kRecommended);
+    CheckDlgButton(g_wnd, kChapters, BST_CHECKED);
+}
+
+LRESULT CALLBACK Proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case kBrowse: Browse(); break;
+        case kInstall: DoInstall(); break;
+        case kUninstall: DoUninstall(); break;
+        case kClose: case IDCANCEL: Cancel(); break;
+        }
+        return 0;
+    case WM_ACTIVATE:   // back from the game or Explorer
+        if (LOWORD(wp) != WA_INACTIVE && Item(kClose) && !g_busy) Refresh();
+        return DefWindowProcW(w, m, wp, lp);
+    case kMsgProgress:
+        SendMessageW(Item(kBar), PBM_SETPOS, wp, 0);
+        if (!g_cancel && HIWORD(lp)) Text(kNote, L"The mod is installed. Building the extra chapters: " + std::to_wstring(LOWORD(lp)) + L" of " + std::to_wstring(HIWORD(lp)) + L" ready");
+        return 0;
+    case kMsgDone:
+        if (g_worker.joinable()) g_worker.join();
+        g_busy = false;
+        EnableWindow(Item(kClose), TRUE);
+        Refresh();
+        Finished();
+        return 0;
+    case WM_CTLCOLORSTATIC:
+        SetBkColor(reinterpret_cast<HDC>(wp), GetSysColor(COLOR_WINDOW));
+        return LRESULT(GetSysColorBrush(COLOR_WINDOW));
+    case WM_CLOSE: Cancel(); return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+void Say(const std::wstring& s) {   // for the checks that run it without a window
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string u(size_t(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, u.data(), n, nullptr, nullptr);
+    u.back() = '\n';
+    DWORD wrote = 0;
+    if (HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); h && h != INVALID_HANDLE_VALUE) WriteFile(h, u.data(), DWORD(u.size()), &wrote, nullptr);
+}
+
+int Quiet(const std::wstring& what, const setup::InstallOptions& o, bool chapters, bool mine) {
+    std::wstring error;
+    if (what == L"--status") {
+        for (const fs::path& p : setup::FindGame()) Say(L"found: " + p.wstring());
+        const setup::Look l = setup::Inspect(g_dir);
+        Say(L"game=" + std::to_wstring(l.game) + L" known=" + std::to_wstring(l.knownVersion) + L" proxy=" + std::to_wstring(int(l.proxy)) + L" version=" + Wide(l.version) + L" settings=" +
+            std::to_wstring(l.settings) + L" running=" + std::to_wstring(l.running) + L" writable=" + std::to_wstring(l.writable) + L" chapters=" + std::to_wstring(l.chaptersReady) + L"/" + std::to_wstring(l.chapters));
+        return l.game ? 0 : 1;
+    }
+    if (what == L"--uninstall") {
+        if (setup::Uninstall(g_dir, mine, error)) return 0;
+        Say(error);
+        return 1;
+    }
+    if (!setup::Install(g_dir, Payloads(), o, error)) { Say(error); return 1; }
+    if (chapters && setup::BuildChapters(g_dir, g_cancel, [](double, int, int) {}, error) != setup::Build::Done) { Say(error); return 2; }
+    return 0;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
+    int n = 0;
+    LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n);
+    std::wstring quiet;
+    setup::InstallOptions o;
+    bool chapters = false, mine = false;
+    for (int i = 1; i < n; ++i) {
+        const std::wstring s = a[i];
+        if (s == L"--install" || s == L"--uninstall" || s == L"--status") quiet = s;
+        else if (s == L"--dir" && i + 1 < n) g_dir = a[++i];
+        else if (s == L"--preset" && i + 1 < n) { o.preset.clear(); for (const wchar_t* p = a[++i]; *p; ++p) o.preset += char(*p); }
+        else if (s == L"--set-aside") o.setAside = true;
+        else if (s == L"--chapters") chapters = true;
+        else if (s == L"--delete-mine") mine = true;
+    }
+    LocalFree(a);
+    if (!PayloadsOk()) { MessageBoxW(nullptr, L"This file is damaged. Please download it again.", kTitle, MB_ICONERROR); return 3; }
+    if (!quiet.empty()) return Quiet(quiet, o, chapters, mine);
+
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 3;
+    INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS };
+    InitCommonControlsEx(&ic);
+    HDC dc = GetDC(nullptr);
+    g_dpi = GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(nullptr, dc);
+    NONCLIENTMETRICSW nm{ sizeof nm };
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof nm, &nm, 0);
+    g_font = CreateFontIndirectW(&nm.lfMessageFont);
+    nm.lfMessageFont.lfHeight = nm.lfMessageFont.lfHeight * 3 / 2;
+    nm.lfMessageFont.lfWeight = FW_SEMIBOLD;
+    g_bold = CreateFontIndirectW(&nm.lfMessageFont);
+
+    if (g_dir.empty()) if (const auto found = setup::FindGame(); !found.empty()) g_dir = found.front();
+    WNDCLASSW c{};
+    c.lpfnWndProc = Proc;
+    c.hInstance = inst;
+    c.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /* IDC_ARROW */);
+    c.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    c.lpszClassName = L"ScitSetup";
+    RegisterClassW(&c);
+    RECT r{ 0, 0, D(kW), D(kH) };
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    AdjustWindowRect(&r, style, FALSE);
+    g_wnd = CreateWindowW(L"ScitSetup", kTitle, style, (GetSystemMetrics(SM_CXSCREEN) - (r.right - r.left)) / 2, (GetSystemMetrics(SM_CYSCREEN) - (r.bottom - r.top)) / 2,
+                          r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    if (!g_wnd) return 3;
+    Fill();
+    Refresh();
+    ShowWindow(g_wnd, show);
+    SetFocus(Item(kInstall));
+    MSG m{};
+    while (GetMessageW(&m, nullptr, 0, 0) > 0)
+        if (!IsDialogMessageW(g_wnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    g_cancel = true;
+    if (g_worker.joinable()) g_worker.join();
+    CoUninitialize();
+    return 0;
+}

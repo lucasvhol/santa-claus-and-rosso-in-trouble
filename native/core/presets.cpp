@@ -229,4 +229,17 @@ void Chooser::Step(ModConfig& c, int dir) {
     Pick(c, ((at + dir) % n + n) % n);
 }
 
+void NormalizeMasters(ModConfig& c) {
+    c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
+                         std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
+                         c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move ||
+                         c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyMove();
+    c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
+                       std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;
+    c.controls_enabled = std::fabs(c.left_stick_deadzone - 0.15f) > 0.001f || std::fabs(c.right_stick_deadzone - 0.15f) > 0.001f ||
+                         std::fabs(c.right_stick_sensitivity - 1.f) > 0.01f || c.invert_camera_x || c.invert_camera_y ||
+                         std::fabs(c.mouse_sensitivity - 1.f) > 0.01f || std::fabs(c.rumble_scale - 1.f) > 0.01f ||
+                         !c.key_remaps.empty() || !c.gamepad_button_remaps.empty();
+}
+
 } // namespace scit::core::presets

@@ -1,10 +1,15 @@
 name: CI (Windows x86)
 
+# A push to main builds and tests. A tag "v<version>" also prepares a draft release; publishing it is done by hand.
 on:
   push:
     branches: [ main ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ main ]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -20,23 +25,54 @@ jobs:
       - name: Configure (CMake + Ninja x86)
         run: cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -S . -B build/win32-relwithdebinfo
 
-      - name: Build x86 Native Proxy & Harness
+      - name: Build
         run: cmake --build build/win32-relwithdebinfo
 
-      - name: Run CTest (Native Unit Tests + Synthetic D3D9 Harness)
+      - name: Native tests, co-op simulator, synthetic D3D9 harness
         run: ctest --test-dir build/win32-relwithdebinfo --output-on-failure
 
-      - name: Run Rust Workspace Tests
+      - name: Rust workspace tests
         run: cargo test --workspace --offline
 
-      - name: Run Python Tool Tests
-        run: python -m unittest discover -s tests -v
+      - name: Python tool tests
+        run: |
+          python -m pip install pefile
+          python -m unittest discover -s tests -v
 
-      - name: Package Portable Release Artifact
+      - name: Package the installer
         shell: pwsh
-        run: ./scripts/package-release.ps1 -Version "v0.1.0-alpha.1"
+        run: ./scripts/package-release.ps1 -Tag "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: scit-hd-enhanced-win32
+          name: scit-hd-enhanced-setup
           path: dist/
+          if-no-files-found: error
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scit-hd-enhanced-setup
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Run `SCIT-HD-Enhanced-Setup.exe` with the game closed. It installs, updates and uninstalls the mod.
+
+          - Needs Santa Claus in Trouble (HD) on Steam, version of July 2023.
+          - Windows may warn about an unknown publisher: the installer isn't signed. With Smart App Control on, Windows blocks the mod.
+          - **Online co-op is a beta.** Both players need this same version.
+
+          What the mod does, and how to report a problem: see the README. What is new: see docs/CHANGELOG.md.
+          NOTES
+          gh release create "$TAG" dist/* --draft --verify-tag --title "SCIT HD Enhanced ${TAG#v}" --notes-file notes.md $(case "$TAG" in *-*) echo --prerelease;; esac)

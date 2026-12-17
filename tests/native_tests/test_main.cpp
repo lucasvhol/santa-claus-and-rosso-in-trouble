@@ -6,7 +6,9 @@
 #include "gameplay/lock_math.hpp"
 #include "gameplay/team_math.hpp"
 #include "gameplay/modes.hpp"
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
@@ -27,6 +29,9 @@
 #include "gameplay/ghost.hpp"
 #include "rendering/camera_math.hpp"
 #include "net/scit_coop.h"
+#include "core/version_text.hpp"
+#include "core/score_guard.hpp"
+#include "installer/setup_core.hpp"
 #include "net/local_link.hpp"
 #include "anim/santa_skin.hpp"
 #include "game/game_api.hpp"
@@ -2149,6 +2154,163 @@ int TestCameraV192() {
     return 0;
 }
 
+// v34: the installer on throwaway folders with a stand-in game. Every case compares the whole folder.
+static std::map<std::string, std::string> FolderNow(const std::filesystem::path& dir) {
+    std::map<std::string, std::string> out;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(dir)) {
+        std::string data = "<folder>";
+        if (e.is_regular_file()) { std::ifstream in(e.path(), std::ios::binary); data.assign(std::istreambuf_iterator<char>(in), {}); }
+        out[std::filesystem::relative(e.path(), dir).generic_string()] = data;
+    }
+    return out;
+}
+static void Put(const std::filesystem::path& p, const std::string& data) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << data;
+}
+// v34: scores made with the mod's help stay off the public leaderboards (a stand-in for Steam's interface).
+struct FakeStats { void** vt; int sent = 0; int32_t last = 0; };
+static uint64_t __fastcall FakeUpload(FakeStats* self, void*, uint64_t board, int method, int32_t score, const int32_t* details, int count) {
+    self->sent += board == 0x1122334455667788ull && method == 1 && details[0] == 7 && count == 1;
+    self->last = score;
+    return 0xAABBCCDD00112233ull;
+}
+static int TestScoreGuard() {
+    namespace sg = scit::core::score_guard;
+    static void* vt[40] = {};
+    vt[sg::kUploadSlot] = reinterpret_cast<void*>(&FakeUpload);
+    FakeStats st{ vt };
+    const int32_t details[1] = { 7 };
+    auto send = [&](int32_t score) {   // through the slot, as the game does
+        using Fn = uint64_t(__fastcall*)(void*, void*, uint64_t, int, int32_t, const int32_t*, int);
+        return reinterpret_cast<Fn>(st.vt[sg::kUploadSlot])(&st, nullptr, 0x1122334455667788ull, 1, score, details, 1);
+    };
+    CHECK(sg::Hook(vt) && vt[sg::kUploadSlot] != reinterpret_cast<void*>(&FakeUpload));
+    CHECK(send(100) == 0xAABBCCDD00112233ull && st.sent == 1 && st.last == 100);   // a clean run goes out unchanged
+    scit::core::ModConfig c;
+    auto clean = [&] { return scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible; };
+    for (int i : { 0, scit::core::presets::kClassicAnims }) { scit::core::presets::Apply(c, i); CHECK(!sg::Spoils(true, 1, clean())); }
+    CHECK(sg::Spoils(true, 6, clean()));   // the mod's chapters, also in Classic
+    for (int i = scit::core::presets::kClassicPlus; i < scit::core::presets::Count(); ++i) { scit::core::presets::Apply(c, i); scit::core::presets::NormalizeMasters(c); CHECK(sg::Spoils(true, 1, clean()) && !sg::Spoils(false, 1, clean())); }
+    sg::Note(false);
+    CHECK(!sg::Tainted() && send(200) != 0 && st.sent == 2);
+    sg::Note(true);
+    sg::Note(false);   // back to Classic: what was made before may still be waiting to be sent
+    CHECK(sg::Tainted() && send(300) == 0 && st.sent == 2 && st.last == 200);
+    scit::hooks::HookManager::Instance().RemoveHook("steam_upload_score");
+    CHECK(vt[sg::kUploadSlot] == reinterpret_cast<void*>(&FakeUpload));
+    return 0;
+}
+
+static int TestInstaller() {
+    namespace fs = std::filesystem;
+    namespace st = scit::setup;
+    CHECK(scit::core::VersionText("1.0.0-beta.1") == "1.0.0 beta 1" && scit::core::VersionText("1.2.3") == "1.2.3");
+
+    const fs::path root = fs::temp_directory_path() / (L"scit-setup-tests-" + std::to_wstring(GetCurrentProcessId()));
+    fs::remove_all(root);
+    const fs::path second = root / L"Zweite Bibliothek \u00e9", dir = second / L"steamapps" / L"common" / L"Santa Claus in Trouble";
+    const std::string exe = "a stand-in for the game";
+    Put(dir / L"SantaClausInTrouble.exe", exe);
+    Put(dir / L"savegame0000.bin", "save");
+    Put(dir / L"config.txt", "config");
+    Put(dir / L"data_win32.pak", "pak");
+    Put(dir / L"bin_win32" / L"audio" / L"own.txt", "the game's");
+    const auto vanilla = FolderNow(dir);
+
+    // Steam's second library, also with another folder name in the manifest.
+    const auto libs = st::ParseLibraryFolders("\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"label\"\t\t\"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Games\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"1431350\"\t\t\"5\"\n\t\t}\n\t}\n}\n");
+    CHECK(libs.size() == 2 && libs[0] == fs::path(L"C:\\Program Files (x86)\\Steam") && libs[1] == fs::path(L"D:\\Games"));
+    CHECK(st::FindGameIn({ root / L"nothing", second }) == std::vector<fs::path>{ dir });
+    Put(root / L"third" / L"steamapps" / L"common" / L"Other Name" / L"SantaClausInTrouble.exe", exe);
+    Put(root / L"third" / L"steamapps" / L"appmanifest_1431350.acf", "\"AppState\"\n{\n\t\"installdir\"\t\t\"Other Name\"\n}\n");
+    CHECK(st::FindGameIn({ root / L"third" }).size() == 1);
+
+    const std::string dll = "xx SCIT HD Enhanced v-one xx", dll2 = "xx SCIT HD Enhanced v-two, longer xx", lev = "levels one";
+    auto files = [&](const std::string& d) { return std::vector<st::File>{ { L"d3d9.dll", d.data(), d.size() }, { L"scit-levels.exe", lev.data(), lev.size() } }; };
+    std::wstring err;
+
+    // An unknown version of the game: nothing happens.
+    CHECK(!st::Install(dir, files(dll), {}, err) && !err.empty() && FolderNow(dir) == vanilla);
+    CHECK(!st::Install(root, files(dll), {}, err));
+    st::AcceptExeForTests(scit::core::ComputeFileSha256((dir / L"SantaClausInTrouble.exe").wstring()));
+
+    // Fresh, with each of the three starts; uninstalled completely: file for file as before.
+    for (const char* preset : { "Classic", "Classic + looks", "Recommended" }) {
+        st::InstallOptions o;
+        o.preset = preset;
+        err.clear();
+        CHECK(st::Install(dir, files(dll), o, err) && err.empty());
+        const auto cfg = scit::core::LoadConfigFile((dir / L"scit-enhanced.toml").wstring());
+        CHECK(cfg.loaded_from_file && !cfg.had_parse_errors && cfg.config.preset == preset && scit::core::presets::Detect(cfg.config) == scit::core::presets::Find(preset));
+        CHECK(cfg.config.gameplay_enabled == (std::string(preset) == "Recommended") && cfg.config.camera_enabled == cfg.config.gameplay_enabled);   // in force from the first start
+        const st::Look l = st::Inspect(dir);
+        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 15 && l.chaptersReady == 0);
+        CHECK(FolderNow(dir).size() == vanilla.size() + 4);   // two programs, the settings, the list
+        CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
+    }
+
+    // What the mod writes while playing goes too; settings, records, ghosts and own music stay unless asked.
+    CHECK(st::Install(dir, files(dll), {}, err));
+    for (const wchar_t* n : { L"scit-enhanced.log", L"scit-enhanced.2.log", L"bin_win32/ui/interface.cui", L"bin_win32/ui/main.ctx", L"bin_win32/levels/601.dat", L"bin_win32/levels/604.lmd",
+                              L"bin_win32/levels/random_chapter.txt", L"bin_win32/textures/lmaps_601_00_1a.dds", L"bin_win32/textures/lmaps_604_12.dds", L"bin_win32/hard/25/chapter.txt", L"bin_win32/hard/25/levels/601.dat" }) Put(dir / n, "mod");
+    for (const wchar_t* n : { L"scit-records.ini", L"scit-ghosts/hard_1_1_3.ghost", L"scit-my-settings.toml", L"scit-music/custom/song.mp3", L"savegame0000.bin.p2" }) Put(dir / n, "mine");
+    Put(dir / L"bin_win32" / L"levels" / L"605.dat", "not ours");
+    Put(dir / L"bin_win32" / L"levels" / L"6010.dat", "not ours");
+    CHECK(st::Uninstall(dir, false, err));
+    auto left = FolderNow(dir);
+    CHECK(left.count("scit-records.ini") && left.count("scit-ghosts/hard_1_1_3.ghost") && left.count("scit-enhanced.toml") && left.count("scit-my-settings.toml") && left.count("scit-music/custom/song.mp3"));
+    CHECK(left.count("bin_win32/levels/605.dat") && left.count("bin_win32/levels/6010.dat") && !left.count("bin_win32/levels/601.dat") && !left.count("bin_win32/hard") && !left.count("bin_win32/ui") &&
+          !left.count("bin_win32/textures") && !left.count("d3d9.dll") && !left.count("scit-enhanced.log") && !left.count("scit-enhanced-manifest.txt"));
+    // Installed again: the player's settings are the ones kept.
+    Put(dir / L"scit-enhanced.toml", "[Gameplay]\npreset = \"Classic\"\n");
+    CHECK(st::Install(dir, files(dll), {}, err) && FolderNow(dir)["scit-enhanced.toml"] == "[Gameplay]\npreset = \"Classic\"\n");
+
+    // An update: new files, everything else untouched.
+    auto before = FolderNow(dir);
+    CHECK(st::Install(dir, files(dll2), {}, err));
+    auto after = FolderNow(dir);
+    CHECK(after["d3d9.dll"] == dll2);
+    after["d3d9.dll"] = dll;
+    CHECK(after == before);
+
+    // The second file can't be replaced (in use): the first one goes back, nothing is left lying around.
+    before = FolderNow(dir);
+    HANDLE hold = CreateFileW((dir / L"scit-levels.exe").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    err.clear();
+    CHECK(hold != INVALID_HANDLE_VALUE && !st::Install(dir, files(dll), {}, err) && err.find(L"scit-levels.exe") != std::wstring::npos);
+    CloseHandle(hold);
+    CHECK(FolderNow(dir) == before);
+    CHECK(st::Uninstall(dir, true, err));
+    fs::remove_all(dir / L"scit-music");
+    fs::remove_all(dir / L"bin_win32" / L"levels");
+    CHECK(FolderNow(dir) == vanilla);
+
+    // Another mod's d3d9.dll: refused, then set aside, kept through an update, put back at the end.
+    Put(dir / L"d3d9.dll", "ReShade");
+    const auto other = FolderNow(dir);
+    CHECK(st::Inspect(dir).proxy == st::Proxy::Other && !st::Install(dir, files(dll), {}, err) && FolderNow(dir) == other);
+    CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == other);   // not ours: stays
+    st::InstallOptions aside;
+    aside.setAside = true;
+    CHECK(st::Install(dir, files(dll), aside, err) && st::Install(dir, files(dll2), {}, err));
+    CHECK(FolderNow(dir)["d3d9.dll.before-scit"] == "ReShade" && st::Inspect(dir).proxy == st::Proxy::Ours);
+    CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == other);
+
+    // Chapters: an old design or a half-written one isn't ready.
+    const int id = 21, v = scit::random::HardVersionOf(id);
+    const fs::path hard = dir / L"bin_win32" / L"hard" / L"21";
+    Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v) + "\n");
+    CHECK(!st::ChapterReady(dir, id));
+    Put(hard / L"levels" / L"601.dat", "level");
+    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 14);
+    Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v + 1) + "\n");
+    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 15);
+    fs::remove_all(root);
+    std::printf("  installer: install, update, roll back, set aside, uninstall\n");
+    return 0;
+}
+
 int main() {
     if (TestAobAndAslr() != 0) return 1;
     if (TestConfigAndLeaderboard() != 0) return 1;
@@ -2171,6 +2333,8 @@ int main() {
     if (TestCreatures() != 0) return 1;
     if (TestRandomV9() != 0) return 1;
     if (TestHardThemesV12() != 0) return 1;
+    if (TestScoreGuard() != 0) return 1;
+    if (TestInstaller() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

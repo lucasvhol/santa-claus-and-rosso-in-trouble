@@ -1,44 +1,21 @@
-<#
-.SYNOPSIS
-    Packages a portable release ZIP and SHA-256 checksums for SCIT HD Enhanced.
-#>
-[CmdletBinding()]
-param(
-    [string]$Version = "v0.1.0-alpha.1",
-    [string]$BuildDir = "$PSScriptRoot\..\build\win32-relwithdebinfo",
-    [string]$OutDir = "$PSScriptRoot\..\dist"
-)
-
+# Puts the installer and its checksum in dist\. Stops if the version or the contents aren't fit for a release.
+param([string]$Tag = "", [string]$BuildDir = "$PSScriptRoot\..\build\win32-relwithdebinfo", [string]$OutDir = "$PSScriptRoot\..\dist")
 $ErrorActionPreference = "Stop"
-$proxyDll = Join-Path $BuildDir "d3d9.dll"
-if (-not (Test-Path $proxyDll)) { throw "Built d3d9.dll not found at $proxyDll" }
 
-$stage = Join-Path $OutDir "stage-$Version"
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
+$name = "SCIT-HD-Enhanced-Setup.exe"
+$setup = Join-Path $BuildDir $name
+$version = (Get-Item $setup).VersionInfo.ProductVersion
+if ($Tag -and $Tag -ne "v$version") { throw "The tag is $Tag, but CMakeLists.txt says version $version." }
 
-Copy-Item $proxyDll (Join-Path $stage "d3d9.dll")
-Copy-Item (Join-Path $BuildDir "scit-levels.exe") (Join-Path $stage "scit-levels.exe")
-Copy-Item "$PSScriptRoot\..\config\scit-enhanced.toml" (Join-Path $stage "scit-enhanced.toml")
-Copy-Item "$PSScriptRoot\..\LICENSE" (Join-Path $stage "LICENSE")
-Copy-Item "$PSScriptRoot\..\README.md" (Join-Path $stage "README.md")
-Copy-Item "$PSScriptRoot\install.ps1" (Join-Path $stage "install.ps1")
-Copy-Item "$PSScriptRoot\uninstall.ps1" (Join-Path $stage "uninstall.ps1")
-
-$zipPath = Join-Path $OutDir "scit-hd-enhanced-$Version-win32.zip"
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-Compress-Archive -Path "$stage\*" -DestinationPath $zipPath
-
-$shaPath = Join-Path $OutDir "SHA256SUMS.txt"
-$lines = @()
-foreach ($f in (Get-ChildItem $stage -File)) {
-    $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    $lines += "$h  $($f.Name)"
+# The path of the PC it was built on has no place in it.
+$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($setup))
+foreach ($private in @($env:USERPROFILE, (Resolve-Path "$PSScriptRoot\..").Path)) {
+    if ($private -and $text.IndexOf($private, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "The installer contains a local path." }
 }
-$zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$lines += "$zipHash  $(Split-Path $zipPath -Leaf)"
-$lines | Set-Content -Path $shaPath -Encoding UTF8
 
-Remove-Item $stage -Recurse -Force
-Write-Host "Packaged $zipPath"
-Write-Host "Checksums -> $shaPath"
+if (Test-Path $OutDir) { Remove-Item $OutDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Copy-Item $setup $OutDir
+$hash = (Get-FileHash (Join-Path $OutDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content (Join-Path $OutDir "SHA256SUMS.txt") "$hash  $name"
+Write-Host "Version $version, $hash"

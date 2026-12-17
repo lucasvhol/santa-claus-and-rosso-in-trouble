@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-beta.1 (v34): the first public release
+
+- **An installer**: `SCIT-HD-Enhanced-Setup.exe` finds the game in every Steam library, installs, updates and uninstalls.
+  It asks how the game should play at first and can build the extra chapters right away. It replaces the PowerShell scripts.
+- **The mod's version on the title screen**, bottom right, and on the Co-op page.
+- **Online co-op is a beta.** "Join Game" in Steam is now answered (friends only), messages count only from the sender
+  Steam names, and when two games don't fit together both players read why, with both versions. Everyone needs this
+  version: older ones can't connect.
+- **Scores made with the mod's help stay off the game's public leaderboards.** Until now the mod only said so. After playing
+  with anything that changes the gameplay, or in the mod's own chapters, no scores are sent until the next start.
+- A soundtrack without music files says so and names the folder for them.
+
 ## Unreleased — v33: Mod Options that explain themselves
 
 - **Six presets instead of nine**: Classic, Classic + looks (new: the original gameplay with the new animations), Classic + 3D

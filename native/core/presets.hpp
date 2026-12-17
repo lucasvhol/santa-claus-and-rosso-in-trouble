@@ -24,6 +24,7 @@ int Detect(const ModConfig& c);     // the preset the settings match, or -1
 int Nearest(const ModConfig& c);    // the one with the fewest differences
 int Base(const ModConfig& c);       // the matching one, else the one picked last
 bool Changed(const ModConfig& c);   // a mix of the player's own
+void NormalizeMasters(ModConfig& c);   // gameplay / camera / controls on or off as a whole, from what is set. Needed before saving or using a preset
 void CopyStyle(ModConfig& to, const ModConfig& from);   // all a preset sets, and what Classic resets besides
 
 // v33: the Preset row. The player's own mix is one more place in the list, after the presets: stepping away keeps it.

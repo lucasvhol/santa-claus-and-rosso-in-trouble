@@ -148,6 +148,10 @@ unless the 1 MB receive buffer overflows.
   `SteamAPI_RegisterCallback`; the game's own `SteamAPI_RunCallbacks` dispatches them:
   GameRichPresenceJoinRequested_t (337) and NewUrlLaunchParameters_t (1014). A game started by an
   invite finds `+scit_join` on its command line or in `GetLaunchCommandLine`.
+- v34: a joiner's first message only arrives once the host accepts the connection, so `steam_link` also answers
+  SteamNetworkingMessagesSessionRequest_t (1251), for friends only. Every packet goes to the core with the sender
+  Steam names (`SteamNetworkingMessage_t::m_identityPeer`); one whose own header says otherwise is dropped, and a
+  join from someone who isn't a friend is ignored. Protocol 5: Hello carries the mod version, `Refuse` the reason.
 - The joiner calls the core's `join(host)`. The host's core, idle and open, takes a Hello from someone it
   didn't choose as a join: it leads, asks the proxy for the name (`Cmd::WhoIs`) and greets "<name>
   joined you". Busy or closed: it answers Bye, and the joiner is told.

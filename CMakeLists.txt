@@ -95,6 +95,7 @@ add_library(scit_core STATIC
     native/core/aob_scanner.cpp
     native/core/config.cpp
     native/core/leaderboard_guard.cpp
+    native/core/score_guard.cpp
     native/core/plugin_main.cpp
     native/hooks/x86_disasm_min.cpp
     native/hooks/hook_manager.cpp
@@ -179,13 +180,17 @@ set_target_properties(scit_d3d9_proxy PROPERTIES
 target_link_libraries(scit_d3d9_proxy PRIVATE scit_core)
 scit_version_resource(scit_d3d9_proxy d3d9.dll VFT_DLL "SCIT HD Enhanced (mod for Santa Claus in Trouble HD)")
 
+# v34: the installer's logic, tested with the rest; the program itself is at the end of this file.
+add_library(scit_setup_core STATIC native/installer/setup_core.cpp)
+target_link_libraries(scit_setup_core PUBLIC scit_core version)
+
 # Tests & synthetic harness
 enable_testing()
 
 add_executable(scit_native_tests
     tests/native_tests/test_main.cpp
 )
-target_link_libraries(scit_native_tests PRIVATE scit_core)
+target_link_libraries(scit_native_tests PRIVATE scit_core scit_setup_core)
 add_test(NAME scit_native_tests COMMAND scit_native_tests)
 # v13: the co-op rules and the two-player network simulator, run as 32-bit like the proxy.
 add_test(NAME rust_coop COMMAND ${CARGO} test -p scit-coop -p scit-coop-sim --target ${SCIT_RUST_TARGET}
@@ -213,3 +218,17 @@ add_executable(scit_random_builder tools/random_builder.cpp)
 target_link_libraries(scit_random_builder PRIVATE scit_random)
 set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-levels")
 scit_version_resource(scit_random_builder scit-levels.exe VFT_APP "SCIT HD Enhanced: builds the extra chapters")
+
+# v34: the installer, one program with d3d9.dll and scit-levels.exe inside.
+set(SCIT_SETUP_DLL ${CMAKE_BINARY_DIR}/d3d9.dll)
+set(SCIT_SETUP_LEVELS ${CMAKE_BINARY_DIR}/scit-levels.exe)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.rc.in ${CMAKE_BINARY_DIR}/gen/setup.rc @ONLY)
+add_executable(scit_setup WIN32 native/installer/setup_window.cpp ${CMAKE_BINARY_DIR}/gen/setup.rc)
+set_source_files_properties(${CMAKE_BINARY_DIR}/gen/setup.rc PROPERTIES OBJECT_DEPENDS
+    "${SCIT_SETUP_DLL};${SCIT_SETUP_LEVELS};${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.manifest")
+add_dependencies(scit_setup scit_d3d9_proxy scit_random_builder)
+target_compile_definitions(scit_setup PRIVATE UNICODE _UNICODE)
+target_link_libraries(scit_setup PRIVATE scit_setup_core comctl32 shell32 ole32)
+target_link_options(scit_setup PRIVATE /MANIFEST:NO)
+set_target_properties(scit_setup PROPERTIES OUTPUT_NAME "SCIT-HD-Enhanced-Setup")
+scit_version_resource(scit_setup SCIT-HD-Enhanced-Setup.exe VFT_APP "SCIT HD Enhanced Setup")

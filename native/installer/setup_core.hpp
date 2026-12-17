@@ -1,0 +1,58 @@
+#pragma once
+// v34 the installer's logic, without its window (setup_window.cpp) so tests/native_tests can run it on throwaway
+// folders. It only ever touches the files listed in setup_core.cpp: the mod's own.
+#include <atomic>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace scit::setup {
+
+namespace fs = std::filesystem;
+
+// ---- finding the game ----
+// The library folders in Steam's libraryfolders.vdf (its "path" entries).
+std::vector<fs::path> ParseLibraryFolders(const std::string& vdf);
+// The game in these Steam libraries: by its app manifest, else by the usual folder name. Only folders with its exe.
+std::vector<fs::path> FindGameIn(const std::vector<fs::path>& libraries);
+std::vector<fs::path> FindGame();   // the same, starting from Steam's registry entries
+
+// ---- what is in a folder ----
+enum class Proxy { None, Ours, Other };   // whose d3d9.dll
+struct Look {
+    bool game = false;          // SantaClausInTrouble.exe is here
+    bool knownVersion = false;  // and it is the version the mod is made for
+    Proxy proxy = Proxy::None;
+    std::string version;        // the installed mod's version ("" if unknown or not installed)
+    bool leftovers = false;     // the mod isn't installed, but files of it are here
+    bool settings = false;      // scit-enhanced.toml
+    bool running = false;       // the game, from this folder
+    bool writable = false;
+    int chaptersReady = 0, chapters = 0;
+};
+Look Inspect(const fs::path& dir);
+bool IsOurProxy(const fs::path& dll);
+void AcceptExeForTests(const std::string& sha256);   // the tests have no game: a stand-in exe
+std::string FileProductVersion(const fs::path& file);
+
+// ---- install and uninstall ----
+struct File { std::wstring name; const void* data = nullptr; size_t size = 0; };
+struct InstallOptions {
+    std::string preset = "Recommended";   // for a new settings file only
+    bool setAside = false;                // another mod's d3d9.dll may be moved out of the way
+};
+// All or nothing: on an error every file is as it was, and `error` says why in plain words.
+bool Install(const fs::path& dir, const std::vector<File>& files, const InstallOptions& o, std::wstring& error);
+// Removes all the mod made. `mine`: also the settings, records and ghosts. The game's saves and scit-music stay.
+bool Uninstall(const fs::path& dir, bool mine, std::wstring& error);
+
+// ---- the extra chapters ----
+bool ChapterReady(const fs::path& dir, int id);
+std::vector<int> MissingChapters(const fs::path& dir);
+constexpr unsigned long long kChapterBytes = 64ull << 20;   // on average
+enum class Build { Done, Cancelled, Failed, NoSpace };
+// Runs the installed scit-levels.exe for every missing chapter, a few at a time. `progress`: 0..1, chapters done, total.
+Build BuildChapters(const fs::path& dir, const std::atomic<bool>& cancel, const std::function<void(double, int, int)>& progress, std::wstring& error);
+
+} // namespace scit::setup

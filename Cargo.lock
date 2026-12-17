@@ -18,9 +18,5 @@ dependencies = [
 ]
 
 [[package]]
-name = "scit-installer"
-version = "0.1.0"
-
-[[package]]
 name = "scit-pak"
 version = "0.1.0"

@@ -1,38 +1,50 @@
-# Santa Claus in Trouble HD Enhanced (`scit-hd-enhanced`)
+# SCIT HD Enhanced
 
-Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** (2020, Steam App ID `1431350`), developed by Joymania Development.
+An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not affiliated with Joymania Development.
 
-**Current Release:** `v0.1.0-alpha.1` (Phase 1 — Unvalidated Alpha; verified on synthetic D3D9 harness, pending live Steam gameplay validation).
+- **The original game stays the original game.** Pick *Classic* and it plays exactly as it did.
+- **New animations and moves** for Santa: 3D movement, dash, ledge grabs, a sack swing. Each one can be switched on its own.
+- **Three new sets of chapters**: Towers, Journeys and Remix, five chapters each, next to the original levels.
+- **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Slayer, and Time Attack against your own ghost.
+- **Online co-op for two** (beta) with a Steam friend.
+- All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu.
 
-## Installation (Portable Release)
+## Install
 
-1. Extract `scit-hd-enhanced-v0.1.0-alpha.1-win32.zip`.
-2. Preview installation with dry-run:
-   ```powershell
-   .\install.ps1 -DryRun
-   ```
-3. Install `d3d9.dll`, `scit-levels.exe` (builds the Hard chapters) and `scit-enhanced.toml` into the game directory:
-   ```powershell
-   .\install.ps1
-   ```
-4. Start the game: the main menu and the pause menu now have a **Mod Options** button. Every setting
-   applies right away (screen mode and vsync included) and is saved when you leave the window.
-   The mod writes edited copies of the game's menu files to `bin_win32\ui\` at startup; the game's
-   paks are never changed. (`F10` opens the old settings overlay only if the native menu could not be set up.)
-   Quick starts, all under *Play style → Preset*: **Classic** is the original game 1:1, **Classic + looks** adds only
-   the new animations, **Classic + 3D** adds 3D movement as well (it works in every game mode). Your own mix is kept
-   as **My settings**.
-   The chapter select has a **Hard** row: harder versions of the five chapters (longer levels with a stretch
-   of a sibling level put in, wider gaps, presents off the beaten path, more creatures, fewer checkpoints),
-   the same for every player. `scit-levels.exe` builds them once in the background (a few minutes at idle
-   priority) into `bin_win32\hard`. In Time Attack, "Race your best run" shows your best run as a ghost
-   marker.
-   **Online co-op** (Mod Options → Co-op): invite a Steam friend who is playing the game (both need the
-   mod); you play the same level, see each other, and share presents and checkpoints.
-5. To revert cleanly without touching saves or original archives:
-   ```powershell
-   .\uninstall.ps1 -GameDir "<path-to-game>"
-   ```
+You need the game on Steam, in its version of July 2023 (the current one).
+
+1. Download `SCIT-HD-Enhanced-Setup.exe` from the [releases page](https://github.com/lucasvhol/santa-claus-in-trouble-mod/releases).
+2. Close the game and run it. It finds the game by itself.
+3. Choose how the game should play at first, then **Install**.
+
+The extra chapters take about 950 MB. They are made on your PC from the game's own files: during the installation
+(a few minutes) or in the background while you play. Start the game from Steam as usual; the title screen shows the
+mod's version in the bottom right corner.
+
+**Windows may warn you.** The installer isn't signed, so Windows doesn't know its publisher. Only run it if you downloaded
+it from the page above; `SHA256SUMS.txt` there lets you check the file. On a PC with *Smart App Control* switched on,
+Windows blocks the mod and it can't be used.
+
+**To update**, run the new installer: your settings, records and ghosts stay. **To uninstall**, run it again and choose
+*Uninstall*. The game's own files and your saved game are never changed.
+
+## Good to know
+
+- **Presets**, under *Mod Options > Play style*: *Classic* is the original game, *Classic + looks* adds only the new animations,
+  *Classic + 3D* adds 3D movement, *Recommended* adds new moves and helpers. Your own mix is kept as *My settings*.
+- **Co-op is a beta.** It is well tested on one PC and in simulations, but hardly between two. Both players need the mod in
+  the same version. Invite a friend under *Mod Options > Co-op*, or let them pick *Join Game* on you in Steam.
+- **Leaderboards**: *Classic* and *Classic + looks* send scores as the game does. Once you play with anything that changes
+  the gameplay, or in the mod's own chapters, no scores are sent until you start the game again.
+- **Your own music**: put files in `scit-music\classic`, `scit-music\midi` or `scit-music\custom` in the game's folder and pick
+  them under *Mod Options > Screen & sound*.
+- **Other mods that use `d3d9.dll`** (ReShade, DXVK) can't be active at the same time. The installer offers to set them aside.
+
+## Something doesn't work?
+
+[Open an issue](https://github.com/lucasvhol/santa-claus-in-trouble-mod/issues) and say what you did and what happened. Please add
+`scit-enhanced.log` from the game's folder. It contains folder names, which may include your Windows user name, and Steam
+IDs of co-op partners: look through it first.
 
 ## Building from Source (Windows x86)
 
@@ -42,8 +54,12 @@ cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -S . -B build/win32-relwithdebi
 cmake --build build/win32-relwithdebinfo
 ctest --test-dir build/win32-relwithdebinfo --output-on-failure
 cargo test --workspace --offline
+pip install pefile
 python -m unittest discover -s tests -v
 ```
+
+The build also makes the installer, `build/win32-relwithdebinfo/SCIT-HD-Enhanced-Setup.exe`. The version is set once, at the
+top of `CMakeLists.txt`. Pushing the tag `v<version>` builds it on GitHub and prepares a draft release.
 
 ## Documentation
 

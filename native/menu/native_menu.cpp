@@ -236,18 +236,7 @@ std::wstring PresetNow(const core::ModConfig& c) { return core::presets::Changed
 int FitFor(int mode) { return mode == 3 ? core::presets::kSpeedrunner : mode == 4 ? core::presets::kAdventure : -1; }
 
 // The feature groups' master switches follow their settings, so the menu has no "enable" rows.
-void NormalizeMasters(core::ModConfig& c) {
-    c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
-                         std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
-                         c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move ||
-                         c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyMove();
-    c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
-                       std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;
-    c.controls_enabled = std::fabs(c.left_stick_deadzone - 0.15f) > 0.001f || std::fabs(c.right_stick_deadzone - 0.15f) > 0.001f ||
-                         std::fabs(c.right_stick_sensitivity - 1.f) > 0.01f || c.invert_camera_x || c.invert_camera_y ||
-                         std::fabs(c.mouse_sensitivity - 1.f) > 0.01f || std::fabs(c.rumble_scale - 1.f) > 0.01f ||
-                         !c.key_remaps.empty() || !c.gamepad_button_remaps.empty();
-}
+using core::presets::NormalizeMasters;
 
 std::wstring Percent(float v) { return Fmt(L"%.0f%%", double((v < 0.f ? 1.f : v) * 100.f)); }
 Row Volume(const wchar_t* label, float& v) {

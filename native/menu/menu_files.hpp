@@ -4,7 +4,7 @@
 // The game opens <cwd>\bin_win32\<path> from disk before looking in its paks, so the mod writes edited
 // copies of ui/interface.cui (menu layouts) and ui/main.ctx (15-language string table) there at startup,
 // generated from the ORIGINAL files inside data_win32.pak. Nothing in the paks is changed; deleting the
-// two loose files (uninstall.ps1 does) restores the original menus.
+// two loose files (uninstalling does) restores the original menus.
 #include <cstdint>
 #include <string>
 

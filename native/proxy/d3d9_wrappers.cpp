@@ -12,6 +12,7 @@
 #include "gameplay/travel.hpp"
 #include "gameplay/modes.hpp"
 #include "gameplay/coop.hpp"
+#include "core/score_guard.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "input/input_manager.hpp"
 #include "menu/native_menu.hpp"
@@ -278,6 +279,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         gameplay::GameplayQol::Instance().UpdateFrame(cfg, dtSec);
         gameplay::modes::Frame(cfg, dtSec);
         gameplay::coop::Frame(cfg, GetTickCount64() / 1000.0);
+        core::score_guard::Frame(cfg);   // v34
         gameplay::random_chapter::Frame(GetTickCount64() / 1000.0);
         gameplay::CameraControl::Instance().UpdateFrame(cfg);
         menu::OnFrame();

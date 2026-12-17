@@ -331,3 +331,8 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
   (+0x1554) and plays `Player_Dying`; after the delay at settings +0xAC, 0x44DF00 takes a life and Santa is put at +0x155C.
 - Sound names in the exe: Player_Hurt, Player_Extralife, Player_Respawn, Player_Dying, Player_LevelComplete,
   Present_Collected, Present_A / B / C, Jumper_*. Effects go through the exe's import of FMOD System::playSound.
+
+## Leaderboard scores (v34)
+Scores wait in a list; the function at 0x62A4B0 sends them with `call [esi+7Ch]` at 0x62A682 (ISteamUserStats v012, slot 31
+UploadLeaderboardScore, method 1 = keep the best) and ignores the result. It is the only upload in the exe. `core/score_guard` hooks
+the interface's slot, after checking the offset against the flat function in the game's `steam_api.dll`.
