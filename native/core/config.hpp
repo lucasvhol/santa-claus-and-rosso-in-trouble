@@ -104,6 +104,7 @@ struct ModConfig {
     int creature_rush = 0;         // v38: runs at Santa that throw him: 0 off, 1 sometimes, 2 often
     int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
     bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
+    bool key_strafe = false;       // v45: A and D step sideways instead of turning (free_move goes first)
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
     // Extra moves.
     int exp_bunny_hop = 0;         // 0 off, 1 keep speed, 2 build speed

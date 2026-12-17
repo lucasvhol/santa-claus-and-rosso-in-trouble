@@ -35,6 +35,8 @@ Windows blocks the mod and it can't be used.
 
 - **Santa's style**, on the first page of *Mod Options*: *Classic* is the original game, *Classic + looks* adds only the new animations,
   *Classic + 3D* adds 3D movement, *Recommended* adds new moves and helpers. Your own mix is kept as *My settings*.
+- **Mouse and keyboard**: *Mod Options > Advanced > Santa > Moves > Movement > A/D sidestep* lets A and D step sideways; the mouse or the left
+  and right arrow keys turn Santa.
 - **Co-op is a beta.** It is well tested on one PC and in simulations, but hardly between two. Both players need the mod in
   the same version. Invite a friend under *Mod Options > Co-op*, or let them pick *Join Game* on you in Steam.
 

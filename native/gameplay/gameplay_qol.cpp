@@ -1,5 +1,6 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
+#include "gameplay/strafe.hpp"
 #include "gameplay/travel.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -94,8 +95,13 @@ char __fastcall HookPadInput(void* self, void* edx, void* ctx, float dt, uint32_
 
 char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out);
 char __fastcall HookKbInput(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
+    void* keys = nullptr;
+    game::ReadPtr(static_cast<uint8_t*>(self) + game::kSchemeMgr, keys);
+    strafe::Before(static_cast<uint8_t*>(keys));   // v45
     const char r = KbInputInner(self, edx, ctx, dt, out);
+    strafe::After(static_cast<uint8_t*>(keys));
     moves::OnSchemeInput(out);
+    strafe::Finish(out, moves::CanStrafe());
     return r;
 }
 char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out) {

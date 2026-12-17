@@ -103,7 +103,7 @@ bool Matches(const std::wstring& n, const wchar_t* prefix, std::initializer_list
 std::vector<fs::path> OwnFiles(const fs::path& dir, bool mine) {
     std::vector<fs::path> out;
     auto add = [&](const fs::path& p) { if (Exists(dir / p)) out.push_back(dir / p); };
-    for (const wchar_t* n : { L"scit-levels.exe", L"scit-random.exe", L"scit-enhanced.log", L"scit-enhanced.2.log", L"scit-enhanced-diag.txt", L"scit-shots" }) add(n);
+    for (const wchar_t* n : { L"scit-levels.exe", L"scit-random.exe", L"scit-enhanced.log", L"scit-enhanced.2.log", L"scit-shaders.bin", L"scit-enhanced-diag.txt", L"scit-shots" }) add(n);
     if (Exists(dir / kProxy) && IsOurProxy(dir / kProxy)) add(kProxy);
     for (const wchar_t* n : { kProxy, L"scit-levels.exe" }) { add(std::wstring(n) + kNew); add(std::wstring(n) + kOld); }
     for (const wchar_t* n : kCarols) { add(n); add(std::wstring(n) + kNew); add(std::wstring(n) + kOld); }   // by name: the player may have put something next to them

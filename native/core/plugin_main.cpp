@@ -9,6 +9,7 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/ride.hpp"
+#include "gameplay/strafe.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "menu/menu_files.hpp"
@@ -115,6 +116,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         gameplay::CameraControl::Instance().InstallHook();
         gameplay::moves::Install();
         gameplay::ride::Install();
+        gameplay::strafe::Install();
         rendering::world_camera::Install();
         anim::Install();
         gameplay::travel::Install();

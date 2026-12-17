@@ -12,7 +12,7 @@ bool Vsync();
 
 // Once per picture. The four parts in ms: the game's own work (with the mod's hooks in it), the mod's work around the picture,
 // waiting for the screen / graphics card, waiting in the frame limiter.
-void Frame(double game, double mod, double screen, double limiter);
+void Frame(double game, double modBefore, double modAfter, double screen, double limiter);
 void Summary();                  // the level or the game ends
 
 } // namespace scit::performance::hitches

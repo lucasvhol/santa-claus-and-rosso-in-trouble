@@ -103,6 +103,8 @@ add_library(scit_core STATIC
     native/display/display_manager.cpp
     native/performance/frame_limiter.cpp
     native/performance/hitches.cpp
+    native/gameplay/strafe.cpp
+    native/rendering/shader_ahead.cpp
     native/rendering/render_manager.cpp
     native/audio/audio_config.cpp
     native/audio/music_player.cpp

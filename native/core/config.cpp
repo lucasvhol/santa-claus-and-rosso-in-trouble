@@ -315,6 +315,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_rush") res.config.creature_rush = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "nightmare_hit") res.config.nightmare_hit = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "ranks") { res.config.ranks = ParseBool(val, &ok); sawRanks = true; }
+            else if (key == "key_strafe") res.config.key_strafe = ParseBool(val, &ok);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
             else if (key == "experimental") { old.experimental = ParseBool(val, &ok); old.seen = true; }
             else if (key == "exp_bunny_hop") res.config.exp_bunny_hop = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -504,6 +505,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "creature_rush = " << cfg.creature_rush << "\n";
     out << "nightmare_hit = " << cfg.nightmare_hit << "\n";
     out << "ranks = " << (cfg.ranks ? "true" : "false") << "\n";
+    out << "key_strafe = " << (cfg.key_strafe ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
     out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";
     out << "exp_wall_jump = " << (cfg.exp_wall_jump ? "true" : "false") << "\n";

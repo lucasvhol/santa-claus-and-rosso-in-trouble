@@ -14,6 +14,7 @@
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/pit_rescue.hpp"
 #include "gameplay/ride.hpp"
+#include "gameplay/strafe.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/lock_math.hpp"
 #include "gameplay/lock_on.hpp"
@@ -95,6 +96,16 @@ bool Facing(float& x, float& z) {
     if (!pl || !game::ReadF(pl + game::kPlayerYaw, yaw) || !std::isfinite(yaw)) return false;
     x = std::sin(yaw * kDeg);
     z = std::cos(yaw * kDeg);
+    return true;
+}
+
+// v45: the way he runs; the same as where he faces but for the sidestep.
+bool Running(float& x, float& z) {
+    float fx = 0.f, fz = 1.f;
+    if (!Facing(fx, fz)) return false;
+    const float a = strafe::Active() ? strafe::Travel() * kDeg : 0.f, s = std::sin(a), c = std::cos(a);
+    x = fx * c + fz * s;   // his right is (cos yaw, -sin yaw)
+    z = fz * c - fx * s;
     return true;
 }
 
@@ -345,6 +356,11 @@ void StartDash(bool ground, bool pad) {
                 g_dashClip = (ground ? santa_anim::kMvGlide : santa_anim::kMvDive) + way;
             }
         }
+    }
+    if (strafe::Active() && !lock::Held() && Running(g_dashX, g_dashZ)) {   // v45: sideways too
+        const float a = strafe::Travel(), off = std::fabs(a);
+        const int way = off < 50.f ? 0 : off > 130.f ? 3 : a > 0.f ? 1 : 2;
+        g_dashClip = (ground ? santa_anim::kMvGlide : santa_anim::kMvDive) + way;
     }
     if (!ground) { g_airDashUsed = true; g_dashJump = false; }
     ++g_dashes;
@@ -643,7 +659,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     }
     const bool advOn = AdvDash(), advLedge = AdvLedge();
     if (!advOn) g_sprint = {};
-    else if (g_dash == DashState::None) g_sprint.Step(g_dashButton, g_forwardHeld, airborne, dt);
+    else if (g_dash == DashState::None) g_sprint.Step(g_dashButton, g_forwardHeld || strafe::Active(), airborne, dt);
     const float stickK = analog::SpeedScale() * (g_guard ? lockm::kGuardSpeed : 1.f);
     // v19.1 Adventure, on the ground: up a low block he pushes against, and turning around to catch an edge he walks off.
     if (advLedge && rays && !airborne && !board && g_exp == Exp::None && g_dash == DashState::None && g_sprint.k < 1.05f &&
@@ -993,11 +1009,13 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         const float k = stickK * g_sprint.k;
         d.x *= k;
         d.z *= k;
-    } else if (g_dashJump && g_forwardHeld && haveFacing) {
+    } else if (g_dashJump && (g_forwardHeld || strafe::Active()) && haveFacing) {
+        Running(fx, fz);
         // Dash-jump: the dash speed carries through the air while forward is held (steer by turning).
         const float horiz = std::sqrt(d.x * d.x + d.z * d.z);
         if (horiz < speed * dt) { d.x = fx * speed * dt; d.z = fz * speed * dt; }
-    } else if (advOn && g_sprint.k > 1.01f && g_forwardHeld && haveFacing) {
+    } else if (advOn && g_sprint.k > 1.01f && (g_forwardHeld || strafe::Active()) && haveFacing) {
+        Running(fx, fz);
         // v19.1: a jump out of a sprint (or the Adventure dash) keeps its speed.
         const float horiz = std::sqrt(d.x * d.x + d.z * d.z), want = run * g_sprint.k * dt;
         if (horiz < want) { d.x = fx * want; d.z = fz * want; }
@@ -1803,6 +1821,11 @@ void EndForBounce() {
     g_hopActive = false;
 }
 
+bool CanStrafe() {
+    return Playing() && !lock::Held() && !analog::Active() && !OnLedge() && !team::Down() && !g_dodge && g_knockLeft <= 0.f &&
+           (g_exp == Exp::None || g_exp == Exp::WallKick);
+}
+
 void OnSchemeInput(uint32_t* out) {
     if (!out) return;
     const auto& c = Cfg();
@@ -2059,6 +2082,14 @@ AnimRequest GetAnimRequest() {
             r.phase = 0.999f;
             r.length = 0.15f;
         }
+        return r;
+    }
+    // v45: A / D. The same steps as around a locked creature; they follow his real speed.
+    if (strafe::Active() && g_atk == 0 && AirTime() <= 0.f && g_dash == DashState::None && g_exp == Exp::None) {
+        AnimRequest r;
+        r.side = true;
+        r.ground = std::max(0.5f, g_groundSpeed);
+        r.angle = strafe::Travel();
         return r;
     }
     if (g_atk != 0 && SackOn()) {

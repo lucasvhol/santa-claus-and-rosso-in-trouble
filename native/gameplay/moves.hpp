@@ -24,7 +24,8 @@ WORD HiddenPadButtons();                     // v19.4: jump buttons of the game 
 void Install();                              // startup, known build only
 void OnPad(const XINPUT_GAMEPAD& raw);       // XInput hook, raw state (game thread)
 XINPUT_GAMEPAD PadRaw();
-void OnSchemeInput(uint32_t* out);           // after each of the game's control schemes (game thread)
+void OnSchemeInput(uint32_t* out);
+bool CanStrafe();                    // v45: nothing else moves Santa (lock-on, a ledge, a hit, a bubble)           // after each of the game's control schemes (game thread)
 // Experimental moves: called on a jump press (pad A / keyboard) before the game sees it. True = the press was
 // used (hanging -> climb, wall run / wall contact -> kick off) and must not reach the game or the jump buffer.
 bool OnJumpPress();

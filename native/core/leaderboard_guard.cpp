@@ -24,7 +24,7 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
          cfg.coyote_time_override ||
          std::fabs(cfg.air_control_scale - 1.0f) > 0.01f ||
          std::fabs(cfg.santa_speed - 1.0f) > 0.01f ||
-         cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move || cfg.pit_rescue ||
+         cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move || cfg.key_strafe || cfg.pit_rescue ||
          cfg.practice_mode ||
          cfg.infinite_lives || cfg.AnyMove()) ||
         (cfg.creature_fight != 0 && cfg.creature_where == 1) || cfg.creature_speed > 1.001f || cfg.creature_tough > 0 || cfg.creature_knock > 0 || cfg.creature_rush > 0 ||   // v20, v37

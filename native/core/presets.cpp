@@ -113,6 +113,7 @@ void Apply(ModConfig& c, int i) {
     c.santa_anims = s.anims ? 1 : 0;
     c.feet_ground = i != 0;   // v22.1
     c.free_move = s.analog;
+    c.key_strafe = false;
     c.santa_dash = s.dash;
     c.santa_dash_style = 0;
     c.santa_ledge = s.ledge;
@@ -156,7 +157,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     const auto is = [&d](bool same, const wchar_t* what) { if (!same) d.push_back(what); };
     is(c.santa_anims == (s.anims ? 1 : 0), L"Animations");
     is(c.feet_ground == (i != 0), L"Feet on the ground");
-    is(c.free_move == s.analog, L"Movement");
+    is(c.free_move == s.analog && (c.free_move || !c.key_strafe), L"Movement");
     is(Eq(c.santa_speed, s.speed), L"Speed");
     is(c.santa_dash == s.dash, L"Dash");
     is(c.santa_dash == 0 || c.santa_dash_style == 0, L"Dash style");
@@ -216,6 +217,7 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
     to.camera_distance = from.camera_distance; to.camera_height = from.camera_height; to.camera_smoothing = from.camera_smoothing;
     to.santa_anims = from.santa_anims; to.feet_ground = from.feet_ground;
     to.free_move = from.free_move;
+    to.key_strafe = from.key_strafe;
     to.santa_dash = from.santa_dash; to.santa_dash_style = from.santa_dash_style;
     to.santa_ledge = from.santa_ledge; to.santa_sack = from.santa_sack;
     to.stomp_kills = from.stomp_kills;
@@ -278,7 +280,7 @@ void Chooser::Step(ModConfig& c, int dir) {
 void NormalizeMasters(ModConfig& c) {
     c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
                          std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
-                         c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move ||
+                         c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move || c.key_strafe ||
                          c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyMove();
     c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
                        std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;

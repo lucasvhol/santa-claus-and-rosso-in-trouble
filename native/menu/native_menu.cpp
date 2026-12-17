@@ -362,7 +362,7 @@ std::wstring ModeHelp(const core::ModConfig& c) {
 }
 // What is set now, for the list of groups.
 std::wstring SantaNow(const core::ModConfig& c) {
-    std::vector<std::wstring> v{ c.santa_anims ? L"Enhanced animations" : L"original animations", c.free_move ? L"3D analog" : L"original movement" };
+    std::vector<std::wstring> v{ c.santa_anims ? L"Enhanced animations" : L"original animations", c.free_move ? L"3D analog" : c.key_strafe ? L"A/D sidestep" : L"original movement" };
     v.push_back(DashNow(c) == 0 ? L"dash off" : DashNow(c) == 1 ? L"short dash" : L"long dash");
     if (c.santa_ledge) v.push_back(L"ledges");
     if (SackNow(c)) v.push_back(L"sack");
@@ -466,9 +466,11 @@ std::vector<Page> BuildPages() {
     }
     {
         Page pg{ L"Moves", {} };
-        pg.rows.push_back(HelpEach(Choice(L"Movement", { L"Original", L"3D analog" }, [&c] { return c.free_move ? 1 : 0; }, [&c](int i) { c.free_move = i == 1; }),
-                                   [&c] { return c.free_move ? 1 : 0; },
-                                   { L"As in the original game: left and right turn Santa, up runs.", L"Santa runs where the stick points, at any angle and speed. Works in every game mode." }));
+        pg.rows.push_back(HelpEach(Choice(L"Movement", { L"Original", L"A/D sidestep", L"3D analog" }, [&c] { return c.free_move ? 2 : c.key_strafe ? 1 : 0; },
+                                          [&c](int i) { c.free_move = i == 2; c.key_strafe = i == 1; }),
+                                   [&c] { return c.free_move ? 2 : c.key_strafe ? 1 : 0; },
+                                   { L"As in the original game: left and right turn Santa, up runs.",
+                                     L"For mouse and keyboard: A and D step sideways. The mouse or the left and right arrow keys turn Santa.", L"Santa runs where the stick points, at any angle and speed. Works in every game mode." }));
         pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
         pg.rows.push_back(HelpEach(Choice(L"Dash (RB/Shift)", { L"Off", L"Short + sprint", L"Long" }, [&c] { return DashNow(c); }, [&c](int i) { c.santa_dash = i ? i : core::Nightmare(c) ? 1 : 0; }),
                                    [&c] { return DashNow(c); },

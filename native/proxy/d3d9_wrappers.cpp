@@ -20,6 +20,7 @@
 #include "performance/frame_limiter.hpp"
 #include "performance/hitches.hpp"
 #include "rendering/render_manager.hpp"
+#include "rendering/shader_ahead.hpp"
 
 #include <algorithm>
 
@@ -167,6 +168,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9::CreateDevice(
         input::InputManager::Instance().AttachWindow(targetHwnd, cfg.overlay_hotkey, cfg.overlay_start_open);
     }
 
+    if (plugin.IsOverlayAllowed()) rendering::shader_ahead::Load(realDevice, plugin.GetBaseDirectory());   // v45
     *ppReturnedDeviceInterface = new WrappedD3D9Device(realDevice, this, targetHwnd);
     return hr;
 }
@@ -183,6 +185,7 @@ WrappedD3D9Device::WrappedD3D9Device(IDirect3DDevice9* real, WrappedD3D9* parent
 WrappedD3D9Device::~WrappedD3D9Device() {
     overlay::OverlayRenderer::Instance().Shutdown();
     input::InputManager::Instance().DetachWindow();
+    rendering::shader_ahead::Release();
     if (real_) {
         real_->Release();
         real_ = nullptr;
@@ -317,7 +320,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         display::DisplayManager::Instance().UpdateCursorConfinement(
             focus_hwnd_, cfg.confine_cursor, input::InputManager::Instance().IsOverlayOpen());
         const double t4 = NowMs();
-        performance::hitches::Frame(t0 - s_end, (t1 - t0) + (t4 - t3), t2 - t1, t3 - t2);
+        performance::hitches::Frame(t0 - s_end, t1 - t0, t4 - t3, t2 - t1, t3 - t2);
         s_end = t4;
         if (hr == D3D_OK && display::DisplayManager::Instance().TakeResetRequest()) {
             // Live screen change: pretend the device was lost. The game answers with TestCooperativeLevel
@@ -442,7 +445,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexDeclaration(IDirect3DVerte
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexDeclaration(IDirect3DVertexDeclaration9** ppDecl) { return real_->GetVertexDeclaration(ppDecl); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetFVF(DWORD FVF) { return real_->SetFVF(FVF); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetFVF(DWORD* pFVF) { return real_->GetFVF(pFVF); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) { performance::hitches::Created(performance::hitches::Made::Shader); return real_->CreateVertexShader(pFunction, ppShader); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) { performance::hitches::Created(performance::hitches::Made::Shader); return rendering::shader_ahead::Vertex(real_, pFunction, ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShader(IDirect3DVertexShader9* pShader) { return real_->SetVertexShader(pShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetVertexShader(IDirect3DVertexShader9** ppShader) { return real_->GetVertexShader(ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) {
@@ -460,7 +463,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetStreamSourceFreq(UINT StreamNumb
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetStreamSourceFreq(UINT StreamNumber, UINT* pSetting) { return real_->GetStreamSourceFreq(StreamNumber, pSetting); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetIndices(IDirect3DIndexBuffer9* pIndexData) { return real_->SetIndices(pIndexData); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetIndices(IDirect3DIndexBuffer9** ppIndexData) { return real_->GetIndices(ppIndexData); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader) { performance::hitches::Created(performance::hitches::Made::Shader); return real_->CreatePixelShader(pFunction, ppShader); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader) { performance::hitches::Created(performance::hitches::Made::Shader); return rendering::shader_ahead::Pixel(real_, pFunction, ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetPixelShader(IDirect3DPixelShader9* pShader) { return real_->SetPixelShader(pShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetPixelShader(IDirect3DPixelShader9** ppShader) { return real_->GetPixelShader(ppShader); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetPixelShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) { return real_->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount); }

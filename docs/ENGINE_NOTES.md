@@ -408,3 +408,11 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - Camera state `[cam+0]`: 0 is the normal camera, 3 the demo camera. There is no state for the opening view: cam+4 (its yaw) eases to Santa's.
   So `SafeStart` compares the eye (cam+0x28, +0x30) with Santa's facing, and waits for him to land: he starts up to 18 m up.
 - Mod Options: `Categories()` holds the list under Advanced, then the first page and Co-op (`kMainGroup`, `kCoopGroup`). `Row::open` opens a page.
+
+## Sidestep and shaders (v45)
+- Santa's movement (0x427CB0) is "forward" (bit 2, or bit 4 x the slower speed at settings +0x2C) turned by RotY(-yaw), made by 0x4885C0
+  (cdecl: matrix, axis, radians): 0x4285C8 on the ground, 0x428446 in the air. `strafe.cpp` shifts the angle in those two calls only.
+- Keyboard table (`[scheme+4]`, counters from +0xC in the order of the DirectInput codes at 0x686CC0): A +0x34, D +0x40, S +0x7C, W +0x8C,
+  arrows up +0x144, down +0x148, left +0x14C, right +0x150, Ctrl +0x130, Alt +0x138 (either one held: no movement keys).
+  The scheme turns the mouse's x (+0x1E8 of the manager at 0x794500) into out[1].
+- The game makes its shaders on first use. `shader_ahead.cpp` remembers the code and hands out one made at the start.

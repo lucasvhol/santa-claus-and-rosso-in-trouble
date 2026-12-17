@@ -2,6 +2,11 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **A/D sidestep** (v45), a new choice under Mod Options > Advanced > Santa > Moves > *Movement*, for mouse and keyboard: A and D step sideways,
+  W and S run, the mouse or the left and right arrow keys turn Santa. Works on the ground, in jumps and for the dash, in every game mode.
+  Off in every style. It changes the gameplay, so no scores are sent with it.
+- **No wait for a shader in the middle of play** (v45): the first creature to fall could cost 20 ms. The mod now makes the shaders it has seen
+  before when the game starts (kept in `scit-shaders.bin`, made on your PC).
 - **The dash in the air is a dive** (v44): Santa throws himself forward, his free arm swept back and the sack and hat streaming behind, then
   swings upright into the fall. Locked on, he dives ahead, back or to either side. Speed and distance are the same. Only with Animations: Enhanced.
 - **Steadier frame pacing** (v43): the mod's frame limiter could work against vsync and hold a picture back for one refresh now and then. It

@@ -57,7 +57,8 @@ void Summary() {
     for (int& n : g_by) n = 0;
 }
 
-void Frame(double game, double mod, double screen, double limiter) {
+void Frame(double game, double modBefore, double modAfter, double screen, double limiter) {
+    const double mod = modBefore + modAfter;
     // What this thread and the disk did since the last picture.
     ULONG64 cycles = 0;
     QueryThreadCycleTime(GetCurrentThread(), &cycles);
@@ -95,8 +96,8 @@ void Frame(double game, double mod, double screen, double limiter) {
     ++g_by[most];
     if (++g_lines > kMaxLines) return;
     diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "frames",
-        "stutter: %.1f ms (usually %.1f): game %.1f, mod %.1f, screen %.1f, limiter %.1f; thread busy %.0f%%, log %.1f ms, %u reads (%u KB), new: %d textures, %d buffers, %d shaders",
-        ms, usual, game, mod, screen, limiter, busy * 100.0, logMs, reads, kb, made[0], made[1], made[2]);
+        "stutter: %.1f ms (usually %.1f): game %.1f, mod %.1f + %.1f, screen %.1f, limiter %.1f; thread busy %.0f%%, log %.1f ms, %u reads (%u KB), new: %d textures, %d buffers, %d shaders",
+        ms, usual, game, modBefore, modAfter, screen, limiter, busy * 100.0, logMs, reads, kb, made[0], made[1], made[2]);
 }
 
 } // namespace scit::performance::hitches

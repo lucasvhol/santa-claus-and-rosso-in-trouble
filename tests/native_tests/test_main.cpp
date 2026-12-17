@@ -32,6 +32,8 @@
 #include "random/hard_version.hpp"
 #include "gameplay/ghost.hpp"
 #include "gameplay/ride_math.hpp"
+#include "gameplay/strafe.hpp"
+#include "rendering/shader_ahead.hpp"
 #include "rendering/camera_math.hpp"
 #include "net/scit_coop.h"
 #include "audio/audio_config.hpp"
@@ -465,9 +467,26 @@ int TestSkinAndConfigV5() {
     c.gift_finder_mode = 1;
     c.checkpoint_travel = true;
     c.free_move = true;
+    c.key_strafe = true;
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
     CHECK(back.music_source == 3 && !back.music_shuffle);
-    CHECK(back.hud_corner == 1 && back.gift_finder_mode == 1 && back.checkpoint_travel && back.free_move);
+    CHECK(back.hud_corner == 1 && back.gift_finder_mode == 1 && back.checkpoint_travel && back.free_move && back.key_strafe);
+    {   // v45 A / D: the game's "forward" (or its slower "back") turned so that he goes where the keys say
+        namespace st = scit::gameplay::strafe;
+        CHECK(!st::Make(0, 1).on && !st::Make(0, 0).on);
+        const struct { int x, y; float way; } cases[] = { { 1, 0, 90.f }, { -1, 0, -90.f }, { 1, 1, 45.f }, { -1, 1, -45.f }, { 1, -1, 135.f }, { -1, -1, -135.f } };
+        for (const auto& k : cases) {
+            const st::Plan p = st::Make(k.x, k.y);
+            CHECK(p.on && p.forward != p.back && p.back == (k.y < 0) && std::fabs(p.travel - k.way) < 1e-3f);
+            const float yaw = 30.f, a = (yaw + p.turn) * 0.017453292f, dir = p.back ? -1.f : 1.f;   // as the game moves him
+            const float want = (yaw + k.way) * 0.017453292f;
+            CHECK(std::fabs(std::sin(a) * dir - std::sin(want)) < 1e-4f && std::fabs(std::cos(a) * dir - std::cos(want)) < 1e-4f);
+        }
+        // v45: the length of a shader's code, with a comment that holds an end mark
+        namespace sa = scit::rendering::shader_ahead;
+        const DWORD ps[] = { 0xFFFF0300, 0x0002FFFE, 0x0000FFFF, 1, 0x02000001, 0x800F0800, 0x90E40000, 0x0000FFFF, 7 };
+        CHECK(sa::CodeLength(ps, 9) == 8 && sa::CodeLength(ps, 7) == 0 && sa::CodeLength(ps + 1, 8) == 0);
+    }
     CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 5);
     return 0;
 }
@@ -1443,7 +1462,7 @@ int TestStylesV7() {
             c.camera_distance = 1.2f; c.camera_height = 1.3f; c.camera_smoothing = 0.66f; c.santa_anims = 2; c.feet_ground = false; c.santa_ledge = 1; c.santa_sack = 1;
             c.exp_bunny_hop = 1; c.exp_wall_jump = c.exp_super_bounce = c.exp_glide = c.exp_slide = c.exp_wall_run = true; c.exp_low_gravity = 2; c.exp_ground_pound = !c.exp_ground_pound;
             c.stomp_kills = !c.stomp_kills; c.gift_finder = true; c.gift_finder_mode = 1; c.checkpoint_travel = !c.checkpoint_travel; c.pit_rescue = !c.pit_rescue;
-            c.free_move = !c.free_move; c.santa_speed = 1.5f; c.chapter_tone = i % 2 == 0;
+            c.free_move = !c.free_move; c.key_strafe = true; c.santa_speed = 1.5f; c.chapter_tone = i % 2 == 0;
             const std::string was = text(c);
             for (int dir : { 1, -1 }) {   // once around, either way
                 ps::Chooser row;
