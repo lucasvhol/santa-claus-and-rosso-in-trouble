@@ -377,4 +377,6 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
   original ones in co-op. Game code reads the creature settings through it.
 - A rush is the Windup and Charge states with `Body::rushing`: it turns at most `kRushTurn` rad/s until it is `kRushFix` m out of reach. The
   flash comes `kChargeSign` s before the touch, so before the direction is fixed at its usual speeds. All numbers: top of `creature_brain.hpp`.
+- v39 `brain::Hunt(rules, Santa's run speed)`: everything Nightmare's creatures do differently, in one function. Speeds are shares of
+  `game::MoveSpeed()`: chase 1.1, lunge 1.4, charge 1.6, rush 2.0. In the hunt a rush fixes its direction by time (`kFixTime`), not distance.
 - `modes::RecordMode`: True Nightmare's bests are stored as mode 6, which is no mode of its own.

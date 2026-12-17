@@ -145,7 +145,7 @@ void EndDash(const char* why) {
     if (g_dash == DashState::None) return;
     if (g_dashes <= 20) Log(LogLevel::Info, "dash end (%s) after %.2f s%s", why, double(g_dashTime), Now() - g_jumpPressAt < 0.3 && g_jumpPressAt >= 0.0 ? ", jump pressed" : "");
     g_dash = DashState::None;
-    g_cooldown = AdvDash() ? adv::kDashWait : kDashCooldown;
+    g_cooldown = core::Nightmare(Cfg()) && !coop::Active() ? adv::kDashWaitNightmare : AdvDash() ? adv::kDashWait : kDashCooldown;
 }
 
 void ResetDash() {
@@ -1449,7 +1449,7 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
 
     uint32_t ef = 0;
     if (!game::ReadU32(elem + game::kElemFlags, ef) ||
-        !HitCreature(elem, ef, game::Vec3{ enemyPos[0], ey + yoff, enemyPos[2] }, Pounding() ? 3 : 2)) return 0;
+        !HitCreature(elem, ef, game::Vec3{ enemyPos[0], ey + yoff, enemyPos[2] }, core::Nightmare(Cfg()) ? (Pounding() ? 2 : 1) : Pounding() ? 3 : 2)) return 0;   // v39: jumping on heads is no way round the parry
     float mul = g_jumpHeld ? 1.25f : 1.0f;
     if (ExpOn() && Active().exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
     if (Pounding()) { g_exp = Exp::None; mul = std::max(mul, 1.4f); ExpLog("pound landed on a creature"); }

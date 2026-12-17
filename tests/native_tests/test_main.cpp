@@ -1457,7 +1457,7 @@ int TestCreatures() {
             if (r.fierce && f.own - f.signAt > br::kSign + 0.05f) bad = true;   // never without its warning
         }
         if (!floorAt(f.pos.x, f.pos.z) || std::fabs(f.pos.y) > 0.01f || (wall && f.pos.z > 3.9f)) bad = true;
-        br::Probe(f.b, santa, r.sight, ray);
+        br::Probe(f.b, santa, r, ray);
         most = std::max(most, active);
         clock += dt;
     };
@@ -1652,6 +1652,7 @@ int TestCreatures() {
         }
     }
     {   // v26: Santa where it can't walk to. A ledge `high` above its floor from x = 5 on, after a gap of `gap`.
+        bool hunting = false;                                // v39
         const auto run = [&](float high, float gap, bool jump, bool toss, float santaX, bool fierceStyle, float seconds, float roof, bool wallAhead, SimFoe& f, int& tosses, int& leaps) {
             const auto height = [&](float x, float z, float& y) {
                 if (std::fabs(z) > 6.f || x < -12.f || x > 12.f) return false;
@@ -1677,6 +1678,7 @@ int TestCreatures() {
             tosses = leaps = 0;
             float y = 0.f;
             height(santaX, 0.f, y);
+            if (hunting) { r.pace = br::PaceOf(3); br::Hunt(r, 6.9f); }
             const br::V santa{ santaX, y, 0.f };
             bool ok = true;
             float lastToss = -99.f, aimAt = -99.f;
@@ -1690,9 +1692,9 @@ int TestCreatures() {
                 else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
                 if (o.cue == br::Cue::Aim) aimAt = t;
                 if (o.cue == br::Cue::Crouch) ++leaps;
-                if (o.toss) { ++tosses; ok = ok && f.b.los && t - aimAt > br::kTossWarn - 0.05f && t - lastToss > br::TossRest(fierceStyle) - 0.05f; lastToss = t; }
+                if (o.toss) { ++tosses; ok = ok && f.b.los && t - aimAt > br::kTossWarn / r.pace - 0.05f && t - lastToss > r.TossPause() / r.pace - 0.05f; lastToss = t; }
                 if (!f.b.flying && !flew) ok = ok && height(f.pos.x, f.pos.z, y) && std::fabs(f.pos.y - y) < 0.72f;   // always on a floor
-                br::Probe(f.b, t < seconds * 0.6f ? santa : br::V{ -60.f, 0.f, 0.f }, r.sight, rayB);
+                br::Probe(f.b, t < seconds * 0.6f ? santa : br::V{ -60.f, 0.f, 0.f }, r, rayB);
                 most = std::max(most, active);
             }
             return ok && most <= 1 && active == 0 && std::fabs(f.pos.z) < 0.01f && std::fabs(f.pos.y) < 0.01f && f.pos.x > -2.01f && f.pos.x < 2.01f;   // and home again
@@ -1716,6 +1718,17 @@ int TestCreatures() {
         CHECK(run(1.6f, 0.f, true, false, 8.f, false, 40.f, 2.2f, false, c, tosses, leaps) && leaps == 0);                     // no room under the roof
         CHECK(run(0.f, 0.f, true, true, 8.f, false, 40.f, 99.f, true, d, tosses, leaps) && leaps == 0 && tosses == 0);         // a wall between
         CHECK(run(0.f, 0.f, true, true, 4.f, false, 40.f, 99.f, false, e, tosses, leaps) && leaps == 0 && tosses == 0);        // level ground: just fights
+        hunting = true;                                      // v39: ledges and gaps that were safe, and too high: more snowballs
+        for (float high : { 1.f, 2.4f, 3.2f, 4.4f }) {
+            SimFoe h = make(0.f, 1.9f);
+            CHECK(run(high, 0.f, true, true, high > 3.f ? 6.4f : 8.f, true, 40.f, 99.f, false, h, tosses, leaps) && leaps >= 1);
+        }
+        {
+            SimFoe h = make(0.f, 1.9f), g = make(0.f, 1.9f);
+            CHECK(run(6.f, 0.f, true, true, 5.6f, true, 40.f, 99.f, false, h, tosses, leaps) && leaps == 0 && tosses >= 12);
+            CHECK(run(0.f, 2.9f, true, false, 8.f, true, 40.f, 99.f, false, g, tosses, leaps) && leaps >= 1);
+        }
+        hunting = false;
         {   // hit in the air: it lands first, then staggers
             br::Body x;
             int n = 0;
@@ -1747,7 +1760,8 @@ int TestCreatures() {
         for (int rush : { 1, 2, 3 }) for (bool fierce : { false, true }) for (float walk : { 1.2f, 1.9f, 3.f, 6.f, 12.f }) {
             rr.rush = rush;
             rr.fierce = fierce || rush == 3;
-            rr.pace = br::PaceOf(rush == 3 ? 2 : 0);
+            rr.pace = br::PaceOf(rush == 3 ? 3 : 0);
+            if (rush == 3) br::Hunt(rr, 6.9f);               // Santa at 1.15x
             // way: 0 stands, 1 dashes aside when its direction is fixed, 2 dashes as soon as it runs and then stands.
             for (int way = 0; way < 3; ++way) {
                 SimFoe f = make(0.f, walk);
@@ -1782,12 +1796,47 @@ int TestCreatures() {
                 if (f.lunges > lunges) { lunges = f.lunges; if (rr.fierce) CHECK(f.own - f.signAt >= br::kSign - 0.02f); }
             }
         }
+        {   // v39: he runs from place to place and keeps away from it, on open ground. How often is he caught?
+            const auto open = [](br::V f, br::V d, float len, float& dist) { if (d.y < -0.9f) { dist = f.y; return f.y >= 0.f && f.y <= len ? 1 : 0; } return 0; };
+            int hits[2][2] = {};
+            float chased[2] = {};
+            for (int hunt = 0; hunt < 2; ++hunt) for (int sprint = 0; sprint < 2; ++sprint) for (int run = 0; run < 10; ++run) {
+                br::Rules h;
+                h.fierce = true; h.rush = 3; h.sight = 13.f; h.pace = br::PaceOf(hunt ? 3 : 2);
+                if (hunt) br::Hunt(h, 6.9f);
+                SimFoe f = make(0.f, 3.07f);
+                active = 0;
+                float safe = 0.f;
+                br::V santa{ 9.f, 0.f, 0.f }, goal = santa;
+                for (int i = 0; i < 3600; ++i) {
+                    if (br::HDist(santa, goal) < 1.f) goal = { rnd(-14.f, 14.f), 0.f, rnd(-14.f, 14.f) };
+                    br::V way = br::HDir(santa, goal);
+                    const float apart = br::HDist(santa, f.pos);
+                    if (apart < 6.f) { const br::V off = br::HDir(f.pos, santa); way = br::HDir({}, { way.x + off.x * 1.5f, 0.f, way.z + off.z * 1.5f }); }
+                    santa = br::Add(santa, way, (sprint ? 9.3f : 6.9f) * dt);
+                    f.GameStep(dt);
+                    f.b.pos = f.pos;
+                    const br::Out o = br::Tick(f.b, h, santa, reach, f.walk, f.prev, f.target, f.speed, active, dt);
+                    if (o.place) f.pos = o.at;
+                    if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+                    else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
+                    br::Probe(f.b, santa, h, open);
+                    if (f.b.engaged && f.b.st != br::St::Return) chased[hunt] += dt;
+                    safe -= dt;
+                    if (safe <= 0.f && br::HDist(f.pos, santa) < reach && !br::Harmless(f.b)) { ++hits[hunt][sprint]; safe = 1.2f; }
+                }
+            }
+            std::printf("  hunt: caught in 10 minutes running %d -> %d, sprinting %d -> %d; after him %.0f%% -> %.0f%% of the time\n", hits[0][0], hits[1][0], hits[0][1], hits[1][1],
+                        double(chased[0]) / 12.0, double(chased[1]) / 12.0);
+            CHECK(hits[1][0] > hits[0][0] && hits[1][1] > hits[0][1] && chased[1] > chased[0]);
+        }
         bad = was;                                           // its warning times are for the normal pace
         hole = true;                                         // never over an edge, whatever he does
         for (int run = 0; run < 16; ++run) {
             rr.rush = 1 + run % 3;
             rr.fierce = run % 2 == 0;
             rr.pace = 1.f;
+            if (rr.rush == 3) br::Hunt(rr, 6.9f); else { const bool fi = rr.fierce; const int ru = rr.rush; rr = {}; rr.fierce = fi; rr.rush = ru; rr.sight = 13.f; }
             SimFoe f = make(run % 3 == 0 ? 5.5f : run % 3 == 1 ? -5.5f : 0.f, run % 2 ? 1.9f : 6.f);
             active = 0;
             br::V santa{ 0.f, 0.f, 0.f };
@@ -1809,7 +1858,7 @@ int TestCreatures() {
         for (int hit : { 0, 1, 2 }) {
             c.nightmare_hit = hit;
             const auto s = co::ResolveCreatures(c, false);
-            CHECK(s.fights && s.fierce && s.nightmare && s.rush == 3 && s.reach == 3 && s.quick == 2 && s.attackers == 2 && s.knock == 1 && std::fabs(s.speed - 1.6f) < 1e-4f);
+            CHECK(s.fights && s.fierce && s.nightmare && s.rush == 3 && s.reach == 3 && s.quick == 3 && s.attackers == 3 && s.knock == 1 && std::fabs(s.speed - 1.6f) < 1e-4f);
             CHECK(s.damage == (hit == 2 ? co::kEveryHeart : hit + 1));
             CHECK(scit::gameplay::modes::RecordMode(c) == (hit == 2 ? scit::gameplay::modes::kTrueNightmare : 5));
             const auto back = co::ParseConfigToml(co::SerializeConfigToml(c)).config;

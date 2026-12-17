@@ -208,7 +208,7 @@ struct CreatureSet {
 constexpr int kEveryHeart = 99;
 inline CreatureSet ResolveCreatures(const ModConfig& c, bool together) {
     if (together) return {};
-    if (Nightmare(c)) return { true, true, true, 3, 2, 2, 0, 1, 2, c.nightmare_hit >= 2 ? kEveryHeart : c.nightmare_hit + 1, 3, 1.6f };
+    if (Nightmare(c)) return { true, true, true, 3, 2, 3, 0, 1, 3, c.nightmare_hit >= 2 ? kEveryHeart : c.nightmare_hit + 1, 3, 1.6f };
     return { c.creature_fight != 0 && (c.creature_where == 1 || c.game_mode == 4), c.creature_fight == 2, false, c.creature_reach, c.creature_sight,
              c.creature_attackers, c.creature_tough, c.creature_knock, c.creature_quick, c.creature_damage, c.creature_rush, c.creature_speed };
 }

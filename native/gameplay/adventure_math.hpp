@@ -54,6 +54,7 @@ inline uint16_t HiddenJumpButtons(bool dash, bool pound, bool finder) {
 constexpr float kDashDist = 3.f;       // m, on the ground and in the air
 constexpr float kDashSafe = 0.2f;      // s of it nothing hurts him
 constexpr float kDashWait = 0.5f;      // s before the next
+constexpr float kDashWaitNightmare = 0.9f;   // v39
 constexpr float kSprint = 1.35f;       // x the run speed
 // v23: the dash that stays on the ground: a fast start that eases into the sprint. `end` = the sprint's speed as a share
 // of the dash's, `part` = 0 .. 1 of its time.

@@ -128,7 +128,7 @@ int g_active = 0;                 // attacking now
 size_t g_next = 0;
 double g_scanWait = 0.0;
 bool g_wasDead = false;
-V g_santa;
+V g_santa, g_santaVel;
 brain::Rules g_rules;
 
 Slot* Find(const uint8_t* elem) {
@@ -204,10 +204,13 @@ void Write(Slot& s, const brain::Out& o) {
     case brain::Cue::Home: Log("%u back on its path", s.id); break;
     default: break;
     }
-    if (o.toss) {   // v26: the game's own snowball, aimed at where he is now
+    if (o.toss) {   // v26: the game's own snowball, aimed at where he is now, in Nightmare at where he will be
         const V dir = brain::HDir(s.b.pos, g_santa);
-        const game::Vec3 from{ s.b.pos.x + dir.x * 0.5f, s.b.pos.y + 1.1f, s.b.pos.z + dir.z * 0.5f }, to{ g_santa.x, g_santa.y + 0.9f, g_santa.z };
-        uint8_t* ball = game::ThrowSnowball(from, to, brain::kBallSpeed);
+        const game::Vec3 from{ s.b.pos.x + dir.x * 0.5f, s.b.pos.y + 1.1f, s.b.pos.z + dir.z * 0.5f }, to = [&] {
+            const float lead = g_rules.run > 0.f ? std::min(1.f, brain::HDist(s.b.pos, g_santa) / g_rules.ball) * 0.85f : 0.f;   // v39
+            return game::Vec3{ g_santa.x + g_santaVel.x * lead, g_santa.y + 0.9f, g_santa.z + g_santaVel.z * lead };
+        }();
+        uint8_t* ball = game::ThrowSnowball(from, to, g_rules.ball);
         if (ball) { moves::BallFrom(ball, s.elem); game::PlaySound("Shoot_01", &from, 1.0f); }
         Log("%u throws from %.1f m, %+.1f m%s", s.id, double(brain::HDist(s.b.pos, g_santa)), double(g_santa.y - s.b.pos.y), ball ? "" : ": no snowball");
     }
@@ -279,17 +282,35 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (now >= held || left <= 0.0) { held = now; left = 0.4; }
         g_rules.noise = held;
     }
+    g_rules = [] { brain::Rules fresh; fresh.noise = g_rules.noise; return fresh; }();   // v39: nothing of the hunt stays behind
+    g_rules.on = set.fights;
+    g_rules.fierce = set.fierce;
+    g_rules.rush = set.rush;
     g_rules.sight = brain::SightOf(set.sight);
     g_rules.jump = (set.reach & 1) != 0;
     g_rules.toss = (set.reach & 2) != 0 && game::CanThrowSnowball();
     g_rules.attackers = set.attackers;
     g_rules.pace = brain::PaceOf(set.quick);
+    if (set.nightmare) brain::Hunt(g_rules, game::MoveSpeed());
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
     game::Vec3 me{};
     float death = -1.f;
     if (!pl || !game::GetPos(me)) return;
-    g_santa = { me.x, me.y, me.z };
+    {   // v39: which way he runs (the snowballs lead), and in the hunt a jump is not high ground
+        static V was{};
+        static float groundY = 0.f;
+        float air = 0.f;
+        game::ReadF(pl + game::kPlayerAirTime, air);
+        if (air <= 0.f || me.y < groundY || me.y - groundY > 4.f) groundY = me.y;
+        if (dtReal > 0.0005 && dtReal < 0.1) {
+            const float k = std::min(1.f, float(dtReal) * 8.f), vx = (me.x - was.x) / float(dtReal), vz = (me.z - was.z) / float(dtReal);
+            if (vx * vx + vz * vz < 25.f * 25.f) { g_santaVel.x += (vx - g_santaVel.x) * k; g_santaVel.z += (vz - g_santaVel.z) * k; }
+            else g_santaVel = {};
+        }
+        was = { me.x, me.y, me.z };
+        g_santa = { me.x, set.nightmare ? groundY : me.y, me.z };
+    }
     const bool dead = game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f;
     if (dead && !g_wasDead) AllHome();
     g_wasDead = dead;
@@ -335,7 +356,7 @@ void Probe(void* controller) {
     for (; k < n && done < 4; ++k) {
         Slot& s = g_slots[(g_next + k) % n];
         const bool knew = s.b.noFloor;
-        if (brain::Probe(s.b, g_santa, g_rules.sight, ray)) ++done;
+        if (brain::Probe(s.b, g_santa, g_rules, ray)) ++done;
         if (s.b.noFloor && !knew) Log("%u has no fixed floor under it: left on its path", s.id);
     }
     g_next = (g_next + k) % n;

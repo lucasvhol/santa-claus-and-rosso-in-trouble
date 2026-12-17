@@ -8,6 +8,10 @@
 - **Nightmare**, an experimental game mode: Adventure with fast creatures that rush, strike in a row, leap and throw. It brings the
   sack and the dash. The parry window is shorter and guarding doesn't stop a rush, but a hit after a parry defeats most creatures
   at once. **A hit costs** one heart, two, or everything: *True Nightmare*, with bests of its own.
+- **Nightmare's creatures hunt** (v39, after the first try): their speed follows Santa's own. They chase a little faster than he runs, so
+  only sprinting or dashing gets away, and a rush is about as fast as his dash. They react faster, three attack at once, see
+  further and follow further. High ground isn't safe: they leap up to 4.5 m high and 7 m far, and from below they throw faster
+  snowballs at where he will be. The dash rests 0.9 s instead of 0.5, and a jump on the head counts one hit. Other modes are unchanged.
 - **Co-op > Together** lists what works when you play together and what pauses, and paused rows say so.
 - Extra toughness pauses in co-op too: the two games could disagree about a creature.
 
