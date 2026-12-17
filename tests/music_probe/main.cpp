@@ -47,8 +47,21 @@ int main() {
     if (r == 0) r = init(sys, 32, 0, nullptr);
     if (r != 0) { std::printf("FMOD init failed: %d\n", r); return 1; }
 
+    // v35: a track goes on from a remembered place, as the music player does it: paused, moved, then on.
+    using PFN_Play = int(__stdcall*)(void* system, void* sound, void* group, int paused, void** channel);
+    using PFN_Seek = int(__stdcall*)(void* channel, unsigned v, unsigned unit);
+    using PFN_Pos = int(__stdcall*)(void* channel, unsigned* v, unsigned unit);
+    using PFN_Pause = int(__stdcall*)(void* channel, int paused);
+    using PFN_Update = int(__stdcall*)(void* system);
+    auto play = reinterpret_cast<PFN_Play>(GetProcAddress(fmod, "?playSound@System@FMOD@@QAG?AW4FMOD_RESULT@@PAVSound@2@PAVChannelGroup@2@_NPAPAVChannel@2@@Z"));
+    auto seek = reinterpret_cast<PFN_Seek>(GetProcAddress(fmod, "?setPosition@Channel@FMOD@@QAG?AW4FMOD_RESULT@@II@Z"));
+    auto pos = reinterpret_cast<PFN_Pos>(GetProcAddress(fmod, "?getPosition@Channel@FMOD@@QAG?AW4FMOD_RESULT@@PAII@Z"));
+    auto pause = reinterpret_cast<PFN_Pause>(GetProcAddress(fmod, "?setPaused@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@_N@Z"));
+    auto update = reinterpret_cast<PFN_Update>(GetProcAddress(fmod, "FMOD_System_Update"));
+    if (!play || !seek || !pos || !pause || !update) { std::printf("missing exports\n"); return 1; }
+
     int failures = 0, files = 0;
-    for (const wchar_t* sub : { L"classic", L"midi", L"custom" }) {
+    for (const wchar_t* sub : { L"classic", L"midi", L"custom", L"carols" }) {
         const std::wstring dir = game + L"\\scit-music\\" + sub;
         WIN32_FIND_DATAW fd{};
         HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
@@ -66,6 +79,22 @@ int main() {
             unsigned ms = 0;
             if (r == 0 && snd) getLength(snd, &ms, 1);
             std::printf("%-8ls %-70ls result %2d  %u:%02u\n", sub, fd.cFileName, r, ms / 60000, (ms / 1000) % 60);
+            if (r == 0 && snd) {
+                void* ch = nullptr;
+                const unsigned to = ms * 2 / 3;
+                unsigned at = 0, later = 0;
+                const DWORD t0 = GetTickCount();
+                int e = play(sys, snd, nullptr, 1, &ch);
+                if (!e) e = seek(ch, to, 1);
+                if (!e) e = pause(ch, 0);
+                const DWORD took = GetTickCount() - t0;
+                if (!e) e = pos(ch, &at, 1);
+                for (int i = 0; i < 25; ++i) { update(sys); Sleep(20); }
+                if (!e) e = pos(ch, &later, 1);
+                const bool ok = !e && at + 100 >= to && at <= to + 300 && later > at + 250 && later < at + 1200;
+                std::printf("         from %u ms: at %u, half a second later %u (%lu ms to start)%s\n", to, at, later, took, ok ? "" : "  WRONG");
+                if (!ok) ++failures;
+            }
             if (r != 0) ++failures;
             ++files;
             if (snd) release(snd);

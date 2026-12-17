@@ -3,7 +3,7 @@ cmake_policy(SET CMP0141 NEW)
 project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
-set(SCIT_VERSION "1.0.0-beta.1")
+set(SCIT_VERSION "1.0.0-beta.2")
 set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
@@ -220,12 +220,13 @@ set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-levels")
 scit_version_resource(scit_random_builder scit-levels.exe VFT_APP "SCIT HD Enhanced: builds the extra chapters")
 
 # v34: the installer, one program with d3d9.dll and scit-levels.exe inside.
+file(GLOB SCIT_CAROLS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/carols/*.mid)   # tools/make_carols.py
 set(SCIT_SETUP_DLL ${CMAKE_BINARY_DIR}/d3d9.dll)
 set(SCIT_SETUP_LEVELS ${CMAKE_BINARY_DIR}/scit-levels.exe)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.rc.in ${CMAKE_BINARY_DIR}/gen/setup.rc @ONLY)
 add_executable(scit_setup WIN32 native/installer/setup_window.cpp ${CMAKE_BINARY_DIR}/gen/setup.rc)
 set_source_files_properties(${CMAKE_BINARY_DIR}/gen/setup.rc PROPERTIES OBJECT_DEPENDS
-    "${SCIT_SETUP_DLL};${SCIT_SETUP_LEVELS};${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.manifest")
+    "${SCIT_SETUP_DLL};${SCIT_SETUP_LEVELS};${CMAKE_CURRENT_SOURCE_DIR}/native/installer/setup.manifest;${SCIT_CAROLS}")
 add_dependencies(scit_setup scit_d3d9_proxy scit_random_builder)
 target_compile_definitions(scit_setup PRIVATE UNICODE _UNICODE)
 target_link_libraries(scit_setup PRIVATE scit_setup_core comctl32 shell32 ole32)

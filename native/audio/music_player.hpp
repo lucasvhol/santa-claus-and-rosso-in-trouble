@@ -9,9 +9,16 @@
 //   ChannelControl::stop - the game stopping the playlist group (level change, quit) is remembered;
 //   Studio::System::update - once per game frame, on the game's thread: advances to the next track when one
 //                        ends, and switches live when the music option or front end / level changes.
-// Tracks are read from <game>\scit-music\{classic,midi,custom}\ (the player's own files; nothing shipped).
+// v35: the game starts its music once and lets it run; so does the mod. A track that has to make room (menu / level, another
+// soundtrack) goes on later where it stopped (playlist.hpp).
+// Tracks are read from <game>\scit-music\{classic,midi,custom}\ (the player's own files) and carols\ (the mod's MIDI files,
+// used when midi\ is empty).
 // FMOD opens them itself: FMOD_CREATESOUNDEXINFO.ignoresetfilesystem bypasses the game's pak file system.
+#include "audio/playlist.hpp"
+
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace scit::audio::music {
 
@@ -36,5 +43,18 @@ bool DisarmPitch();
 // For the menu: "Classic (3 tracks)" etc. and the number of files found per folder.
 int TrackCount(int source);
 std::wstring MusicFolder();
+
+// A stand-in for FMOD and the game, so the whole path can be tested (tests/native_tests).
+struct TestHooks {
+    uintptr_t create, play, stop, isPlaying, setMode, release, setPaused, getVolume, setVolume, getPosition, setPosition, getLength;
+    double (*now)();
+    bool (*level)();
+    std::vector<Track> classic, midi;
+};
+void UseForTests(const TestHooks& t);
+int TestCreate(void* system, const char* name, void** sound);
+int TestPlay(void* system, void* sound, void* group, void** channel);   // paused, as the game does
+int TestStop(void* control);
+void TestTick();
 
 } // namespace scit::audio::music

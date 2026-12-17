@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-beta.2 (v35): the soundtrack plays through
+
+- **Classic, MIDI and Custom soundtracks go on where they stopped.** Every trip between a menu and a level started another track
+  from its beginning, so long tracks were never heard to the end. Now a level goes on where the last one stopped, also after
+  trying another soundtrack, and a track ends before the next one starts. Menu and level music fade into each other.
+- **Classic plays in order**: "Main" first, then the others. Shuffle is for the other soundtracks.
+- Menu music is for the menus: screens between two levels no longer count as one.
+- **Ten Christmas carols come with the mod**, in arrangements written for it. Christmas MIDI plays them unless there are files in
+  `scit-music\midi`.
+- **"Add my music" in the installer** copies your own files to the right place.
+
 ## 1.0.0-beta.1 (v34): the first public release
 
 - **An installer**: `SCIT-HD-Enhanced-Setup.exe` finds the game in every Steam library, installs, updates and uninstalls.

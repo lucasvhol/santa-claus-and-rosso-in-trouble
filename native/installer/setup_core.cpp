@@ -106,6 +106,7 @@ std::vector<fs::path> OwnFiles(const fs::path& dir, bool mine) {
     for (const wchar_t* n : { L"scit-levels.exe", L"scit-random.exe", L"scit-enhanced.log", L"scit-enhanced.2.log", L"scit-enhanced-diag.txt", L"scit-shots" }) add(n);
     if (Exists(dir / kProxy) && IsOurProxy(dir / kProxy)) add(kProxy);
     for (const wchar_t* n : { kProxy, L"scit-levels.exe" }) { add(std::wstring(n) + kNew); add(std::wstring(n) + kOld); }
+    for (const wchar_t* n : kCarols) { add(n); add(std::wstring(n) + kNew); add(std::wstring(n) + kOld); }   // by name: the player may have put something next to them
     const fs::path bin = L"bin_win32";
     for (const wchar_t* n : { L"hard", L"random_next", L"ui\\interface.cui", L"ui\\main.ctx", L"ui\\interface.cui.tmp", L"ui\\main.ctx.tmp",
                               L"levels\\random_chapter.txt", L"levels\\random_recent.txt" }) add(bin / n);
@@ -233,7 +234,19 @@ bool Install(const fs::path& dir, const std::vector<File>& files, const InstallO
     StopBuilder(dir);
 
     // 1. Everything next to its place, under another name: nothing that works now is touched yet.
-    auto tidy = [&] { for (const File& f : files) DeleteFileW((dir / (f.name + kNew)).c_str()); };
+    std::vector<fs::path> made;   // folders that weren't there
+    auto tidy = [&] {
+        for (const File& f : files) DeleteFileW((dir / (f.name + kNew)).c_str());
+        for (auto it = made.rbegin(); it != made.rend(); ++it) RemoveDirectoryW(it->c_str());
+    };
+    for (const File& f : files) {
+        std::vector<fs::path> need;
+        for (fs::path p = (dir / f.name).parent_path(); p != dir && p.has_relative_path() && !Exists(p); p = p.parent_path()) need.push_back(p);
+        for (auto it = need.rbegin(); it != need.rend(); ++it) {
+            if (!CreateDirectoryW(it->c_str(), nullptr)) { error = L"Couldn't make the folder " + it->filename().wstring() + L": " + Why(GetLastError()) + L"."; tidy(); return false; }
+            made.push_back(*it);
+        }
+    }
     for (const File& f : files)
         if (!WriteFileWhole(dir / (f.name + kNew), f.data, f.size, error)) { tidy(); return false; }
 
@@ -287,9 +300,43 @@ bool Uninstall(const fs::path& dir, bool mine, std::wstring& error) {
     }
     if (Exists(dir / kAside) && !Exists(dir / kProxy) && !Move(dir / kAside, dir / kProxy) && ok) { ok = false; error = L"Couldn't put back the other mod's d3d9.dll (it is there as d3d9.dll.before-scit)."; }
     // Folders the mod made, if nothing else is in them (fs::remove leaves a folder that isn't empty).
-    for (const wchar_t* n : { L"bin_win32\\ui", L"bin_win32\\levels", L"bin_win32\\textures", L"bin_win32", L"scit-music\\classic", L"scit-music\\midi", L"scit-music\\custom", L"scit-music" })
+    for (const wchar_t* n : { L"bin_win32\\ui", L"bin_win32\\levels", L"bin_win32\\textures", L"bin_win32", L"scit-music\\classic", L"scit-music\\midi", L"scit-music\\custom", L"scit-music\\carols", L"scit-music" })
         RemoveDirectoryW((dir / n).c_str());
     return ok;
+}
+
+// ---- the player's own music ----
+MusicFound FindMusic(const fs::path& from) {
+    MusicFound m;
+    std::error_code ec;
+    for (fs::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_regular_file(e2)) continue;
+        std::wstring name = it->path().filename().wstring(), ext = it->path().extension().wstring();
+        for (std::wstring* s : { &name, &ext }) for (wchar_t& c : *s) c = wchar_t(towlower(c));
+        if (ext != L".mp3" && ext != L".ogg" && ext != L".wav" && ext != L".flac" && ext != L".mid" && ext != L".midi") continue;
+        m.files.push_back(it->path());
+        m.bytes += it->file_size(e2);
+        m.menu |= name.find(L"menu") != std::wstring::npos;
+    }
+    std::sort(m.files.begin(), m.files.end());
+    return m;
+}
+
+bool AddMusic(const fs::path& dir, const MusicFound& found, bool classic, MusicAdded& result, std::wstring& error) {
+    if (!Exists(dir / kExe)) { error = L"The game isn't in this folder."; return false; }
+    const fs::path to = dir / L"scit-music" / (classic ? L"classic" : L"custom");
+    std::error_code ec;
+    fs::create_directories(to, ec);
+    for (const fs::path& f : found.files) {
+        const fs::path at = to / f.filename();
+        if (CopyFileW(f.c_str(), at.c_str(), TRUE)) { ++result.added; continue; }   // TRUE: never over a file that is there
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS) { ++result.there; continue; }
+        error = L"Couldn't copy " + f.filename().wstring() + L": " + Why(e) + L".";
+        return false;
+    }
+    return true;
 }
 
 // ---- the extra chapters ----

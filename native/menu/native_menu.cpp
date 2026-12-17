@@ -631,12 +631,12 @@ std::vector<Page> BuildPages() {
         auto empty = [&c] { return c.music_source != 0 && audio::music::TrackCount(c.music_source) == 0; };
         track.dynLabel = [empty] { return std::wstring(empty() ? L"Soundtrack: no files" : L"Soundtrack"); };
         track.help = [&c, empty]() -> std::wstring {
-            if (!empty()) return L"What plays in the levels: the game's music, or your own files.";
+            if (!empty()) return L"What plays in the menus and levels. A track goes on where it stopped.";
             const wchar_t* folder = c.music_source == 3 ? L"scit-music\\midi" : c.music_source == 5 ? L"scit-music\\custom" : c.music_source == 4 ? L"scit-music" : L"scit-music\\classic";
-            return L"No files yet. Put your own music in " + std::wstring(folder) + L" in the game's folder. Until then the game's music plays.";
+            return L"No files yet. \"Add my music\" in the mod's installer brings them in, or put them in " + std::wstring(folder) + L" yourself.";
         };
         pg.rows.push_back(track);
-        pg.rows.push_back(Help(Toggle(L"Shuffle music", c.music_shuffle), L"Plays the soundtrack in a random order."));
+        pg.rows.push_back(Help(Toggle(L"Shuffle music", c.music_shuffle), L"Plays the soundtrack in a random order. Classic keeps its own."));
         pg.rows.push_back(Help(Volume(L"Effects", c.fx_volume), L"On top of the game's own volume settings."));
         pg.rows.push_back(Help(Volume(L"Music", c.music_volume), L"On top of the game's own volume settings."));
         pg.rows.push_back(Help(Volume(L"Ambience", c.ambient_volume), L"Wind, fire and other background sounds."));

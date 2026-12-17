@@ -45,3 +45,4 @@ music/
 *.mid
 *.bak
 *.zip
+!assets/carols/*.mid

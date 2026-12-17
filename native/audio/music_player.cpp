@@ -1,9 +1,10 @@
 #include "audio/music_player.hpp"
 
 #include "audio/audio_config.hpp"
+#include "audio/playlist.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
-#include "gameplay/gameplay_qol.hpp"
+#include "game/game_api.hpp"
 #include "hooks/hook_manager.hpp"
 
 #include <windows.h>
@@ -12,7 +13,6 @@
 #include <cctype>
 #include <cstring>
 #include <cwctype>
-#include <random>
 #include <unordered_set>
 #include <vector>
 
@@ -35,6 +35,12 @@ constexpr const char* kCreateSound =
 constexpr const char* kIsPlaying = "?isPlaying@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@PA_N@Z";
 constexpr const char* kSetMode = "?setMode@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@I@Z";
 constexpr const char* kSetPitch = "?setPitch@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@M@Z";
+constexpr const char* kSetPaused = "?setPaused@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@_N@Z";
+constexpr const char* kGetVolume = "?getVolume@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@PAM@Z";
+constexpr const char* kSetVolume = "?setVolume@ChannelControl@FMOD@@QAG?AW4FMOD_RESULT@@M@Z";
+constexpr const char* kGetPosition = "?getPosition@Channel@FMOD@@QAG?AW4FMOD_RESULT@@PAII@Z";
+constexpr const char* kSetPosition = "?setPosition@Channel@FMOD@@QAG?AW4FMOD_RESULT@@II@Z";
+constexpr const char* kGetLength = "?getLength@Sound@FMOD@@QAG?AW4FMOD_RESULT@@PAII@Z";
 constexpr const char* kSoundRelease = "?release@Sound@FMOD@@QAG?AW4FMOD_RESULT@@XZ";
 
 using PFN_PlaySound = int(__stdcall*)(void* system, void* sound, void* group, int paused, void** channel);
@@ -45,6 +51,12 @@ using PFN_IsPlaying = int(__stdcall*)(void* control, bool* playing);
 using PFN_SetMode = int(__stdcall*)(void* control, unsigned mode);
 using PFN_Release = int(__stdcall*)(void* sound);
 using PFN_SetPitch = int(__stdcall*)(void* control, float pitch);
+using PFN_SetPaused = int(__stdcall*)(void* control, int paused);
+using PFN_GetVolume = int(__stdcall*)(void* control, float* volume);
+using PFN_SetVolume = int(__stdcall*)(void* control, float volume);
+using PFN_GetTime = int(__stdcall*)(void* p, unsigned* v, unsigned unit);
+using PFN_SetPosition = int(__stdcall*)(void* channel, unsigned v, unsigned unit);
+constexpr unsigned kMs = 1;   // FMOD_TIMEUNIT_MS
 
 constexpr unsigned kLoopOff = 0x1, kLoopNormal = 0x2, k2D = 0x8, kCreateStreamFlag = 0x80, kAccurateTime = 0x4000;
 
@@ -62,14 +74,14 @@ PFN_IsPlaying g_isPlaying = nullptr;
 PFN_SetMode g_setMode = nullptr;
 PFN_Release g_release = nullptr;
 PFN_SetPitch g_setPitch = nullptr;   // optional
+PFN_SetPaused g_setPaused = nullptr;
+PFN_GetVolume g_getVolume = nullptr;
+PFN_SetVolume g_setVolume = nullptr;
+PFN_GetTime g_getPosition = nullptr, g_getLength = nullptr;
+PFN_SetPosition g_setPosition = nullptr;
 float g_armedPitch = 0.f;
 bool g_pitched = false;
 bool g_installed = false;
-
-struct Track {
-    std::wstring path;   // empty = the game's own track
-    bool menu = false;   // a front-end track (classic "Menu")
-};
 
 // State, all touched on the game's thread (playSound / stop / update hooks).
 void* g_system = nullptr;
@@ -80,17 +92,23 @@ void* g_gameSound = nullptr;     // the game's own music stream (last one it pla
 void* g_channel = nullptr;       // what plays in the playlist now
 void* g_ourSound = nullptr;      // our stream on g_channel (released when replaced)
 std::wstring g_current;          // path of the current track ("" = game's)
-bool g_currentMenu = false;
+Deck g_deck;                     // v35: what plays next, and where an interrupted track goes on
+unsigned g_lastMs = 0, g_lengthMs = 0;   // how far the current track is, and its length (0 unknown)
+unsigned g_diedAt = ~0u;         // where the current track stopped without the game or us asking
+float g_volume = 1.f;            // the volume the game gave its music channel: our next one gets the same
+enum class Fade { None, Out, In } g_fade = Fade::None;
+double g_fadeSince = 0;
+constexpr double kFadeOut = 0.5, kFadeIn = 0.4;
 bool g_gameStopped = true;       // the game stopped its playlist (between levels, quitting)
 bool g_inPlayHook = false;
 int g_activeSource = -1;
 bool g_activeLevel = false;
 bool g_loopFix = false;          // set LOOP_OFF on the next update (the game sets the mode after playSound)
 double g_endedAt = -1.0;
-size_t g_next = 0;
-std::mt19937 g_rng{ 0x5A17A };
+const TestHooks* g_test = nullptr;
 
 double Now() {
+    if (g_test) return g_test->now();
     static LARGE_INTEGER f{};
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
     LARGE_INTEGER c;
@@ -145,10 +163,12 @@ struct Library {
 };
 Library& Lib() {
     static Library lib;
+    if (g_test) { lib.classic = g_test->classic; lib.midi = g_test->midi; return lib; }
     // Rescan now and then so files dropped in while the game runs are picked up.
     if (Now() - lib.scanned > 20.0) {
         lib.classic = Scan(L"classic");
         lib.midi = Scan(L"midi");
+        if (lib.midi.empty()) lib.midi = Scan(L"carols");   // v35: the mod's own, for players without MIDI files
         lib.custom = Scan(L"custom");
         lib.scanned = Now();
     }
@@ -166,6 +186,8 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
         for (const auto& t : lib.classic) {
             if (inLevel ? !t.menu : (t.menu || !anyMenu)) out.push_back(t);
         }
+        // v35: the long "Main" first, then the others by name.
+        std::stable_partition(out.begin(), out.end(), [](const Track& t) { return Lower(t.path.substr(t.path.find_last_of(L"\\/") + 1)).find(L"main") != std::wstring::npos; });
     };
     auto addGame = [&] { out.push_back(Track{}); };
     switch (source) {
@@ -216,28 +238,52 @@ void* OpenTrack(const std::wstring& path) {
     return snd;
 }
 
-bool InLevel() { return gameplay::GameplayQol::Instance().GetState().in_level; }
-
-// Picks the next track for the context; never the same one twice in a row when there is a choice.
-Track Pick(int source, bool inLevel) {
-    auto list = TracksFor(source, inLevel);
-    if (list.size() == 1) return list[0];
-    const bool shuffle = core::PluginMain::Instance().GetConfig().music_shuffle;
-    for (int tries = 0; tries < 8; ++tries) {
-        const size_t i = shuffle ? std::uniform_int_distribution<size_t>(0, list.size() - 1)(g_rng) : (g_next++ % list.size());
-        if (list[i].path != g_current || tries == 7) return list[i];
+// In a level, or in the front end? Between the two (loading, the results) the answer stays as it was: the menu music
+// is for the menus. v35; before, every screen that wasn't a running level counted as a menu.
+bool g_inLevel = false;
+bool InLevel() {
+    if (g_test) return g_test->level();
+    if (game::InLevel()) return g_inLevel = true;
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    uint32_t mode = 0, sub = 6;
+    if (desk && game::ReadU32(desk + game::kDeskMode, mode) && mode == 1) {
+        game::ReadU32(desk + game::kDeskSubScreen, sub);
+        if (sub != 6 || game::WindowVisible(game::kDeskMainMenu)) g_inLevel = false;
     }
-    return list[0];
+    return g_inLevel;
 }
 
-// Plays `t` into the playlist group (paused = the game's choice when called from its playSound).
-int PlayInto(const Track& t, void* group, int paused, void** outChannel, int source, bool inLevel) {
+Deck::Cue Pick(int source, bool inLevel) {
+    const bool shuffle = source != kClassic && core::PluginMain::Instance().GetConfig().music_shuffle;
+    return g_deck.Start(TracksFor(source, inLevel), source, inLevel, shuffle);
+}
+
+bool Playing() {
+    bool playing = false;
+    return g_channel && g_isPlaying && g_isPlaying(g_channel, &playing) == 0 && playing;
+}
+void ReadPosition() {
+    unsigned ms = 0;
+    if (g_channel && g_getPosition && g_getPosition(g_channel, &ms, kMs) == 0) g_lastMs = ms;
+}
+// The current track is about to be cut off: it goes on here next time.
+void Remember() {
+    if (!Playing()) return;
+    ReadPosition();
+    g_deck.Interrupted(g_activeSource, g_activeLevel, g_current, g_lastMs);
+}
+
+// Plays the cue into the music's group (paused = the game's choice when called from its playSound).
+int PlayInto(const Deck::Cue& cue, void* group, int paused, void** outChannel, int source, bool inLevel, const char* why) {
+    const Track& t = cue.track;
     void* snd = t.path.empty() ? g_gameSound : OpenTrack(t.path);
     bool ours = !t.path.empty() && snd;
     if (!snd) { snd = g_gameSound; ours = false; }
     if (!snd) return -1;
     void* ch = nullptr;
-    const int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(g_system, snd, group, paused, &ch);
+    const unsigned from = ours == !t.path.empty() && g_setPosition ? cue.ms : 0;
+    const bool hold = from > 0 && g_setPaused;   // silent until it is at its place
+    const int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(g_system, snd, group, hold ? 1 : paused, &ch);
     if (r != 0) {
         if (ours && g_release) g_release(snd);
         return r;
@@ -246,18 +292,27 @@ int PlayInto(const Track& t, void* group, int paused, void** outChannel, int sou
     g_ourSound = ours ? snd : nullptr;
     g_channel = ch;
     g_current = ours ? t.path : std::wstring();
-    g_currentMenu = t.menu;
     g_activeSource = source;
     g_activeLevel = inLevel;
     g_endedAt = -1.0;
+    g_lastMs = from;
+    g_lengthMs = 0;
+    if (g_getLength) g_getLength(snd, &g_lengthMs, kMs);
+    g_fade = Fade::None;
     // More than one track: let this one end so the next can start. One track: loop it, like the game.
     const size_t n = TracksFor(source, inLevel).size();
     if (g_setMode && ch) g_setMode(ch, n > 1 ? kLoopOff : kLoopNormal);
     g_loopFix = n > 1;   // the game sets its own loop mode right after its playSound
+    if (from > 0 && ch) g_setPosition(ch, from, kMs);
+    if (!outChannel && ch && g_setVolume) {   // started by us: the game won't set its volume
+        if (from > 0) { g_fade = Fade::In; g_fadeSince = Now(); }
+        g_setVolume(ch, from > 0 ? 0.f : g_volume);
+    }
+    if (hold && ch && !paused) g_setPaused(ch, 0);
     if (outChannel) *outChannel = ch;
     const std::string name = ours ? Narrow(t.path.substr(t.path.find_last_of(L"\\/") + 1)) : std::string("game track");
-    diagnostics::Logger::Instance().Log(LogLevel::Info, "music", "playing %s (%s, %s)", name.c_str(), SourceName(source),
-                                        inLevel ? "level" : "menus");
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "music", "playing %s from %u:%02u (%s, %s; %s)", name.c_str(), from / 60000, from / 1000 % 60,
+                                        SourceName(source), inLevel ? "level" : "menus", why);
     return 0;
 }
 
@@ -302,6 +357,7 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
     g_gameStopped = false;
     const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
     const bool inLevel = InLevel();
+    if (g_activeSource != kGame) Remember();   // v35: the game starts its music again: ours goes on instead of from 0:00
     if (source == kGame) {
         const int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
         if (r == 0 && channel) {
@@ -311,17 +367,20 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
             g_activeSource = source;
             g_activeLevel = inLevel;
             g_loopFix = false;
+            g_fade = Fade::None;
         }
         return r;
     }
+    if (g_channel && Playing()) reinterpret_cast<PFN_Stop>(g_origStop)(g_channel);   // never two at once
     g_inPlayHook = true;
-    const int r = PlayInto(Pick(source, inLevel), group, paused, channel, source, inLevel);
+    const int r = PlayInto(Pick(source, inLevel), group, paused, channel, source, inLevel, "the game starts its music");
     g_inPlayHook = false;
     return r == 0 ? 0 : reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
 }
 
 int __stdcall HookStop(void* control) {
     if (control && (control == AudioMixer::Instance().PlaylistGroup() || control == g_group || control == g_channel)) {
+        if (g_activeSource != kGame) Remember();
         g_gameStopped = true;
     }
     return reinterpret_cast<PFN_Stop>(g_origStop)(control);
@@ -334,6 +393,8 @@ bool TrackFits(int source, bool inLevel) {
     return false;
 }
 
+void SetFade(double level) { if (g_channel && g_setVolume) g_setVolume(g_channel, g_volume * float(std::clamp(level, 0.0, 1.0))); }
+
 void Tick() {
     void* group = g_group;
     if (!group || !g_system || g_gameStopped || !g_gameSound) return;
@@ -341,22 +402,40 @@ void Tick() {
     const bool inLevel = InLevel();
     if (g_loopFix && g_channel && g_setMode) { g_setMode(g_channel, kLoopOff); g_loopFix = false; }
 
-    bool playing = false;
-    if (!g_channel || !g_isPlaying || g_isPlaying(g_channel, &playing) != 0) playing = false;
-
-    // Live switch: another source, or the front end / level changed and the track doesn't belong there.
+    const bool playing = Playing();
+    // Another soundtrack, or the front end / level changed and the track doesn't belong there.
     const bool switchNow = playing && (source != g_activeSource || (inLevel != g_activeLevel && !TrackFits(source, inLevel)));
+    if (playing) {
+        ReadPosition();
+        if (g_fade == Fade::None && g_getVolume && g_activeSource >= 0) g_getVolume(g_channel, &g_volume);
+    }
     if (switchNow) {
-        if (g_channel) reinterpret_cast<PFN_Stop>(g_origStop)(g_channel);
-        PlayInto(Pick(source, inLevel), group, 0, nullptr, source, inLevel);
+        if (g_fade != Fade::Out) { g_fade = Fade::Out; g_fadeSince = Now(); }
+        const double t = (Now() - g_fadeSince) / kFadeOut;
+        if (t < 1.0) { SetFade(1.0 - t); return; }
+        const bool other = source != g_activeSource;
+        Remember();
+        reinterpret_cast<PFN_Stop>(g_origStop)(g_channel);
+        SetFade(1.0);   // harmless on a stopped channel
+        PlayInto(Pick(source, inLevel), group, 0, nullptr, source, inLevel, other ? "soundtrack changed" : inLevel ? "into a level" : "back in the menus");
         return;
     }
-    g_activeLevel = inLevel;
-    if (playing) { g_endedAt = -1.0; return; }
+    if (g_fade == Fade::Out) { SetFade(1.0); g_fade = Fade::None; }   // it may stay after all
+    if (g_fade == Fade::In && playing) {
+        const double t = (Now() - g_fadeSince) / kFadeIn;
+        SetFade(t);
+        if (t >= 1.0) g_fade = Fade::None;
+    }
+    if (playing) { g_activeLevel = inLevel; g_endedAt = -1.0; return; }
     // Ended on its own: next track (after a short grace in case the game restarts its playlist itself).
     if (g_endedAt < 0.0) { g_endedAt = Now(); return; }
     if (Now() - g_endedAt < 0.25) return;
-    PlayInto(Pick(source, inLevel), group, 0, nullptr, source, inLevel);
+    // Cut off long before its end by something else: it goes on from there, unless that just happened at this place.
+    const bool early = g_lengthMs > 0 && g_lastMs + 3000 < g_lengthMs && g_lastMs != g_diedAt;
+    g_diedAt = early ? g_lastMs : ~0u;
+    if (early) g_deck.Interrupted(g_activeSource, g_activeLevel, g_current, g_lastMs);
+    else g_deck.Ended(g_activeSource, g_activeLevel, g_current);
+    PlayInto(Pick(source, inLevel), group, 0, nullptr, source, inLevel, early ? "it was cut off" : "the one before ended");
 }
 
 // Once: a level has run for 30 s and the game never created or played a music stream the mod recognised.
@@ -421,6 +500,25 @@ int TrackCount(int source) {
     return n;
 }
 
+void UseForTests(const TestHooks& t) {
+    g_test = &t;
+    g_origPlay = t.play; g_origStop = t.stop; g_origCreateStream = t.create;
+    g_createStream = reinterpret_cast<PFN_CreateStream>(t.create);
+    g_isPlaying = reinterpret_cast<PFN_IsPlaying>(t.isPlaying);
+    g_setMode = reinterpret_cast<PFN_SetMode>(t.setMode);
+    g_release = reinterpret_cast<PFN_Release>(t.release);
+    g_setPaused = reinterpret_cast<PFN_SetPaused>(t.setPaused);
+    g_getVolume = reinterpret_cast<PFN_GetVolume>(t.getVolume);
+    g_setVolume = reinterpret_cast<PFN_SetVolume>(t.setVolume);
+    g_getPosition = reinterpret_cast<PFN_GetTime>(t.getPosition);
+    g_setPosition = reinterpret_cast<PFN_SetPosition>(t.setPosition);
+    g_getLength = reinterpret_cast<PFN_GetTime>(t.getLength);
+}
+int TestCreate(void* system, const char* name, void** sound) { return HookCreateStream(system, name, 0, nullptr, sound); }
+int TestPlay(void* system, void* sound, void* group, void** channel) { return HookPlaySound(system, sound, group, 1, channel); }
+int TestStop(void* control) { return HookStop(control); }
+void TestTick() { Tick(); }
+
 void InstallEarly() {
     if (g_installed || !ImportBound(kFmodDll, kPlaySound) || !ImportBound(kFmodDll, kCreateStream) || !ImportBound(kFmodDll, kStop) ||
         !ImportBound(kStudioDll, kStudioUpdate)) return;
@@ -431,6 +529,12 @@ void InstallEarly() {
     g_setMode = reinterpret_cast<PFN_SetMode>(GetProcAddress(fmod, kSetMode));
     g_release = reinterpret_cast<PFN_Release>(GetProcAddress(fmod, kSoundRelease));
     g_setPitch = reinterpret_cast<PFN_SetPitch>(GetProcAddress(fmod, kSetPitch));
+    g_setPaused = reinterpret_cast<PFN_SetPaused>(GetProcAddress(fmod, kSetPaused));
+    g_getVolume = reinterpret_cast<PFN_GetVolume>(GetProcAddress(fmod, kGetVolume));
+    g_setVolume = reinterpret_cast<PFN_SetVolume>(GetProcAddress(fmod, kSetVolume));
+    g_getPosition = reinterpret_cast<PFN_GetTime>(GetProcAddress(fmod, kGetPosition));
+    g_setPosition = reinterpret_cast<PFN_SetPosition>(GetProcAddress(fmod, kSetPosition));
+    g_getLength = reinterpret_cast<PFN_GetTime>(GetProcAddress(fmod, kGetLength));
     if (!g_createStream || !g_isPlaying || !g_setMode || !g_release) return;
     auto& hm = hooks::HookManager::Instance();
     const uintptr_t exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));

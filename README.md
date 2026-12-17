@@ -36,8 +36,11 @@ Windows blocks the mod and it can't be used.
   the same version. Invite a friend under *Mod Options > Co-op*, or let them pick *Join Game* on you in Steam.
 - **Leaderboards**: *Classic* and *Classic + looks* send scores as the game does. Once you play with anything that changes
   the gameplay, or in the mod's own chapters, no scores are sent until you start the game again.
-- **Your own music**: put files in `scit-music\classic`, `scit-music\midi` or `scit-music\custom` in the game's folder and pick
-  them under *Mod Options > Screen & sound*.
+- **Music**: *Mod Options > Screen & sound > Soundtrack* plays the game's music, ten Christmas carols that come with the mod (*Christmas
+  MIDI*), or your own files: *Add my music* in the installer copies them to `scit-music` in the game's folder. Own files in
+  `scit-music\midi` replace the carols.
+- **The soundtrack of the 2002 game isn't included.** It belongs to its makers, who still sell the game. If you have it, *Add my
+  music* brings it in as *Classic*: *Main* first, then the others, and a file with "menu" in its name in the menus.
 - **Other mods that use `d3d9.dll`** (ReShade, DXVK) can't be active at the same time. The installer offers to set them aside.
 
 ## Something doesn't work?
@@ -57,6 +60,8 @@ cargo test --workspace --offline
 pip install pefile
 python -m unittest discover -s tests -v
 ```
+
+The carols in `assets/carols` are old tunes in arrangements written for this mod (`tools/make_carols.py`), under the same licence.
 
 The build also makes the installer, `build/win32-relwithdebinfo/SCIT-HD-Enhanced-Setup.exe`. The version is set once, at the
 top of `CMakeLists.txt`. Pushing the tag `v<version>` builds it on GitHub and prepares a draft release.

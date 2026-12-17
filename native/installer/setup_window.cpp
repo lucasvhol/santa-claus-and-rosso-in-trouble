@@ -1,6 +1,6 @@
 // v34 SCIT-HD-Enhanced-Setup.exe: one window to install, update and uninstall the mod (logic: setup_core.cpp).
 // Without a window, for checks: --install | --uninstall | --status  --dir <folder> [--preset <name>] [--set-aside]
-// [--chapters] [--delete-mine]; the exit code is 0 when it worked.
+// [--chapters] [--delete-mine] [--classic-music <folder>] [--custom-music <folder>]; the exit code is 0 when it worked.
 #include "installer/setup_core.hpp"
 #include "core/version_text.hpp"
 
@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr wchar_t kTitle[] = L"SCIT HD Enhanced Setup";
-enum Id { kDir = 100, kBrowse, kState, kClassic, kLooks, kRecommended, kKeep, kChapters, kInstall, kUninstall, kClose, kBar, kNote };
+enum Id { kDir = 100, kBrowse, kState, kClassic, kLooks, kRecommended, kKeep, kChapters, kInstall, kUninstall, kMusic, kClose, kBar, kNote };
 constexpr UINT kMsgProgress = WM_APP + 1, kMsgDone = WM_APP + 2;
 
 HWND g_wnd = nullptr;
@@ -45,7 +45,11 @@ setup::File Payload(int id, const wchar_t* name) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
     return { name, r ? LockResource(LoadResource(nullptr, r)) : nullptr, r ? SizeofResource(nullptr, r) : 0 };
 }
-std::vector<setup::File> Payloads() { return { Payload(101, L"d3d9.dll"), Payload(102, L"scit-levels.exe") }; }
+std::vector<setup::File> Payloads() {
+    std::vector<setup::File> out{ Payload(101, L"d3d9.dll"), Payload(102, L"scit-levels.exe") };
+    for (int i = 0; i < int(std::size(setup::kCarols)); ++i) out.push_back(Payload(110 + i, setup::kCarols[i]));
+    return out;
+}
 bool PayloadsOk() { for (const auto& f : Payloads()) if (!f.data || !f.size) return false; return true; }
 
 // A question or a message in Windows' own style. Returns the button.
@@ -83,6 +87,7 @@ void Refresh() {
     Text(kInstall, !ours ? L"Install" : g_look.version == SCIT_ENHANCED_VERSION ? L"Install again" : L"Update");
     EnableWindow(Item(kInstall), can);
     EnableWindow(Item(kUninstall), g_look.game && !g_busy && (ours || g_look.leftovers));
+    EnableWindow(Item(kMusic), g_look.game && !g_busy && ours);
     for (int id : { kClassic, kLooks, kRecommended }) EnableWindow(Item(id), can && !g_look.settings);
     ShowWindow(Item(kKeep), g_look.settings ? SW_SHOW : SW_HIDE);
     const int missing = g_look.chapters - g_look.chaptersReady;
@@ -94,20 +99,31 @@ void Refresh() {
     ShowWindow(Item(kBar), g_busy ? SW_SHOW : SW_HIDE);
 }
 
-void Browse() {
+fs::path PickFolder(const wchar_t* title) {
     IFileOpenDialog* d = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return;
+    fs::path out;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return out;
     DWORD o = 0;
     d->GetOptions(&o);
     d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    d->SetTitle(L"The folder with SantaClausInTrouble.exe");
+    d->SetTitle(title);
     if (SUCCEEDED(d->Show(g_wnd))) {
         IShellItem* it = nullptr;
         PWSTR p = nullptr;
-        if (SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) { g_dir = p; CoTaskMemFree(p); Text(kDir, g_dir.wstring()); Text(kNote, L""); Refresh(); }
+        if (SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) { out = p; CoTaskMemFree(p); }
         if (it) it->Release();
     }
     d->Release();
+    return out;
+}
+
+void Browse() {
+    const fs::path p = PickFolder(L"The folder with SantaClausInTrouble.exe");
+    if (p.empty()) return;
+    g_dir = p;
+    Text(kDir, g_dir.wstring());
+    Text(kNote, L"");
+    Refresh();
 }
 
 // True if the folder can be changed. Otherwise offers to start again with administrator rights.
@@ -177,6 +193,32 @@ void DoUninstall() {
     else Ask(L"Not everything could be removed", error + L"\n\nClose other programs and try again.", TD_ERROR_ICON);
 }
 
+std::wstring Files(int n) { return std::to_wstring(n) + (n == 1 ? L" file" : L" files"); }
+std::wstring MusicResult(const setup::MusicFound& m, const setup::MusicAdded& r, bool classic) {
+    std::wstring t = Files(r.added) + L" added.";
+    if (r.there) t += L" " + Files(r.there) + (r.there == 1 ? L" with the same name was" : L" with the same names were") + L" there already and stayed as before.";
+    t += std::wstring(L"\n\nIn the game: Mod Options > Screen & sound > Soundtrack > ") + (classic ? L"Classic." : L"Custom folder.");
+    if (classic && !m.menu) t += L"\n\nNo file has \"menu\" in its name, so the same music plays in the menus and in the levels. A file named like \"Menu.mp3\" plays only in the menus.";
+    return t;
+}
+
+void DoMusic() {
+    Refresh();
+    if (!IsWindowEnabled(Item(kMusic)) || !Writable()) return;
+    const fs::path from = PickFolder(L"The folder with your music files");
+    if (from.empty()) return;
+    const setup::MusicFound m = setup::FindMusic(from);
+    if (m.files.empty()) { Ask(L"No music here", L"This folder has no mp3, ogg, wav, flac or mid files. Folders inside it aren't searched.", TD_INFORMATION_ICON); return; }
+    const int pick = Ask(L"Where should this music play?", L"Found " + Files(int(m.files.size())) + L" (" + std::to_wstring((m.bytes >> 20) + 1) + L" MB). They are copied into the game's folder.\n\n"
+                         L"Classic soundtrack: the music of the game of 2002, if you have it. Custom: anything else.", TD_INFORMATION_ICON, { { 100, L"Classic soundtrack" }, { 101, L"Custom" } });
+    if (pick != 100 && pick != 101) return;
+    setup::MusicAdded r;
+    std::wstring error;
+    const bool ok = setup::AddMusic(g_dir, m, pick == 100, r, error);
+    if (ok) Ask(L"Your music is ready", MusicResult(m, r, pick == 100), TD_INFORMATION_ICON);
+    else Ask(L"Not everything was copied", error + L"\n\n" + Files(r.added) + L" added before that.", TD_ERROR_ICON);
+}
+
 void Cancel() {
     if (!g_busy) { DestroyWindow(g_wnd); return; }
     g_cancel = true;
@@ -211,6 +253,7 @@ void Fill() {
     SendMessageW(Item(kBar), PBM_SETRANGE32, 0, 1000);
     Make(L"STATIC", L"", SS_NOPREFIX, kNote, 20, 382, 520, 20);
     Make(L"BUTTON", L"&Uninstall...", WS_GROUP | WS_TABSTOP, kUninstall, 20, 420, 110, 30);
+    Make(L"BUTTON", L"Add my &music...", WS_TABSTOP, kMusic, 138, 420, 130, 30);
     Make(L"BUTTON", L"&Install", BS_DEFPUSHBUTTON | WS_TABSTOP, kInstall, 312, 420, 110, 30);
     Make(L"BUTTON", L"Close", WS_TABSTOP, kClose, 430, 420, 110, 30);
     CheckRadioButton(g_wnd, kClassic, kRecommended, kRecommended);
@@ -224,6 +267,7 @@ LRESULT CALLBACK Proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         case kBrowse: Browse(); break;
         case kInstall: DoInstall(); break;
         case kUninstall: DoUninstall(); break;
+        case kMusic: DoMusic(); break;
         case kClose: case IDCANCEL: Cancel(); break;
         }
         return 0;
@@ -259,8 +303,15 @@ void Say(const std::wstring& s) {   // for the checks that run it without a wind
     if (HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); h && h != INVALID_HANDLE_VALUE) WriteFile(h, u.data(), DWORD(u.size()), &wrote, nullptr);
 }
 
-int Quiet(const std::wstring& what, const setup::InstallOptions& o, bool chapters, bool mine) {
+int Quiet(const std::wstring& what, const setup::InstallOptions& o, bool chapters, bool mine, const fs::path& music) {
     std::wstring error;
+    if (what == L"--classic-music" || what == L"--custom-music") {
+        const setup::MusicFound m = setup::FindMusic(music);
+        setup::MusicAdded r;
+        const bool ok = setup::AddMusic(g_dir, m, what == L"--classic-music", r, error);
+        Say(ok ? MusicResult(m, r, what == L"--classic-music") : error);
+        return ok ? 0 : 1;
+    }
     if (what == L"--status") {
         for (const fs::path& p : setup::FindGame()) Say(L"found: " + p.wstring());
         const setup::Look l = setup::Inspect(g_dir);
@@ -284,11 +335,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int n = 0;
     LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n);
     std::wstring quiet;
+    fs::path music;
     setup::InstallOptions o;
     bool chapters = false, mine = false;
     for (int i = 1; i < n; ++i) {
         const std::wstring s = a[i];
         if (s == L"--install" || s == L"--uninstall" || s == L"--status") quiet = s;
+        else if ((s == L"--classic-music" || s == L"--custom-music") && i + 1 < n) { quiet = s; music = a[++i]; }
         else if (s == L"--dir" && i + 1 < n) g_dir = a[++i];
         else if (s == L"--preset" && i + 1 < n) { o.preset.clear(); for (const wchar_t* p = a[++i]; *p; ++p) o.preset += char(*p); }
         else if (s == L"--set-aside") o.setAside = true;
@@ -297,7 +350,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     LocalFree(a);
     if (!PayloadsOk()) { MessageBoxW(nullptr, L"This file is damaged. Please download it again.", kTitle, MB_ICONERROR); return 3; }
-    if (!quiet.empty()) return Quiet(quiet, o, chapters, mine);
+    if (!quiet.empty()) return Quiet(quiet, o, chapters, mine, music);
 
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 3;
     INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS };

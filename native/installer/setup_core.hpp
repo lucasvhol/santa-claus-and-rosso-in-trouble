@@ -37,6 +37,18 @@ void AcceptExeForTests(const std::string& sha256);   // the tests have no game: 
 std::string FileProductVersion(const fs::path& file);
 
 // ---- install and uninstall ----
+// v35: the mod's own carols (assets/carols; resources 110.. of the installer, in this order).
+inline constexpr const wchar_t* kCarols[] = {
+    L"scit-music\\carols\\Angels We Have Heard on High.mid",
+    L"scit-music\\carols\\Deck the Halls.mid",
+    L"scit-music\\carols\\God Rest Ye Merry Gentlemen.mid",
+    L"scit-music\\carols\\Jingle Bells.mid",
+    L"scit-music\\carols\\Joy to the World.mid",
+    L"scit-music\\carols\\O Christmas Tree.mid",
+    L"scit-music\\carols\\O Come All Ye Faithful.mid",
+    L"scit-music\\carols\\Silent Night.mid",
+    L"scit-music\\carols\\The First Noel.mid",
+    L"scit-music\\carols\\We Wish You a Merry Christmas.mid" };
 struct File { std::wstring name; const void* data = nullptr; size_t size = 0; };
 struct InstallOptions {
     std::string preset = "Recommended";   // for a new settings file only
@@ -46,6 +58,13 @@ struct InstallOptions {
 bool Install(const fs::path& dir, const std::vector<File>& files, const InstallOptions& o, std::wstring& error);
 // Removes all the mod made. `mine`: also the settings, records and ghosts. The game's saves and scit-music stay.
 bool Uninstall(const fs::path& dir, bool mine, std::wstring& error);
+
+// ---- the player's own music (v35) ----
+struct MusicFound { std::vector<fs::path> files; unsigned long long bytes = 0; bool menu = false; };   // menu: one is named "...menu..."
+MusicFound FindMusic(const fs::path& from);   // the mp3, ogg, wav, flac and mid files right in this folder
+struct MusicAdded { int added = 0, there = 0; };   // there: a file of that name was there already and stays
+// Copies them to scit-music\classic or scit-music\custom.
+bool AddMusic(const fs::path& dir, const MusicFound& found, bool classic, MusicAdded& result, std::wstring& error);
 
 // ---- the extra chapters ----
 bool ChapterReady(const fs::path& dir, int id);

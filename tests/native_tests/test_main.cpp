@@ -29,6 +29,9 @@
 #include "gameplay/ghost.hpp"
 #include "rendering/camera_math.hpp"
 #include "net/scit_coop.h"
+#include "audio/audio_config.hpp"
+#include "audio/music_player.hpp"
+#include "core/plugin_main.hpp"
 #include "core/version_text.hpp"
 #include "core/score_guard.hpp"
 #include "installer/setup_core.hpp"
@@ -36,6 +39,7 @@
 #include "anim/santa_skin.hpp"
 #include "game/game_api.hpp"
 #include <string>
+#include <memory>
 #include <windows.h>
 #include <Xinput.h>
 #include <cmath>
@@ -2202,6 +2206,166 @@ static int TestScoreGuard() {
     return 0;
 }
 
+// v35: the soundtrack on a stand-in for FMOD: sounds with a length, channels that move on with the clock.
+namespace fake {
+struct Sound { std::string name; double len; };
+struct Channel { Sound* s = nullptr; double at = 0; bool paused = true, loop = false, on = false; float vol = 1.f; };
+static double g_now = 100;
+static bool g_level = false;
+static std::map<std::string, double> g_len;
+static std::vector<std::unique_ptr<Sound>> g_sounds;
+static std::vector<std::unique_ptr<Channel>> g_channels;
+static int g_plays = 0, g_seeks = 0;
+static int __stdcall Create(void*, const char* name, unsigned, void*, void** out) {
+    const std::string n = name, f = n.substr(n.find_last_of("/\\") + 1);
+    if (!g_len.count(f)) return 18;
+    g_sounds.push_back(std::make_unique<Sound>(Sound{ f, g_len[f] }));
+    *out = g_sounds.back().get();
+    return 0;
+}
+static int __stdcall Play(void*, void* s, void*, int paused, void** ch) {
+    ++g_plays;
+    for (auto& c : g_channels) if (c->s == s) c->on = false;   // a stream plays once at a time
+    g_channels.push_back(std::make_unique<Channel>());
+    *g_channels.back() = { static_cast<Sound*>(s), 0, paused != 0, false, true, 1.f };
+    *ch = g_channels.back().get();
+    return 0;
+}
+static Channel* Live(void* c) { auto* p = static_cast<Channel*>(c); return p->on ? p : nullptr; }
+static int __stdcall Stop(void* c) { if (auto* p = Live(c)) { p->on = false; return 0; } return 30; }
+static int __stdcall IsPlaying(void* c, bool* on) { *on = Live(c) != nullptr; return *on ? 0 : 30; }
+static int __stdcall SetMode(void* c, unsigned m) { if (auto* p = Live(c)) { p->loop = m == 2; return 0; } return 30; }
+static int __stdcall Release(void* s) { for (auto& c : g_channels) if (c->s == s) c->on = false; return 0; }
+static int __stdcall SetPaused(void* c, int v) { if (auto* p = Live(c)) { p->paused = v != 0; return 0; } return 30; }
+static int __stdcall GetVolume(void* c, float* v) { if (auto* p = Live(c)) { *v = p->vol; return 0; } return 30; }
+static int __stdcall SetVolume(void* c, float v) { if (auto* p = Live(c)) { p->vol = v; return 0; } return 30; }
+static int __stdcall GetPosition(void* c, unsigned* v, unsigned) { if (auto* p = Live(c)) { *v = unsigned(p->at * 1000); return 0; } return 30; }
+static int __stdcall SetPosition(void* c, unsigned v, unsigned) { ++g_seeks; if (auto* p = Live(c)) { p->at = v / 1000.0; return 0; } return 30; }
+static int __stdcall GetLength(void* s, unsigned* v, unsigned) { *v = unsigned(static_cast<Sound*>(s)->len * 1000); return 0; }
+static void Run(double seconds) {   // 50 frames a second
+    for (int i = 0; i < int(seconds * 50 + 0.5); ++i) {
+        g_now += 0.02;
+        for (auto& c : g_channels) if (c->on && !c->paused && (c->at += 0.02) >= c->s->len) { if (c->loop) c->at -= c->s->len; else c->on = false; }
+        scit::audio::music::TestTick();
+    }
+}
+static Channel* Heard() {   // exactly one plays at any time
+    Channel* out = nullptr;
+    for (auto& c : g_channels) if (c->on && !c->paused) { if (out) return nullptr; out = c.get(); }
+    return out;
+}
+static bool Hears(const char* name, double from, double to) { auto* c = Heard(); return c && c->s->name == name && c->at >= from && c->at <= to; }
+} // namespace fake
+
+static int TestMusic() {
+    namespace mu = scit::audio::music;
+    auto p = [](auto* f) { return reinterpret_cast<uintptr_t>(f); };
+    static mu::TestHooks h{ p(fake::Create), p(fake::Play), p(fake::Stop), p(fake::IsPlaying), p(fake::SetMode), p(fake::Release), p(fake::SetPaused), p(fake::GetVolume), p(fake::SetVolume),
+                            p(fake::GetPosition), p(fake::SetPosition), p(fake::GetLength), [] { return fake::g_now; }, [] { return fake::g_level; }, {}, {} };
+    h.classic = { { L"C:\\m\\01. M02b.mp3", false }, { L"C:\\m\\02. Main.mp3", false }, { L"C:\\m\\03. Menu.mp3", true } };
+    h.midi = { { L"C:\\m\\a.mid", false }, { L"C:\\m\\b.mid", false }, { L"C:\\m\\c.mid", false } };
+    fake::g_len = { { "playlist01.mp3", 600 }, { "01. M02b.mp3", 293 }, { "02. Main.mp3", 444 }, { "03. Menu.mp3", 31 }, { "a.mid", 60 }, { "b.mid", 60 }, { "c.mid", 60 } };
+    mu::UseForTests(h);
+    auto& cfg = scit::core::PluginMain::Instance().GetConfig();
+    const auto before = cfg;
+    int system = 0, group = 0;
+    void *sound = nullptr, *ch = nullptr;
+    auto gamePlays = [&] {   // 0x514170: paused, its volume, then on
+        mu::TestPlay(&system, sound, &group, &ch);
+        fake::SetVolume(ch, 0.5f);
+        fake::SetPaused(ch, 0);
+    };
+
+    // The game's own soundtrack: one play, no seeks, through menus and levels.
+    cfg.music_source = mu::kGame;
+    CHECK(mu::TestCreate(&system, "x/audio/music/playlist01.mp3", &sound) == 0);
+    gamePlays();
+    fake::Run(20);
+    fake::g_level = true;
+    fake::Run(20);
+    fake::g_level = false;
+    fake::Run(20);
+    CHECK(fake::g_plays == 1 && fake::g_seeks == 0 && fake::Hears("playlist01.mp3", 59, 61) && fake::Heard()->vol == 0.5f);
+
+    // Classic, with Shuffle on: Menu in the menus; Main in the levels, on and on over many short ones.
+    cfg.music_source = mu::kClassic;
+    cfg.music_shuffle = true;
+    fake::Run(5);
+    CHECK(fake::Hears("03. Menu.mp3", 4, 5) && fake::Heard()->vol == 0.5f);   // as loud as the game's
+    fake::Run(40);
+    CHECK(fake::Hears("03. Menu.mp3", 0, 31));   // it loops
+    double heard = 0;
+    for (int level = 0; level < 4; ++level) {
+        fake::g_level = true;
+        fake::Run(60);
+        heard += 59.5;   // without the half second in which the menu fades out
+        CHECK(fake::Hears("02. Main.mp3", heard - 1, heard + 4) && fake::Heard()->vol == 0.5f);
+        heard = fake::Heard()->at;
+        fake::g_level = false;
+        fake::Run(0.2);
+        CHECK(fake::Hears("02. Main.mp3", heard, heard + 1) && fake::Heard()->vol < 0.5f && fake::Heard()->vol > 0.1f);   // fading
+        heard += 0.5;
+        fake::Run(10);
+        CHECK(fake::Hears("03. Menu.mp3", 9, 10));
+    }
+    CHECK(heard > 235 && heard < 245);
+    // A menu that is only passed through for a moment: nothing changes.
+    fake::g_level = true;
+    fake::Run(30);
+    const int plays = fake::g_plays;
+    fake::g_level = false;
+    fake::Run(0.3);
+    fake::g_level = true;
+    fake::Run(1);
+    CHECK(fake::g_plays == plays && fake::Hears("02. Main.mp3", heard + 29, heard + 33) && fake::Heard()->vol == 0.5f);
+    heard = fake::Heard()->at;
+    // The game starts its music again (its own channel is long gone), and stops it and starts it: ours goes on.
+    gamePlays();
+    fake::Run(1);
+    CHECK(fake::Hears("02. Main.mp3", heard + 0.5, heard + 1.5));
+    mu::TestStop(ch);
+    fake::Run(5);
+    CHECK(!fake::Heard());   // the game wants silence
+    gamePlays();
+    fake::Run(1);
+    CHECK(fake::Hears("02. Main.mp3", heard + 1, heard + 3));
+    // To the very end, and only then M02b, then Main from its beginning.
+    heard = fake::Heard()->at;
+    fake::Run(444 - heard - 1);
+    CHECK(fake::Hears("02. Main.mp3", 442, 444));
+    fake::Run(3);
+    CHECK(fake::Hears("01. M02b.mp3", 1, 3) && fake::Heard()->vol == 0.5f);
+    fake::Run(293);
+    CHECK(fake::Hears("02. Main.mp3", 1, 4));
+
+    // Another soundtrack and back: each goes on where it was.
+    cfg.music_source = mu::kMidi;
+    fake::Run(10);
+    auto* c = fake::Heard();
+    CHECK(c && c->s->name.ends_with(".mid"));
+    const std::string song = c->s->name;
+    cfg.music_source = mu::kClassic;
+    fake::Run(3);
+    CHECK(fake::Hears("02. Main.mp3", 3, 8));
+    cfg.music_source = mu::kMidi;
+    fake::Run(3);
+    CHECK(fake::Hears(song.c_str(), 11, 13));
+    fake::g_level = false;   // MIDI files have no menu track: the same one plays on
+    fake::Run(3);
+    CHECK(fake::Hears(song.c_str(), 14, 16));
+    std::string last = song;
+    for (int i = 0; i < 12; ++i) {   // shuffled: never the same twice in a row
+        fake::Run(60.3);
+        CHECK(fake::Heard() && (fake::Heard()->s->name != last || fake::Heard()->at > 50));
+        last = fake::Heard()->s->name;
+    }
+    cfg.music_source = mu::kGame;
+    fake::Run(2);
+    CHECK(fake::Hears("playlist01.mp3", 59, 64));
+    cfg = before;
+    return 0;
+}
+
 static int TestInstaller() {
     namespace fs = std::filesystem;
     namespace st = scit::setup;
@@ -2265,6 +2429,35 @@ static int TestInstaller() {
     // Installed again: the player's settings are the ones kept.
     Put(dir / L"scit-enhanced.toml", "[Gameplay]\npreset = \"Classic\"\n");
     CHECK(st::Install(dir, files(dll), {}, err) && FolderNow(dir)["scit-enhanced.toml"] == "[Gameplay]\npreset = \"Classic\"\n");
+
+    // v35: the carols come and go with the mod; a player's music is added, never replaced, and stays.
+    const std::string song = "MThd a carol";
+    auto withCarols = files(dll);
+    for (const wchar_t* n : st::kCarols) withCarols.push_back({ n, song.data(), song.size() });
+    CHECK(st::Install(dir, withCarols, {}, err) && FolderNow(dir)["scit-music/carols/Silent Night.mid"] == song);
+    const fs::path from = root / L"my music";
+    for (const wchar_t* n : { L"01. M02b.mp3", L"02. Main.MP3", L"03. Menu.mp3", L"cover.jpg", L"inside/not this.mp3" }) Put(from / n, "new");
+    Put(dir / L"scit-music" / L"classic" / L"02. Main.mp3", "was here");
+    const auto found = st::FindMusic(from);
+    st::MusicAdded added;
+    CHECK(found.files.size() == 3 && found.menu && st::FindMusic(root / L"nothing").files.empty());
+    CHECK(st::AddMusic(dir, found, true, added, err) && added.added == 2 && added.there == 1);
+    CHECK(FolderNow(dir)["scit-music/classic/02. Main.mp3"] == "was here" && FolderNow(dir)["scit-music/classic/03. Menu.mp3"] == "new" && !FolderNow(dir).count("scit-music/classic/cover.jpg"));
+    Put(dir / L"scit-music" / L"carols" / L"mine.mid", "mine");
+    CHECK(st::Uninstall(dir, true, err));
+    left = FolderNow(dir);
+    CHECK(left.count("scit-music/classic/01. M02b.mp3") && left.count("scit-music/carols/mine.mid") && !left.count("scit-music/carols/Silent Night.mid"));
+    fs::remove_all(dir / L"scit-music" / L"classic");
+    fs::remove(dir / L"scit-music" / L"carols" / L"mine.mid");
+    CHECK(st::Install(dir, withCarols, {}, err) && st::Uninstall(dir, true, err) && !FolderNow(dir).count("scit-music/carols/Silent Night.mid") && !fs::exists(dir / L"scit-music" / L"carols"));
+    // A folder that can't be made: nothing stays behind.
+    fs::remove_all(dir / L"scit-music");
+    Put(dir / L"scit-music", "a file in the way");
+    const auto blocked = FolderNow(dir);
+    CHECK(!st::Install(dir, withCarols, {}, err) && FolderNow(dir) == blocked);
+    fs::remove(dir / L"scit-music");
+    Put(dir / L"scit-music" / L"custom" / L"song.mp3", "mine");
+    CHECK(st::Install(dir, files(dll), {}, err));
 
     // An update: new files, everything else untouched.
     auto before = FolderNow(dir);
@@ -2334,6 +2527,7 @@ int main() {
     if (TestRandomV9() != 0) return 1;
     if (TestHardThemesV12() != 0) return 1;
     if (TestScoreGuard() != 0) return 1;
+    if (TestMusic() != 0) return 1;
     if (TestInstaller() != 0) return 1;
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;

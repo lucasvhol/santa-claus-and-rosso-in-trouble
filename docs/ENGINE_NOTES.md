@@ -336,3 +336,9 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
 Scores wait in a list; the function at 0x62A4B0 sends them with `call [esi+7Ch]` at 0x62A682 (ISteamUserStats v012, slot 31
 UploadLeaderboardScore, method 1 = keep the best) and ignores the result. It is the only upload in the exe. `core/score_guard` hooks
 the interface's slot, after checking the offset against the flat function in the game's `steam_api.dll`.
+
+## Music that goes on (v35)
+The game plays its music once per start and lets it run through menus and levels. Its stream object keeps the channel in
+[obj+30] and clears it in an END callback (0x514390): when the mod stops that channel to play another track, the game plays its
+music again at its next chance, so `HookPlaySound` continues the current track instead of starting one. The stream object sets
+its volume on the channel itself (0x5134BE, squared); tracks the mod starts get the same. `audio/playlist.hpp` decides what plays.
