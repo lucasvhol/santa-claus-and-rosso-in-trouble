@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-beta.3 (v36): no stutter between tracks, Esc closes one thing at a time
+
+- **Changing tracks no longer stutters.** Opening, positioning and closing a track held up the game for 60 to 100 ms. The next
+  track now gets ready in the background, and one that makes room is only paused, so it goes on at once later.
+- **Esc (or B) in Mod Options and in the checkpoint travel list only closes that list.** Now and then the game also saw the
+  key, and resumed or opened its pause menu.
+- **Page arrows**: every page of Mod Options has arrows beside its title, for the mouse, and for the keyboard and controller one
+  step above the first row. Q / E, LB / RB and Page Up / Page Down still work.
+
 ## 1.0.0-beta.2 (v35): the soundtrack plays through
 
 - **Classic, MIDI and Custom soundtracks go on where they stopped.** Every trip between a menu and a level started another track

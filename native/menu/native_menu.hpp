@@ -20,12 +20,16 @@ void OnFrame();
 
 // Raw pad buttons, before the mod's own filtering (XInput hook).
 void FeedPad(WORD raw_buttons);
+// v36: the keyboard as the game reads it (256 DIK bytes), before the mod hides anything.
+void FeedKeys(const uint8_t* raw);
 
 // v17 controller self-test (menu_tour): while it runs, the pad's state is the test's. True = `buttons` is set.
 bool TestPad(WORD& buttons);
 
-// While true the game must not see Esc / B (our window is open, or the key that closed it is still held).
-bool SwallowBack();
+// While true the game must not see Esc / Pause, or B / Start (our window is open, or the key that closed it isn't
+// released yet). v36: also no pausing or resuming then (gameplay_qol's pause hooks).
+bool SwallowKeys();
+bool SwallowPad();
 
 // Gameplay: ask the game to restart the current level (quick-restart key, "Restart level" row).
 // Runs on the next OnFrame; false if no level is being played.

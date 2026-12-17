@@ -26,6 +26,23 @@ Everything is only used when version detection reports this exact build, and gam
 - Text button (vtable 0x6950A0, draw 0x4560D0): command +0x108, arrow mode +0x164: 0 tight around the text,
   1 at the row's edges pointing inwards (New Game's factory 0x448EC0, only for commands 0xC / 0xD), 2 a
   left/right selector. New Game's window: vtable 0x692764.
+- Selector: +0x168 the right half's command, +0x16C = 1 two sides, +0x16D the side under the mouse / last pressed. The button's
+  draw (slot 3, 0x4C0310) always calls slot 19 (0x4560D0), which draws the arrows only with +4 bit 2. The mod's page arrows
+  wrap that slot in a copy of the vtable (v36).
+
+### Keys and pausing (v36)
+- The keyboard is read in one place, `GetDeviceState(256)` at 0x611CF5. Each of 101 keys (DIK codes at 0x686CC0) has a counter at
+  mgr+0xC+4*i: +1 per read while down, 1 = just pressed. Esc +0xCC, Pause +0xFC.
+- "Pause pressed" = slot 3 of the control schemes (keyboard 0x42B8E0, pad 0x42B6D0), asked in Game::Update at 0x422C35; it flips bit
+  0 of game+0x234, and 0x42D690 shows or hides the pause menu from that every frame.
+- `GetAsyncKeyState` can say "up" before the game's DirectInput state does. Hiding a key must follow the game's own reads
+  (`input/key_hold.hpp`).
+
+### FMOD timing (v36, measured with `music_probe --switch`)
+- On the calling thread: opening an mp3 8 to 16 ms, a seek about 50 to 65 ms, closing 15 to 30 ms. Opened with FMOD_NONBLOCKING the open and
+  the seek return at once (getOpenState 1, then 7, until done).
+- Closing a stream, and a seek in a stream opened the normal way (the game's own), hold FMOD's lock: every other call waits too, so another
+  thread doesn't help. Pausing a channel and going on later costs nothing.
 
 ## Session (`[[desk+0x26C]+0x20]`)
 +0x08 classic mode, +0x14 u16 episode / u16 level (from 1), +0x1C lives at start, +0x50 lives now.

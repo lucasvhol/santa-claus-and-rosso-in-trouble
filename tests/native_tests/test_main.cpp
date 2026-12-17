@@ -1,6 +1,7 @@
 #include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
+#include "input/key_hold.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/creature_brain.hpp"
 #include "gameplay/lock_math.hpp"
@@ -267,7 +268,7 @@ int TestMenuFiles() {
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
     // v12: hub + pages in one window: frames, hub buttons, the help text.
-    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameHard", "TitleHard", "Hub0", "Hub6", "Hard4", "Value7", "Help", "Note" }) {
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameHard", "TitleHard", "Hub0", "Hub6", "Hard4", "Value7", "Help", "Note", "Pages" }) {
         const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
         CHECK(cuiOut.find(want) != std::string::npos);
     }
@@ -400,6 +401,34 @@ int TestGameFont() {
         CHECK(T && real.Find('a') && real.Find('?') && real.Kern(*T, 'o') < 0);
         std::printf("  font: FntInika.jff parsed (%zu glyphs)\n", real.glyphs.size());
     }
+    return 0;
+}
+
+// v36: the key that closed a list stays hidden until the game itself has read it as released.
+int TestKeyHold() {
+    scit::input::KeyHold h;
+    CHECK(!h.On());
+    // The game's reads lag 3 frames behind the mod's; `hidden` = what the game gets, as its press counter would see it.
+    for (int lag : { 0, 1, 3, 6 }) for (int held : { 1, 4, 30 }) for (double fps : { 30.0, 60.0, 144.0, 400.0 }) {
+        scit::input::KeyHold k;
+        const double dt = 1.0 / fps;
+        if (lag * dt > 0.1) continue;
+        double t = 10;
+        k.Begin(t);
+        int leaks = 0, f = 0;
+        for (; f < 2000 && (k.On() || f < held + lag + 5); ++f, t += dt) {
+            const bool raw = f >= lag && f < held + lag;   // the game's device
+            k.Read(raw, t);
+            leaks += raw && !k.On();
+            k.Frame(f < held, t);                          // the mod's
+        }
+        CHECK(leaks == 0 && !k.On() && t - 10 < (held + lag + 4) * dt + 0.14);
+    }
+    h.Begin(5);                 // nobody reads the device: it still ends
+    h.Frame(true, 6);
+    CHECK(h.On());
+    h.Frame(false, 6);
+    CHECK(!h.On());
     return 0;
 }
 
@@ -2208,23 +2237,25 @@ static int TestScoreGuard() {
 
 // v35: the soundtrack on a stand-in for FMOD: sounds with a length, channels that move on with the clock.
 namespace fake {
-struct Sound { std::string name; double len; };
+struct Sound { std::string name; double len; bool soft = false; double busy = 0; bool seeking = false; };   // soft: opened in the background; busy: until then
 struct Channel { Sound* s = nullptr; double at = 0; bool paused = true, loop = false, on = false; float vol = 1.f; };
 static double g_now = 100;
 static bool g_level = false;
 static std::map<std::string, double> g_len;
 static std::vector<std::unique_ptr<Sound>> g_sounds;
 static std::vector<std::unique_ptr<Channel>> g_channels;
-static int g_plays = 0, g_seeks = 0;
-static int __stdcall Create(void*, const char* name, unsigned, void*, void** out) {
+static int g_released = 0, g_plays = 0, g_seeks = 0, g_waits = 0;   // waits: calls that would have held up the game
+static int __stdcall Create(void*, const char* name, unsigned mode, void*, void** out) {
     const std::string n = name, f = n.substr(n.find_last_of("/\\") + 1);
     if (!g_len.count(f)) return 18;
-    g_sounds.push_back(std::make_unique<Sound>(Sound{ f, g_len[f] }));
+    g_sounds.push_back(std::make_unique<Sound>(Sound{ f, g_len[f], (mode & 0x10000) != 0, g_now + 0.1 }));
+    g_waits += !(mode & 0x10000);
     *out = g_sounds.back().get();
     return 0;
 }
 static int __stdcall Play(void*, void* s, void*, int paused, void** ch) {
     ++g_plays;
+    g_waits += static_cast<Sound*>(s)->soft && static_cast<Sound*>(s)->busy > g_now;
     for (auto& c : g_channels) if (c->s == s) c->on = false;   // a stream plays once at a time
     g_channels.push_back(std::make_unique<Channel>());
     *g_channels.back() = { static_cast<Sound*>(s), 0, paused != 0, false, true, 1.f };
@@ -2235,12 +2266,13 @@ static Channel* Live(void* c) { auto* p = static_cast<Channel*>(c); return p->on
 static int __stdcall Stop(void* c) { if (auto* p = Live(c)) { p->on = false; return 0; } return 30; }
 static int __stdcall IsPlaying(void* c, bool* on) { *on = Live(c) != nullptr; return *on ? 0 : 30; }
 static int __stdcall SetMode(void* c, unsigned m) { if (auto* p = Live(c)) { p->loop = m == 2; return 0; } return 30; }
-static int __stdcall Release(void* s) { for (auto& c : g_channels) if (c->s == s) c->on = false; return 0; }
-static int __stdcall SetPaused(void* c, int v) { if (auto* p = Live(c)) { p->paused = v != 0; return 0; } return 30; }
+static int __stdcall Release(void* s) { ++g_released; for (auto& c : g_channels) if (c->s == s) c->on = false; return 0; }
+static int __stdcall SetPaused(void* c, int v) { if (auto* p = Live(c)) { g_waits += !v && p->s->soft && p->s->busy > g_now; p->paused = v != 0; return 0; } return 30; }
 static int __stdcall GetVolume(void* c, float* v) { if (auto* p = Live(c)) { *v = p->vol; return 0; } return 30; }
 static int __stdcall SetVolume(void* c, float v) { if (auto* p = Live(c)) { p->vol = v; return 0; } return 30; }
 static int __stdcall GetPosition(void* c, unsigned* v, unsigned) { if (auto* p = Live(c)) { *v = unsigned(p->at * 1000); return 0; } return 30; }
-static int __stdcall SetPosition(void* c, unsigned v, unsigned) { ++g_seeks; if (auto* p = Live(c)) { p->at = v / 1000.0; return 0; } return 30; }
+static int __stdcall SetPosition(void* c, unsigned v, unsigned) { ++g_seeks; if (auto* p = Live(c)) { p->at = v / 1000.0; g_waits += !p->s->soft; p->s->busy = g_now + 0.12; p->s->seeking = true; return 0; } return 30; }
+static int __stdcall OpenState(void* s, int* st, unsigned*, bool*, bool*) { *st = static_cast<Sound*>(s)->busy > g_now ? (static_cast<Sound*>(s)->seeking ? 7 : 1) : 0; return 0; }
 static int __stdcall GetLength(void* s, unsigned* v, unsigned) { *v = unsigned(static_cast<Sound*>(s)->len * 1000); return 0; }
 static void Run(double seconds) {   // 50 frames a second
     for (int i = 0; i < int(seconds * 50 + 0.5); ++i) {
@@ -2261,7 +2293,7 @@ static int TestMusic() {
     namespace mu = scit::audio::music;
     auto p = [](auto* f) { return reinterpret_cast<uintptr_t>(f); };
     static mu::TestHooks h{ p(fake::Create), p(fake::Play), p(fake::Stop), p(fake::IsPlaying), p(fake::SetMode), p(fake::Release), p(fake::SetPaused), p(fake::GetVolume), p(fake::SetVolume),
-                            p(fake::GetPosition), p(fake::SetPosition), p(fake::GetLength), [] { return fake::g_now; }, [] { return fake::g_level; }, {}, {} };
+                            p(fake::GetPosition), p(fake::SetPosition), p(fake::GetLength), p(fake::OpenState), [] { return fake::g_now; }, [] { return fake::g_level; }, {}, {} };
     h.classic = { { L"C:\\m\\01. M02b.mp3", false }, { L"C:\\m\\02. Main.mp3", false }, { L"C:\\m\\03. Menu.mp3", true } };
     h.midi = { { L"C:\\m\\a.mid", false }, { L"C:\\m\\b.mid", false }, { L"C:\\m\\c.mid", false } };
     fake::g_len = { { "playlist01.mp3", 600 }, { "01. M02b.mp3", 293 }, { "02. Main.mp3", 444 }, { "03. Menu.mp3", 31 }, { "a.mid", 60 }, { "b.mid", 60 }, { "c.mid", 60 } };
@@ -2290,6 +2322,7 @@ static int TestMusic() {
     // Classic, with Shuffle on: Menu in the menus; Main in the levels, on and on over many short ones.
     cfg.music_source = mu::kClassic;
     cfg.music_shuffle = true;
+    fake::g_waits = 0;
     fake::Run(5);
     CHECK(fake::Hears("03. Menu.mp3", 4, 5) && fake::Heard()->vol == 0.5f);   // as loud as the game's
     fake::Run(40);
@@ -2312,12 +2345,11 @@ static int TestMusic() {
     // A menu that is only passed through for a moment: nothing changes.
     fake::g_level = true;
     fake::Run(30);
-    const int plays = fake::g_plays;
     fake::g_level = false;
     fake::Run(0.3);
     fake::g_level = true;
     fake::Run(1);
-    CHECK(fake::g_plays == plays && fake::Hears("02. Main.mp3", heard + 29, heard + 33) && fake::Heard()->vol == 0.5f);
+    CHECK(fake::Hears("02. Main.mp3", heard + 29, heard + 33) && fake::Heard()->vol == 0.5f);
     heard = fake::Heard()->at;
     // The game starts its music again (its own channel is long gone), and stops it and starts it: ours goes on.
     gamePlays();
@@ -2325,8 +2357,9 @@ static int TestMusic() {
     CHECK(fake::Hears("02. Main.mp3", heard + 0.5, heard + 1.5));
     mu::TestStop(ch);
     fake::Run(5);
-    CHECK(!fake::Heard());   // the game wants silence
+    CHECK(!fake::Heard() && fake::g_waits == 0);   // the game wants silence
     gamePlays();
+    fake::g_waits = 0;   // the one case where the game wants a track at once
     fake::Run(1);
     CHECK(fake::Hears("02. Main.mp3", heard + 1, heard + 3));
     // To the very end, and only then M02b, then Main from its beginning.
@@ -2337,6 +2370,17 @@ static int TestMusic() {
     CHECK(fake::Hears("01. M02b.mp3", 1, 3) && fake::Heard()->vol == 0.5f);
     fake::Run(293);
     CHECK(fake::Hears("02. Main.mp3", 1, 4));
+
+    CHECK(fake::g_waits == 0);   // v36: all of that without once holding up the game
+    fake::g_level = false;       // the same track belongs to both soundtracks: it isn't even touched
+    fake::Run(5);
+    const int same = fake::g_plays;
+    cfg.music_source = mu::kClassicAndGame;
+    fake::Run(5);
+    CHECK(fake::g_plays == same && fake::Hears("03. Menu.mp3", 8, 10));
+    cfg.music_source = mu::kClassic;
+    fake::g_level = true;
+    fake::Run(3);
 
     // Another soundtrack and back: each goes on where it was.
     cfg.music_source = mu::kMidi;
@@ -2362,6 +2406,28 @@ static int TestMusic() {
     cfg.music_source = mu::kGame;
     fake::Run(2);
     CHECK(fake::Hears("playlist01.mp3", 59, 64));
+    // Through the choices quickly: only the last one counts, and nothing that was being opened is left over.
+    for (int i : { mu::kClassic, mu::kMidi, mu::kClassic, mu::kMidi, mu::kClassic }) { cfg.music_source = i; fake::Run(0.1); }
+    fake::g_level = true;
+    fake::Run(3);
+    CHECK(fake::Hears("02. Main.mp3", 1, 20));
+    int open = 0;
+    for (auto& c2 : fake::g_channels) open += c2->on && !c2->paused;
+    CHECK(open == 1);   // the others wait, paused
+    // Every soundtrack that made room goes on without being opened or moved again.
+    const int plays = fake::g_plays, seeks = fake::g_seeks;
+    for (int i : { mu::kGame, mu::kClassic, mu::kGame, mu::kMidi, mu::kClassic }) { cfg.music_source = i; fake::Run(2); CHECK(fake::Heard()); }
+    CHECK(fake::g_plays <= plays + 2 && fake::g_seeks <= seeks + 1 && fake::g_waits == 0);
+    // Many tracks over hours: what isn't needed is closed after a load (a long frame), and not before.
+    h.midi.clear();
+    for (int i = 0; i < 20; ++i) { const std::string n = "long" + std::to_string(i) + ".mid"; fake::g_len[n] = 30; h.midi.push_back({ L"C:\\m\\" + std::wstring(n.begin(), n.end()), false }); }
+    cfg.music_source = mu::kMidi;
+    fake::g_released = 0;
+    fake::Run(30 * 14);
+    CHECK(fake::Heard() && fake::g_released == 0);
+    fake::g_now += 2;   // a level loads
+    fake::Run(1);
+    CHECK(fake::Heard() && fake::g_released >= 6);
     cfg = before;
     return 0;
 }
@@ -2514,6 +2580,7 @@ int main() {
     if (TestMenuFiles() != 0) return 1;
     if (TestSkinAndConfigV5() != 0) return 1;
     if (TestGameFont() != 0) return 1;
+    if (TestKeyHold() != 0) return 1;
     if (TestMenuV17() != 0) return 1;
     if (TestAdventureV171() != 0) return 1;
     if (TestLockOn() != 0) return 1;

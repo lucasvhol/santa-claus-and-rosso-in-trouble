@@ -15,6 +15,7 @@
 // v12: the window opens on the hub (Categories()); a group opens its page, LB / RB step through the pages,
 // and the help text follows the focus (window +0x70). Values apply live (the mod reads its config every
 // frame; screen mode / vsync changes go through the game's own lost-device recovery), saved on close.
+#include "input/key_hold.hpp"
 #include "menu/native_menu.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
@@ -71,6 +72,7 @@ constexpr uint32_t kRvaBaseVtbl     = 0x28E768;  // XMas::CBaseWindow
 constexpr uint32_t kRvaFactoryVtbl  = 0x28E738;
 constexpr uint32_t kRvaNewGameVtbl  = 0x292764;  // the chapter select's window (ctor 0x448CA0)
 constexpr uint32_t kRvaButtonVtbl   = 0x2950A0;  // text button with arrows: +0x108 command, +0x164 arrow mode
+constexpr uint32_t kRvaButtonArrows = 0x560D0;   // thiscall(a, rect*, rect*, bool) ret 0x10, slot 19: draws the arrows, only when highlighted
 constexpr uint32_t kRvaNewGameLocks = 0x48FA0;   // thiscall: the chapters' locks from the savegame
 constexpr uint32_t kRvaGetTexts     = 0x6E710;   // thiscall desk->(table id) ret 4: the text table (+0x38 count, +0x60 std::wstring[])
 constexpr uint32_t kRvaTitleCalls[] = { 0x3BCD3, 0x3DC8F };   // SetText(0, chapter name): pause menu, level completed
@@ -93,7 +95,7 @@ constexpr int kCmdPlayLevel = 0xE;  // level select: param = episode << 8 | leve
 // v12.1: a frame per row count (FrameHub<n>, FramePage<n>), so the frame fits its rows.
 constexpr int kTitle = 0, kTitleHard = 1, kLabel0 = 2, kValue0 = kLabel0 + kNativeRows, kHub0 = kValue0 + kNativeRows,
               kHard0 = kHub0 + kHubRows, kFrameHub1 = kHard0 + kHardRows, kFramePage1 = kFrameHub1 + kHubRows,
-              kFrameHard = kFramePage1 + kNativeRows, kHelp = kFrameHard + 1, kNote = kHelp + 1, kBack = kNote + 1, kElems = kBack + 1;
+              kFrameHard = kFramePage1 + kNativeRows, kHelp = kFrameHard + 1, kNote = kHelp + 1, kBack = kNote + 1, kPages = kBack + 1, kElems = kPages + 1;
 const char** ElemNames() {
     static std::vector<std::string> s;
     static const char* p[kElems] = {};
@@ -115,6 +117,7 @@ const char** ElemNames() {
         s[kHelp] = "Help";
         s[kNote] = "Note";
         s[kBack] = "Back";
+        s[kPages] = "Pages";
         for (int i = 0; i < kElems; ++i) p[i] = s[size_t(i)].c_str();
     }
     return p;
@@ -143,7 +146,7 @@ void StartHardChapter(int c);
 void PlayMenuSound(int which);
 double   g_openedAt = 0;
 std::atomic<WORD> g_pad{ 0 };
-std::atomic<bool> g_hold{ false };          // the key that closed the window is still down
+input::KeyHold g_holdKeys, g_holdPad;       // the key / button that closed the window isn't released yet
 bool     g_displayDirty = false;
 double   g_displayChangedAt = 0;
 // Deferred level restart: 1 = resume from pause first, 2 = waiting for the pause menu to go, 3 = start.
@@ -845,13 +848,12 @@ std::wstring HardHelp(const Row& r) {
     return st == L"Ready" ? r.help() : L"This chapter: " + st + L".  The levels are built once, in the background.";
 }
 // The hints name the buttons of what was used last.
-std::wstring HintText(bool pad, View view, bool hard, bool pages) {
+std::wstring HintText(bool pad, View view, bool hard) {
     if (view == View::Hub) {
         if (hard) return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
         return pad ? L"A: open    B: close" : L"Enter: open    Esc: close";
     }
-    if (pages) return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
-    return pad ? L"B: back" : L"Esc: back";
+    return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
 }
 
 uint8_t* ElemPtr(int idx) {
@@ -915,10 +917,8 @@ int FocusedElem() {
 }
 
 void SetNote() {
-    int pages = 0;
-    if (g_view == View::Page) for (int pi : Categories()[size_t(g_cat)].pages) pages += Shows(pi) ? 1 : 0;
     g_notePad = g_usingPad;
-    SetText(kNote, HintText(g_usingPad, g_view, g_hardOnly, pages > 1));
+    SetText(kNote, HintText(g_usingPad, g_view, g_hardOnly));
 }
 
 void Refresh() {
@@ -957,6 +957,7 @@ void Refresh() {
         if (count > 1) swprintf_s(buf, L"%ls  %d/%d", page.name, mine, count);
         else swprintf_s(buf, L"%ls", page.name);
         SetText(kTitle, buf);
+        order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
         for (int r = 0; r < kNativeRows; ++r) {
             const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
             ShowElem(kLabel0 + r, row != nullptr);
@@ -970,6 +971,7 @@ void Refresh() {
     order.push_back(kBack);
     const bool hard = hub && g_hardOnly;
     ShowElem(kTitle, !hard);
+    ShowElem(kPages, !hub);
     ShowElem(kTitleHard, hard);
     ShowElem(kFrameHard, hard);
     rows = std::max(rows, 1);
@@ -1018,7 +1020,7 @@ void ShowPage(int page) {
 }
 
 // LB / RB: the next page of this category with something to show, else the next category's first.
-void ChangePage(int dir) {
+void ChangePage(int dir, bool arrows = false) {
     if (g_hardOnly || g_view != View::Page) return;
     // The flat order of every category's pages.
     std::vector<std::pair<int, int>> order;   // (category, page)
@@ -1032,7 +1034,37 @@ void ChangePage(int dir) {
     }
     g_cat = order[size_t(at)].first;
     ShowPage(order[size_t(at)].second);
+    if (arrows) { g_lastFocus = kPages; FocusElem(kPages); }   // the arrows keep the focus for the next press
     PlayMenuSound(3);
+}
+
+// v36: the page arrows. The game draws a button's arrows only while it is highlighted; these two always show, so
+// this one button has a copy of its class's vtable with the arrow drawing (slot 19) wrapped.
+using PFN_Arrows = void(__fastcall*)(void*, void*, void*, const short*, const short*, int);
+constexpr int kArrowSlot = 19, kButtonSlots = 20;
+void* g_pageVtbl[kButtonSlots + 1] = {};   // [0] = the class's type info, which stands before the first slot
+void __fastcall DrawPageArrows(void* self, void*, void* to, const short* box, const short* text, int skip) {
+    auto* b = static_cast<uint8_t*>(self);
+    auto& flags = *reinterpret_cast<uint32_t*>(b + 4);
+    const uint32_t was = flags;
+    const uint8_t sides = b[0x16C];
+    if (!(was & 4u)) b[0x16C] = 0;   // not under the mouse: both arrows the same, not one of them dimmed
+    flags |= 4u;
+    reinterpret_cast<PFN_Arrows>(game::Rva(kRvaButtonArrows))(self, nullptr, to, box, text, skip);
+    flags = was;
+    b[0x16C] = sides;
+}
+void MakePageArrows(uint8_t* b) {
+    if (!b) return;
+    SetText(kPages, L" ");   // the title is an element of its own, in the titles' look
+    *reinterpret_cast<int*>(b + 0x164) = 2;
+    *reinterpret_cast<int*>(b + 0x168) = kCmdPage + 1;
+    b[0x16C] = 1;
+    void** vt = *reinterpret_cast<void***>(b);
+    if (vt != game::Rva<void*>(kRvaButtonVtbl) || vt[kArrowSlot] != game::Rva(kRvaButtonArrows)) { Log("Page arrows: the button differs, they show only when pointed at"); return; }
+    memcpy(g_pageVtbl, vt - 1, sizeof g_pageVtbl);
+    g_pageVtbl[1 + kArrowSlot] = reinterpret_cast<void*>(&DrawPageArrows);
+    *reinterpret_cast<void***>(b) = g_pageVtbl + 1;
 }
 
 // ---- building the window ----------------------------------------------------------------------------
@@ -1087,6 +1119,7 @@ bool Create() {
             *reinterpret_cast<int*>(b + 0x168) = kCmdRow + 2 * i + 1;
             b[0x16C] = 1;
         }
+        MakePageArrows(static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(win + 0x50, nullptr, kPages)));
         // v17: the lists' arrows stand at the row's edges and point inwards, as on New Game's chapters (its
         // factory 0x448EC0 gives them mode 1; the plain factory's 0 puts the arrows tight around the text).
         for (int i = 0; i < kHubRows + kHardRows; ++i)
@@ -1336,7 +1369,8 @@ void Close(bool save) {
     NormalizeMasters(Cfg());
     if (save) PresetsEnd();
     if (save) core::PluginMain::Instance().SaveConfig();
-    g_hold = true;   // the closing B / Esc must not reach the game's menu
+    g_holdKeys.Begin(Now());   // the closing Esc / B must not reach the game
+    g_holdPad.Begin(Now());
     Log("Mod Options closed (%s menu), settings saved", g_fromPause ? "pause" : "main");
 }
 
@@ -1422,6 +1456,7 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
     if (g_open) {
         if (cmd == kCmdBack) { GoBack(); return true; }
         if (cmd >= kCmdRow && cmd < kCmdRow + 2 * kNativeRows) return RowCommand(cmd);
+        if (cmd == kCmdPage || cmd == kCmdPage + 1) { ChangePage(cmd == kCmdPage ? -1 : 1, true); return true; }
         if (cmd >= kCmdHub && cmd < kCmdHub + kHubRows) return HubCommand(cmd - kCmdHub);
     }
     if (cmd == kCmdModOptionsMain || cmd == kCmdModOptionsPause) {
@@ -1615,6 +1650,11 @@ void BuildPadTest() {
         [] { fight = Cfg().creature_fight; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().creature_fight == fight; });
     add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, the next page", [] { return g_view == View::Page && g_cat == 3; });
+    add(XINPUT_GAMEPAD_DPAD_UP, "page: up to the page arrows", at(kPages), L"pad-arrows");
+    static int turned = 0;
+    add(XINPUT_GAMEPAD_DPAD_RIGHT, "arrows: right turns the page", [] { return g_page != turned && FocusedElem() == kPages; }, L"", [] { turned = g_page; });
+    add(XINPUT_GAMEPAD_DPAD_LEFT, "arrows: left turns it back", [] { return g_page == turned && FocusedElem() == kPages; });
+    add(XINPUT_GAMEPAD_DPAD_DOWN, "arrows: down to the first row", at(kValue0));
     add(XINPUT_GAMEPAD_B, "page: B, back to the list", [] { return g_view == View::Hub && g_open; });
     add(XINPUT_GAMEPAD_A, "list: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
 }
@@ -1736,14 +1776,19 @@ void Install(bool native_window) {
 
 bool Available() { return g_available; }
 bool IsOpen() { return g_open; }
-void FeedPad(WORD raw_buttons) { g_pad = raw_buttons; }
+void FeedPad(WORD raw_buttons) {
+    g_pad = raw_buttons;
+    g_holdPad.Read((raw_buttons & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START)) != 0, Now());
+}
+void FeedKeys(const uint8_t* raw) { g_holdKeys.Read(((raw[0x01] | raw[0xC5]) & 0x80) != 0, Now()); }   // Esc, Pause
 bool TestPad(WORD& buttons) {
     const int b = g_testPad.load();
     if (b < 0) return false;
     buttons = WORD(b);
     return true;
 }
-bool SwallowBack() { return g_open || g_hold.load(); }
+bool SwallowKeys() { return g_open || g_holdKeys.On(); }
+bool SwallowPad() { return g_open || g_holdPad.On(); }
 
 bool ContinueGame() {
     if (!game::WindowVisible(game::kDeskPauseMenu)) return false;
@@ -1778,7 +1823,8 @@ void OnFrame() {
     static bool wasBack = false;
     const bool back = BackDown();
     if (g_open && Now() - g_openedAt > 0.15 && back && !wasBack) GoBack();
-    if (g_hold && !back) g_hold = false;
+    g_holdKeys.Frame(back, Now());
+    g_holdPad.Frame(back, Now());
     wasBack = back;
     // Leaving the level / main menu behind the window's back (e.g. the game's own focus-loss pause):
     // nothing to do, the window stays modal until Back.
@@ -1845,8 +1891,8 @@ std::vector<MenuText> AllTexts() {
     }
     for (bool pad : { false, true })
         for (bool flag : { false, true }) {
-            out.push_back({ MenuText::Note, HintText(pad, View::Hub, flag, false) });
-            out.push_back({ MenuText::Note, HintText(pad, View::Page, false, flag) });
+            out.push_back({ MenuText::Note, HintText(pad, View::Hub, flag) });
+            out.push_back({ MenuText::Note, HintText(pad, View::Page, false) });
         }
     for (Page& p : Pages()) {
         if (p.live && !p.hardList && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam

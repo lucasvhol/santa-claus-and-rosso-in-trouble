@@ -29,6 +29,7 @@ constexpr int kHubRows        = 8;   // v13: + Co-op
 constexpr int kHardRows       = 6;   // v17: the Hard chapters have rows of their own (New Game's geometry)
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
+constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next
 // Text boxes (the tests check that every text fits them).
 constexpr uint16_t kLabelW = 378, kValueW = 430, kHelpW = 816, kHelpY = 512, kNoteW = 290, kListW = 640;
 constexpr uint16_t kLevelInfoW = 302;   // v31: the small line under a level button

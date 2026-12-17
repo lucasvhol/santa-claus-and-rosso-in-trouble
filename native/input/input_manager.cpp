@@ -211,7 +211,7 @@ LRESULT CALLBACK InputManager::WndProcHook(HWND hwnd, UINT msg, WPARAM wParam, L
         return 0;
     }
 
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR) && wParam == VK_ESCAPE && (menu::SwallowBack() || gameplay::travel::KeyHidden(0x01))) {
+    if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR) && wParam == VK_ESCAPE && (menu::SwallowKeys() || gameplay::travel::KeyHidden(0x01))) {
         return 0;   // Esc belongs to the Mod Options window (or closed it and is still held)
     }
 

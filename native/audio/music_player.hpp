@@ -46,10 +46,11 @@ std::wstring MusicFolder();
 
 // A stand-in for FMOD and the game, so the whole path can be tested (tests/native_tests).
 struct TestHooks {
-    uintptr_t create, play, stop, isPlaying, setMode, release, setPaused, getVolume, setVolume, getPosition, setPosition, getLength;
+    uintptr_t create, play, stop, isPlaying, setMode, release, setPaused, getVolume, setVolume, getPosition, setPosition, getLength, openState;
     double (*now)();
     bool (*level)();
     std::vector<Track> classic, midi;
+    bool threads = false;   // music_probe: close on another thread, as in the game
 };
 void UseForTests(const TestHooks& t);
 int TestCreate(void* system, const char* name, void** sound);

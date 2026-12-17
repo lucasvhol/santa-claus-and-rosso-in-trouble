@@ -1,4 +1,5 @@
 #include "gameplay/travel.hpp"
+#include "input/key_hold.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
@@ -83,7 +84,8 @@ Phase g_phase = Phase::Closed;
 double g_phaseAt = 0.0, g_openedAt = 0.0;
 int g_sel = 0;
 bool g_needRelease = false;
-std::atomic<bool> g_hold{ false };          // keys of the list still down after it closed
+input::KeyHold g_holdKeys, g_holdPad;       // keys of the list not released yet after it closed
+bool Holding() { return g_holdKeys.On() || g_holdPad.On(); }
 std::atomic<bool> g_promptShown{ false };
 bool g_travelHeldPrev = false;
 double g_navRepeatAt = 0.0;
@@ -228,7 +230,8 @@ MenuInput ReadMenuInput() {
 void Close(bool travelled) {
     g_phase = travelled ? Phase::FadeIn : Phase::Closed;
     g_phaseAt = Now();
-    g_hold = true;
+    g_holdKeys.Begin(Now());
+    g_holdPad.Begin(Now());
     menu::UiSound(0);
 }
 
@@ -314,7 +317,7 @@ void Update() {
 
     const WORD pad = moves::PadRaw().wButtons;
     const bool held = (pad & XINPUT_GAMEPAD_Y) || (Focused() && Key('E'));
-    if (g_view.prompt && held && !g_travelHeldPrev && !g_hold) {
+    if (g_view.prompt && held && !g_travelHeldPrev && !Holding()) {
         BuildRows();
         g_sel = g_here;
         g_view.sel = g_sel;
@@ -330,9 +333,10 @@ void Update() {
 void OnFrame() {
     const double now = Now();
     // Release hold: keys of the list never reach the game.
-    if (g_hold && g_phase == Phase::Closed) {
-        const MenuInput in = ReadMenuInput();
-        if (!in.any) g_hold = false;
+    if (Holding()) {
+        const bool any = ReadMenuInput().any;
+        g_holdKeys.Frame(any, now);
+        g_holdPad.Frame(any, now);
     }
     switch (g_phase) {
     case Phase::Closed:
@@ -354,7 +358,6 @@ void OnFrame() {
         g_view.fade = std::fmax(0.f, 1.f - t);
         g_view.open = false;
         if (t >= 1.f) { g_phase = Phase::Closed; g_view.fade = 0.f; }
-        if (g_hold) { const MenuInput in = ReadMenuInput(); if (!in.any) g_hold = false; }
         return;
     }
     case Phase::Open:
@@ -382,7 +385,6 @@ void OnFrame() {
         if (g_sel == g_here) { Close(false); return; }
         g_phase = Phase::FadeOut;
         g_phaseAt = now;
-        g_hold = true;
         menu::UiSound(0);
     }
 }
@@ -390,21 +392,30 @@ void OnFrame() {
 WORD HiddenPadButtons() {
     WORD m = 0;
     if (g_promptShown) m |= XINPUT_GAMEPAD_Y;
-    if (g_phase != Phase::Closed || g_hold) m |= kMenuPad;
+    if (g_phase != Phase::Closed || g_holdPad.On()) m |= kMenuPad;
     return m;
 }
 
-bool KeyHidden(uint8_t dik) {
-    if (g_promptShown && dik == kDikE) return true;
-    if (g_phase == Phase::Closed && !g_hold) return false;
+static bool ListKey(uint8_t dik) {
     switch (dik) {
     case kDikEsc: case kDikE: case kDikEnter: case kDikNumEnter: case kDikSpace: case kDikBack:
-    case kDikUp: case kDikDown: case kDikW: case kDikS:
+    case kDikUp: case kDikDown: case kDikW: case kDikS: case 0xC5:   // Pause
         return true;
     default:
         return false;
     }
 }
+bool KeyHidden(uint8_t dik) {
+    if (g_promptShown && dik == kDikE) return true;
+    return (g_phase != Phase::Closed || g_holdKeys.On()) && ListKey(dik);
+}
+void FeedKeys(const uint8_t* raw) {
+    bool down = false;
+    for (int k = 0; k < 256; ++k) down |= (raw[k] & 0x80) && ListKey(uint8_t(k));
+    g_holdKeys.Read(down, Now());
+}
+void FeedPad(WORD raw) { g_holdPad.Read((raw & kMenuPad) != 0, Now()); }
+bool BlocksPause() { return g_phase != Phase::Closed || Holding(); }
 
 // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=travel / prompt shows sample views.
 const View* PreviewView() {

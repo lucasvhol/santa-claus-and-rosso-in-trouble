@@ -68,13 +68,14 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         auto& im = InputManager::Instance();
         im.FeedGamepad(dwUserIndex, pState->Gamepad.wButtons);
         if (dwUserIndex == 0) menu::FeedPad(pState->Gamepad.wButtons);
+        if (dwUserIndex == 0) gameplay::travel::FeedPad(pState->Gamepad.wButtons);
         if (dwUserIndex == 0) gameplay::moves::OnPad(pState->Gamepad);
         const bool blocked = im.ShouldBlockGamepad();
         ControllerHooks::ProcessXInputState(*pState, cfg, blocked);
         if (!blocked) {
             if (dwUserIndex == 0) gameplay::GameplayQol::Instance().FilterPad(pState->Gamepad.wButtons);
             // B that opened / closed the Mod Options window never reaches the game's own menus.
-            if (menu::SwallowBack()) pState->Gamepad.wButtons &= ~XINPUT_GAMEPAD_B;
+            if (menu::SwallowPad()) pState->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START);
             if (dwUserIndex == 0) pState->Gamepad.wButtons &= ~(gameplay::travel::HiddenPadButtons() | gameplay::moves::HiddenPadButtons());
             // v17.2 Adventure: LT is lock-on and RT guard; the game would walk back / run forward with them.
             if (dwUserIndex == 0 && gameplay::adventure::On()) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
@@ -114,7 +115,7 @@ using PFN_DIDev_GetDeviceData = HRESULT(STDMETHODCALLTYPE*)(void* self, DWORD cb
 
 // GUID_SysKeyboard {6F1D2B61-D5A0-11CF-BFC7-444553540000}
 constexpr GUID kSysKeyboard = { 0x6F1D2B61, 0xD5A0, 0x11CF, { 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00 } };
-constexpr DWORD kDikEscape = 0x01;
+constexpr DWORD kDikEscape = 0x01, kDikPause = 0xC5;
 void* volatile g_kb_device = nullptr;
 uintptr_t g_orig_didev_get_data = 0;
 
@@ -129,7 +130,7 @@ HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceData(void* self, DWORD cbObj, vo
         uint8_t* e = base + size_t(r) * cbObj;
         DWORD ofs = 0;
         std::memcpy(&ofs, e, 4);
-        if (ofs == kDikEscape && menu::SwallowBack()) continue;
+        if ((ofs == kDikEscape || ofs == kDikPause) && menu::SwallowKeys()) continue;
         if (ofs < 256 && gameplay::travel::KeyHidden(static_cast<uint8_t>(ofs))) continue;
         if (w != r) std::memmove(base + size_t(w) * cbObj, e, cbObj);
         ++w;
@@ -149,8 +150,10 @@ HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceState(void* self, DWORD cbData, 
         const auto& cfg = core::PluginMain::Instance().GetConfig();
         const bool overlayOpen = InputManager::Instance().IsOverlayOpen();
         if (cbData == 256) {
+            menu::FeedKeys(static_cast<uint8_t*>(lpvData));   // v36: as the game would see it
+            gameplay::travel::FeedKeys(static_cast<uint8_t*>(lpvData));
             ControllerHooks::ProcessKeyboardState(static_cast<uint8_t*>(lpvData), cfg, overlayOpen);
-            if (menu::SwallowBack()) static_cast<uint8_t*>(lpvData)[kDikEscape] = 0;
+            if (menu::SwallowKeys()) static_cast<uint8_t*>(lpvData)[kDikEscape] = static_cast<uint8_t*>(lpvData)[kDikPause] = 0;
             for (int k = 1; k < 256; ++k)
                 if (gameplay::travel::KeyHidden(static_cast<uint8_t>(k))) static_cast<uint8_t*>(lpvData)[k] = 0;
         } else if (cbData == 16 || cbData == 20) {

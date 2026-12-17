@@ -3,7 +3,7 @@ cmake_policy(SET CMP0141 NEW)
 project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
-set(SCIT_VERSION "1.0.0-beta.2")
+set(SCIT_VERSION "1.0.0-beta.3")
 set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
@@ -198,6 +198,7 @@ add_test(NAME rust_coop COMMAND ${CARGO} test -p scit-coop -p scit-coop-sim --ta
 
 # Developer check, not in ctest (needs the game's fmod.dll and the player's scit-music folder).
 add_executable(music_probe tests/music_probe/main.cpp)
+target_link_libraries(music_probe PRIVATE scit_core)
 
 add_executable(d3d9_harness WIN32
     tests/d3d9_harness/main.cpp

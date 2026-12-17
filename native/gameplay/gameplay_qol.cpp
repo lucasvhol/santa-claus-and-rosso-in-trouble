@@ -1,5 +1,6 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
+#include "gameplay/travel.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
@@ -131,6 +132,17 @@ char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
     return g_realKb(self, edx, ctx, dt, out);
 }
 
+// v36: slot 3, "was pause pressed" (Esc / Pause, Start): the only thing that pauses or resumes by key (0x422C35).
+using PFN_PausePressed = bool(__fastcall*)(void* self, void* edx);
+PFN_PausePressed g_realPadPause = nullptr, g_realKbPause = nullptr;
+bool PauseAllowed(const char* what) {
+    if (!menu::SwallowKeys() && !menu::SwallowPad() && !travel::BlocksPause()) return true;
+    diagnostics::Logger::Instance().Log(LogLevel::Info, "gameplay", "Pause by %s ignored: it belongs to the mod's menu or travel list", what);
+    return false;
+}
+bool __fastcall HookPadPause(void* self, void* edx) { return g_realPadPause(self, edx) && PauseAllowed("the controller"); }
+bool __fastcall HookKbPause(void* self, void* edx) { return g_realKbPause(self, edx) && PauseAllowed("the keyboard"); }
+
 } // namespace
 
 GameplayQol& GameplayQol::Instance() {
@@ -151,6 +163,12 @@ void GameplayQol::InstallHooks() {
     g_realKb = reinterpret_cast<PFN_SchemeInput>(kb[1]);
     game::PatchPointer(&pad[1], reinterpret_cast<void*>(&HookPadInput));
     game::PatchPointer(&kb[1], reinterpret_cast<void*>(&HookKbInput));
+    if (pad[3] == game::Rva(0x2B6D0) && kb[3] == game::Rva(0x2B8E0)) {
+        g_realPadPause = reinterpret_cast<PFN_PausePressed>(pad[3]);
+        g_realKbPause = reinterpret_cast<PFN_PausePressed>(kb[3]);
+        game::PatchPointer(&pad[3], reinterpret_cast<void*>(&HookPadPause));
+        game::PatchPointer(&kb[3], reinterpret_cast<void*>(&HookKbPause));
+    }
     state_.engine_character_hooks_bound = true;
     log.Log(LogLevel::Info, "gameplay", "Control schemes hooked (jump buffer, level state)");
 }

@@ -21,6 +21,10 @@ void OnFrame();             // Present: runs the open list (the game update is p
 // Input the game must not see (the travel key while the prompt shows, menu keys while open / until released).
 WORD HiddenPadButtons();
 bool KeyHidden(uint8_t dik);
+// v36: the keyboard / pad as the game reads them, and whether pausing must wait (list open or its key still down).
+void FeedKeys(const uint8_t* raw);
+void FeedPad(WORD raw_buttons);
+bool BlocksPause();
 
 struct Row { std::string name; int presents = 0; bool here = false; };
 struct View {

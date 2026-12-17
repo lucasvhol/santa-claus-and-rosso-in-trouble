@@ -240,7 +240,7 @@ std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16
 
 // "ModOptions" (v12): the hub, the pages and the Hard list in one window, built from the game's own widgets so
 // the mod knows every element's index by name: FrameHub1..8, FramePage1..8, FrameHard, Title, TitleHard,
-// Label0..7, Value0..7, Hub0..7, Hard0..5, Help, Note, Back (see native_menu.cpp). Layout in the game's
+// Label0..7, Value0..7, Hub0..7, Hard0..5, Help, Note, Back, Pages (see native_menu.cpp). Layout in the game's
 // 1024 x 700 menu space, inside the parchment of FrameTemplateDefault (64..960 x 66..638).
 // v17: one help line at a fixed place above OK; the Hard list stands exactly where New Game's chapters do.
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
@@ -255,6 +255,8 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     // New Game's own places (PatchChapterSelect): title 106, rows from 172 every 48, the frame 8 around them.
     add(FrameElement("FrameHard", 184, 164, 656, uint16_t(12 + 48 * kHardRows)));
     add(Element(2, 0x00, 5, 1, 3, "Title", 192, 88, 640, 44, textId, 0, 0xFFFFFFFF, 0));
+    // v36: the page arrows: a selector without a text around the title, its arrows just outside the title's box.
+    add(Element(2, 0x10, 9, 3, 3, "Pages", 148, 88, 728, 44, textId, uint32_t(kCmdPage), 1, 0));
     add(Element(2, 0x00, 5, 1, 3, "TitleHard", 192, 106, 640, 54, textId, 0, 0xFFFFFFFF, 0));
     for (int i = 0; i < kNativeRows; ++i)
         add(Element(2, 0x10, 8, 1, 1, "Label" + std::to_string(i), 110, uint16_t(148 + 44 * i), kLabelW, 40, textId, 0, 0xFFFFFFFF, uint32_t(i + 1)));
