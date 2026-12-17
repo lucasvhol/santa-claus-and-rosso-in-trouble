@@ -40,6 +40,7 @@
 #include "gameplay/random_chapter.hpp"
 #include "random/hard_version.hpp"
 
+#include "core/instance.hpp"
 #include "core/presets.hpp"
 #include <string>
 #include <vector>
@@ -204,34 +205,33 @@ template <class T> int IndexOf(const std::vector<T>& list, const T& v) {
     return -1;
 }
 
-// ---- presets (Quick setup) --------------------------------------------------------------------------
-// Presets are resets: every gameplay and camera setting is set, so Classic is exactly the original game.
-// HUD items, the restart key, display, controls and audio are left alone.
-// Stepping through the list passes Classic, which also resets the mode, the suit, the soundtrack and the co-op style:
-// those come back on the next step (until the menu is closed, and unless they were changed meanwhile).
-void ApplyPreset(core::ModConfig& c, int i) {
-    static core::ModConfig before;
-    static double beforeAt = -1.0;       // the visit to the menu it belongs to
-    if (beforeAt != g_openedAt) { before = c; beforeAt = g_openedAt; }
-    const int was = core::presets::Base(c);
-    if (was > core::presets::kClassicPlus) before = c;
-    else {
-        if (c.game_mode) before.game_mode = c.game_mode;
-        if (c.suit_colour) before.suit_colour = c.suit_colour;
-        if (was != 0 || c.chapter_tone) before.chapter_tone = c.chapter_tone;   // Classic turns it off by itself
-        if (c.present_combo) before.present_combo = true;
-        if (c.music_source) before.music_source = c.music_source;
-        if (c.coop_style) before.coop_style = c.coop_style;
+// ---- presets and the player's own mix (core/presets.hpp) ---------------------------------------------------
+core::presets::Chooser g_presets;
+bool g_mineRead = false;
+std::wstring MinePath() { return core::PluginMain::Instance().GetBaseDirectory() + L"\\scit-my-settings.toml"; }
+void PresetsBegin() {
+    core::ModConfig file;
+    bool ok = false;
+    if (!g_mineRead) {
+        g_mineRead = true;
+        if (GetFileAttributesW(MinePath().c_str()) != INVALID_FILE_ATTRIBUTES) {
+            const auto res = core::LoadConfigFile(MinePath());
+            ok = !res.had_parse_errors;
+            file = res.config;
+        }
     }
-    core::presets::Apply(c, i);
-    if (i > 0) { c.game_mode = before.game_mode; c.chapter_tone = before.chapter_tone; }
-    if (i > core::presets::kClassicPlus) {
-        c.suit_colour = before.suit_colour;
-        c.present_combo = before.present_combo;
-        c.music_source = before.music_source;
-        c.coop_style = before.coop_style;
-    }
+    g_presets.Begin(Cfg(), ok ? &file : nullptr);
 }
+void PresetsEnd() {
+    g_presets.Keep(Cfg());
+    static std::string written;
+    if (!g_presets.has || core::instance::Index() != 0) return;
+    const std::string now = core::SerializeConfigToml(g_presets.mine);
+    if (now != written && core::SaveConfigFileAtomic(MinePath(), g_presets.mine)) written = now;
+}
+std::wstring PresetNow(const core::ModConfig& c) { return core::presets::Changed(c) ? std::wstring(L"My settings") : std::wstring(core::presets::Name(core::presets::Base(c))); }
+// The preset made for a mode, or -1.
+int FitFor(int mode) { return mode == 3 ? core::presets::kSpeedrunner : mode == 4 ? core::presets::kAdventure : -1; }
 
 // The feature groups' master switches follow their settings, so the menu has no "enable" rows.
 void NormalizeMasters(core::ModConfig& c) {
@@ -324,21 +324,17 @@ std::wstring List(const std::vector<std::wstring>& parts, size_t most) {
 std::wstring PresetHelp(const core::ModConfig& c) {
     const int i = core::presets::Base(c);
     const auto d = core::presets::Differences(c, i);
-    if (d.empty()) return std::wstring(core::presets::Blurb(i)) + L".  Picking a preset resets the gameplay settings.";
-    return L"Changed: " + List({ d.begin(), d.end() }, 4) + L".  Press to go back to " + core::presets::Name(i) + L" as it was.";
+    if (d.empty()) return std::wstring(core::presets::Blurb(i)) + (g_presets.has ? L".  My settings stays in this list until you change something here." : L".  A preset sets how Santa plays; the mode stays.");
+    return L"Your own mix: " + std::wstring(core::presets::Name(i)) + L", with other " + List({ d.begin(), d.end() }, 4) + L".  It is kept when you try a preset.";
 }
 std::wstring ModeHelp(const core::ModConfig& c) {
-    const int base = core::presets::Base(c);
-    std::wstring t = std::wstring(gameplay::modes::Goal(c.game_mode)) + L".  ";
+    const std::wstring t = std::wstring(gameplay::modes::Goal(c.game_mode)) + L".  ";
     if (SackGiven(c)) return t + L"This mode always has the sack and bounce kills.";
-    const wchar_t* fits = c.game_mode == 3 ? L"Speedrunner" : c.game_mode == 4 ? L"Adventure" : nullptr;
-    if (fits && std::wstring(core::presets::Name(base)) != fits) return t + L"Keeps your settings. The " + fits + L" preset suits it best.";
     return t + L"Picking a mode keeps your settings.";
 }
 // What is set now, for the list of groups.
 std::wstring PlayNow(const core::ModConfig& c) {
-    const int i = core::presets::Base(c);
-    return std::wstring(core::presets::Name(i)) + (core::presets::Differences(c, i).empty() ? L", " : L" (changed), ") + gameplay::modes::Name(c.game_mode);
+    return std::wstring(gameplay::modes::Name(c.game_mode)) + L", " + PresetNow(c);
 }
 std::wstring SantaNow(const core::ModConfig& c) {
     std::vector<std::wstring> v{ c.santa_anims ? L"Enhanced animations" : L"original animations", c.free_move ? L"3D analog" : L"original movement" };
@@ -349,7 +345,7 @@ std::wstring SantaNow(const core::ModConfig& c) {
     return List(v, 9);
 }
 std::wstring CreaturesNow(const core::ModConfig& c) {
-    std::vector<std::wstring> v{ c.creature_fight == 0 ? L"calm" : std::wstring(c.creature_fight == 2 ? L"fierce" : L"normal") + (c.creature_where ? L" in every mode" : L" in Adventure") };
+    std::vector<std::wstring> v{ c.creature_fight == 0 || (!c.creature_where && c.game_mode != 4) ? L"original paths" : std::wstring(c.creature_fight == 2 ? L"fierce" : L"normal") + (c.creature_where ? L" in every mode" : L"") };
     if (c.creature_speed > 1.001f) v.push_back(L"speed " + Fmt(L"%.4gx", double(c.creature_speed)));
     if (c.creature_tough) v.push_back(L"+" + std::to_wstring(c.creature_tough) + (c.creature_tough == 1 ? L" hit" : L" hits"));
     if (c.stomp_kills) v.push_back(L"bounce kills");
@@ -374,18 +370,17 @@ std::vector<Page> BuildPages() {
     // -- Play style --
     {
         Page pg{ L"Play style", {} };
-        Row preset{ L"Preset",
-                    [&c] { return std::wstring(core::presets::Name(core::presets::Base(c))); },
-                    [&c](int dir) {   // from a changed preset: first back to the preset itself
-                        const int i = core::presets::Base(c);
-                        ApplyPreset(c, core::presets::Differences(c, i).empty() ? Wrap(i + dir, core::presets::Count()) : i);
-                    } };
-        preset.dynLabel = [&c] { return std::wstring(core::presets::Differences(c, core::presets::Base(c)).empty() ? L"Preset" : L"Preset (changed)"); };
-        pg.rows.push_back(HelpFn(preset, [&c] { return PresetHelp(c); }));
         std::vector<std::wstring> modes;
         for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
         pg.rows.push_back(HelpFn(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }),
                                  [&c] { return ModeHelp(c); }));
+        pg.rows.push_back(HelpFn(Row{ L"Preset", [&c] { return PresetNow(c); }, [&c](int dir) { g_presets.Step(c, dir); } }, [&c] { return PresetHelp(c); }));
+        Row fit{ L"Matching preset", [&c] { return std::wstring(L"Use it"); },
+                 [&c](int) { if (FitFor(c.game_mode) >= 0) g_presets.Pick(c, FitFor(c.game_mode)); },
+                 [&c] { return FitFor(c.game_mode) >= 0 && core::presets::Base(c) != FitFor(c.game_mode); } };
+        pg.rows.push_back(HelpFn(fit, [&c] {
+            return std::wstring(L"Sets the preset ") + core::presets::Name(FitFor(c.game_mode)) + L", made for this mode. Your own mix stays in the Preset list as My settings.";
+        }));
         {   // v10: the level's best Time Attack run as a ghost marker
             Row ghostRow = Help(Toggle(L"Race your best run", c.ta_ghost), L"Shows where your best Time Attack run was at this moment.");
             ghostRow.visible = [&c] { return c.game_mode == 3; };
@@ -399,18 +394,27 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
-    // -- Santa (v21): one row a thing, the same in every mode --
+    // -- Santa (v21): one row a thing, the same in every mode. v33: Look changes nothing about how he plays, Moves does --
     {
-        Page pg{ L"Santa", {} };
+        Page pg{ L"Look", {} };
         pg.rows.push_back(HelpEach(Choice(L"Animations", { L"Original", L"Enhanced", L"Enhanced v20" }, [&c] { return c.santa_anims; }, [&c](int i) { c.santa_anims = i; }),
                                    [&c] { return c.santa_anims; },
                                    { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle, and real steps. Looks only: he moves the same.",
                                      L"Enhanced as it was in v20, before the new steps. Here to compare." }));
         pg.rows.push_back(HelpEach(Toggle(L"Feet on the ground", c.feet_ground), [&c] { return c.feet_ground ? 1 : 0; },
                                    { L"Santa's boots stay level, as in the original game.", L"Santa's boots fit slopes and stairs. Looks only: he moves the same." }));
+        pg.rows.push_back(Help(Choice(L"Suit colour", { L"Original", L"Green", L"Blue", L"Gold", L"Rainbow" },
+                                      [&c] { return c.suit_colour; }, [&c](int i) { c.suit_colour = i; }),
+                               L"The colour of your own Santa's suit. Rainbow changes slowly."));
+        pg.rows.push_back(Help(Toggle(L"Present combo", c.present_combo),
+                               L"Presents picked up quickly after each other count up, with sparkles and rising jingles."));
+        p.push_back(std::move(pg));
+    }
+    {
+        Page pg{ L"Moves", {} };
         pg.rows.push_back(HelpEach(Choice(L"Movement", { L"Original", L"3D analog" }, [&c] { return c.free_move ? 1 : 0; }, [&c](int i) { c.free_move = i == 1; }),
                                    [&c] { return c.free_move ? 1 : 0; },
-                                   { L"As in the original game: left and right turn Santa, up runs.", L"Santa runs where the stick points, at any angle and any speed." }));
+                                   { L"As in the original game: left and right turn Santa, up runs.", L"Santa runs where the stick points, at any angle and speed. Works in every game mode." }));
         pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
         pg.rows.push_back(HelpEach(Choice(L"Dash (RB/Shift)", { L"Off", L"Short + sprint", L"Long" }, [&c] { return c.santa_dash; }, [&c](int i) { c.santa_dash = i; }),
                                    [&c] { return c.santa_dash; },
@@ -444,7 +448,7 @@ std::vector<Page> BuildPages() {
             return std::wstring(c.creature_fight == 0 ? L"Creatures keep to their own paths." :
                                 c.creature_fight == 1 ? L"The ones on foot chase Santa and strike once after a warning." :
                                 SackNow(c) ? L"They charge and strike in a row. Swing (X / F) at the bright flash to parry; the next hit counts double."
-                                           : L"They charge and strike in a row. Parrying needs the Sack: turn it on on the Santa page."); }));
+                                           : L"They charge and strike in a row. Parrying needs the Sack: turn it on on Santa's Moves page."); }));
         Row where = HelpEach(Choice(L"Where", { L"In Adventure", L"Every mode" }, [&c] { return c.creature_where; }, [&c](int i) { c.creature_where = i; }),
                              [&c] { return c.creature_where; },
                              { L"Creatures fight only in the Adventure mode.", L"Creatures fight in every mode. Without hearts a touch costs a life. Not in online co-op." });
@@ -504,18 +508,7 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
-    // -- Fun (v17.1): looks and sounds only --
-    {
-        Page pg{ L"Fun", {} };
-        pg.rows.push_back(Help(Choice(L"Suit colour", { L"Original", L"Green", L"Blue", L"Gold", L"Rainbow" },
-                                      [&c] { return c.suit_colour; }, [&c](int i) { c.suit_colour = i; }),
-                               L"The colour of your own Santa's suit. Rainbow changes slowly."));
-        pg.rows.push_back(Help(Toggle(L"Present combo", c.present_combo),
-                               L"Presents picked up quickly after each other count up, with sparkles and rising jingles."));
-        p.push_back(std::move(pg));
-    }
-
-    // -- Extra moves (page 2 of Santa) --
+    // -- Extra moves (page 3 of Santa) --
     {
         Page pg{ L"Extra moves", {} };
         pg.rows.push_back(HelpEach(Choice(L"Bunny hop", { L"Off", L"Keep speed", L"Build speed" }, [&c] { return c.exp_bunny_hop; }, [&c](int i) { c.exp_bunny_hop = i; }),
@@ -775,17 +768,16 @@ std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now()
 std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
-            { L"Play style", L"Presets and game modes.", [] { return PlayNow(Cfg()); }, {} },
-            { L"Santa", L"His animations and moves, in every mode.", [] { return SantaNow(Cfg()); }, {} },
+            { L"Play style", L"What you play for, and the presets for how Santa plays.", [] { return PlayNow(Cfg()); }, {} },
+            { L"Santa", L"His look and his moves, in every game mode.", [] { return SantaNow(Cfg()); }, {} },
             { L"Creatures", L"How they act, how fast and how tough they are.", [] { return CreaturesNow(Cfg()); }, {} },
             { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
-            { L"Fun", L"Suit colours and the present combo. Only for looks and laughs.", {}, {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {}, {} },
             { L"Screen & sound", L"Window, frame rate, what shows on screen, soundtrack and volumes.", {}, {} },
             { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {}, {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Santa", L"Extra moves" }, { L"Creatures" }, { L"Helpers" }, { L"Fun" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };
+            { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1342,6 +1334,7 @@ void Close(bool save) {
     PlayMenuSound(0);
     ApplyDisplayNow();
     NormalizeMasters(Cfg());
+    if (save) PresetsEnd();
     if (save) core::PluginMain::Instance().SaveConfig();
     g_hold = true;   // the closing B / Esc must not reach the game's menu
     Log("Mod Options closed (%s menu), settings saved", g_fromPause ? "pause" : "main");
@@ -1359,6 +1352,7 @@ bool Open(bool fromPause) {
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
     g_openedAt = Now();
+    PresetsBegin();
     ShowHub(0);
     PlayMenuSound(0);
     Log("Mod Options opened from the %s menu", fromPause ? "pause" : "main");
@@ -1616,10 +1610,10 @@ void BuildPadTest() {
     add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == 2 && FocusedElem() == kValue0; },
         L"pad-page", [] { FocusElem(kHub0 + 2); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "page: down", at(kValue0 + 1));
-    static bool travel = false;
-    add(XINPUT_GAMEPAD_DPAD_RIGHT, "page: right changes the value", [] { return Cfg().checkpoint_travel != travel; }, L"",
-        [] { travel = Cfg().checkpoint_travel; });
-    add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().checkpoint_travel == travel; });
+    static int fight = 0;   // the Creatures page: row 2 is Fighting
+    add(XINPUT_GAMEPAD_DPAD_RIGHT, "page: right changes the value", [] { return Cfg().creature_fight != fight; }, L"",
+        [] { fight = Cfg().creature_fight; });
+    add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().creature_fight == fight; });
     add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, the next page", [] { return g_view == View::Page && g_cat == 3; });
     add(XINPUT_GAMEPAD_B, "page: B, back to the list", [] { return g_view == View::Hub && g_open; });
     add(XINPUT_GAMEPAD_A, "list: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
@@ -1843,7 +1837,7 @@ std::vector<MenuText> AllTexts() {
             Cfg().exp_wall_jump = Cfg().pit_rescue = Cfg().checkpoint_travel = true;
             out.push_back({ MenuText::Help, HubHelp(c) });
             out.push_back({ MenuText::Help, PresetHelp(Cfg()) });
-            out.push_back({ MenuText::Label, L"Preset (changed)" });
+            out.push_back({ MenuText::Value, PresetNow(Cfg()) });
         }
         Cfg() = saved;
         for (int pi : c.pages)

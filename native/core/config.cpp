@@ -395,7 +395,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     if (old.seen && !sawMoves) ConvertOldMoves(old, res.config);
     if (!sawAnims) res.config.santa_anims = presets::Detect(res.config) != 0 ? 1 : 0;
     if (!sawFeet) res.config.feet_ground = res.config.santa_anims != 0;   // v22.1: a file from before: with the animations
-    if (!sawPreset || presets::Find(res.config.preset) < 0) res.config.preset = presets::FileName(presets::Nearest(res.config));
+    const int preset = sawPreset ? presets::Find(res.config.preset) : -1;   // v33: an older name becomes today's
+    res.config.preset = presets::FileName(preset >= 0 ? preset : presets::Nearest(res.config));
 
     return res;
 }

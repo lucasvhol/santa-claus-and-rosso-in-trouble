@@ -19,6 +19,9 @@ Unofficial, open-source enhancement project for **Santa Claus in Trouble (HD)** 
    applies right away (screen mode and vsync included) and is saved when you leave the window.
    The mod writes edited copies of the game's menu files to `bin_win32\ui\` at startup; the game's
    paks are never changed. (`F10` opens the old settings overlay only if the native menu could not be set up.)
+   Quick starts, all under *Play style → Preset*: **Classic** is the original game 1:1, **Classic + looks** adds only
+   the new animations, **Classic + 3D** adds 3D movement as well (it works in every game mode). Your own mix is kept
+   as **My settings**.
    The chapter select has a **Hard** row: harder versions of the five chapters (longer levels with a stretch
    of a sibling level put in, wider gaps, presents off the beaten path, more creatures, fewer checkpoints),
    the same for every player. `scit-levels.exe` builds them once in the background (a few minutes at idle

@@ -24,21 +24,15 @@ const Style kStyles[] = {
     //  speed  buf  coy  air   lives  fov   dist  hgt  smooth  anims  3D    dash ledge sack  stomp fnd trav   hop wall  pound  super  glide lowg slide  wrun   pit
     { L"Classic", L"The original game, 1:1",
         1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, false, false, 0, 0, 0,   false, 0, false,  0, false, false, false, false, 0, false, false, false },
-    { L"Classic +", L"The original game with Enhanced animations and 3D movement",
+    { L"Classic + looks", L"Plays exactly like the original, with the new animations",
+        1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, true,  false, 0, 0, 0,   false, 0, false,  0, false, false, false, false, 0, false, false, false },
+    { L"Classic + 3D", L"The original game with the new animations and 3D movement",
         1.00f,   0,   0, 1.00f, false, 100.f, 1.0f, 1.f, 0.00f, true,  true,  0, 0, 0,   false, 0, false,  0, false, false, false, false, 0, false, false, false },
     { L"Recommended", L"Forgiving jumps, a long dash, bounce kills and the gift finder",
         1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  2, 0, 0,   true,  1, true,   0, false, false, false, false, 0, false, false, false },
-    { L"Turbo", L"Recommended, but faster and with a wider view",
-        1.30f, 160, 200, 1.25f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  2, 0, 0,   true,  1, true,   0, false, false, false, false, 0, false, false, false },
-    { L"Explorer", L"Relaxed: infinite lives, gliding, ledges and pit rescue",
-        1.00f, 200, 250, 1.50f, true,  100.f, 1.0f, 1.f, 0.66f, true,  true,  0, 1, 0,   false, 1, true,   0, false, false, false, true,  0, false, false, true },
-    { L"Acrobat", L"Wall jumps, ledges, ground pound and the sack",
-        1.00f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  0, 1, 1,   true,  0, false,  0, true,  true,  true,  false, 0, true,  false, false },
     { L"Speedrunner", L"Bunny hops, wall runs, slides and a long dash",
         1.30f, 160, 200, 1.50f, false, 110.f, 1.1f, 1.f, 0.33f, true,  true,  2, 0, 0,   false, 0, true,   2, true,  false, false, false, 0, true,  true,  false },
-    { L"Moon", L"Low gravity, gliding and super bounces",
-        1.00f, 120, 150, 1.50f, true,  100.f, 1.0f, 1.f, 0.33f, true,  true,  0, 0, 0,   true,  1, false,  0, false, false, true,  true,  1, false, false, true },
-    { L"Adventure", L"Short dash + sprint, every ledge move, wide sack swings, pit rescue",
+    { L"Adventurer", L"Short dash + sprint, every ledge move, wide sack swings, pit rescue",
         1.15f, 120, 150, 1.25f, false, 100.f, 1.0f, 1.f, 0.33f, true,  true,  1, 2, 2,   true,  1, true,   0, false, true,  false, false, 0, false, false, true },
 };
 constexpr int kCount = int(sizeof kStyles / sizeof kStyles[0]);
@@ -47,7 +41,7 @@ bool Eq(float a, float b) { return std::fabs(a - b) < 0.005f; }
 
 } // namespace
 
-int Fight(int i) { return i == Find("Adventure") ? 2 : 1; }   // v24: Fierce
+int Fight(int i) { return i == kAdventure ? 2 : 1; }   // v24: Fierce
 
 int Count() { return kCount; }
 const wchar_t* Name(int i) { return i >= 0 && i < kCount ? kStyles[i].name : L"Custom"; }
@@ -60,7 +54,7 @@ std::string FileName(int i) {
 }
 int Find(const std::string& fileName) {
     for (int i = 0; i < kCount; ++i) if (FileName(i) == fileName) return i;
-    return -1;
+    return fileName == "Classic +" ? kClassicPlus : fileName == "Adventure" ? kAdventure : -1;   // their names before v33
 }
 
 void Apply(ModConfig& c, int i) {
@@ -165,6 +159,74 @@ int Base(const ModConfig& c) {
     if (exact >= 0) return exact;
     const int picked = Find(c.preset);
     return picked >= 0 ? picked : Nearest(c);
+}
+
+
+void CopyStyle(ModConfig& to, const ModConfig& from) {
+    to.preset = from.preset;
+    to.santa_speed = from.santa_speed;
+    to.jump_buffering = from.jump_buffering; to.jump_buffer_ms = from.jump_buffer_ms;
+    to.coyote_time_override = from.coyote_time_override; to.coyote_time_ms = from.coyote_time_ms;
+    to.air_control_scale = from.air_control_scale;
+    to.infinite_lives = from.infinite_lives;
+    to.fov_degrees = from.fov_degrees;
+    to.camera_distance = from.camera_distance; to.camera_height = from.camera_height; to.camera_smoothing = from.camera_smoothing;
+    to.santa_anims = from.santa_anims; to.feet_ground = from.feet_ground;
+    to.free_move = from.free_move;
+    to.santa_dash = from.santa_dash; to.santa_dash_style = from.santa_dash_style;
+    to.santa_ledge = from.santa_ledge; to.santa_sack = from.santa_sack;
+    to.stomp_kills = from.stomp_kills;
+    to.gift_finder = from.gift_finder; to.gift_finder_mode = from.gift_finder_mode;
+    to.checkpoint_travel = from.checkpoint_travel; to.pit_rescue = from.pit_rescue;
+    to.exp_bunny_hop = from.exp_bunny_hop; to.exp_wall_jump = from.exp_wall_jump; to.exp_ground_pound = from.exp_ground_pound;
+    to.exp_super_bounce = from.exp_super_bounce; to.exp_glide = from.exp_glide; to.exp_low_gravity = from.exp_low_gravity;
+    to.exp_slide = from.exp_slide; to.exp_wall_run = from.exp_wall_run;
+    to.creature_fight = from.creature_fight; to.creature_reach = from.creature_reach; to.creature_where = from.creature_where;
+    to.creature_speed = from.creature_speed; to.creature_sight = from.creature_sight; to.creature_attackers = from.creature_attackers;
+    to.creature_tough = from.creature_tough;
+    to.game_mode = from.game_mode;
+    to.suit_colour = from.suit_colour; to.present_combo = from.present_combo;
+    to.music_source = from.music_source; to.chapter_tone = from.chapter_tone; to.coop_style = from.coop_style;
+}
+
+bool Changed(const ModConfig& c) { return !Differences(c, Base(c)).empty(); }
+
+// Presets are resets: every gameplay and camera setting is set, so Classic is exactly the original game.
+// HUD items, the restart key, display, controls and audio are left alone.
+// Stepping through the list passes Classic, which also resets the mode, the suit, the soundtrack and the co-op style:
+// those come back on the next step (until the menu is closed, and unless they were changed meanwhile).
+void Chooser::Begin(const ModConfig& c, const ModConfig* file) {
+    before_ = c;
+    if (file && Changed(*file)) { mine = *file; has = true; }
+    Keep(c);
+}
+void Chooser::Keep(const ModConfig& c) { if (Changed(c)) { mine = c; has = true; } }
+void Chooser::Pick(ModConfig& c, int i) {
+    Keep(c);
+    const int was = Base(c);
+    if (was > kClassicPlus) before_ = c;
+    else {
+        if (c.game_mode) before_.game_mode = c.game_mode;
+        if (c.suit_colour) before_.suit_colour = c.suit_colour;
+        if (was != 0 || c.chapter_tone) before_.chapter_tone = c.chapter_tone;   // Classic turns it off by itself
+        if (c.present_combo) before_.present_combo = true;
+        if (c.music_source) before_.music_source = c.music_source;
+        if (c.coop_style) before_.coop_style = c.coop_style;
+    }
+    if (i >= kCount) { if (has) CopyStyle(c, mine); return; }
+    Apply(c, i);
+    if (i > 0) { c.game_mode = before_.game_mode; c.chapter_tone = before_.chapter_tone; }
+    if (i > kClassicPlus) {
+        c.suit_colour = before_.suit_colour;
+        c.present_combo = before_.present_combo;
+        c.music_source = before_.music_source;
+        c.coop_style = before_.coop_style;
+    }
+}
+void Chooser::Step(ModConfig& c, int dir) {
+    Keep(c);
+    const int n = kCount + (has ? 1 : 0), at = Changed(c) ? kCount : Base(c);
+    Pick(c, ((at + dir) % n + n) % n);
 }
 
 } // namespace scit::core::presets

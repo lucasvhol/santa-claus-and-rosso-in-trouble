@@ -554,17 +554,17 @@ int TestAdventureV171() {
     CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(m)).config.chapter_tone && scit::core::ParseConfigToml("").config.chapter_tone);
     m.suit_colour = 2;
     CHECK(ps::Detect(m) != 0);
-    ps::Apply(m, 2);   // other styles leave the suit alone
-    CHECK(m.suit_colour == 2 && ps::Detect(m) == 2);
+    ps::Apply(m, 3);   // other styles leave the suit alone
+    CHECK(m.suit_colour == 2 && ps::Detect(m) == 3);
     CHECK(!m.chapter_tone);
-    ps::Apply(m, 1);   // Classic + is the original game there too
-    CHECK(m.suit_colour == 0 && ps::Detect(m) == 1);
+    ps::Apply(m, ps::kClassicPlus);   // Classic + 3D is the original game there too
+    CHECK(m.suit_colour == 0 && ps::Detect(m) == ps::kClassicPlus);
     scit::core::ModConfig only;
     only.suit_colour = 3;
     only.present_combo = true;
     CHECK(scit::core::EvaluateLeaderboardCompatibility(only).leaderboard_compatible);   // looks only
     scit::gameplay::modes::Select(m, 4);
-    CHECK(m.game_mode == 4 && std::wstring(ps::Name(ps::Detect(m))) == L"Classic +" && m.santa_dash == 0);   // v21: a mode keeps the settings
+    CHECK(m.game_mode == 4 && std::wstring(ps::Name(ps::Detect(m))) == L"Classic + 3D" && m.santa_dash == 0);   // v21: a mode keeps the settings
     return 0;
 }
 
@@ -600,7 +600,7 @@ int TestTeam() {
     c.coop_style = 1;
     c.coop_bubble = 0;
     c.coop_twins = false;
-    scit::core::presets::Apply(c, 2);
+    scit::core::presets::Apply(c, 3);
     CHECK(c.coop_style == 1 && c.coop_bubble == 0 && !c.coop_twins);
     scit::core::presets::Apply(c, 0);
     CHECK(c.coop_style == 0 && !c.coop_twins && scit::core::presets::Detect(c) == 0);
@@ -1175,7 +1175,7 @@ int TestMoveClips() {
 int TestStylesV7() {
     namespace ps = scit::core::presets;
     namespace ex = scit::gameplay::exp;
-    CHECK(ps::Count() == 9);
+    CHECK(ps::Count() == 6);
     scit::core::ModConfig fresh;
     CHECK(ps::Detect(fresh) == 0);                                   // the defaults are the original game
     for (int i = 0; i < ps::Count(); ++i) {
@@ -1193,8 +1193,9 @@ int TestStylesV7() {
         CHECK(got == i && ps::Base(c) == i && ps::Find(c.preset) == i);
         CHECK(!c.exp_super_bounce || c.stomp_kills);                 // super bounce needs bounce kills
         if (i == 0) CHECK(!c.free_move && !c.santa_anims && c.music_source == 0 && !c.AnyMove());
-        else CHECK(c.free_move && c.santa_anims);
-        if (i == 1) {   // Classic +: the original game but for those two
+        else CHECK(c.free_move == (i != ps::kClassicAnims) && c.santa_anims == 1 && c.feet_ground);
+        if (i == ps::kClassicAnims) CHECK(!c.AnyMove() && c.creature_where == 0 && scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);   // v33: looks only
+        if (i == ps::kClassicAnims || i == ps::kClassicPlus) {   // the original game but for those
             c.free_move = false;
             c.santa_anims = 0;
             c.feet_ground = false;
@@ -1216,6 +1217,65 @@ int TestStylesV7() {
         }
     }
     CHECK(std::wstring(ps::Blurb(-1)) == L"Your own mix");
+    {   // v33: older names, and the player's own mix in the Preset row
+        using scit::core::ModConfig;
+        const auto text = [](const ModConfig& c) { return scit::core::SerializeConfigToml(c); };
+        const auto load = [&](ModConfig c, const char* name) { c.preset = name; return scit::core::ParseConfigToml(text(c)).config; };
+        ModConfig a, p;
+        ps::Apply(a, ps::kAdventure);
+        CHECK(load(a, "Adventure").preset == "Adventurer" && ps::Detect(load(a, "Adventure")) == ps::kAdventure);
+        ps::Apply(p, ps::kClassicPlus);
+        CHECK(load(p, "Classic +").preset == "Classic + 3D" && ps::Find("Classic") == 0);
+        for (const char* gone : { "Turbo", "Explorer", "Acrobat", "Moon" }) {
+            ModConfig c = a;
+            c.exp_low_gravity = 1; c.infinite_lives = true;
+            ModConfig back = load(c, gone);
+            CHECK(ps::Find(gone) < 0 && ps::Find(back.preset) >= 0 && ps::Changed(back));
+            back.preset = c.preset;
+            CHECK(text(back) == text(c));   // every setting as it was
+        }
+        for (int i = 0; i < ps::Count(); ++i) {
+            ModConfig c;
+            ps::Apply(c, i);
+            c.game_mode = 4; c.santa_dash = 2; c.santa_dash_style = 1; c.creature_where = 1; c.creature_speed = 1.5f; c.creature_attackers = 2; c.creature_tough = 1;
+            c.creature_sight = 2; c.creature_reach = 1; c.suit_colour = 3; c.present_combo = true; c.music_source = 2; c.coop_style = 1; c.jump_buffering = true;
+            c.jump_buffer_ms = 80; c.coyote_time_override = true; c.coyote_time_ms = 300; c.air_control_scale = 0.75f; c.infinite_lives = true; c.fov_degrees = 90.f;
+            c.camera_distance = 1.2f; c.camera_height = 1.3f; c.camera_smoothing = 0.66f; c.santa_anims = 2; c.feet_ground = false; c.santa_ledge = 1; c.santa_sack = 1;
+            c.exp_bunny_hop = 1; c.exp_wall_jump = c.exp_super_bounce = c.exp_glide = c.exp_slide = c.exp_wall_run = true; c.exp_low_gravity = 2; c.exp_ground_pound = !c.exp_ground_pound;
+            c.stomp_kills = !c.stomp_kills; c.gift_finder = true; c.gift_finder_mode = 1; c.checkpoint_travel = !c.checkpoint_travel; c.pit_rescue = !c.pit_rescue;
+            c.free_move = !c.free_move; c.santa_speed = 1.5f; c.chapter_tone = i % 2 == 0;
+            const std::string was = text(c);
+            for (int dir : { 1, -1 }) {   // once around, either way
+                ps::Chooser row;
+                row.Begin(c, nullptr);
+                CHECK(row.has);
+                for (int k = 0; k < ps::Count(); ++k) {
+                    row.Step(c, dir);
+                    CHECK(ps::Detect(c) == (dir > 0 ? k : ps::Count() - 1 - k) && (ps::Detect(c) == 0 || c.game_mode == 4));
+                }
+                row.Step(c, dir);
+                CHECK(text(c) == was);
+            }
+            ps::Chooser later;   // another day: a preset is on, the mix comes from its file
+            const ModConfig file = scit::core::ParseConfigToml(was).config;
+            ModConfig d;
+            ps::Apply(d, 3);
+            d.window_mode = scit::core::WindowMode::Windowed; d.fx_volume = 0.4f; d.mouse_sensitivity = 2.f;
+            later.Begin(d, &file);
+            later.Pick(d, ps::Count());
+            CHECK(d.window_mode == scit::core::WindowMode::Windowed && d.fx_volume == 0.4f && d.mouse_sensitivity == 2.f);
+            d.window_mode = c.window_mode; d.fx_volume = c.fx_volume; d.mouse_sensitivity = c.mouse_sensitivity;
+            CHECK(text(d) == was);
+            later.Pick(d, ps::kAdventure);   // "Matching preset"
+            CHECK(ps::Detect(d) == ps::kAdventure && d.game_mode == 4);
+        }
+        ps::Chooser none;   // nothing of one's own yet, or a file with nothing in it: the six presets only
+        ModConfig c;
+        const ModConfig empty = scit::core::ParseConfigToml("").config;
+        none.Begin(c, &empty);
+        for (int k = 0; k < ps::Count(); ++k) none.Step(c, 1);
+        CHECK(!none.has && ps::Detect(c) == 0);
+    }
     {   // v21: one value a move, the same in every mode
         using scit::core::ResolveMoves;
         scit::core::ModConfig c;
@@ -1628,7 +1688,7 @@ int TestCreatures() {
         const auto file = [](int ai) { return scit::core::ParseConfigToml("[Gameplay]\ncreature_ai = " + std::to_string(ai) + "\n").config; };
         CHECK(file(0).creature_fight == 0 && file(1).creature_fight == 1 && file(1).creature_where == 0 && file(2).creature_fight == 1 && file(2).creature_where == 1);
         scit::core::ModConfig a;
-        scit::core::presets::Apply(a, scit::core::presets::Find("Adventure"));
+        scit::core::presets::Apply(a, scit::core::presets::kAdventure);
         CHECK(a.creature_fight == 2 && a.creature_where == 0 && a.creature_reach == 3 && a.santa_dash_style == 0);
         a.creature_reach = 1;
         CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config.creature_reach == 1);
@@ -1682,7 +1742,7 @@ int TestModesV8() {
     CHECK(back.game_mode == 3 && back.santa_sack == 1 && std::fabs(back.ta_target_factor - 1.3f) < 0.001f);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 9\nta_target_factor = 7\n").config.game_mode == 4);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nta_target_factor = 7\n").config.ta_target_factor == 2.0f);
-    // Classic resets the mode to Present Hunt; other styles keep it; Acrobat brings the sack.
+    // Classic resets the mode to Present Hunt; other styles keep it; Adventurer brings the sack.
     namespace ps = scit::core::presets;
     scit::core::ModConfig m;
     m.game_mode = 2;
@@ -1692,7 +1752,7 @@ int TestModesV8() {
     CHECK(m.game_mode == 0 && ps::Detect(m) == 0);
     for (int i = 0; i < ps::Count(); ++i) {
         ps::Apply(m, i);
-        CHECK(m.santa_sack == (std::wstring(ps::Name(i)) == L"Acrobat" ? 1 : std::wstring(ps::Name(i)) == L"Adventure" ? 2 : 0));
+        CHECK(m.santa_sack == (i == ps::kAdventure ? 2 : 0));
     }
     return 0;
 }

@@ -10,7 +10,8 @@
 
 namespace scit::core::presets {
 
-constexpr int kClassicPlus = 1;     // v21: Classic with the Enhanced animations and 3D analog movement
+// v33: Classic, Classic + looks (the animations only), Classic + 3D, Recommended, Speedrunner, Adventurer.
+constexpr int kClassicAnims = 1, kClassicPlus = 2, kSpeedrunner = 4, kAdventure = 5;   // up to kClassicPlus: the original game in everything else
 
 int Count();
 const wchar_t* Name(int i);
@@ -22,5 +23,19 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i);   // what is
 int Detect(const ModConfig& c);     // the preset the settings match, or -1
 int Nearest(const ModConfig& c);    // the one with the fewest differences
 int Base(const ModConfig& c);       // the matching one, else the one picked last
+bool Changed(const ModConfig& c);   // a mix of the player's own
+void CopyStyle(ModConfig& to, const ModConfig& from);   // all a preset sets, and what Classic resets besides
+
+// v33: the Preset row. The player's own mix is one more place in the list, after the presets: stepping away keeps it.
+struct Chooser {
+    ModConfig mine;
+    bool has = false;
+    void Begin(const ModConfig& c, const ModConfig* file);   // the menu opens; file = the mix saved earlier, or null
+    void Keep(const ModConfig& c);                           // a mix becomes "mine"
+    void Pick(ModConfig& c, int i);                          // a preset, or Count() for the mix
+    void Step(ModConfig& c, int dir);
+private:
+    ModConfig before_;
+};
 
 } // namespace scit::core::presets

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — v33: Mod Options that explain themselves
+
+- **Six presets instead of nine**: Classic, Classic + looks (new: the original gameplay with the new animations), Classic + 3D
+  (was Classic +), Recommended, Speedrunner and Adventurer (was Adventure, the same name as the game mode). Turbo, Explorer,
+  Acrobat and Moon are gone; what they set is still in the menu, and a settings file that names one keeps its settings.
+- **My settings**: your own mix is one more place in the Preset row. Trying a preset no longer loses it, also after closing the
+  game (`scit-my-settings.toml`). There is one: changing something after picking a preset makes that the new mix.
+- **Santa has three pages**: Look (animations, feet, suit colour, present combo: nothing that changes the gameplay), Moves
+  (3D movement, speed, dash, ledges, sack) and Extra moves. The Fun page is gone.
+- The game mode comes before the preset. Adventure and Time Attack offer their matching preset with one press.
+
 ## Unreleased — v32: the rest of the Journeys
 
 - 3 **Glimmer Caves**: The Frozen Gate, The Mushroom Hall, The Hammer Run, The Deep Lake. Ice mushrooms and frozen pipes to
