@@ -6,6 +6,7 @@
 #include "audio/audio_config.hpp"
 #include "core/leaderboard_guard.hpp"
 #include "core/plugin_main.hpp"
+#include "core/version_text.hpp"
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
 #include "gameplay/adventure.hpp"
@@ -1314,7 +1315,16 @@ int OverlayRenderer::TextWrapped(FontId f, float x, float y, float max_w, std::s
 // Frame
 // ============================================================================
 
+// v34: the title screen itself: the main menu shows, with no window of the game's or ours over it.
+static bool OnTitleScreen() {
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    uint32_t mode = 0, sub = 0;
+    return desk && game::ReadU32(desk + game::kDeskMode, mode) && mode == 1 && game::ReadU32(desk + game::kDeskSubScreen, sub) && sub == 6 &&
+           game::WindowVisible(game::kDeskMainMenu) && !menu::IsOpen() && !game::InLevel();
+}
+
 bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
+    if (OnTitleScreen()) return true;
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
@@ -1626,6 +1636,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         DrawModeResults(W, H);
         DrawRandomNotice(W, H);
     }
+    if (!overlay_open && OnTitleScreen()) DrawVersion(W, H);
 }
 
 // v17.1: a heart in the style of the game's counters (thick dark outline, a light spot); empty = dark.
@@ -1933,6 +1944,13 @@ void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz,
     const float ty = on ? acy - ah * 0.5f - GameH(kGS) - S(2) : acy + ah * 0.5f + S(2);
     GameTextOutlined(kGS, std::round(std::clamp(x - tw * 0.5f, S(4), W - tw - S(4))), std::round(ty), label, labelColor, kLine);
     alpha_mul_ = 1.0f;
+}
+
+// v34: bottom right, away from the game's buttons (left) and logo (top).
+void OverlayRenderer::DrawVersion(float W, float H) {
+    static const std::string text = "HD Enhanced " + core::VersionText();
+    const float px = S(17), m = S(16);
+    GameTextOutlined(px, std::round(W - m - GameMeasure(px, text)), std::round(H - m - GameH(px)), text, Argb(235, 255, 246, 230), Argb(200, 74, 14, 6));   // the colours of the counters
 }
 
 // v9: a short notice about the Random chapter (not ready yet, replaying the last one), on parchment at

@@ -1,8 +1,8 @@
-//! Wire format, protocol 4 (v18: the Team style; v14: Presence carries Santa's pose). Little-endian, packed by hand:
+//! Wire format, protocol 5 (v34: Hello carries the mod version, Refuse; v18: the Team style; v14: Santa's pose). Little-endian, packed by hand:
 //!
 //! ```text
 //! header      "SCCO" u8 protocol u8 kind u64 sender
-//! Hello       u32 game stamp, u32 hard version, u32 rules version, u8 leader, u8 reply
+//! Hello       u32 game stamp, u32 hard version, u32 rules version, u8 leader, u8 reply, text mod version
 //! Presence    u32 seq, where, u8 in level, f32 x y z yaw, u8 airborne,
 //!             u8 flags (1 in a bubble, 2 dying), u8 bubbles used, u16 n, u8 pose[n]
 //!             (pose: native/anim/santa_skin EncodePose, empty when not drawn)
@@ -16,10 +16,14 @@
 //! Free        where, f32 x y z yaw           (I touched your bubble; come out here)
 //! BothDown    where                          (the team's last one fell)
 //! Bounce      where                          (I bounced off your head)
+//! Refuse      u8 why, text mod version    (why you can't join me)
+//! text        = u8 n, ASCII[n]
 //! where       = i16 episode, i16 level, u8 hard chapter
 //! ```
 
-pub const PROTOCOL: u8 = 4;
+pub const PROTOCOL: u8 = 5;
+/// Longest mod version sent.
+pub const MAX_VERSION: usize = 24;
 /// Largest pose accepted (48 bones x 16 bytes + 2 fit easily).
 pub const MAX_POSE: usize = 1100;
 /// Bumped whenever the co-op rules change in a way both sides must agree on.
@@ -59,9 +63,19 @@ impl ElemKind {
     }
 }
 
+/// v34: why a game says no (`Body::Refuse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Why {
+    Busy = 1,
+    Closed = 2,
+    ModVersion = 3,
+    GameVersion = 4,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
-    Hello { game_stamp: u32, hard_version: u32, rules_version: u32, leader: bool, reply: bool },
+    Hello { game_stamp: u32, hard_version: u32, rules_version: u32, leader: bool, reply: bool, version: String },
     Presence { seq: u32, at: Where, in_level: bool, pos: [f32; 3], yaw: f32, airborne: bool, down: bool, dying: bool, used: u8, pose: Vec<u8> },
     Element { kind: ElemKind, at: Where, index: u32, pos: [f32; 3], yaw: f32 },
     LifeDelta { delta: i8 },
@@ -72,6 +86,7 @@ pub enum Body {
     Free { at: Where, pos: [f32; 3], yaw: f32 },
     BothDown { at: Where },
     Bounce { at: Where },
+    Refuse { why: Why, version: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +109,7 @@ impl Body {
             Body::Free { .. } => 9,
             Body::BothDown { .. } => 10,
             Body::Bounce { .. } => 11,
+            Body::Refuse { .. } => 12,
         }
     }
     /// Presence goes unreliably (the next one replaces it); everything else must arrive.
@@ -110,6 +126,11 @@ impl W {
     fn u32(&mut self, v: u32) { self.0.extend_from_slice(&v.to_le_bytes()); }
     fn u64(&mut self, v: u64) { self.0.extend_from_slice(&v.to_le_bytes()); }
     fn f32(&mut self, v: f32) { self.0.extend_from_slice(&v.to_le_bytes()); }
+    fn text(&mut self, s: &str) {
+        let b: Vec<u8> = s.bytes().filter(|c| (0x20..0x7F).contains(c)).take(MAX_VERSION).collect();
+        self.u8(b.len() as u8);
+        self.0.extend_from_slice(&b);
+    }
     fn flag(&mut self, v: bool) { self.u8(v as u8); }
     fn at(&mut self, w: Where) { self.i16(w.episode); self.i16(w.level); self.u8(w.hard); }
     fn v3(&mut self, p: [f32; 3]) { self.f32(p[0]); self.f32(p[1]); self.f32(p[2]); }
@@ -134,6 +155,15 @@ impl<'a> R<'a> {
         let v = f32::from_le_bytes(self.take()?);
         v.is_finite().then_some(v)
     }
+    fn text(&mut self) -> Option<String> {
+        let n = self.u8()? as usize;
+        let b = self.s.get(self.at..self.at + n)?;
+        if n > MAX_VERSION || !b.iter().all(|c| (0x20..0x7F).contains(c)) {
+            return None;
+        }
+        self.at += n;
+        String::from_utf8(b.to_vec()).ok()
+    }
     fn flag(&mut self) -> Option<bool> { Some(self.u8()? != 0) }
     fn at(&mut self) -> Option<Where> { Some(Where { episode: self.i16()?, level: self.i16()?, hard: self.u8()? }) }
     fn v3(&mut self) -> Option<[f32; 3]> { Some([self.f32()?, self.f32()?, self.f32()?]) }
@@ -146,12 +176,13 @@ pub fn encode(m: &Message) -> Vec<u8> {
     w.u8(m.body.kind_byte());
     w.u64(m.sender);
     match &m.body {
-        Body::Hello { game_stamp, hard_version, rules_version, leader, reply } => {
+        Body::Hello { game_stamp, hard_version, rules_version, leader, reply, version } => {
             w.u32(*game_stamp);
             w.u32(*hard_version);
             w.u32(*rules_version);
             w.flag(*leader);
             w.flag(*reply);
+            w.text(version);
         }
         Body::Presence { seq, at, in_level, pos, yaw, airborne, down, dying, used, pose } => {
             w.u32(*seq);
@@ -191,6 +222,10 @@ pub fn encode(m: &Message) -> Vec<u8> {
             w.f32(*yaw);
         }
         Body::BothDown { at } | Body::Bounce { at } => w.at(*at),
+        Body::Refuse { why, version } => {
+            w.u8(*why as u8);
+            w.text(version);
+        }
     }
     w.0
 }
@@ -214,6 +249,7 @@ pub fn decode(s: &[u8]) -> Option<Message> {
             rules_version: r.u32()?,
             leader: r.flag()?,
             reply: r.flag()?,
+            version: r.text()?,
         },
         2 => {
             let (seq, at, in_level, pos, yaw, airborne) = (r.u32()?, r.at()?, r.flag()?, r.v3()?, r.f32()?, r.flag()?);
@@ -235,6 +271,16 @@ pub fn decode(s: &[u8]) -> Option<Message> {
         9 => Body::Free { at: r.at()?, pos: r.v3()?, yaw: r.f32()? },
         10 => Body::BothDown { at: r.at()? },
         11 => Body::Bounce { at: r.at()? },
+        12 => Body::Refuse {
+            why: match r.u8()? {
+                1 => Why::Busy,
+                2 => Why::Closed,
+                3 => Why::ModVersion,
+                4 => Why::GameVersion,
+                _ => return None,
+            },
+            version: r.text()?,
+        },
         _ => return None,
     };
     if r.at != s.len() {
@@ -243,12 +289,15 @@ pub fn decode(s: &[u8]) -> Option<Message> {
     Some(Message { sender, body })
 }
 
+/// v34: a co-op message of another protocol: the other side has a different mod version.
+pub fn other_protocol(s: &[u8]) -> bool { s.len() >= 14 && &s[..4] == MAGIC && s[4] != PROTOCOL }
+
 /// Why two games can't play together (`None`: they can).
-pub fn incompatible(mine: (u32, u32, u32), theirs: (u32, u32, u32)) -> Option<&'static str> {
+pub fn incompatible(mine: (u32, u32, u32), theirs: (u32, u32, u32)) -> Option<Why> {
     if mine.0 != theirs.0 {
-        Some("different game version")
+        Some(Why::GameVersion)
     } else if mine.1 != theirs.1 || mine.2 != theirs.2 {
-        Some("different mod version")
+        Some(Why::ModVersion)
     } else {
         None
     }
@@ -266,7 +315,9 @@ mod tests {
     #[test]
     fn every_kind_round_trips() {
         let at = Where { episode: 6, level: 3, hard: 2 };
-        round(Body::Hello { game_stamp: 1688678198, hard_version: 2, rules_version: 1, leader: true, reply: false });
+        round(Body::Hello { game_stamp: 1688678198, hard_version: 2, rules_version: 1, leader: true, reply: false, version: "1.0.0-beta.1".into() });
+        round(Body::Refuse { why: Why::ModVersion, version: "1.0.0-beta.1".into() });
+        round(Body::Refuse { why: Why::Closed, version: String::new() });
         round(Body::Presence { seq: 42, at, in_level: true, pos: [1.5, -2.0, 300.25], yaw: 91.0, airborne: true, down: true, dying: false, used: 2, pose: vec![] });
         round(Body::Presence { seq: 43, at, in_level: true, pos: [0.0; 3], yaw: 0.0, airborne: false, down: false, dying: true, used: 0, pose: (0..=255).collect() });
         round(Body::Element { kind: ElemKind::Checkpoint, at, index: 1234, pos: [3.0, 4.0, 5.0], yaw: 6.0 });
@@ -295,6 +346,7 @@ mod tests {
         let mut v13 = good.clone();
         v13[4] = 2;
         assert!(decode(&v13).is_none(), "protocol 2 (v13)");
+        assert!(other_protocol(&v13) && !other_protocol(&good) && !other_protocol(b"hello"));
         let mut kind = good.clone();
         kind[14] = 9;
         assert!(decode(&kind).is_none(), "unknown element kind");
@@ -309,8 +361,8 @@ mod tests {
     #[test]
     fn compatibility() {
         assert_eq!(incompatible((1, 2, 1), (1, 2, 1)), None);
-        assert_eq!(incompatible((1, 2, 1), (1, 3, 1)), Some("different mod version"));
-        assert_eq!(incompatible((1, 2, 1), (1, 2, 2)), Some("different mod version"));
-        assert_eq!(incompatible((1, 2, 1), (5, 2, 1)), Some("different game version"));
+        assert_eq!(incompatible((1, 2, 1), (1, 3, 1)), Some(Why::ModVersion));
+        assert_eq!(incompatible((1, 2, 1), (1, 2, 2)), Some(Why::ModVersion));
+        assert_eq!(incompatible((1, 2, 1), (5, 2, 1)), Some(Why::GameVersion));
     }
 }

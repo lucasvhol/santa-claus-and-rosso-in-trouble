@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.25)
 cmake_policy(SET CMP0141 NEW)
-project(scit_hd_enhanced VERSION 0.1.0 LANGUAGES CXX)
+project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
+
+# The mod's version: the only place it is written down. A release tag must be "v" + this.
+set(SCIT_VERSION "1.0.0-beta.1")
+set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
@@ -16,14 +20,29 @@ add_compile_definitions(
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     _CRT_SECURE_NO_WARNINGS
-    SCIT_ENHANCED_VERSION="0.1.0-alpha.1"
+    SCIT_ENHANCED_VERSION="${SCIT_VERSION}"
 )
 
 if(MSVC)
-    add_compile_options(/W4 /permissive- /EHsc /utf-8 /MP)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/MP>)
+    # v34: the programs name their debug file only, not the folder they were built in.
+    add_link_options(/PDBALTPATH:%_PDB%)
     # Use static CRT (/MT) so the proxy DLL has zero external MSVC redistributable dependencies
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+
+# v34: name, version and licence in a program's Properties.
+function(scit_version_resource target name type desc)
+    set(SCIT_RC_NAME ${name})
+    set(SCIT_RC_TYPE ${type})
+    set(SCIT_RC_DESC ${desc})
+    set(SCIT_RC_FLAGS 0)
+    if(SCIT_VERSION MATCHES "-")
+        set(SCIT_RC_FLAGS VS_FF_PRERELEASE)
+    endif()
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/native/resources/version.rc.in ${CMAKE_BINARY_DIR}/gen/${target}_version.rc @ONLY)
+    target_sources(${target} PRIVATE ${CMAKE_BINARY_DIR}/gen/${target}_version.rc)
+endfunction()
 
 # Embedded Inika Bold: the typeface of the game's menus (SIL OFL 1.1, third_party/inika/OFL.txt).
 set(SCIT_GEN_DIR ${CMAKE_BINARY_DIR}/gen)
@@ -158,6 +177,7 @@ set_target_properties(scit_d3d9_proxy PROPERTIES
 )
 
 target_link_libraries(scit_d3d9_proxy PRIVATE scit_core)
+scit_version_resource(scit_d3d9_proxy d3d9.dll VFT_DLL "SCIT HD Enhanced (mod for Santa Claus in Trouble HD)")
 
 # Tests & synthetic harness
 enable_testing()
@@ -192,3 +212,4 @@ target_link_libraries(scit_anim_view PRIVATE scit_core)
 add_executable(scit_random_builder tools/random_builder.cpp)
 target_link_libraries(scit_random_builder PRIVATE scit_random)
 set_target_properties(scit_random_builder PROPERTIES OUTPUT_NAME "scit-levels")
+scit_version_resource(scit_random_builder scit-levels.exe VFT_APP "SCIT HD Enhanced: builds the extra chapters")

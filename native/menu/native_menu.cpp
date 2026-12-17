@@ -25,6 +25,8 @@
 #include "game/game_api.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "audio/audio_config.hpp"
+#include "audio/music_player.hpp"
+#include "core/version_text.hpp"
 
 #include <Xinput.h>
 
@@ -634,9 +636,17 @@ std::vector<Page> BuildPages() {
     // -- Sound (on top of the game's own Music / Effects volumes) --
     {
         Page pg{ L"Sound", {} };
-        pg.rows.push_back(Help(Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder" },
-                                      [&c] { return c.music_source; }, [&c](int i) { c.music_source = i; }),
-                               L"What plays in the levels: the game's music, Christmas classics, or your own folder."));
+        // v34: the mod brings no music files; a source without any says so (the game's music plays then).
+        Row track = Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder" },
+                           [&c] { return c.music_source; }, [&c](int i) { c.music_source = i; });
+        auto empty = [&c] { return c.music_source != 0 && audio::music::TrackCount(c.music_source) == 0; };
+        track.dynLabel = [empty] { return std::wstring(empty() ? L"Soundtrack: no files" : L"Soundtrack"); };
+        track.help = [&c, empty]() -> std::wstring {
+            if (!empty()) return L"What plays in the levels: the game's music, or your own files.";
+            const wchar_t* folder = c.music_source == 3 ? L"scit-music\\midi" : c.music_source == 5 ? L"scit-music\\custom" : c.music_source == 4 ? L"scit-music" : L"scit-music\\classic";
+            return L"No files yet. Put your own music in " + std::wstring(folder) + L" in the game's folder. Until then the game's music plays.";
+        };
+        pg.rows.push_back(track);
         pg.rows.push_back(Help(Toggle(L"Shuffle music", c.music_shuffle), L"Plays the soundtrack in a random order."));
         pg.rows.push_back(Help(Volume(L"Effects", c.fx_volume), L"On top of the game's own volume settings."));
         pg.rows.push_back(Help(Volume(L"Music", c.music_volume), L"On top of the game's own volume settings."));
@@ -653,7 +663,8 @@ std::vector<Page> BuildPages() {
         namespace co = gameplay::coop;
         pg.rows.push_back(HelpFn(Row{ L"Status", [] { return co::StatusText(); }, [](int) {} }, [] {
             return std::wstring(co::Active() ? L"The one who invited leads; the other follows them into each level."
-                                             : L"Invite a friend, or let them join you. Both need this mod.");
+                                             : L"Beta. Invite a friend or let them join you. Both need this mod, version " +
+                                                   [] { const std::string v = core::VersionText(); return std::wstring(v.begin(), v.end()); }() + L".");
         }));
         // v16: Steam's own friend picker.
         Row steamInvite{ L"Invite through Steam", [] { return std::wstring(L"Open Steam"); }, [](int) { co::SteamInvite(); },
@@ -774,7 +785,7 @@ std::vector<Category>& Categories() {
             { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {}, {} },
             { L"Screen & sound", L"Window, frame rate, what shows on screen, soundtrack and volumes.", {}, {} },
-            { L"Co-op", L"Play together with a Steam friend who has the game and this mod.", {}, {} },
+            { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };

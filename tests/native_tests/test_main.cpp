@@ -2043,7 +2043,7 @@ int TestRandomV9() {
                     std::vector<lo::Received> in;
                     lo::ReceiveAt(ends[k], 1, in);
                     lo::ReceiveAt(ends[k], 0, in);
-                    for (const auto& r : in) scit_coop_packet(cores[k], reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
+                    for (const auto& r : in) scit_coop_packet(cores[k], r.from, uint8_t(r.is_friend), reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
                     ScFrameIn fin{};
                     fin.now = i / 60.0;
                     fin.my_id = lo::IdOf(ends[k]);

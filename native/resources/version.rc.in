@@ -1,0 +1,28 @@
+// Generated per file by scit_version_resource (CMakeLists.txt): what Windows shows under Properties > Details.
+#include <winver.h>
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @SCIT_VERSION_NUMS@
+ PRODUCTVERSION @SCIT_VERSION_NUMS@
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS @SCIT_RC_FLAGS@
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE @SCIT_RC_TYPE@
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "SCIT HD Enhanced contributors"
+      VALUE "FileDescription", "@SCIT_RC_DESC@"
+      VALUE "FileVersion", "@SCIT_VERSION@"
+      VALUE "LegalCopyright", "MIT License. Unofficial; not affiliated with Joymania Development."
+      VALUE "OriginalFilename", "@SCIT_RC_NAME@"
+      VALUE "ProductName", "SCIT HD Enhanced"
+      VALUE "ProductVersion", "@SCIT_VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

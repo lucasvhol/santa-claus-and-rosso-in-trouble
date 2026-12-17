@@ -87,7 +87,8 @@ void scit_coop_free(ScCoop*);
 int32_t scit_coop_poisoned(ScCoop*);
 void scit_coop_set_level(ScCoop*, ScWhere at, ScVec3 start, const ScElem* elems, uint32_t n);
 void scit_coop_clear_level(ScCoop*);
-void scit_coop_packet(ScCoop*, const uint8_t* data, uint32_t len);
+void scit_coop_packet(ScCoop*, uint64_t from, uint8_t is_friend, const uint8_t* data, uint32_t len);   // from: as Steam says
+void scit_coop_set_version(ScCoop*, const char* version);
 void scit_coop_invite(ScCoop*, uint64_t id, const char* name);
 void scit_coop_join(ScCoop*, uint64_t id, const char* name);
 void scit_coop_leave(ScCoop*);

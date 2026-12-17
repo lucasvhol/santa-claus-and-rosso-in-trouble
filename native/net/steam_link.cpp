@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -16,8 +17,13 @@ void Log(const char* fmt, const char* a = "") { diagnostics::Logger::Instance().
 
 // SteamNetworkingIdentity: int type, int size, then a 128-byte union (8-aligned): 136 bytes.
 struct alignas(8) Identity { int32_t type; int32_t size; uint8_t data[128]; };
-// The start of SteamNetworkingMessage_t (only these two fields are read; the sender is in our own header).
-struct MessageHead { void* data; int32_t size; };
+// The start of SteamNetworkingMessage_t. v34: the sender is read from here (what Steam vouches for), not only from
+// our own header. Valve packs the identity (pack 1), so it follows the connection handle directly.
+#pragma pack(push, 1)
+struct MessageHead { void* data; int32_t size; uint32_t conn; int32_t peerType; int32_t peerSize; uint64_t peerId; };
+#pragma pack(pop)
+static_assert(sizeof(void*) != 4 || offsetof(MessageHead, peerId) == 20);
+constexpr int32_t kIdentitySteamId = 16;   // k_ESteamNetworkingIdentityType_SteamID
 
 using GetIfaceFn = void*(__cdecl*)();
 using GetFriendCountFn = int(__cdecl*)(void*, int);
@@ -111,11 +117,12 @@ const char* SafeRich(uint64_t id) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 int SafeReceive(int channel, void** msgs, int max) { __try { return g.receive(g.msgs, channel, msgs, max); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; } }
-bool SafeMessage(void* m, const char*& data, int& size) {
+bool SafeMessage(void* m, const char*& data, int& size, uint64_t& from) {
     __try {
         const auto* h = static_cast<const MessageHead*>(m);
         data = static_cast<const char*>(h->data);
         size = h->size;
+        from = h->peerType == kIdentitySteamId ? h->peerId : 0;
         return data && size > 0 && size < 4096;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -176,8 +183,44 @@ public:
     void Run(void* param, bool, uint64_t) override { Run(param); }
     int GetCallbackSizeBytes() override { return 1; }
 };
+// v34: SteamNetworkingMessagesSessionRequest_t (1251): someone I haven't written to yet sends me something ("Join
+// Game" on me). Until I accept, nothing of theirs arrives. Only friends are let through; the core then decides
+// (and tells a friend why not). Its one field is the SteamNetworkingIdentity.
+bool IsFriend(uint64_t id);
+void AcceptId(uint64_t id);
+class SessionRequest final : public CallbackBase {
+public:
+    void Run(void* param) override {
+        uint64_t from = 0;
+        if (!param || !Copy(param, from)) return;
+        const bool ok = from && IsFriend(from);
+        Log(ok ? "Steam: a friend's game asks to connect: accepted%s" : "Steam: a connection from someone who isn't a friend: ignored%s", "");
+        if (ok) AcceptId(from);
+    }
+    static bool Copy(void* param, uint64_t& from) {
+        __try {
+            int32_t type = 0;
+            std::memcpy(&type, param, 4);
+            if (type == kIdentitySteamId) std::memcpy(&from, static_cast<const char*>(param) + 8, 8);
+            return true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    void Run(void* param, bool, uint64_t) override { Run(param); }
+    int GetCallbackSizeBytes() override { return int(sizeof(Identity)); }
+};
+SessionRequest g_cbSession;
 JoinRequested g_cbJoin;
 NewLaunch g_cbLaunch;
+
+bool IsFriend(uint64_t id) {
+    const int n = SafeFriendCount();
+    for (int i = 0; i < n && i < 2000; ++i) if (SafeFriendByIndex(i) == id) return true;
+    return false;
+}
+void AcceptId(uint64_t id) {
+    const Identity who = Id(id);
+    __try { g.accept(g.msgs, &who); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 
 bool SafeLaunchCmd(char* buf, int n) {
     __try { g.launchCmd(g.apps, buf, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -274,6 +317,7 @@ bool Init() {
         if (g.registerCb) {
             g.registerCb(static_cast<CallbackBase*>(&g_cbJoin), 337);
             g.registerCb(static_cast<CallbackBase*>(&g_cbLaunch), 1014);
+            g.registerCb(static_cast<CallbackBase*>(&g_cbSession), 1251);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("Steam: registering the invite callbacks failed%s", ""); }
     ReadStartCommandLine();
@@ -335,15 +379,20 @@ void Receive(int channel, std::vector<Received>& out) {
     for (int i = 0; i < n && i < 64; ++i) {
         const char* data = nullptr;
         int size = 0;
-        if (msgs[i] && SafeMessage(msgs[i], data, size)) out.push_back({ std::string(data, size_t(size)) });
+        uint64_t from = 0;
+        if (msgs[i] && SafeMessage(msgs[i], data, size, from)) {
+            static uint64_t s_last = 0;   // a partner sends 20 a second: look the list up only for someone new
+            static bool s_friend = false;
+            if (from != s_last) { s_last = from; s_friend = IsFriend(from); }
+            out.push_back({ std::string(data, size_t(size)), from, s_friend });
+        }
         if (msgs[i]) SafeRelease(msgs[i]);
     }
 }
 
 void Accept(uint64_t from) {
     if (!g_ok || !from) return;
-    const Identity id = Id(from);
-    __try { g.accept(g.msgs, &id); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    AcceptId(from);
 }
 
 void Close(uint64_t with) {

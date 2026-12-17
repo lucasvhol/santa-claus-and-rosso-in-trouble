@@ -150,6 +150,8 @@ pub struct Player {
     pub pose: Vec<u8>,
     /// v16: ids the core asked the name of (someone joined through Steam).
     pub asked: Vec<u64>,
+    /// v34: the other player is on this one's friends list.
+    pub friends: bool,
     /// v18
     pub airborne: bool,
     pub jump_held: bool,
@@ -183,6 +185,7 @@ impl Player {
             started: Vec::new(),
             pose: Vec::new(),
             asked: Vec::new(),
+            friends: true,
             airborne: false,
             jump_held: false,
             dying: 0.0,
@@ -336,8 +339,9 @@ impl Sim {
     pub fn step(&mut self) {
         self.now += DT;
         for i in 0..2 {
+            let (from, friend) = (self.p[1 - i].id, self.p[i].friends);
             for data in self.net.due(self.now, i) {
-                self.p[i].core.packet(&data);
+                self.p[i].core.packet(from, friend, &data);
             }
             let inp = self.p[i].frame_in(self.now);
             let flags = self.p[i].flags.clone();

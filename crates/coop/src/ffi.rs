@@ -252,12 +252,21 @@ pub extern "C" fn scit_coop_clear_level(h: *mut Handle) {
 /// # Safety
 /// `data` points to `len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn scit_coop_packet(h: *mut Handle, data: *const u8, len: u32) {
+pub unsafe extern "C" fn scit_coop_packet(h: *mut Handle, from: u64, is_friend: u8, data: *const u8, len: u32) {
     if data.is_null() || len == 0 || len > 4096 {
         return;
     }
     let bytes = std::slice::from_raw_parts(data, len as usize);
-    with(h, (), |h| h.core.packet(bytes));
+    with(h, (), |h| h.core.packet(from, is_friend != 0, bytes));
+}
+
+/// v34: this mod's version, as the other player reads it.
+/// # Safety
+/// `version` is NUL-terminated (or null).
+#[no_mangle]
+pub unsafe extern "C" fn scit_coop_set_version(h: *mut Handle, version: *const c_char) {
+    let v = text(version);
+    with(h, (), |h| h.core.set_version(&v));
 }
 
 /// # Safety

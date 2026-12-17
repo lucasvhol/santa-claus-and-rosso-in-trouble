@@ -106,7 +106,7 @@ void Pump(Endpoint* e) {
             peer.f.coop = co;
         } else if (buf[4] == kData && got >= 14) {
             const int ch = buf[13] & 1;
-            if (e->inbox[ch].size() < 512) e->inbox[ch].push_back({ std::string(buf + 14, size_t(got) - 14) });
+            if (e->inbox[ch].size() < 512) e->inbox[ch].push_back({ std::string(buf + 14, size_t(got) - 14), id, true });
         }
     }
     for (auto it = e->peers.begin(); it != e->peers.end();)

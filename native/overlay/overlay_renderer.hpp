@@ -113,6 +113,7 @@ private:
     void DrawModeHud(float W, float H);
     float ModeHudBottom() const;       // v8 game modes: creatures left / Time Attack timer
     void DrawModeResults(float W, float H);   // v8: the rank card at the exit
+    void DrawVersion(float W, float H);       // v34: the mod's version on the title screen
     void DrawRandomNotice(float W, float H);  // v9: Random chapter notices
     void DrawGhost(float W, float H);
     void DrawPartner(float W, float H);

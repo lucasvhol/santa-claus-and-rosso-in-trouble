@@ -20,10 +20,15 @@ fn handshake_connects_and_inviter_leads() {
 fn different_mod_versions_refuse() {
     let mut s = Sim::new(NetCfg::default());
     s.p[1].hard_version = 3;
+    s.p[0].core.set_version("1.0.0-beta.1");
+    s.p[1].core.set_version("1.0.0-beta.2");
     assert!(!s.connect());
     assert_eq!(s.p[0].core.state(), State::Idle);
     assert_eq!(s.p[1].core.state(), State::Idle);
-    assert!(s.p[0].noticed("different mod version") || s.p[1].noticed("different mod version"));
+    s.run(1.0);
+    // Both are told, each with both versions.
+    assert!(s.p[0].noticed("same mod version (yours: 1.0.0-beta.1, Bob: 1.0.0-beta.2)"), "{:?}", s.p[0].notices);
+    assert!(s.p[1].noticed("same mod version (yours: 1.0.0-beta.2, Alice: 1.0.0-beta.1)"), "{:?}", s.p[1].notices);
     assert_eq!(s.p[0].presence, "", "invite withdrawn");
 }
 
@@ -259,5 +264,54 @@ fn a_closed_game_refuses_a_join() {
     s.p[1].core.join(a, "Alice");
     assert!(s.run_until(5.0, |s| s.p[1].core.state() == State::Idle));
     assert_eq!(s.p[0].core.state(), State::Idle);
-    assert!(s.p[1].noticed("can't play with you now"));
+    assert!(s.p[1].noticed("isn't letting friends join"));
+}
+
+// v34
+#[test]
+fn a_stranger_cannot_join() {
+    let mut s = Sim::new(NetCfg::default());
+    s.p[0].friends = false; // Bob isn't on Alice's list (he found her id somewhere)
+    let a = s.p[0].id;
+    s.p[1].core.join(a, "Alice");
+    s.run(5.0);
+    assert_eq!(s.p[0].core.state(), State::Idle);
+    assert!(s.p[0].notices.is_empty(), "{:?}", s.p[0].notices);
+    assert!(s.run_until(40.0, |s| s.p[1].core.state() == State::Idle));
+    assert!(s.p[1].noticed("didn't answer"));
+}
+
+#[test]
+fn an_invited_player_is_let_in_even_if_the_friend_list_is_late() {
+    let mut s = Sim::new(NetCfg::default());
+    s.p[0].friends = false;
+    assert!(s.connect(), "I chose them myself");
+}
+
+#[test]
+fn a_false_sender_is_dropped() {
+    let mut s = Sim::together(NetCfg::default());
+    let bye = scit_coop::proto::encode(&scit_coop::proto::Message { sender: s.p[1].id, body: scit_coop::proto::Body::Bye });
+    s.p[0].core.packet(76561198000000099, true, &bye); // someone else, posing as Bob
+    s.p[0].core.packet(0, true, &bye); // Steam didn't say who
+    s.run(1.0);
+    assert!(s.p[0].core.active());
+    let id = s.p[1].id;
+    s.p[0].core.packet(id, true, &bye); // the real one
+    s.run(0.1);
+    assert!(!s.p[0].core.active());
+}
+
+#[test]
+fn an_older_mod_is_named_as_the_reason() {
+    let mut s = Sim::new(NetCfg::default());
+    let b = s.p[1].id;
+    s.p[0].core.set_version("1.0.0-beta.1");
+    s.p[0].core.invite(b, "Bob");
+    let mut old = scit_coop::proto::encode(&scit_coop::proto::Message { sender: b, body: scit_coop::proto::Body::Bye });
+    old[4] -= 1;
+    s.p[0].core.packet(b, true, &old);
+    s.run(0.1);
+    assert_eq!(s.p[0].core.state(), State::Idle);
+    assert!(s.p[0].noticed("same mod version"));
 }

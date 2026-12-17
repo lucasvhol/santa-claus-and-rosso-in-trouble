@@ -76,7 +76,8 @@ bool Core() {
             return false;
         }
         g_core = scit_coop_new();
-        Log(g_core ? "co-op core ready (Rust, rules %s)" : "co-op core couldn't start", "v1");
+        if (g_core) scit_coop_set_version(g_core, SCIT_ENHANCED_VERSION);
+        Log(g_core ? "co-op core ready (Rust)" : "co-op core couldn't start");
     }
     return g_core && !scit_coop_poisoned(g_core);
 }
@@ -294,7 +295,7 @@ void Frame(const core::ModConfig& c, double now) {
         std::vector<steam::Received> in;
         wire::Receive(kChanEvents, in);
         wire::Receive(kChanPresence, in);
-        for (const auto& r : in) scit_coop_packet(g_core, reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
+        for (const auto& r : in) scit_coop_packet(g_core, r.from, uint8_t(r.is_friend), reinterpret_cast<const uint8_t*>(r.data.data()), uint32_t(r.data.size()));
     }
 
     bool inLevel = false;

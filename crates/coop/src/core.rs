@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 
 use crate::interp::{At, Sample, SeqFilter, Trail};
 use crate::progress::{moves_respawn, Level};
-use crate::proto::{self, Body, ElemKind, Message, Where};
+use crate::proto::{self, Body, ElemKind, Message, Where, Why};
 use crate::team::Team;
 
 /// No word from the partner this long: gone.
@@ -154,7 +154,9 @@ pub struct Core {
     pub(crate) partner_last: Option<PartnerPresence>,
     loopback_was: bool,
     echo: VecDeque<(f64, Vec<u8>)>,
-    inbox: VecDeque<Vec<u8>>,
+    inbox: VecDeque<(u64, bool, Vec<u8>)>,
+    /// v34: this mod's version, shown when the other side has another one.
+    version: String,
     pub(crate) level: Option<Level>,
     pub(crate) out: VecDeque<Cmd>,
     pub(crate) team: Team,
@@ -195,6 +197,7 @@ impl Core {
             loopback_was: false,
             echo: VecDeque::new(),
             inbox: VecDeque::new(),
+            version: String::new(),
             level: None,
             out: VecDeque::new(),
             team: Team::default(),
@@ -318,10 +321,13 @@ impl Core {
         self.lives_seen = -1;
     }
 
-    /// A packet Steam delivered (handled in the next frame).
-    pub fn packet(&mut self, data: &[u8]) {
+    pub fn set_version(&mut self, v: &str) { self.version = v.into(); }
+
+    /// A packet Steam delivered (handled in the next frame). v34: `from` is who Steam says sent it,
+    /// `is_friend` whether they're on my friends list (only friends may join me).
+    pub fn packet(&mut self, from: u64, is_friend: bool, data: &[u8]) {
         if self.inbox.len() < 256 {
-            self.inbox.push_back(data.to_vec());
+            self.inbox.push_back((from, is_friend, data.to_vec()));
         }
     }
 
@@ -344,10 +350,12 @@ impl Core {
         }
 
         // Received (and, in loopback, our own echo coming back).
-        while let Some(data) = self.inbox.pop_front() {
+        while let Some((from, is_friend, data)) = self.inbox.pop_front() {
             match proto::decode(&data) {
-                Some(m) if m.sender != inp.my_id || inp.loopback => self.handle(m),
+                Some(m) if from == 0 || m.sender != from => self.log("dropped a message with a false sender".into()),
+                Some(m) if m.sender != inp.my_id => self.handle(m, is_friend),
                 Some(_) => {}
+                None if proto::other_protocol(&data) => self.other_mod(from, is_friend),
                 None => self.log(format!("dropped a packet that isn't ours ({} bytes)", data.len())),
             }
         }
@@ -355,7 +363,7 @@ impl Core {
             let (_, data) = self.echo.pop_front().unwrap();
             if let Some(m) = proto::decode(&data) {
                 if !matches!(m.body, Body::Hello { .. }) {
-                    self.handle(m);
+                    self.handle(m, true);
                 }
             }
         }
@@ -441,6 +449,7 @@ impl Core {
             rules_version: proto::RULES_VERSION,
             leader: self.leader,
             reply,
+            version: self.version.clone(),
         };
         self.send(body);
     }
@@ -470,11 +479,44 @@ impl Core {
         }
     }
 
-    fn handle(&mut self, m: Message) {
+    fn refuse(&mut self, to: u64, why: Why) {
+        let body = Body::Refuse { why, version: self.version.clone() };
+        let data = proto::encode(&Message { sender: self.inp.my_id, body });
+        self.out.push_back(Cmd::Send { to, reliable: true, data });
+    }
+
+    /// What the player reads when it can't work out.
+    fn say_why(&mut self, why: Why, theirs: &str) {
+        let who = if self.name.is_empty() { "your friend".to_string() } else { self.name.clone() };
+        let text = match why {
+            Why::Busy => format!("{who} is already playing with someone"),
+            Why::Closed => format!("{who} isn't letting friends join right now"),
+            Why::GameVersion => format!("Can't play with {who}: you have different versions of the game"),
+            Why::ModVersion if theirs.is_empty() || theirs == self.version => format!("Can't play with {who}: you both need the same mod version (yours: {})", self.version),
+            Why::ModVersion => format!("You both need the same mod version (yours: {}, {who}: {theirs})", self.version),
+        };
+        self.notify(text, 10.0);
+    }
+
+    /// v34: a message of another protocol: the one I'm connecting to has an older or newer mod.
+    fn other_mod(&mut self, from: u64, is_friend: bool) {
+        if from != 0 && from == self.partner && self.state != State::Idle {
+            self.say_why(Why::ModVersion, "");
+            self.reset("another co-op protocol");
+        } else if is_friend {
+            self.log("a friend's game speaks another co-op protocol (a different mod version)".into());
+        }
+    }
+
+    fn handle(&mut self, m: Message, is_friend: bool) {
         let now = self.inp.now;
-        if let Body::Hello { game_stamp, hard_version, rules_version, reply, leader: they_lead } = m.body {
+        if let Body::Hello { game_stamp, hard_version, rules_version, reply, leader: they_lead, ref version } = m.body {
             // v16: someone joining me that I didn't choose: through Steam ("Join Game", or my Steam invite).
             if !they_lead && !reply && m.sender != self.partner && m.sender != 0 && !self.inp.loopback {
+                if !is_friend {
+                    self.log("join request from someone who isn't a friend: ignored".into());
+                    return;
+                }
                 if self.state == State::Idle && self.open {
                     self.partner = m.sender;
                     self.leader = true;
@@ -486,8 +528,7 @@ impl Core {
                     self.log(format!("join request from {}: accepted", m.sender));
                 } else {
                     self.log(format!("join request from {}: refused ({})", m.sender, if self.open { "busy" } else { "closed" }));
-                    let data = proto::encode(&Message { sender: self.inp.my_id, body: Body::Bye });
-                    self.out.push_back(Cmd::Send { to: m.sender, reliable: true, data });
+                    self.refuse(m.sender, if self.open { Why::Busy } else { Why::Closed });
                     return;
                 }
             }
@@ -497,9 +538,9 @@ impl Core {
             }
             let mine = (self.inp.game_stamp, self.inp.hard_version, proto::RULES_VERSION);
             if let Some(why) = proto::incompatible(mine, (game_stamp, hard_version, rules_version)) {
-                self.notify(format!("Can't play with {}: {why}", self.name), 8.0);
-                self.send(Body::Bye);
-                self.reset(why);
+                self.say_why(why, version);
+                self.refuse(m.sender, why);
+                self.reset(if why == Why::GameVersion { "different game version" } else { "different mod version" });
                 return;
             }
             self.last_heard = now;
@@ -525,8 +566,8 @@ impl Core {
         }
         if self.state != State::Connected {
             // Still shaking hands: only a refusal counts (the other side found us incompatible).
-            if m.body == Body::Bye {
-                self.notify(format!("{} can't play with you now (already playing, or a different version)", self.name), 8.0);
+            if let Body::Refuse { why, ref version } = m.body {
+                self.say_why(why, version);
                 self.reset("refused by the partner");
             }
             return;
@@ -588,6 +629,7 @@ impl Core {
                     self.team_message(m.body);
                 }
             }
+            Body::Refuse { .. } => {} // too late: already playing together
             Body::Hello { .. } => unreachable!(),
         }
     }
@@ -786,22 +828,22 @@ mod tests {
         let hello = |from: u64, leader: bool, reply: bool| {
             proto::encode(&Message {
                 sender: from,
-                body: Body::Hello { game_stamp: 1, hard_version: 2, rules_version: proto::RULES_VERSION, leader, reply },
+                body: Body::Hello { game_stamp: 1, hard_version: 2, rules_version: proto::RULES_VERSION, leader, reply, version: String::new() },
             })
         };
-        c.packet(&hello(20, false, false));
+        c.packet(20, true, &hello(20, false, false));
         inp.now = 0.1;
         c.frame(&inp, &[]);
         assert!(c.active());
         while c.next_cmd().is_some() {}
-        c.packet(&hello(30, false, false));
+        c.packet(30, true, &hello(30, false, false));
         inp.now = 0.2;
         c.frame(&inp, &[]);
         assert!(c.active() && c.status().partner == 20);
         let mut refused = false;
         while let Some(cmd) = c.next_cmd() {
             if let Cmd::Send { to: 30, data, .. } = cmd {
-                refused |= proto::decode(&data).map(|m| m.body == Body::Bye).unwrap_or(false);
+                refused |= proto::decode(&data).map(|m| matches!(m.body, Body::Refuse { why: Why::Busy, .. })).unwrap_or(false);
             }
         }
         assert!(refused);
