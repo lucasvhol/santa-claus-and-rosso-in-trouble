@@ -13,6 +13,9 @@ namespace scit::core::presets {
 // v33: Classic, Classic + looks (the animations only), Classic + 3D, Recommended, Speedrunner, Adventurer.
 constexpr int kClassicAnims = 1, kClassicPlus = 2, kSpeedrunner = 4, kAdventure = 5;   // up to kClassicPlus: the original game in everything else
 
+// v37: the creatures' numbers at once: 0 as they come, 1 hard, 2 brutal; -1 = an own mix.
+void SetCreatureLevel(ModConfig& c, int level);
+int CreatureLevel(const ModConfig& c);
 int Count();
 const wchar_t* Name(int i);
 const wchar_t* Blurb(int i);        // one short line for the menu; i < 0 = custom

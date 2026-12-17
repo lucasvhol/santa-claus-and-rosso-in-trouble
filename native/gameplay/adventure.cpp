@@ -89,14 +89,14 @@ bool On() {
     return core::PluginMain::Instance().GetConfig().game_mode == 4 && !coop::Active() && game::InLevel();
 }
 
-bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3&, bool dashing, bool& knock) {
+bool Absorb(uint8_t* elem, const game::Vec3& feet, const game::Vec3&, bool dashing, bool& knock, int hearts) {
     knock = false;
     if (!On()) return false;
     const double now = Now();
     const auto it = g_foes.find(elem);
     if (dashing || now < g_protectUntil || (it != g_foes.end() && now < it->second.stunUntil)) return true;
     g_hurtAt = now;
-    if (!g_hearts.Hurt()) { Log("the last heart"); return false; }
+    if (!g_hearts.Hurt(hearts)) { Log("the last heart"); return false; }
     g_protectUntil = now + adv::kProtect;
     knock = true;
     game::PlaySound("Player_Hurt", &feet, 1.0f);

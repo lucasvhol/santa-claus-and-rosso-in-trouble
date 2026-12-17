@@ -98,6 +98,10 @@ struct ModConfig {
     int creature_sight = 1;        // 0 near, 1 normal, 2 far
     int creature_attackers = 1;    // at once: 1, 2, 0 = all
     int creature_tough = 0;        // more hits to defeat one, 0 .. 2
+    int creature_knock = 0;        // v37: their hits throw Santa back: 0 never off an edge, 1 off ledges too, 2 far
+    int creature_quick = 0;        // v37: shorter warnings and rests, 0 .. 2
+    int creature_damage = 1;       // v37: hearts a hit costs in Adventure, 1 .. 2
+    bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
     bool free_move = false;        // 3D analog movement: the stick points where Santa runs, relative to the camera
     // Extra moves.
     int exp_bunny_hop = 0;         // 0 off, 1 keep speed, 2 build speed

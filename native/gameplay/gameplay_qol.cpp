@@ -4,6 +4,7 @@
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "input/controller_hooks.hpp"
 #include "input/input_manager.hpp"
 #include "menu/native_menu.hpp"
 
@@ -141,7 +142,19 @@ bool PauseAllowed(const char* what) {
     return false;
 }
 bool __fastcall HookPadPause(void* self, void* edx) { return g_realPadPause(self, edx) && PauseAllowed("the controller"); }
-bool __fastcall HookKbPause(void* self, void* edx) { return g_realKbPause(self, edx) && PauseAllowed("the keyboard"); }
+// v37: the state the game has just read, whoever handed it over. The device hook doesn't see the game's reads on every PC,
+// and then the hold went on for half a second after the release: a quick second Esc was lost.
+bool __fastcall HookKbPause(void* self, void* edx) {
+    const bool pressed = g_realKbPause(self, edx);
+    void* mgr = nullptr;
+    const bool allowed = !pressed || PauseAllowed("the keyboard");
+    if (!input::DeviceHookLive() && game::ReadPtr(static_cast<uint8_t*>(self) + game::kSchemeMgr, mgr) && mgr) {
+        const auto* raw = static_cast<uint8_t*>(mgr) + 0x4C0;
+        menu::FeedKeys(raw);
+        travel::FeedKeys(raw);
+    }
+    return pressed && allowed;
+}
 
 } // namespace
 

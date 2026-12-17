@@ -201,7 +201,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     std::string line;
     std::string section;
     int lineNo = 0;
-    bool sawFeet = false, sawAnims = false, sawPreset = false, sawMoves = false;
+    bool sawFeet = false, sawAnims = false, sawPreset = false, sawMoves = false, sawRanks = false;
     OldMoves old;
 
     while (std::getline(iss, line)) {
@@ -309,6 +309,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_sight") res.config.creature_sight = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_attackers") res.config.creature_attackers = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_tough") res.config.creature_tough = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_knock") res.config.creature_knock = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_quick") res.config.creature_quick = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_damage") res.config.creature_damage = std::clamp(ParseInt(val, &ok), 1, 2);
+            else if (key == "ranks") { res.config.ranks = ParseBool(val, &ok); sawRanks = true; }
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
             else if (key == "experimental") { old.experimental = ParseBool(val, &ok); old.seen = true; }
             else if (key == "exp_bunny_hop") res.config.exp_bunny_hop = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -395,6 +399,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     if (old.seen && !sawMoves) ConvertOldMoves(old, res.config);
     if (!sawAnims) res.config.santa_anims = presets::Detect(res.config) != 0 ? 1 : 0;
     if (!sawFeet) res.config.feet_ground = res.config.santa_anims != 0;   // v22.1: a file from before: with the animations
+    if (!sawRanks) {   // v37: a file from before: as its preset has it, so it stays that preset
+        const int plain = presets::Detect(res.config);
+        res.config.ranks = plain < 0 || plain > presets::kClassicPlus;
+    }
     const int preset = sawPreset ? presets::Find(res.config.preset) : -1;   // v33: an older name becomes today's
     res.config.preset = presets::FileName(preset >= 0 ? preset : presets::Nearest(res.config));
 
@@ -488,6 +496,10 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "creature_sight = " << cfg.creature_sight << "\n";
     out << "creature_attackers = " << cfg.creature_attackers << "\n";
     out << "creature_tough = " << cfg.creature_tough << "\n";
+    out << "creature_knock = " << cfg.creature_knock << "\n";
+    out << "creature_quick = " << cfg.creature_quick << "\n";
+    out << "creature_damage = " << cfg.creature_damage << "\n";
+    out << "ranks = " << (cfg.ranks ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
     out << "exp_bunny_hop = " << cfg.exp_bunny_hop << "\n";
     out << "exp_wall_jump = " << (cfg.exp_wall_jump ? "true" : "false") << "\n";

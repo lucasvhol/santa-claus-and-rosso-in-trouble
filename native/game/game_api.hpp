@@ -8,6 +8,7 @@ namespace scit::game {
 
 // ---- functions / data (RVA = VA - 0x400000) -------------------------------------------------------
 constexpr uint32_t kRvaDeskCmdSlot   = 0x290374;  // CDesktop vtable slot: OnCommand
+constexpr uint32_t kRvaDeskUpdate = 0x2D690, kRvaDeskUpdateCall = 0x22C87;   // v37: CDesktop::Update, called from Game::Update
 constexpr uint32_t kRvaDeskCmd       = 0x2DB40;   // thiscall OnCommand(u8, int cmd, int param) ret 0Ch
 constexpr uint32_t kRvaGamepadVtbl   = 0x29020C;  // CControlSchemeGamepad vtable (slot 1 = GetInput)
 constexpr uint32_t kRvaKeyboardVtbl  = 0x290220;  // CControlSchemeKeyboard vtable
@@ -123,6 +124,7 @@ bool PatchPointer(void** slot, void* value);   // VirtualProtect + write
 bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk);   // an E8 call to targetRva goes to thunk; false if it differs
 
 // Captured by hooks.
+bool WatchDesk();   // v37: knows the desktop from the first frame
 void  SetDesk(void* desk);       // CDesktop::OnCommand hook
 void* Desk();
 float HudScale(float backbuffer_height);   // v25: pixels per unit of the game's interface (it never scales it: 1 in practice)

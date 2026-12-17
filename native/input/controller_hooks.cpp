@@ -143,6 +143,7 @@ uintptr_t g_orig_di8_create = 0;
 uintptr_t g_orig_di8_create_device = 0;
 uintptr_t g_orig_didev_get_state = 0;
 
+bool g_deviceSeen = false;   // v37: the game's keyboard reads come through here
 HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceState(void* self, DWORD cbData, LPVOID lpvData) {
     auto orig = reinterpret_cast<PFN_DIDev_GetDeviceState>(g_orig_didev_get_state);
     const HRESULT hr = orig(self, cbData, lpvData);
@@ -150,6 +151,7 @@ HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceState(void* self, DWORD cbData, 
         const auto& cfg = core::PluginMain::Instance().GetConfig();
         const bool overlayOpen = InputManager::Instance().IsOverlayOpen();
         if (cbData == 256) {
+            g_deviceSeen = true;
             menu::FeedKeys(static_cast<uint8_t*>(lpvData));   // v36: as the game would see it
             gameplay::travel::FeedKeys(static_cast<uint8_t*>(lpvData));
             ControllerHooks::ProcessKeyboardState(static_cast<uint8_t*>(lpvData), cfg, overlayOpen);
@@ -215,6 +217,8 @@ HRESULT WINAPI Hooked_DirectInput8Create(HINSTANCE hinst, DWORD dwVersion, REFII
 }
 
 } // namespace
+
+bool DeviceHookLive() { return g_deviceSeen; }
 
 void ControllerHooks::ProcessXInputState(XINPUT_STATE& state, const core::ModConfig& cfg, bool overlay_open) {
     if (overlay_open) {

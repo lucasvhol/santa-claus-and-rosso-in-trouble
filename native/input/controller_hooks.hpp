@@ -10,6 +10,8 @@
 
 namespace scit::input {
 
+bool DeviceHookLive();   // v37: the game's keyboard reads have reached the mod's hook
+
 class ControllerHooks {
 public:
     static bool Install(uintptr_t game_module_base);

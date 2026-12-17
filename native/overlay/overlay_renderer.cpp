@@ -1317,6 +1317,11 @@ int OverlayRenderer::TextWrapped(FontId f, float x, float y, float max_w, std::s
 
 // v34: the title screen itself: the main menu shows, with no window of the game's or ours over it.
 static bool OnTitleScreen() {
+    static const bool preview = [] {
+        char buf[32]{};
+        return GetEnvironmentVariableA("SCIT_UI_PREVIEW", buf, sizeof buf) && strstr(buf, "title");
+    }();
+    if (preview) return true;
     auto* desk = static_cast<uint8_t*>(game::Desk());
     uint32_t mode = 0, sub = 0;
     return desk && game::ReadU32(desk + game::kDeskMode, mode) && mode == 1 && game::ReadU32(desk + game::kDeskSubScreen, sub) && sub == 6 &&
@@ -1798,7 +1803,8 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
         const auto a = gameplay::adventure::Get();
         if (v.mode == 4 && a.pieces_total > 0) HudRow(W, H, row++, hudart::kPiece, a.pieces_total - a.pieces_left, a.pieces_left <= 0);
     } else if (v.mode == 3) {
-        const bool late = v.time > v.target;
+        const bool ranks = core::PluginMain::Instance().GetConfig().ranks;   // v37
+        const bool late = ranks && v.time > v.target;
         const std::string tm = mm::FormatTime(v.time);
         // Centred by the width of a fixed text, so it doesn't jitter as the digits run.
         float y = S(8);
@@ -1814,9 +1820,9 @@ void OverlayRenderer::DrawModeHud(float W, float H) {
         static const double kBand[] = { 1.0, 1.2, 1.5, 2.0 };
         int r = 0;
         while (r < 4 && v.time > v.target * kBand[r]) ++r;
-        const std::string t = r < 4 ? Fmt("%s under %s", mm::RankLetter(r), mm::FormatTime(v.target * kBand[r]).c_str())
+        const std::string t = !ranks ? std::string() : r < 4 ? Fmt("%s under %s", mm::RankLetter(r), mm::FormatTime(v.target * kBand[r]).c_str())
                                     : std::string("D - keep going!");
-        GameTextOutlined(kGS, std::round((W - GameMeasure(kGS, t)) * 0.5f), y, t, r == 0 ? kTagGold : kFill, kLine);
+        if (ranks) GameTextOutlined(kGS, std::round((W - GameMeasure(kGS, t)) * 0.5f), y, t, r == 0 ? kTagGold : kFill, kLine);
     }
 }
 
@@ -1946,11 +1952,13 @@ void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz,
     alpha_mul_ = 1.0f;
 }
 
-// v34: bottom right, away from the game's buttons (left) and logo (top).
+// v34: bottom right, away from the game's buttons (left) and logo (top); v37: above the player's Steam name.
 void OverlayRenderer::DrawVersion(float W, float H) {
     static const std::string text = "HD Enhanced " + core::VersionText();
-    const float px = S(17), m = S(16);
-    GameTextOutlined(px, std::round(W - m - GameMeasure(px, text)), std::round(H - m - GameH(px)), text, Argb(235, 255, 246, 230), Argb(200, 74, 14, 6));   // the colours of the counters
+    const float px = S(20), m = S(16);
+    static bool logged = false;
+    if (!logged) { logged = true; diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "hud", "title screen: %s", text.c_str()); }
+    GameTextOutlined(px, std::round(W - m - GameMeasure(px, text)), std::round(H * (1032.f / 1080.f) - S(6) - GameH(px)), text, Argb(235, 255, 246, 230), Argb(200, 74, 14, 6));   // the colours of the counters
 }
 
 // v9: a short notice about the Random chapter (not ready yet, replaying the last one), on parchment at
@@ -1977,16 +1985,20 @@ void OverlayRenderer::DrawModeResults(float W, float H) {
                                           Argb(255, 255, 246, 230), Argb(255, 220, 200, 190) };
     const D3DCOLOR kLine = Argb(235, 74, 14, 6);
     const bool team = v.team_falls >= 0;   // v18
-    const std::string title = team ? std::string("Team  -  rank") : Fmt("%ls  -  rank", gameplay::modes::Name(v.mode));
+    // v37: without ranks only Time Attack has something to say: the time.
+    const bool letters = team || core::PluginMain::Instance().GetConfig().ranks;
+    if (!letters && v.mode != 3) return;
+    const std::string title = team ? std::string("Team  -  rank") : Fmt(letters ? "%ls  -  rank" : "%ls", gameplay::modes::Name(v.mode));
     std::string info;
     if (v.mode == 0 || v.mode == 2 || v.mode == 4) info += Fmt("Presents %d/%d    ", v.presents_found, v.presents_total);
     if (v.mode == 1 || v.mode == 2 || v.mode == 4) info += Fmt("Creatures %d/%d    ", v.creatures_defeated, v.creatures_total);
     info += "Time " + mm::FormatTime(v.result_time);
-    if (v.mode == 3) info += "  (S: " + mm::FormatTime(v.target) + ")";
+    if (v.mode == 3 && letters) info += "  (S: " + mm::FormatTime(v.target) + ")";
     const std::string best = team ? (v.team_falls == 0 ? std::string("Never both down!") : Fmt("Both down: %d", v.team_falls)) : v.new_best ? std::string("New best!")
+                                        : !letters ? "Best: " + mm::FormatTime(v.best_time)
                                         : Fmt("Best: %s  %s", mm::RankLetter(v.best_rank), mm::FormatTime(v.best_time).c_str());
     const float b = S(22), pad = S(12);
-    const float rankW = GameMeasure(kRank, "S") + S(10);
+    const float rankW = letters ? GameMeasure(kRank, "S") + S(10) : -S(24);
     const float textW = std::max({ GameMeasure(kGT, title), GameMeasure(kGS, info), GameMeasure(kGS, best) });
     const float w = 2 * (b + pad) + rankW + S(24) + textW;
     const float h = std::max(S(100), GameH(kRank) + 2 * b);
@@ -1994,7 +2006,7 @@ void OverlayRenderer::DrawModeResults(float W, float H) {
     const float x = std::round((W - w) * 0.5f), y = std::round(std::max(H * (615.f / 768.f), H - h - S(8)));
     Parchment(x, y, w, h, b);
     const float rx = x + b + pad;
-    GameTextOutlined(kRank, rx, y + (h - GameH(kRank)) * 0.5f, mm::RankLetter(v.rank), kRankCol[std::clamp(v.rank, 0, 4)], kLine);
+    if (letters) GameTextOutlined(kRank, rx, y + (h - GameH(kRank)) * 0.5f, mm::RankLetter(v.rank), kRankCol[std::clamp(v.rank, 0, 4)], kLine);
     const float tx = rx + rankW + S(24);
     float ty = y + (h - (GameH(kGT) + GameH(kGS) * 2 + S(10))) * 0.5f;
     GameText(kGT, tx, ty, title, kGameRed);

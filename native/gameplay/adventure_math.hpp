@@ -85,12 +85,20 @@ struct Sprint {
     }
 };
 
+// v37: how a hit throws Santa back. setting: 0 as before (stops at an edge), 1 off ledges too, 2 far.
+struct Knock { float speed, time, up; bool edges; float Reach() const { return speed * time; } };
+inline Knock KnockOf(int setting, bool charge) {
+    Knock k = setting <= 0 ? Knock{ 7.f, 0.22f, 3.5f, false } : setting == 1 ? Knock{ 8.f, 0.32f, 4.f, true } : Knock{ 10.f, 0.42f, 5.f, true };
+    if (setting > 0 && charge) k.speed *= 1.25f;
+    return k;
+}
+
 struct Hearts {
     int now = kStartHearts, max = kStartHearts, pieces = 0;
     // A hit: true = survived (a heart less). On the last heart false: the game's own death happens.
-    bool Hurt() {
-        if (now <= 1) { now = 0; return false; }
-        --now;
+    bool Hurt(int by = 1) {
+        if (now <= by) { now = 0; return false; }
+        now -= by;
         return true;
     }
     bool Heal() { if (now >= max) return false; ++now; return true; }

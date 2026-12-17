@@ -97,6 +97,19 @@ bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk) {
 }
 
 void SetDesk(void* desk) { g_desk = desk; }
+// v37: the desktop's own update, every frame and from the first one. Until now the mod met the desktop only at the first
+// click in a menu, so nothing of it showed on the title screen before. Plain jump: its arguments come in xmm1 too.
+static void* g_realDeskUpdate = nullptr;
+static __declspec(naked) void DeskUpdateThunk() {
+    __asm {
+        mov dword ptr [g_desk], ecx
+        jmp dword ptr [g_realDeskUpdate]
+    }
+}
+bool WatchDesk() {
+    g_realDeskUpdate = Rva<void>(kRvaDeskUpdate);
+    return PatchCall(kRvaDeskUpdateCall, kRvaDeskUpdate, reinterpret_cast<void*>(&DeskUpdateThunk));
+}
 void* Desk() { return g_desk; }
 float HudScale(float backbufferHeight) {
     auto* desk = static_cast<uint8_t*>(Desk());

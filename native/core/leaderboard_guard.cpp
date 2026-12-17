@@ -27,7 +27,7 @@ LeaderboardStatus EvaluateLeaderboardCompatibility(const ModConfig& cfg) {
          cfg.stomp_kills || cfg.gift_finder || cfg.checkpoint_travel || cfg.free_move || cfg.pit_rescue ||
          cfg.practice_mode ||
          cfg.infinite_lives || cfg.AnyMove()) ||
-        (cfg.creature_fight != 0 && cfg.creature_where == 1) || cfg.creature_speed > 1.001f || cfg.creature_tough > 0 ||   // v20
+        (cfg.creature_fight != 0 && cfg.creature_where == 1) || cfg.creature_speed > 1.001f || cfg.creature_tough > 0 || cfg.creature_knock > 0 ||   // v20, v37
         cfg.game_mode == 1 || cfg.game_mode == 2 || cfg.game_mode == 4;   // v8: the Slayer modes (v17.1: and
                                                     // Adventure) bring bounce kills and the sack attack
                                                     // (Time Attack only times the run; its style counts on its own)

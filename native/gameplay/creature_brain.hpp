@@ -60,6 +60,7 @@ inline float HearAt(float sight, int noise, float reach) {
 // A press of the sack button parries only when the one before it is long enough ago.
 inline bool Parries(double now, double press, double before) { return press >= 0.0 && now - press <= kParryWindow && (before < 0.0 || press - before >= kParryGap); }
 inline int ComboOf(uint32_t id) { return id == 367 || id == 13 || id == 14 || id == 15 || id == 400 ? 3 : 2; }
+inline float PaceOf(int quick) { return quick <= 0 ? 1.f : quick == 1 ? 1.25f : 1.6f; }
 inline float SightOf(int setting) { return setting == 0 ? 6.f : setting == 2 ? 13.f : 9.f; }
 
 // Hits a creature takes in Adventure, by its id in elements.txt; everywhere else 1. `extra` = the Toughness setting.
@@ -90,6 +91,7 @@ struct Rules {
     int noise = -1;                          // HearAt; -1 = deaf
     bool fierce = false;                     // v24: charges, combos, only a parry stops a strike
     bool jump = false, toss = false;         // v26: leaps to another floor, throws snowballs
+    float pace = 1.f;                        // v37: how fast warnings and rests pass
     float Leash() const { return std::max(6.f, sight - 4.f) + (fierce ? 2.f : 0.f); }   // m around its own path
 };
 
@@ -240,12 +242,13 @@ inline V Arc(V a, V c, float u) {
 // the game's values now (used when it leaves its path); `active` = how many attack at the moment.
 inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V prev, V target, float speed, int& active, float dt) {
     Out o;
-    b.t += dt;
+    const bool paced = b.st == St::Alert || b.st == St::Windup || b.st == St::Recover || b.st == St::Throw || b.st == St::Leap;
+    b.t += paced ? dt * r.pace : dt;
     b.rest = std::max(0.f, b.rest - dt);
-    b.chargeWait = std::max(0.f, b.chargeWait - dt);
+    b.chargeWait = std::max(0.f, b.chargeWait - dt * r.pace);
     b.flinchWait = std::max(0.f, b.flinchWait - dt);
     b.leapWait = std::max(0.f, b.leapWait - dt);
-    b.tossWait = std::max(0.f, b.tossWait - dt);
+    b.tossWait = std::max(0.f, b.tossWait - dt * r.pace);
     b.unseen = b.los ? 0.f : b.unseen + dt;
     const V to = HDir(b.pos, santa);
     const float d = HDist(b.pos, santa), dy = std::fabs(santa.y - b.pos.y);

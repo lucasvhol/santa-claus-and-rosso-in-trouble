@@ -342,6 +342,7 @@ std::wstring CreaturesNow(const core::ModConfig& c) {
     std::vector<std::wstring> v{ c.creature_fight == 0 || (!c.creature_where && c.game_mode != 4) ? L"original paths" : std::wstring(c.creature_fight == 2 ? L"fierce" : L"normal") + (c.creature_where ? L" in every mode" : L"") };
     if (c.creature_speed > 1.001f) v.push_back(L"speed " + Fmt(L"%.4gx", double(c.creature_speed)));
     if (c.creature_tough) v.push_back(L"+" + std::to_wstring(c.creature_tough) + (c.creature_tough == 1 ? L" hit" : L" hits"));
+    if (c.creature_knock) v.push_back(L"knockback");
     if (c.stomp_kills) v.push_back(L"bounce kills");
     return List(v, 9);
 }
@@ -380,6 +381,7 @@ std::vector<Page> BuildPages() {
             ghostRow.visible = [&c] { return c.game_mode == 3; };
             pg.rows.push_back(ghostRow);
         }
+        pg.rows.push_back(Help(Toggle(L"Ranks", c.ranks), L"S to D at the exit and under the levels. Off: Time Attack shows only the time. Your bests are kept either way."));
         pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
                                L"The light, sky and fog of the Towers and Remix chapters. Shows when a level starts."));
         Row restart{ L"Restart level", [] { return std::wstring(L"Restart now"); }, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
@@ -455,6 +457,23 @@ std::vector<Page> BuildPages() {
                               L"If they can't walk to Santa, they leap after him or throw snowballs. A well-timed swing (X / F) sends one back." });
         high.visible = [&c] { return c.creature_fight != 0; };
         pg.rows.push_back(high);
+        const auto fights = [&c] { return c.creature_fight != 0; };
+        Row sight = Help(Choice(L"Sight", { L"Near (6 m)", L"Normal (9 m)", L"Far (13 m)" }, [&c] { return c.creature_sight; }, [&c](int i) { c.creature_sight = i; }),
+                         L"How far they see ahead. Close by they also hear him on every side: walk slowly with the stick to be quiet.");
+        sight.visible = fights;
+        pg.rows.push_back(sight);
+        p.push_back(std::move(pg));
+    }
+    {   // v37: how hard they are, at once or one by one
+        Page pg{ L"Challenge", {} };
+        const auto fights = [&c] { return c.creature_fight != 0; };
+        pg.rows.push_back(HelpFn(Choice(L"Difficulty", { L"Normal", L"Hard", L"Brutal" }, [&c] { return core::presets::CreatureLevel(c); },
+                                        [&c](int i) { core::presets::SetCreatureLevel(c, i); }, L"Own mix"), [&c]() -> std::wstring {
+            const int l = core::presets::CreatureLevel(c);
+            return l < 0 ? L"Your own mix of the rows below." : l == 0 ? L"Sets the rows below: as fast and as strong as they always were."
+                 : l == 1 ? L"Sets the rows below: fierce and faster, two attack at once, and their hits can throw Santa off a ledge."
+                          : L"Sets the rows below: they all attack at once, hardly warn, take two hearts and throw Santa far.";
+        }));
         static const std::vector<float> speeds = { 1.f, 1.25f, 1.5f, 1.75f };
         pg.rows.push_back(Help(Choice(L"Speed", { L"Original", L"1.25x", L"1.5x", L"1.75x" },
                                       [&c] {
@@ -463,21 +482,28 @@ std::vector<Page> BuildPages() {
                                       },
                                       [&c](int i) { c.creature_speed = speeds[size_t(i)]; }),
                                L"How fast creatures are, in every mode. Not in online co-op."));
-        static const std::vector<int> tough = { 0, 1, 2 };
-        pg.rows.push_back(Help(Choice(L"Toughness", { L"Original", L"+1 hit", L"+2 hits" }, [&c] { return IndexOf(tough, c.creature_tough); },
-                                      [&c](int i) { c.creature_tough = i; }),
-                               L"How many more hits it takes to defeat a creature, in every mode."));
-        const auto fights = [&c] { return c.creature_fight != 0; };
-        Row sight = Help(Choice(L"Sight", { L"Near (6 m)", L"Normal (9 m)", L"Far (13 m)" }, [&c] { return c.creature_sight; }, [&c](int i) { c.creature_sight = i; }),
-                         L"How far they see ahead. Close by they also hear him on every side: walk slowly with the stick to be quiet.");
-        sight.visible = fights;
-        pg.rows.push_back(sight);
+        Row quick = HelpEach(Choice(L"Reactions", { L"Normal", L"Quick", L"Very quick" }, [&c] { return c.creature_quick; }, [&c](int i) { c.creature_quick = i; }),
+                             [&c] { return c.creature_quick; },
+                             { L"They warn before every strike and rest after it.", L"Shorter warnings and shorter rests.", L"Hardly a warning, hardly a rest." });
+        quick.visible = fights;
+        pg.rows.push_back(quick);
         static const std::vector<int> count = { 1, 2, 0 };
         Row many = Help(Choice(L"Attackers at once", { L"One", L"Two", L"All" }, [&c] { return IndexOf(count, c.creature_attackers); },
                                [&c](int i) { c.creature_attackers = count[size_t(i)]; }),
                         L"How many strike at the same time. The others wait a few steps away.");
         many.visible = fights;
         pg.rows.push_back(many);
+        pg.rows.push_back(HelpEach(Choice(L"Knockback", { L"Stops at edges", L"Off ledges", L"Far" }, [&c] { return c.creature_knock; }, [&c](int i) { c.creature_knock = i; }),
+                                   [&c] { return c.creature_knock; },
+                                   { L"In Adventure a hit pushes Santa back, but never over an edge.",
+                                     L"A hit throws Santa back, also off a ledge. Without hearts the hit itself costs no life, only the fall does.",
+                                     L"A hit throws Santa far, a charge even further. Without hearts the hit itself costs no life, only the fall does." }));
+        pg.rows.push_back(Help(Choice(L"Damage", { L"One heart", L"Two hearts" }, [&c] { return c.creature_damage - 1; }, [&c](int i) { c.creature_damage = i + 1; }),
+                               L"What a creature's hit costs in the Adventure mode."));
+        static const std::vector<int> tough = { 0, 1, 2 };
+        pg.rows.push_back(Help(Choice(L"Toughness", { L"Original", L"+1 hit", L"+2 hits" }, [&c] { return IndexOf(tough, c.creature_tough); },
+                                      [&c](int i) { c.creature_tough = i; }),
+                               L"How many more hits it takes to defeat a creature, in every mode."));
         p.push_back(std::move(pg));
     }
 
@@ -780,7 +806,7 @@ std::vector<Category>& Categories() {
             { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };
+            { L"Play style" }, { L"Look", L"Moves", L"Extra moves" }, { L"Creatures", L"Challenge" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Screen", L"HUD", L"Sound" }, { L"Co-op", L"Co-op style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1268,7 +1294,7 @@ void DressLevels(uint8_t* p, int hard, int episode) {   // v31
     SkipInGrid(p, kPickInfo0, 4);
     for (int i = 0; i < 4; ++i) {
         const std::wstring name = hard && scit::random::IsNewHard(hard) ? gameplay::random_chapter::HardStageName(hard, i + 1) : L"";
-        WinText(p, kPickInfo0 + i, LevelInfo(name, gameplay::modes::BestRank(hard, episode, i + 1, Cfg().game_mode)));
+        WinText(p, kPickInfo0 + i, LevelInfo(name, Cfg().ranks ? gameplay::modes::BestRank(hard, episode, i + 1, Cfg().game_mode) : -1));
     }
 }
 
@@ -1649,6 +1675,7 @@ void BuildPadTest() {
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "page: right changes the value", [] { return Cfg().creature_fight != fight; }, L"",
         [] { fight = Cfg().creature_fight; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().creature_fight == fight; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == 2; });
     add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, the next page", [] { return g_view == View::Page && g_cat == 3; });
     add(XINPUT_GAMEPAD_DPAD_UP, "page: up to the page arrows", at(kPages), L"pad-arrows");
     static int turned = 0;
@@ -1758,6 +1785,7 @@ void Install(bool native_window) {
     }
     g_realCmd = reinterpret_cast<PFN_DeskCmd>(*slot);
     game::PatchPointer(slot, reinterpret_cast<void*>(&HookDeskCommand));
+    if (!game::WatchDesk()) Log("The desktop's update differs: the title screen's version shows after the first click");
     g_nativeWindow = native_window;
     g_available = native_window;
     if (native_window) AddButtonToFocusOrder();
@@ -1877,6 +1905,7 @@ std::vector<MenuText> AllTexts() {
             Cfg().creature_fight = 2;
             Cfg().creature_where = 1;
             Cfg().creature_tough = 2;
+            Cfg().creature_knock = 2;
             Cfg().santa_dash = 1;
             Cfg().santa_ledge = 1;
             Cfg().santa_sack = 2;

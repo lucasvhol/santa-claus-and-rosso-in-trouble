@@ -424,6 +424,13 @@ int TestKeyHold() {
         }
         CHECK(leaks == 0 && !k.On() && t - 10 < (held + lag + 4) * dt + 0.14);
     }
+    for (double fps : { 60.0, 144.0 }) {   // v37: closed with a short press, pressed again 0.3 s later: that one is the game's
+        scit::input::KeyHold k;
+        const double dt = 1.0 / fps;
+        k.Begin(10);
+        for (double t = 10; t < 10.3; t += dt) { k.Read(t < 10.08, t); k.Frame(t < 10.08, t); }
+        CHECK(!k.On());
+    }
     h.Begin(5);                 // nobody reads the device: it still ends
     h.Frame(true, 6);
     CHECK(h.On());
@@ -1276,6 +1283,7 @@ int TestStylesV7() {
             ModConfig c;
             ps::Apply(c, i);
             c.game_mode = 4; c.santa_dash = 2; c.santa_dash_style = 1; c.creature_where = 1; c.creature_speed = 1.5f; c.creature_attackers = 2; c.creature_tough = 1;
+            c.creature_knock = 2; c.creature_quick = 1; c.creature_damage = 2; c.ranks = !c.ranks;
             c.creature_sight = 2; c.creature_reach = 1; c.suit_colour = 3; c.present_combo = true; c.music_source = 2; c.coop_style = 1; c.jump_buffering = true;
             c.jump_buffer_ms = 80; c.coyote_time_override = true; c.coyote_time_ms = 300; c.air_control_scale = 0.75f; c.infinite_lives = true; c.fov_degrees = 90.f;
             c.camera_distance = 1.2f; c.camera_height = 1.3f; c.camera_smoothing = 0.66f; c.santa_anims = 2; c.feet_ground = false; c.santa_ledge = 1; c.santa_sack = 1;
@@ -1730,6 +1738,61 @@ int TestCreatures() {
         CHECK(a.creature_fight == 2 && a.creature_where == 0 && a.creature_reach == 3 && a.santa_dash_style == 0);
         a.creature_reach = 1;
         CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config.creature_reach == 1);
+    }
+    {   // v37: knockback, reactions, damage, difficulty, ranks
+        namespace av = scit::gameplay::adv;
+        namespace ps = scit::core::presets;
+        CHECK(!av::KnockOf(0, true).edges && std::fabs(av::KnockOf(0, true).Reach() - 1.54f) < 0.01f);   // as before
+        CHECK(av::KnockOf(1, false).edges && av::KnockOf(1, false).Reach() > 2.f && av::KnockOf(2, false).Reach() > 4.f && av::KnockOf(2, true).Reach() < 5.5f);
+        av::Hearts h;
+        h.now = h.max = 3;
+        CHECK(h.Hurt(2) && h.now == 1 && !h.Hurt(2) && h.now == 0);
+        h.now = 2;
+        CHECK(!h.Hurt(2) && h.now == 0);
+        // Quicker: more strikes in the same time, each still after a warning, and it still goes home.
+        int strikes[3] = {};
+        for (int q = 0; q < 3; ++q) for (bool fierce : { false, true }) {
+            SimFoe f = make(0.f, 1.9f);
+            active = 0;
+            br::Rules r;
+            r.fierce = fierce;
+            r.pace = br::PaceOf(q);
+            const bool was = bad;
+            for (int i = 0; i < 1800; ++i) { step(f, r, { 5.f, 0.f, 1.f }); }
+            bad = was;                                       // its times are for pace 1
+            strikes[q] += f.lunges + f.charges;
+            CHECK(f.warns + f.charges >= f.lunges && f.b.engaged && active <= 1);
+            for (int i = 0; i < 1800; ++i) step(f, r, { 40.f, 0.f, 0.f });
+            CHECK(onPath(f) && active == 0);
+        }
+        CHECK(strikes[0] < strikes[1] && strikes[1] < strikes[2]);
+        for (int i = 0; i < ps::Count(); ++i) {
+            scit::core::ModConfig a;
+            ps::Apply(a, i);
+            CHECK(ps::CreatureLevel(a) == 0 && ps::Detect(a) == i && a.ranks == (i > ps::kClassicPlus));
+            for (int l : { 1, 2 }) {
+                ps::SetCreatureLevel(a, l);
+                CHECK(ps::CreatureLevel(a) == l && ps::Changed(a));
+                const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config;
+                CHECK(ps::CreatureLevel(back) == l && back.creature_knock == l && back.creature_quick == l && back.creature_damage == (l == 2 ? 2 : 1));
+            }
+            ps::SetCreatureLevel(a, 0);
+            CHECK(ps::CreatureLevel(a) == 0);
+            // A file from before the switch: still the same preset.
+            ps::Apply(a, i);
+            std::string old = scit::core::SerializeConfigToml(a);
+            const size_t at = old.find("ranks = ");
+            CHECK(at != std::string::npos);
+            old.erase(at, old.find('\n', at) + 1 - at);
+            CHECK(ps::Detect(scit::core::ParseConfigToml(old).config) == i);
+            a.ranks = !a.ranks;
+            CHECK(ps::Changed(a) && scit::core::ParseConfigToml(scit::core::SerializeConfigToml(a)).config.ranks == a.ranks);
+        }
+        scit::core::ModConfig g;
+        ps::Apply(g, 0);
+        g.gameplay_enabled = false;
+        g.creature_knock = 1;
+        CHECK(!scit::core::EvaluateLeaderboardCompatibility(g).leaderboard_compatible);
     }
     // Settings: saved, reset by every preset, counted by the guard.
     scit::core::ModConfig c;

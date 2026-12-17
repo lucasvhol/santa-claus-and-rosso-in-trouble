@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.0-beta.4 (v37): ranks at the real finish, creatures that throw you off ledges
+
+- **The rank comes when Santa touches the exit**, not a few metres before it, so presents on the exit itself count.
+  Time Attack runs end at the same moment, a little later than before.
+- **Ranks can be turned off** (Play style). Time Attack then shows only the time. Bests are still kept. The three Classic
+  presets have ranks off, the others on.
+- **A Challenge page for creatures** with one Difficulty row (Normal / Hard / Brutal) that sets the rows below it:
+  - **Knockback** (new): a hit stops at edges as before, throws Santa off ledges, or throws him far. Charges throw further. Without
+    hearts (outside Adventure) such a hit costs no life itself, only the fall does. Not in online co-op.
+  - **Reactions** (new): shorter warnings and rests.
+  - **Damage** (new): one or two hearts a hit in Adventure.
+  - Speed, Attackers at once and Toughness moved here.
+- **The mod's version really shows on the title screen.** Before, it appeared only after the first click in a menu. It now stands
+  above the Steam name.
+- A second quick Esc right after closing one of the mod's lists is no longer lost.
+
 ## 1.0.0-beta.3 (v36): no stutter between tracks, Esc closes one thing at a time
 
 - **Changing tracks no longer stutters.** Opening, positioning and closing a track held up the game for 60 to 100 ms. The next

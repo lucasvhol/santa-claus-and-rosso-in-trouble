@@ -17,6 +17,7 @@
 #include "gameplay/lock_math.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/ledge.hpp"
+#include "gameplay/coop.hpp"
 #include "gameplay/team.hpp"
 #include "menu/native_menu.hpp"
 #include "rendering/foot_fit.hpp"
@@ -219,7 +220,8 @@ std::vector<uint8_t*> g_swingHit;   // v17.1: the creatures this swing has hit (
 // v17.1 Adventure: pushed back by a hit, and the step a swing takes toward its creature.
 float g_knockLeft = 0.f, g_knockX = 0.f, g_knockZ = 0.f;
 float g_lungeLeft = 0.f, g_lungeX = 0.f, g_lungeZ = 0.f;
-constexpr float kKnockTime = 0.22f, kKnockSpeed = 7.f, kKnockUp = 3.5f;
+adv::Knock g_knock = adv::KnockOf(0, false);   // v37
+double g_knockSafeUntil = 0.0;                 // v37, outside Adventure
 // v17.2 lock-on (Adventure): dodges (1 hop left, 2 hop right, 3 backflip), guard, walking around the creature.
 int g_dodge = 0, g_dodgeReq = 0;
 double g_dodgeAt = -1.0, g_knockAt = -1.0;
@@ -620,7 +622,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
 
     // v7: ledge grab (in the air, moving toward a wall, not rising fast). Rays on every 2nd step only.
     if (rays && xc.ledge && airborne && g_exp == Exp::None && g_dash == DashState::None && g_forwardHeld &&
-        vyBefore < 3.f && AirTime() > 0.1f && Now() >= g_ledgeCooldownUntil && (++g_rayStep & 1) == 0) {
+        vyBefore < 3.f && AirTime() > 0.1f && g_knockLeft <= 0.f && Now() >= g_ledgeCooldownUntil && (++g_rayStep & 1) == 0) {
         ledge::Edge e;
         if (ledge::Find(self, feet.x, feet.y, feet.z, fx, fz, {}, e)) {
             const float ht = e.top - feet.y;
@@ -761,9 +763,9 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
         ownsY = true;
     } else if (g_knockLeft > 0.f) {
         g_knockLeft -= dt;
-        const bool floor = floorAt(feet.x + g_knockX * 0.8f, feet.z + g_knockZ * 0.8f);
-        d.x = floor ? g_knockX * kKnockSpeed * dt : 0.f;
-        d.z = floor ? g_knockZ * kKnockSpeed * dt : 0.f;
+        const bool go = g_knock.edges || floorAt(feet.x + g_knockX * 0.8f, feet.z + g_knockZ * 0.8f);
+        d.x = go ? g_knockX * g_knock.speed * dt : 0.f;
+        d.z = go ? g_knockZ * g_knock.speed * dt : 0.f;
     } else if (g_dodge) {
         g_dodgeT += dt;
         g_dash = DashState::None;
@@ -1379,7 +1381,7 @@ void BallsFrame() {
 }
 
 // v17.1 Adventure: a hit that cost a heart pushes Santa away from what hit him.
-void StartKnock(const game::Vec3& feet, const game::Vec3& from) {
+void StartKnock(const game::Vec3& feet, const game::Vec3& from, const adv::Knock& how) {
     float dx = feet.x - from.x, dz = feet.z - from.z;
     const float l = std::sqrt(dx * dx + dz * dz);
     if (l > 0.05f) { dx /= l; dz /= l; }
@@ -1388,9 +1390,10 @@ void StartKnock(const game::Vec3& feet, const game::Vec3& from) {
     ResetMoves();
     g_knockX = dx;
     g_knockZ = dz;
-    g_knockLeft = kKnockTime;
+    g_knock = how;
+    g_knockLeft = how.time;
     g_knockAt = Now();
-    game::SetVelocity(game::Vec3{ 0.f, kKnockUp, 0.f });
+    game::SetVelocity(game::Vec3{ 0.f, how.up, 0.f });
 }
 
 } // namespace
@@ -1481,7 +1484,9 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
         if (AirTime() > 0.f) pit::LastSafe(safe, yaw);   // hit in the air: come out on solid ground
         if (team::Fell(safe, false, "a hit")) return 1;
     }
-    if (!adventure::On() || !Playing() || !game::GetPos(feet)) return 0;
+    const auto& cfg = core::PluginMain::Instance().GetConfig();
+    const int thrown = coop::Active() ? 0 : cfg.creature_knock;   // v37
+    if ((!adventure::On() && !thrown) || !Playing() || !game::GetPos(feet)) return 0;
     const game::Vec3 from{ enemyPos[0], enemyPos[1], enemyPos[2] };
     // v17.2 guard: the sack stops what comes from the front, a small push back.
     float gx = 0.f, gz = 1.f;
@@ -1489,11 +1494,23 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     game::ReadU32(type + game::kTypeFlags, tflags);
     game::ReadU32(type + game::kTypeBehaviour, behaviour);
     const bool blockable = (tflags & (1u << 28)) || behaviour == 17;   // creatures and their snowballs (17 Bullet), not fire or spikes
+    const adv::Knock how = adv::KnockOf(blockable ? thrown : 0, creature_ai::Charging(elem));
+    if (!adventure::On()) {   // v37: without hearts the throw takes the place of the lost life; the fall costs one
+        if (!blockable) return 0;
+        if (Now() < g_knockSafeUntil) return 1;
+        g_knockSafeUntil = Now() + adv::kProtect;
+        StartKnock(feet, from, how);
+        creature_ai::HurtSanta(elem);
+        game::PlaySound("Player_Hurt", &feet, 1.0f);
+        ExpLog("thrown back %.1f m", double(how.Reach()));
+        return 1;
+    }
     if (g_guard && blockable && Facing(gx, gz) && lockm::Blocks(gx, gz, from.x - feet.x, from.z - feet.z)) {
         if (adventure::Stunned(elem)) return 1;
         if (!creature_ai::Parry(elem)) adventure::Stun(elem, 0.8);
         g_knockX = -gx;
         g_knockZ = -gz;
+        g_knock = adv::KnockOf(0, false);
         g_knockLeft = 0.08f;
         const game::Vec3 at{ feet.x + gx * 0.6f, feet.y + 0.9f, feet.z + gz * 0.6f };
         game::SpawnPresentSparkle(at, 0);
@@ -1502,8 +1519,9 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
         return 1;
     }
     bool knock = false;
-    if (!adventure::Absorb(elem, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock)) return 0;
-    if (knock) { StartKnock(feet, from); creature_ai::HurtSanta(elem); }
+    if (!adventure::Absorb(elem, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock,
+                           blockable ? cfg.creature_damage : 1)) return 0;
+    if (knock) { StartKnock(feet, from, how); creature_ai::HurtSanta(elem); }
     return 1;
 }
 

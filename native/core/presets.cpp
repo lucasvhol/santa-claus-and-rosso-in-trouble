@@ -43,6 +43,28 @@ bool Eq(float a, float b) { return std::fabs(a - b) < 0.005f; }
 
 int Fight(int i) { return i == kAdventure ? 2 : 1; }   // v24: Fierce
 
+// v37: the creatures' numbers at once: 0 as they come, 1 hard, 2 brutal.
+void SetCreatureLevel(ModConfig& c, int l) {
+    static constexpr float speed[] = { 1.f, 1.25f, 1.5f };
+    static constexpr int attackers[] = { 1, 2, 0 };   // 0 = all
+    l = l < 0 ? 0 : l > 2 ? 2 : l;
+    c.creature_fight = l ? 2 : Fight(Base(c));
+    c.creature_speed = speed[l];
+    c.creature_attackers = attackers[l];
+    c.creature_tough = l == 2 ? 1 : 0;
+    c.creature_knock = c.creature_quick = l;
+    c.creature_damage = l == 2 ? 2 : 1;
+}
+int CreatureLevel(const ModConfig& c) {
+    for (int l = 0; l < 3; ++l) {
+        ModConfig x = c;
+        SetCreatureLevel(x, l);
+        if ((l == 0 || c.creature_fight == 2) && Eq(x.creature_speed, c.creature_speed) && x.creature_attackers == c.creature_attackers && x.creature_tough == c.creature_tough &&
+            x.creature_knock == c.creature_knock && x.creature_quick == c.creature_quick && x.creature_damage == c.creature_damage) return l;
+    }
+    return -1;
+}
+
 int Count() { return kCount; }
 const wchar_t* Name(int i) { return i >= 0 && i < kCount ? kStyles[i].name : L"Custom"; }
 const wchar_t* Blurb(int i) { return i >= 0 && i < kCount ? kStyles[i].blurb : L"Your own mix"; }
@@ -98,6 +120,9 @@ void Apply(ModConfig& c, int i) {
     c.creature_speed = 1.f;
     c.creature_sight = c.creature_attackers = 1;
     c.creature_tough = 0;
+    c.creature_knock = c.creature_quick = 0;
+    c.creature_damage = 1;
+    c.ranks = i > kClassicPlus;   // v37: the original game has none
     if (i <= kClassicPlus) {   // the original game in everything else too
         c.music_source = 0;
         c.suit_colour = 0;
@@ -124,7 +149,9 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     is(c.exp_bunny_hop == s.hop && c.exp_wall_jump == s.wall && c.exp_ground_pound == s.pound && c.exp_super_bounce == s.superBounce &&
        c.exp_glide == s.glide && c.exp_low_gravity == s.lowGravity && c.exp_slide == s.slide && c.exp_wall_run == s.wallRun, L"Extra moves");
     is(c.stomp_kills == s.stomp, L"Bounce kills");
-    is(c.creature_fight == Fight(i) && c.creature_reach == 3 && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0, L"Creatures");
+    is(c.creature_fight == Fight(i) && c.creature_reach == 3 && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0 &&
+       c.creature_knock == 0 && c.creature_quick == 0 && c.creature_damage == 1, L"Creatures");
+    is(c.ranks == (i > kClassicPlus), L"Ranks");
     is(c.gift_finder == (s.finder > 0) && (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)), L"Gift finder");
     is(c.checkpoint_travel == s.travel, L"Checkpoint travel");
     is(c.pit_rescue == s.pit, L"Pit rescue");
@@ -184,6 +211,8 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
     to.creature_fight = from.creature_fight; to.creature_reach = from.creature_reach; to.creature_where = from.creature_where;
     to.creature_speed = from.creature_speed; to.creature_sight = from.creature_sight; to.creature_attackers = from.creature_attackers;
     to.creature_tough = from.creature_tough;
+    to.creature_knock = from.creature_knock; to.creature_quick = from.creature_quick; to.creature_damage = from.creature_damage;
+    to.ranks = from.ranks;
     to.game_mode = from.game_mode;
     to.suit_colour = from.suit_colour; to.present_combo = from.present_combo;
     to.music_source = from.music_source; to.chapter_tone = from.chapter_tone; to.coop_style = from.coop_style;

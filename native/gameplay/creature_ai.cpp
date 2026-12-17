@@ -281,6 +281,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_rules.jump = (c.creature_reach & 1) != 0;
     g_rules.toss = (c.creature_reach & 2) != 0 && game::CanThrowSnowball();
     g_rules.attackers = c.creature_attackers;
+    g_rules.pace = brain::PaceOf(c.creature_quick);
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
     game::Vec3 me{};
@@ -340,6 +341,7 @@ void Probe(void* controller) {
 
 bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem)); }
 bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Harmless(s->b); }
+bool Charging(uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.st == brain::St::Charge; }
 bool Danger(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Danger(s->b); }
 
 bool Fierce(uint8_t* elem) { return g_rules.on && g_rules.fierce && Find(elem); }

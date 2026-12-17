@@ -224,12 +224,16 @@ void StartLevel(const core::ModConfig& c, const game::Vec3& start) {
         cps.size(), double(route), mm::FormatTime(g_view.target).c_str());
 }
 
-bool AtExit(const game::Vec3& feet) {
-    for (const Exit& x : g_exits) {
-        const float dx = feet.x - x.pos.x, dz = feet.z - x.pos.z, dy = feet.y - x.pos.y;
-        if (dx * dx + dz * dz <= (x.radius + 0.6f) * (x.radius + 0.6f) && std::fabs(dy) <= x.radius + 2.5f) return true;
-    }
-    return false;
+// v37: Santa touched the exit: the game's own flag, set by the exit element and cleared when a level starts. Before, the
+// mod ended the run as soon as he came near, so a present on the exit itself was missing from the rank.
+constexpr uint32_t kWorldFinished = 0x1C4;
+bool g_flagWasOff = false;       // seen off in this level: what comes next is this level's finish
+bool TouchedExit() {
+    auto* w = static_cast<uint8_t*>(game::World());
+    uint32_t v = 0;
+    if (!w || !game::ReadU32(w + kWorldFinished, v)) return false;
+    if ((v & 0xFF) == 0) { g_flagWasOff = true; return false; }
+    return g_flagWasOff;
 }
 
 bool ExitNear(const float feet[3], float exitPos[3]) {
@@ -318,6 +322,14 @@ void Frame(const core::ModConfig& c, double dt) {
     const int mode = together ? 0 : std::clamp(c.game_mode, 0, kModeCount - 1);
     g_view.mode = mode;
     if (!game::Ready() || !game::InLevel()) {
+        if (g_started && !g_finished && TouchedExit()) {   // the game can leave the level in the frame that finishes it
+            int pt = 0, pf = 0, ct = 0, cd = 0;
+            Count(pt, pf, ct, cd);
+            if (pt == g_view.presents_total) g_view.presents_found = std::max(pf, g_view.presents_found);
+            if (ct == g_view.creatures_total) g_view.creatures_defeated = std::max(cd, g_view.creatures_defeated);
+            Finish(mode);
+        }
+        g_started = g_flagWasOff = false;
         g_ep = g_lvl = -1;
         g_levelPtr = nullptr;
         ghost::Clear();
@@ -343,6 +355,7 @@ void Frame(const core::ModConfig& c, double dt) {
         g_view.mode = mode;
         g_started = false;
         g_finished = false;
+        g_flagWasOff = false;
         g_voided = false;
     }
     if (together) g_voided = true;
@@ -362,7 +375,7 @@ void Frame(const core::ModConfig& c, double dt) {
     if (!g_finished) {
         if (!paused && dt > 0.0 && dt < 1.0) g_view.time += dt;
         if (mode == 3 && g_started && havePos && !paused) ghost::Sample(g_view.time, feet);
-        if (g_started && havePos && !paused && AtExit(feet)) Finish(mode);
+        if (g_started && TouchedExit()) Finish(mode);
     }
     // Once per session: which desk windows the game shows on its results screen (ENGINE_NOTES).
     if (g_finished && !g_windowsLogged && GetTickCount64() / 1000.0 - g_finishAt > 1.5) {

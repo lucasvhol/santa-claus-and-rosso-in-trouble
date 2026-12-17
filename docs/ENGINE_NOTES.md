@@ -359,3 +359,14 @@ The game plays its music once per start and lets it run through menus and levels
 [obj+30] and clears it in an END callback (0x514390): when the mod stops that channel to play another track, the game plays its
 music again at its next chance, so `HookPlaySound` continues the current track instead of starting one. The stream object sets
 its volume on the channel itself (0x5134BE, squared); tracks the mod starts get the same. `audio/playlist.hpp` decides what plays.
+
+## v37: the finish, the desktop, the keyboard's state
+
+- **Level finish**: an exit element (behaviour 8) sets the byte `[world+0x1C4]` = 1 at 0x453F2E when Santa touches it and the
+  height difference is below the constant at 0x69513C. `Game::Update` (0x4228F0) reads it at 0x422BC1 and changes the game's state
+  (`game+0x230`) to 3. Cleared at 0x452344 / 0x4534EB when a level starts. The level can be gone by the next Present, so
+  `modes::Frame` also looks at it right after leaving one.
+- **The desktop from the first frame**: `Game::Update` calls `CDesktop::Update` (0x42D690, ecx = `[game+0x220]`, dt in **xmm1**) once, at
+  0x422C87. `WatchDesk` puts a plain jump there. `OnCommand` runs only at the first click, too late for the title screen.
+- **Keyboard state**: the input manager (`[scheme+4]`) reads 256 bytes into `mgr+0x4C0`. The mod's hook on the device's vtable was not
+  reached in the user's game (reason unknown), so `KeyHold` is fed from that buffer in the scheme's slot 3 unless the hook has been seen.
