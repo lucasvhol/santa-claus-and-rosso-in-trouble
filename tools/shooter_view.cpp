@@ -56,7 +56,7 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     if (g_orbit) {   // for looking at a weapon from elsewhere: turned about its own middle and set in front of the eye
         float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
         for (const auto& b : d.batches)
-            if (b.mat != scit::shooter::paint::kSanta && !b.glow)
+            if (b.mat != scit::shooter::paint::kSanta && b.mat != scit::shooter::paint::kGlove && !b.glow)
                 for (size_t i = b.first; i < b.first + b.count; ++i)
                     for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], d.v[d.ix[i]].p[k]); hi[k] = std::max(hi[k], d.v[d.ix[i]].p[k]); }
         const float cy = std::cos(g_yaw * math::kDeg), sy = std::sin(g_yaw * math::kDeg), cp = std::cos(g_pitch * math::kDeg), sp = std::sin(g_pitch * math::kDeg);
@@ -96,8 +96,10 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
         sy[i] = float(oy) + (0.5f - 0.5f * p[1] * f / z) * float(H);
         sz[i] = p[2];
     }
+    static const bool noArms = std::getenv("SCIT_NOARMS") != nullptr;   // v64: the weapon alone, for a sheet of them
     for (size_t t = 0; t + 2 < d.ix.size(); t += 3) {
         const bool glow = t >= d.glowFrom;
+        if (noArms && !glow && (matOf[t / 3] == scit::shooter::paint::kSanta || matOf[t / 3] == scit::shooter::paint::kGlove)) continue;
         const uint16_t ia = d.ix[t], ib = d.ix[t + 1], ic = d.ix[t + 2];
         if (sz[ia] < vm::kNear || sz[ib] < vm::kNear || sz[ic] < vm::kNear) continue;
         const float area = (sx[ib] - sx[ia]) * (sy[ic] - sy[ia]) - (sy[ib] - sy[ia]) * (sx[ic] - sx[ia]);
@@ -256,6 +258,7 @@ int main(int argc, char** argv) {
     std::printf("Santa's own arms: %s\n", scit::shooter::view::LoadArms() ? "yes" : "no (the plain ones)");
     const math::Gun gun = math::Gun(argc > 2 ? std::clamp(atoi(argv[2]), 0, int(math::Gun::Count) - 1) : 1);
     vm::Look look;
+    if (const char* lk = std::getenv("SCIT_LOOK")) vm::SetLook(atoi(lk));   // v64: 1: the second look
     look.centre = argc > 3 && !strcmp(argv[3], "centre");
     vm::Anim a[6];
     a[1].shot = 0.02f;                                    // the flash

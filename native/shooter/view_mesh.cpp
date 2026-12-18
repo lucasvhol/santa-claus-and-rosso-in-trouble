@@ -711,27 +711,41 @@ Model MakeIcicle() {
 
 // ---- the Bauble Launcher: a fat tube in chipped green paint between iron bands, a glass bauble waiting in its
 // mouth, a drum of them below ----
-Model MakeBauble() {
+Model MakeBaubleAs(bool arena);
+Model MakeBauble() { return MakeBaubleAs(false); }
+Model MakeBauble2() { return MakeBaubleAs(true); }
+Model MakeBaubleAs(bool arena) {
     Model mo;
     mo.parts.reserve(48);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     mo.parts[1].id = kHammer;
     const float lean = -18.f;
-    constexpr uint32_t kBlue = 0xFF254C86, kPurple = 0xFF64307A;
+    // v64 `arena`: the second look: as stout as it was first built, in the manner of an arena shooter's heavy weapon,
+    // brighter, with a bigger drum whose six baubles are each their own colour, a carrying handle, lit rings.
+    const uint32_t kBlue = arena ? 0xFF2A58A8 : 0xFF254C86, kPurple = arena ? 0xFF7A34A0 : 0xFF64307A;
+    const uint32_t tube = arena ? 0xFF1E8052 : kGreen, band = arena ? 0xFFD9AA3C : kGun, body = arena ? 0xFF3C4A66 : kGun, red = arena ? 0xFFC0341E : kRed;
+    const float ring = arena ? 0.0370f : 0.0300f, ball = arena ? 0.0215f : 0.0170f;
     const Kit k{ mo };
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), glass = k(paint::kIce), wood = k(paint::kWood), plain = k(paint::kPlain);
-    met.RBox(0.f, 0.028f, 0.020f, 0.0220f, 0.0240f, 0.070f, 0.0060f, kGun);                    // the body
+    met.RBox(0.f, 0.028f, 0.020f, 0.0220f, 0.0240f, 0.070f, 0.0060f, body);                    // the body
     met.RBox(0.f, 0.054f, 0.020f, 0.0120f, 0.0030f, 0.060f, 0.0015f, kGunDark, 0.03f);
     Rivets(met, 0.0222f, 0.0280f, -0.030f, 0.033f, 4, kSteel);
     // The tube, with a band at each end and a wide brass mouth.
-    lac.Bar(0.f, 0.040f, 0.090f, 0.400f, 0.0400f, 0.0400f, kGreen, 20);
-    met.Bar(0.f, 0.040f, 0.090f, 0.110f, 0.0425f, 0.0425f, kGun, 20);
-    met.Bar(0.f, 0.040f, 0.250f, 0.262f, 0.0420f, 0.0420f, kGun, 20);
+    lac.Bar(0.f, 0.040f, 0.090f, 0.400f, 0.0400f, 0.0400f, tube, 20);
+    met.Bar(0.f, 0.040f, 0.090f, 0.110f, 0.0425f, 0.0425f, band, 20);
+    met.Bar(0.f, 0.040f, 0.250f, 0.262f, 0.0420f, 0.0420f, band, 20);
+    if (arena) {
+        // A handle to carry it by, over the tube; two rings of light around it.
+        met.RBox(0.f, 0.1020f, 0.180f, 0.0045f, 0.0045f, 0.0700f, 0.0030f, body, 0.03f);
+        for (float z : { 0.116f, 0.244f }) met.RBox(0.f, 0.0900f, z, 0.0045f, 0.0130f, 0.0050f, 0.0025f, body, 0.03f);
+        Maker lit{ On(mo, kFixed, paint::kPlain, true), M34{} };
+        for (float z : { 0.150f, 0.330f }) lit.Bar(0.f, 0.040f, z, z + 0.005f, 0.0408f, 0.0408f, 0xFFFFE08A, 20);
+    }
     met.Bar(0.f, 0.040f, 0.385f, 0.415f, 0.0425f, 0.0480f, kGold, 20, true, false);
     met.Bar(0.f, 0.040f, 0.411f, 0.417f, 0.0490f, 0.0490f, kBrass, 20);
     plain.Bar(0.f, 0.040f, 0.4050f, 0.4055f, 0.0400f, 0.0400f, kBlack, 18);
-    glass.Ball(0.f, 0.040f, 0.400f, 0.0310f, 0.0310f, 0.0200f, kRed, 14, 8);                   // the next one, seen in the mouth
+    glass.Ball(0.f, 0.040f, 0.400f, 0.0310f, 0.0310f, 0.0200f, red, 14, 8);                   // the next one, seen in the mouth
     met.RBox(0.f, 0.092f, 0.395f, 0.0030f, 0.0080f, 0.0040f, 0.0012f, kSteel, 0.03f);          // a sight on top of the mouth
     met.RBox(0.f, 0.086f, 0.100f, 0.0060f, 0.0050f, 0.0040f, 0.0012f, kSteel, 0.03f);
     // A carrying strap's rings, and a short stock.
@@ -744,29 +758,38 @@ Model MakeBauble() {
     // The drum under the tube: six baubles of three colours around an axle; it turns one on with every shot.
     Maker d = k(paint::kMetal, kHammer), dg = k(paint::kIce, kHammer);
     d.Bar(0.f, 0.f, -0.030f, 0.030f, 0.0100f, 0.0100f, kGun, 12);
-    d.Bar(0.f, 0.f, -0.034f, -0.028f, 0.0300f, 0.0300f, kGunDark, 14);
+    d.Bar(0.f, 0.f, -0.034f, -0.028f, ring, ring, arena ? 0xFFD9AA3C : kGunDark, 14);
+    if (arena) d.Ring(0.f, 0.f, 0.026f, ring, 0.0030f, 0xFFD9AA3C, 18, 6);   // a hoop in front of them
     for (int i = 0; i < 6; ++i) {
         const float a = float(i) * 1.0472f;
-        dg.Ball(std::cos(a) * 0.030f, std::sin(a) * 0.030f, 0.f, 0.0170f, 0.0170f, 0.0220f, i % 3 == 0 ? kRed : i % 3 == 1 ? kBlue : kPurple, 12, 8);
-        d.Ball(std::cos(a) * 0.030f, std::sin(a) * 0.030f, 0.022f, 0.0050f, 0.0050f, 0.0040f, kGold, 8, 5);   // their caps
+        static constexpr uint32_t kSix[6] = { 0xFFC0341E, 0xFF2A58A8, 0xFFD9AA3C, 0xFF7A34A0, 0xFF1E8052, 0xFFB8C4D0 };
+        dg.Ball(std::cos(a) * ring, std::sin(a) * ring, 0.f, ball, ball, 0.0220f, arena ? kSix[i] : i % 3 == 0 ? kRed : i % 3 == 1 ? kBlue : kPurple, 12, 8);
+        d.Ball(std::cos(a) * ring, std::sin(a) * ring, 0.022f, 0.0050f, 0.0050f, 0.0040f, kGold, 8, 5);   // their caps
     }
     Flash(mo.parts[2], 6, 1.3f);
     mo.muzzle[1] = 0.040f; mo.muzzle[2] = 0.430f;
     mo.hold[0] = 0.034f; mo.hold[1] = -0.052f; mo.hold[2] = 0.050f;
     mo.turn = 6.f; mo.lift = 9.f; mo.back = 0.055f; mo.flash = 1.3f;
+    if (arena) { mo.slim[0] = 0.92f; mo.slim[1] = 1.f; mo.hold[1] = -0.062f; }
     return mo;
 }
 
 // ---- the Star Cannon: a cannon the blue of midnight, hooped and riveted with tarnished brass; the tree's star turns
 // at its mouth ----
-Model MakeStar() {
+Model MakeStarAs(bool arena);
+Model MakeStar() { return MakeStarAs(false); }
+Model MakeStar2() { return MakeStarAs(true); }
+Model MakeStarAs(bool arena) {
     Model mo;
     mo.parts.reserve(48);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     mo.parts[1].id = kHammer;
     const float lean = -18.f;
-    constexpr uint32_t kNight = 0xFF1A2548, kNightDeep = 0xFF10172E, kStarGold = 0xFFD9A93A;
+    // v64 `arena`: the second look: stout, a brighter midnight blue, rings of light between its hoops, a bigger star with
+    // a lit heart, a handle on top.
+    const uint32_t kNight = arena ? 0xFF24367E : 0xFF1A2548, kNightDeep = arena ? 0xFF182452 : 0xFF10172E, kStarGold = 0xFFD9A93A;
+    const float star = arena ? 0.054f : 0.046f;
     const Kit k{ mo };
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), wood = k(paint::kWood), plain = k(paint::kPlain);
     met.RBox(0.f, 0.030f, 0.030f, 0.0260f, 0.0280f, 0.090f, 0.0070f, kNightDeep);              // the body
@@ -781,6 +804,12 @@ Model MakeStar() {
             const float a = float(j) * 0.7854f + 0.39f;
             met.Ball(std::cos(a) * (r + 0.0008f), 0.042f + std::sin(a) * (r + 0.0008f), z + 0.007f, 0.0028f, 0.0028f, 0.0028f, kBrass, 6, 4);
         }
+    }
+    if (arena) {
+        Maker lit{ On(mo, kFixed, paint::kPlain, true), M34{} };
+        for (int i = 0; i < 2; ++i) { const float z = 0.196f + 0.140f * float(i), r = 0.0468f + 0.0035f * float(i); lit.Bar(0.f, 0.042f, z, z + 0.006f, r, r + 0.0002f, 0xFFFFE08A, 22); }
+        met.RBox(0.f, 0.1100f, 0.200f, 0.0050f, 0.0050f, 0.0750f, 0.0032f, kGold, 0.03f);
+        for (float z : { 0.132f, 0.270f }) met.RBox(0.f, 0.0980f, z, 0.0050f, 0.0140f, 0.0055f, 0.0028f, kGold, 0.03f);
     }
     met.Bar(0.f, 0.042f, 0.425f, 0.445f, 0.0540f, 0.0580f, kGold, 22, true, false);
     met.Bar(0.f, 0.042f, 0.442f, 0.448f, 0.0590f, 0.0590f, kBrass, 22);
@@ -799,15 +828,17 @@ Model MakeStar() {
     LeftArm(fixed, -0.010f, 0.280f);
     // The star in the mouth: both sides, a little thick in the middle.
     Maker s = k(paint::kMetal, kHammer);
-    s.Star(0.f, 0.f, -0.004f, 0.046f, 0.019f, 5, 0xFFF2D890, kStarGold, 1.5708f);
+    s.Star(0.f, 0.f, -0.004f, star, star * 0.41f, 5, 0xFFF2D890, kStarGold, 1.5708f);
     s.at = RotY(180.f);
-    s.Star(0.f, 0.f, -0.004f, 0.046f, 0.019f, 5, 0xFFF2D890, kStarGold, 1.5708f);
+    s.Star(0.f, 0.f, -0.004f, star, star * 0.41f, 5, 0xFFF2D890, kStarGold, 1.5708f);
     s.at = M34{};
     s.Ball(0.f, 0.f, 0.f, 0.0140f, 0.0140f, 0.0080f, 0xFFF2D890, 8, 5);
+    if (arena) { Maker heart{ On(mo, kHammer, paint::kPlain, true), M34{} }; heart.Ball(0.f, 0.f, 0.f, 0.0150f, 0.0150f, 0.0090f, 0xFFFFF2B8, 8, 5); }
     Flash(mo.parts[2], 5, 1.9f);
     mo.muzzle[1] = 0.042f; mo.muzzle[2] = 0.460f;
     mo.hold[0] = 0.036f; mo.hold[1] = -0.058f; mo.hold[2] = 0.050f;
     mo.turn = 6.f; mo.lift = 12.f; mo.back = 0.075f; mo.flash = 1.9f;
+    if (arena) { mo.slim[0] = 0.92f; mo.slim[1] = 1.f; mo.hold[1] = -0.068f; }
     return mo;
 }
 
@@ -846,6 +877,8 @@ Model MakeSack() {
     mo.lift = 0.f; mo.back = 0.f;
     return mo;
 }
+
+#include "shooter/view_mesh_look2.inc"
 
 constexpr float kSize = 1.5f;   // toys are bigger than the real thing, and it reads better
 constexpr float kSlim = 0.74f, kLong = 1.10f;   // v63: across and up, and along (see Weapon)
@@ -908,22 +941,32 @@ M34 RotZ(float deg) {   // a positive angle rolls the top (+y) to the left (-x)
 }
 
 namespace {
-Model g_models[int(math::Gun::Count)];
-bool g_built[int(math::Gun::Count)] = {};
+Model g_modelSets[2][int(math::Gun::Count)];
+bool g_builtSets[2][int(math::Gun::Count)] = {};
+int g_look = 0;   // v64
 }
+void SetLook(int look) { g_look = look == 1 ? 1 : 0; }
+int LookNow() { return g_look; }
 const Model& Weapon(math::Gun g) {
     const int i = std::clamp(int(g), 0, int(math::Gun::Count) - 1);
+    Model* const g_models = g_modelSets[g_look];
+    bool* const g_built = g_builtSets[g_look];
     if (!g_built[i]) {   // each when it is first wanted: the corner shading takes a moment
         g_built[i] = true;
-        Model (*const make[int(math::Gun::Count)])() = { MakeSack, MakePistol, MakeSmg, MakeRifle, MakeShotgun, MakeIcicle, MakeBauble, MakeStar };
+        Model (*const make[2][int(math::Gun::Count)])() = {
+            { MakeSack, MakePistol, MakeSmg, MakeRifle, MakeShotgun, MakeIcicle, MakeBauble, MakeStar },
+            { MakeSack, look2::Pistol, look2::Smg, look2::Rifle, look2::Shotgun, look2::Icicle, MakeBauble2, MakeStar2 },
+        };
         g_asks.clear();
-        g_models[i] = make[i]();
+        g_models[i] = make[g_look][i]();
+        if (g == math::Gun::Sack) g_models[i].slim[0] = g_models[i].slim[1] = 1.f;
         Shade(g_models[i]);
-        // v63: slimmer. The weapons were built as stout toys; now each is narrower and lower and a little longer about
-        // its grip (where the hand is), in the manner of the old tactical shooters' view models. His arms are not.
-        if (g != math::Gun::Sack) {
+        // v63: slimmer. The first weapons were built as stout toys; each is made narrower and lower and a little longer
+        // about its grip (where the hand is). His arms are not. v64: by what the model itself says (the second look is
+        // built slim and is left as it is).
+        {
             Model& mo = g_models[i];
-            const float s[3] = { kSlim, kSlim, kLong };
+            const float s[3] = { mo.slim[0], mo.slim[0], mo.slim[1] };
             for (Part& p : mo.parts)
                 for (Vtx& v : p.v) {
                     float l = 0.f;
@@ -943,7 +986,7 @@ void UseArms(const arms::Arm* right, const arms::Arm* left, const arms::Arm* und
     g_arm[0] = right;
     g_arm[1] = left;
     g_arm[2] = under;
-    for (bool& b : g_built) b = false;
+    for (auto& set : g_builtSets) for (bool& b : set) b = false;
 }
 bool RealArms() { return g_arm[0] != nullptr; }
 // The right hand closes around a grip and the arm goes back, down and out to the right, to where his shoulder would be.
@@ -979,7 +1022,7 @@ arms::Pose UnderPose() {
 arms::Pose LeftPose() {
     // v64: closed around the pump or the fore-end from below instead of lying open beside it; the forearm thicker and
     // in from the lower left corner, like the right one, not straight up out of the bottom edge.
-    arms::Pose p{ 95.f, 80.f, 1.3f, 0.55f, 20.f, { -0.72f, -0.20f, -0.66f }, 0.03f, 0.52f, 2.6f };
+    arms::Pose p{ 95.f, 80.f, 1.3f, 0.55f, 20.f, { -0.72f, -0.20f, -0.66f }, 0.03f, 0.52f, 4.6f };   // (long: a pump is far out in front)
     if (g_try[5] != 0.f) for (int k = 0; k < 3; ++k) p.elbow[k] = g_try[9 + k];
     if (g_try[12] != 0.f) p.back = g_try[12];
     if (g_try[16] != 0.f) p.size = g_try[16];
@@ -1163,11 +1206,26 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
 
 // v63: the pieces are slimmer (Weapon), and so is the way each moving one is set into its weapon.
 M34 Slimmed(math::Gun g, int part, M34 m) {
-    if (g == math::Gun::Sack || part == kFlash || part == kClip) return m;   // (the flash is set at the mouth, which is already where it is)
-    m.r[0][3] *= kSlim; m.r[1][3] *= kSlim; m.r[2][3] *= kLong;
+    if (part == kFlash || part == kClip) return m;   // (the flash is set at the mouth, which is already where it is)
+    const Model& mo = Weapon(g);
+    m.r[0][3] *= mo.slim[0]; m.r[1][3] *= mo.slim[0]; m.r[2][3] *= mo.slim[1];
     return m;
 }
 M34 PartMove(math::Gun g, int part, const Anim& a) {
+    if (part != kFlash && part != kClip && Weapon(g).own) {   // v64: the second look: built where it rests
+        const Model& mo = Weapon(g);
+        if (part != kSlide) return M34{};
+        float way = 0.f;
+        if (g == math::Gun::Shotgun || g == math::Gun::Icicle) way = std::max(Work(g, a), DrawWork(g, a));
+        else {
+            const float len = g == math::Gun::Pistol ? 0.13f : Interval(g, a), t = a.shot >= 0.f && a.shot < len ? a.shot / len : 1.f;
+            way = std::max(t < 0.28f ? t / 0.28f : t < 1.f ? 1.f - (t - 0.28f) / 0.72f : 0.f, DrawWork(g, a));
+        }
+        M34 m = Move(0.f, 0.f, -mo.slideBack * way);
+        if (mo.slideTurn != 0.f)
+            m = Mul(m, Mul(Move(mo.slideAxis[0], mo.slideAxis[1], 0.f), Mul(RotZ(mo.slideTurn * std::min(1.f, way * 4.f)), Move(-mo.slideAxis[0], -mo.slideAxis[1], 0.f))));
+        return m;
+    }
     if (g == math::Gun::Bauble && part == kHammer) {   // the drum: a sixth of a turn with every shot
         const float t = std::clamp(a.shot / 0.35f, 0.f, 1.f);
         return Mul(Move(0.f, -0.022f, 0.150f), RotZ(-60.f * (1.f - t * t * (3.f - 2.f * t)) + 360.f * Sm(0.30f, 0.95f, Clamp01(a.raise))));   // v64: spun as it comes up

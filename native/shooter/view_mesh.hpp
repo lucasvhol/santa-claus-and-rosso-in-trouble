@@ -49,8 +49,17 @@ struct Model {
     bool hasLeft = false;
     float fist[3] = { -0.041f, -0.056f, -0.010f };    // v64: his right fist on it, and the way his forearm goes from there
     float fore[3] = { 0.4495f, -0.4196f, -0.7892f };
+    float slim[2] = { 0.74f, 1.10f };                 // v64: across and up, and along: what it is scaled by once built (v63's slimming)
+    bool own = false;                                 // v64: its moving parts are built where they rest, and move by the next three
+    float slideBack = 0.04f;                          // m the slide, bolt handle or pump comes back
+    float slideTurn = 0.f;                            // degrees a bolt handle is lifted first, about the line through ...
+    float slideAxis[2] = { 0.f, 0.f };                // ... (x, y)
 };
 const Model& Weapon(math::Gun g);                     // built once
+// v64: which set of models: 0 the ones in the game, 1 the second look (real outlines, the game's colours), which is
+// only shown in pictures until it is agreed.
+void SetLook(int look);
+int LookNow();
 
 // What moves it.
 struct Anim {
