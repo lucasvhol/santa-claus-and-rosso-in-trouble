@@ -118,16 +118,17 @@ IDirect3DTexture9* Texture(IDirect3DDevice9* dev, int mat) {
 
 void Log(const char* text) { diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "blizzard", "%s", text); }
 
-D3DMATRIX Projection(float aspect) {
+D3DMATRIX Projection(float aspect, float fovY = vm::kFovY, float zn = vm::kNear, float zf = vm::kFar) {
     D3DMATRIX m{};
-    const float f = 1.f / std::tan(vm::kFovY * 0.5f * math::kDeg);
+    const float f = 1.f / std::tan(fovY * 0.5f * math::kDeg);
     m._11 = f / aspect;
     m._22 = f;
-    m._33 = vm::kFar / (vm::kFar - vm::kNear);
+    m._33 = zf / (zf - zn);
     m._34 = 1.f;
-    m._43 = -vm::kNear * vm::kFar / (vm::kFar - vm::kNear);
+    m._43 = -zn * zf / (zf - zn);
     return m;
 }
+vm::Drawn g_world;   // v62: what lies in the world
 D3DMATRIX Identity() {
     D3DMATRIX m{};
     m._11 = m._22 = m._33 = m._44 = 1.f;
@@ -188,7 +189,7 @@ bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
 void Draw(IDirect3DDevice9* dev) {
     if (!dev || g_failed || !(shooter::Active() || shooter::Preview())) return;
     const Hud hud = shooter::GetHud();
-    if (!hud.show || !shooter::WeaponShown()) return;
+    if (!hud.show) return;
     const vm::Anim anim = shooter::WeaponAnim();
     // v61: everything is made in the level's first picture, while the weapon is still down. Each model and each surface
     // used to be made when it was first shown, and every new weapon stopped the picture for 40 to 70 ms.
@@ -202,9 +203,29 @@ void Draw(IDirect3DDevice9* dev) {
         std::snprintf(b, sizeof b, "all weapons and surfaces made ahead in %llu ms", GetTickCount64() - t0);
         Log(b);
     }
-    if (anim.raise <= 0.001f) return;
-    vm::Build(shooter::CurrentGun(), anim, shooter::WeaponLook(), g_drawn);
-    if (g_drawn.ix.empty()) return;
+    // v62: first what lies in the world (the level's weapon, boxes of ammo), through the world's own lens; then the
+    // weapon in his hand over it, through its own.
+    shooter::Item items[26];
+    const int count = shooter::Items(items, 26);
+    g_world.v.clear();
+    for (int i = 0; i < count; ++i) {
+        const shooter::Item& it = items[i];
+        const bool gun = it.gun != math::Gun::Count;
+        const float bob = 0.10f * std::sin(it.age * 2.2f), size = gun ? 2.0f : 3.0f;
+        const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
+        const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
+        const float pulse = 0.75f + 0.25f * std::sin(it.age * 3.f);
+        const int g8 = int(70.f * pulse);
+        const float centre[3] = { it.at.x, it.at.y + bob * 0.5f, it.at.z + 0.3f };
+        vm::BuildGlow(centre, gun ? 1.1f : 0.45f, 0xFF000000u | uint32_t(g8) << 16 | uint32_t(g8 * 4 / 5) << 8 | uint32_t(g8 / 3), g_world);
+        if (gun) vm::BuildLoose(it.gun, at, g_world);
+        else vm::BuildBox(it.kind, at, g_world);
+    }
+    vm::Finish(g_world);
+    const bool weapon = shooter::WeaponShown() && anim.raise > 0.001f;
+    if (weapon) vm::Build(shooter::CurrentGun(), anim, shooter::WeaponLook(), g_drawn);
+    else { g_drawn.v.clear(); g_drawn.ix.clear(); g_drawn.batches.clear(); }
+    if (g_drawn.ix.empty() && g_world.ix.empty()) return;
 
     IDirect3DSurface9* back = nullptr;
     if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return;
@@ -230,7 +251,7 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetVertexShader(nullptr);
     dev->SetPixelShader(nullptr);
     dev->SetFVF(kFvf);
-    const D3DMATRIX id = Identity(), proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1));
+    const D3DMATRIX id = Identity(), proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1));   // the weapon's own lens
     dev->SetTransform(D3DTS_WORLD, &id);
     dev->SetTransform(D3DTS_VIEW, &id);
     dev->SetTransform(D3DTS_PROJECTION, &proj);
@@ -303,35 +324,55 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0);
 
     const bool scene = SUCCEEDED(dev->BeginScene());
-    const UINT nv = UINT(g_drawn.v.size());
-    UINT lit = 0, glow = 0;
+    UINT nv = 0, lit = 0, glow = 0;
     HRESULT hr = D3D_OK;
-    for (const vm::Drawn::Batch& b : g_drawn.batches) {
-        if (b.glow) {   // the flash: its own colour, added to the picture
-            dev->SetRenderState(D3DRS_LIGHTING, FALSE);
-            dev->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
-            dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-            dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-            dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-            dev->SetTexture(0, nullptr);
-            dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-            glow += UINT(b.count / 3);
-        } else {
-            const paint::Gloss g = paint::kGloss[b.mat];
-            D3DMATERIAL9 mat{};
-            mat.Diffuse = mat.Ambient = { 1.f, 1.f, 1.f, 1.f };
-            mat.Specular = { g.strength, g.strength, g.strength, 1.f };
-            mat.Power = g.power;
-            dev->SetMaterial(&mat);
-            IDirect3DTexture9* t = Texture(dev, b.mat);
-            dev->SetTexture(0, t);
-            dev->SetTextureStageState(0, D3DTSS_COLOROP, t ? D3DTOP_MODULATE2X : D3DTOP_SELECTARG2);
-            lit += UINT(b.count / 3);
+    const auto pass = [&](const vm::Drawn& drawn) {
+        nv = UINT(drawn.v.size());
+        for (const vm::Drawn::Batch& b : drawn.batches) {
+            if (b.glow) {   // the flash: its own colour, added to the picture
+                dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+                dev->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
+                dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+                dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+                dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+                dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+                dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+                dev->SetTexture(0, nullptr);
+                dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+                glow += UINT(b.count / 3);
+            } else {
+                dev->SetRenderState(D3DRS_LIGHTING, TRUE);
+                dev->SetRenderState(D3DRS_SPECULARENABLE, TRUE);
+                dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+                dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+                const paint::Gloss g = paint::kGloss[b.mat];
+                D3DMATERIAL9 mat{};
+                mat.Diffuse = mat.Ambient = { 1.f, 1.f, 1.f, 1.f };
+                mat.Specular = { g.strength, g.strength, g.strength, 1.f };
+                mat.Power = g.power;
+                dev->SetMaterial(&mat);
+                IDirect3DTexture9* t = Texture(dev, b.mat);
+                dev->SetTexture(0, t);
+                dev->SetTextureStageState(0, D3DTSS_COLOROP, t ? D3DTOP_MODULATE2X : D3DTOP_SELECTARG2);
+                lit += UINT(b.count / 3);
+            }
+            const HRESULT r = dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, nv, UINT(b.count / 3), drawn.ix.data() + b.first, D3DFMT_INDEX16, drawn.v.data(), sizeof(vm::Vtx));
+            if (FAILED(r)) hr = r;
         }
-        const HRESULT r = dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, nv, UINT(b.count / 3), g_drawn.ix.data() + b.first, D3DFMT_INDEX16, g_drawn.v.data(), sizeof(vm::Vtx));
-        if (FAILED(r)) hr = r;
+    };
+    const float aspect = float(desc.Width) / float(desc.Height ? desc.Height : 1);
+    if (!g_world.ix.empty()) {
+        const D3DMATRIX far_ = Projection(aspect, std::clamp(hud.fov, 5.f, 120.f), 0.2f, 120.f);
+        dev->SetTransform(D3DTS_PROJECTION, &far_);
+        pass(g_world);
+        dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.f, 0);
+        dev->SetTransform(D3DTS_PROJECTION, &proj);
+    }
+    if (!g_drawn.ix.empty()) {
+        // v62: the flash lights the weapon and his hands for the moment it lasts: warm, or cold for the icicle rifle.
+        if (vm::FlashOn(shooter::CurrentGun(), anim))
+            dev->SetRenderState(D3DRS_AMBIENT, shooter::CurrentGun() == math::Gun::Icicle ? D3DCOLOR_XRGB(120, 150, 190) : D3DCOLOR_XRGB(190, 150, 96));
+        pass(g_drawn);
     }
     if (scene) dev->EndScene();
     if (!g_logged) {

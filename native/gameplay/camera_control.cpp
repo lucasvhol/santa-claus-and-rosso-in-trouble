@@ -239,9 +239,9 @@ void CameraControl::UpdateFrame(const core::ModConfig& cfg) {
     }
     const bool changed = std::fabs(cfg.fov_degrees - 100.f) > 0.1f || std::fabs(cfg.camera_distance - 1.f) > 0.01f ||
                          std::fabs(cfg.camera_height - 1.f) > 0.01f;
-    if (!changed && !written_) return;
+    if (!changed && !written_ && !shooter::Active()) return;
     // The menu's "100" is the game's own value, whatever global.txt says.
-    const float fov = std::fabs(cfg.fov_degrees - 100.f) > 0.1f ? cfg.fov_degrees : vanilla_fov_;
+    const float fov = shooter::Fov(std::fabs(cfg.fov_degrees - 100.f) > 0.1f ? cfg.fov_degrees : vanilla_fov_);   // v62: the scope
     const float off[3] = { vanilla_offset_[0], vanilla_offset_[1] * cfg.camera_height, vanilla_offset_[2] * cfg.camera_distance };
     float cur = 0.f;
     if (game::ReadF(s + fov_at_, cur) && std::fabs(cur - fov) > 0.01f) game::WriteF(s + fov_at_, fov);

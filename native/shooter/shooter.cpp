@@ -110,7 +110,7 @@ uint32_t g_keysPrev = 0;
 math::Rng g_rng;
 int g_shotsQueued = 0;
 // v61: a creature shot goes down before it is gone: thrown back from him and sinking into the snow.
-struct Falling { uint8_t* elem; V3 from, ball; V2 dir; float t, back, sink, speed; };
+struct Falling { uint8_t* elem; V3 from, ball; V2 dir; float t, back, sink, speed; bool pop; };
 std::vector<Falling> g_fall;
 constexpr float kFallTime = 0.5f;
 // What one shot did to those that survived it, so that a whole load of the shotgun counts as one hard hit.
@@ -125,6 +125,30 @@ float g_threatWait = 0.f;
 float g_hurtYaw = 0.f;                           // where the last hit came from (a yaw, degrees)
 double g_dryAt = -10.0, g_activeAt = 0.0, g_deadAt = -10.0;
 bool g_struck = false;                           // the sack's last swing met something
+// v62: how the weapons handle (shooter_math.hpp Feel).
+int g_spray = 0;                                 // shots in the spray that is going
+float g_punchUp = 0.f, g_punchSide = 0.f;        // degrees the view is off by the shots; comes back by itself
+float g_shotSpread = 0.f;                        // the cone of the shot that is queued
+double g_reloadAt = -1.0;                        // when the change of the clip began; < 0: none
+int g_zoomWant = 0;                              // the scope: 0 down, 1 near, 2 far
+float g_zoomK = 1.f;                             // the share of the view's angle right now (1: no scope)
+double g_scopeAt = 0.0, g_scopeDownUntil = 0.0;  // since when it is up; down while the bolt is worked
+bool g_aimPrev = false;
+bool g_lastHitHead = false;
+uint32_t g_heads = 0;
+// The weapon this level holds, lying in the world, and the boxes the creatures leave.
+struct Pick { bool on = false, taken = false, tried = false, seen = false; V3 at; math::Gun gun = math::Gun::Count; };
+Pick g_pick;
+Hud::Mark g_marks[24];                           // where shots met the level; they fade
+int g_markAt = 0;
+constexpr float kMarkLife = 8.f;
+struct Box { V3 at; math::Ammo kind; int count; float age; bool seen; };
+std::vector<Box> g_boxes;
+size_t g_boxLook = 0;
+constexpr float kBoxLife = 45.f, kTakeFrom = 1.9f;
+// The eye and the view the last picture was drawn with (the camera's), for what lies in the world.
+V3 g_camEye;
+math::View g_camView;
 void* g_level = nullptr;
 bool g_dying = false;
 std::unordered_map<uint8_t*, int> g_hp;
@@ -209,12 +233,14 @@ void Select(math::Gun g) {
     }
     if (g == g_wantGun || !math::Ready(g_kit, g)) return;
     g_wantGun = g;
+    g_reloadAt = -1.0;   // v62: a change of weapon breaks off a change of clip, and the scope comes down
+    g_zoomWant = 0;
     g_barAt = Now();
 }
 
 // A present was found: the mode's pickup.
 void Found() {
-    const math::Found f = math::FindPresent(g_kit, g_armour, kLastGun);
+    const math::Found f = math::FindPresent(g_kit, g_armour, kLastGun, g_pick.tried && !g_pick.on);
     if (f.gun != math::Gun::Count) {
         Note(true, "%s", math::Def(f.gun).name);
         Select(f.gun);
@@ -222,11 +248,10 @@ void Found() {
         game::GetPos(at);
         game::PlaySound("Player_Extralife", &at, 1.0f);
         Log("present %d of level %d: %s", g_kit.inLevel, g_kit.level, math::Def(f.gun).name);
-    } else if (const math::Gun hidden = math::Hidden(g_kit, kLastGun); hidden != math::Gun::Count) {
+    } else if (const math::Gun hidden = math::Hidden(g_kit, kLastGun); hidden != math::Gun::Count && g_pick.tried && !g_pick.on && g_kit.inLevel < math::kUnlockAt) {
         const int left = math::kUnlockAt - g_kit.inLevel;   // the way to the weapon this level holds
         Note(false, left == 1 ? "A weapon: 1 more present" : "A weapon: %d more presents", left);
-    } else if (f.armour) Note(false, f.ammo ? "Ammo and armour %d" : "Armour %d", f.armour);
-    else if (f.ammo) Note(false, "Ammo");
+    } else if (f.armour) Note(false, "Armour %d", f.armour);
 }
 
 void ResetForLevel() {
@@ -235,6 +260,12 @@ void ResetForLevel() {
     g_hp.clear();
     g_downed.clear();
     g_fall.clear();
+    g_boxes.clear();
+    g_pick = {};
+    g_spray = 0;
+    g_punchUp = g_punchSide = 0.f;
+    g_reloadAt = -1.0;
+    g_zoomWant = 0;
     g_shotHits.clear();
     g_threatCount = 0;
     g_lvl = {};
@@ -248,6 +279,7 @@ void ResetForLevel() {
     g_view.pitch = 0.f;
     g_raise = 0.f;
     for (auto& t : g_tracers) t.age = 10.f;
+    for (auto& m : g_marks) m.age = 100.f;
     if (uint8_t* pl = game::Player()) game::ReadF(pl + game::kPlayerYaw, g_view.yaw);
 }
 
@@ -274,6 +306,36 @@ V3 Eye() {
     game::Vec3 f{};
     game::GetPos(f);
     return { f.x, f.y + math::kEyeHeight, f.z };
+}
+
+// v62: where the weapon really points: the view, lifted and turned by the shots, and wandering a little behind a scope.
+int ZoomNow() { return g_gun == math::Gun::Icicle && g_wantGun == g_gun && g_reloadAt < 0.0 && Now() >= g_scopeDownUntil ? g_zoomWant : 0; }
+float MoveShare() {
+    const float run = std::max(1.f, game::MoveSpeed()) * g_tune.run;
+    return std::min(1.f, math::Len(g_vel) / run);
+}
+math::View Aim() {
+    math::View v = g_view;
+    v.pitch += g_punchUp;
+    v.yaw += g_punchSide;
+    if (ZoomNow() > 0) {
+        const V2 sway = math::Sway(float(Now() - g_scopeAt), g_grounded ? MoveShare() : 1.f, g_time);
+        v.yaw += sway.x * math::kZoom[ZoomNow()] * 2.5f;
+        v.pitch += sway.z * math::kZoom[ZoomNow()] * 2.5f;
+    }
+    v.pitch = std::clamp(v.pitch, -math::kPitchLimit, math::kPitchLimit);
+    v.yaw = math::WrapDeg(v.yaw);
+    return v;
+}
+void StartReload() {
+    if (g_reloadAt >= 0.0 || !math::CanReload(g_kit, g_gun) || g_wantGun != g_gun || g_raise < 0.9f) return;
+    g_reloadAt = Now();
+    g_zoomWant = 0;
+    game::Vec3 at{};
+    game::GetPos(at);
+    audio::music::ArmPitch(2.6f);
+    game::PlaySound("Shoot_01", &at, 0.18f);   // the clip leaves
+    audio::music::DisarmPitch();
 }
 
 // ---- creatures as targets ----
@@ -317,7 +379,9 @@ void Burst(V3 at, int n) {
 }
 
 // A creature takes `damage` at `at`. True: that was its last.
-bool Damage(Target& t, int damage, V3 at, float dist) {
+bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
+    if (head) { damage = int(float(damage) * math::FeelOf(g_gun).head + 0.5f); ++g_heads; }
+    g_lastHitHead = head;
     auto it = g_hp.find(t.elem);
     if (it == g_hp.end()) {
         it = g_hp.emplace(t.elem, enemy::HealthAt(t.role, g_episode, core::PluginMain::Instance().GetConfig().blizzard_level)).first;
@@ -341,7 +405,8 @@ bool Damage(Target& t, int damage, V3 at, float dist) {
         V2 away{ f.from.x - feet.x, f.from.z - feet.z };
         const float l = math::Len(away);
         f.dir = l > 0.05f ? V2{ away.x / l, away.z / l } : V2{ std::sin(g_view.yaw * math::kDeg), std::cos(g_view.yaw * math::kDeg) };
-        f.back = g_knock;
+        f.back = g_knock * (head ? 1.5f : 1.f);
+        f.pop = head;   // v62: a hit in the head lifts it off its feet first
         f.sink = std::clamp((t.radius[0] - 0.12f) * 2.f + 0.5f, 1.0f, 4.f);
         game::ReadF(t.elem + game::kElemSpeed, sp);
         f.speed = sp;
@@ -354,7 +419,10 @@ bool Damage(Target& t, int damage, V3 at, float dist) {
         audio::music::ArmPitch(0.8f);
         game::PlaySound("Jumper_Action", &gat, 1.0f);
         audio::music::DisarmPitch();
-        if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back));
+        if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m%s", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back), head ? ", in the head" : "");
+        // v62: what it leaves: a box of what he is shortest of.
+        if (const math::Dropped d = math::Drop(g_kit, g_rng.Next(), g_rng.Next(), t.role == enemy::Role::Brute); d.kind != math::Ammo::None && g_boxes.size() < 24)
+            g_boxes.push_back({ { f.from.x, f.from.y + 0.45f, f.from.z }, d.kind, d.count, 0.f, false });
         return true;
     }
     Burst(at, damage >= 60 ? 3 : 1);
@@ -387,7 +455,8 @@ void StepFalling(float dt) {
         f.t += dt / kFallTime;
         const float k = std::min(1.f, f.t), out = 1.f - (1.f - k) * (1.f - k);
         if (k < 1.f) {
-            WritePos(f.elem + game::kElemPos, { f.from.x + f.dir.x * f.back * out, f.from.y - f.sink * k * k, f.from.z + f.dir.z * f.back * out });
+            const float lift = f.pop ? 0.7f * std::sin(std::min(1.f, k * 2.f) * 3.14159f) : 0.f;
+            WritePos(f.elem + game::kElemPos, { f.from.x + f.dir.x * f.back * out, f.from.y + lift - f.sink * k * k, f.from.z + f.dir.z * f.back * out });
             ++i;
             continue;
         }
@@ -411,22 +480,31 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
     for (int pass = 0; pass < (def.through ? 8 : 1); ++pass) {
         Target* best = nullptr;
         float bestAt = wall;
+        int bestBall = 0;
         for (Target& t : targets) {
             if (!t.elem) continue;
             for (int k = 0; k < 2; ++k) {
                 if (t.radius[k] <= 0.f) continue;
                 const float d = math::HitBall(from, dir, t.ball[k], t.radius[k]);
-                if (d >= 0.f && d < bestAt) { bestAt = d; best = &t; }
+                if (d >= 0.f && d < bestAt) { bestAt = d; best = &t; bestBall = k; }
             }
         }
         if (!best) break;
         any = true;
         last = bestAt;
-        Damage(*best, def.damage, math::Add(from, math::Mul(dir, bestAt)), bestAt);
+        // v62: the head is its upper ball; of one with a single ball, the top of that.
+        const V3 where = math::Add(from, math::Mul(dir, bestAt));
+        const bool two = best->radius[1] > 0.f && best->ball[1].y > best->ball[0].y + 0.1f;
+        const bool head = def.range > 5.f && (two ? bestBall == 1 : where.y > best->ball[0].y + 0.45f * best->radius[0]);
+        Damage(*best, def.damage, where, bestAt, head);
         best->elem = nullptr;   // one line hits a creature once
     }
     if (!def.through && any) wall = last;
-    if (!any && wall < def.range) Burst(math::Add(from, math::Mul(dir, std::max(0.f, wall - 0.05f))), 1);   // snow off the wall
+    if (!any && wall < def.range) {
+        const V3 met = math::Add(from, math::Mul(dir, std::max(0.f, wall - 0.05f)));
+        Burst(met, 1);   // snow off the wall
+        if (def.range > 5.f) { g_marks[g_markAt] = { met, 0.f }; g_markAt = (g_markAt + 1) % 24; }   // v62: and a mark where it went in
+    }
     AddTracer(tracerFrom, math::Add(from, math::Mul(dir, def.through ? wall : last)));
     return any;
 }
@@ -514,20 +592,20 @@ void FireQueued(void* controller) {
     std::vector<Target> targets;
     Targets(targets);
     const V3 eye = Eye();
+    const math::View aim = Aim();   // v62: where the shots have left it pointing
     float mz[3];
     vm::Muzzle(g_gun, WeaponAnim(), WeaponLook(), mz);
-    const V3 muzzle = math::Add(eye, math::Add(math::Mul(math::Right(g_view), mz[0]), math::Add(math::Mul(math::Up(g_view), mz[1]), math::Mul(math::Ahead(g_view), mz[2]))));
+    const V3 muzzle = math::Add(eye, math::Add(math::Mul(math::Right(aim), mz[0]), math::Add(math::Mul(math::Up(aim), mz[1]), math::Mul(math::Ahead(aim), mz[2]))));
     if (def.flies) {   // it leaves the muzzle and goes its own way from here
         const enemy::Flight fl = enemy::FlightOf(g_gun);
-        V3 v = math::Mul(math::Ahead(g_view), fl.speed);
+        V3 v = math::Mul(math::Ahead(aim), fl.speed);
         v.y += fl.speed * fl.lift;
-        if (g_flying.size() < 12) g_flying.push_back({ math::Add(eye, math::Mul(math::Ahead(g_view), 0.5f)), v, g_gun, 0.f, {} });
+        if (g_flying.size() < 12) g_flying.push_back({ math::Add(eye, math::Mul(math::Ahead(aim), 0.5f)), v, g_gun, 0.f, {} });
         ++g_shots;
         const game::Vec3 from{ eye.x, eye.y, eye.z };
         audio::music::ArmPitch(g_gun == math::Gun::Star ? 0.45f : 0.6f);
         game::PlaySound("Shoot_01", &from, 0.9f);
         audio::music::DisarmPitch();
-        g_view.pitch = std::min(math::kPitchLimit, g_view.pitch + def.kick * 0.35f);
         return;
     }
     const bool melee = g_gun == math::Gun::Sack;
@@ -537,7 +615,7 @@ void FireQueued(void* controller) {
     bool any = false;
     for (int i = 0; i < def.pellets; ++i) {
         std::vector<Target> left = targets;
-        any = FireLine(controller, def, eye, math::Line(g_view, def.spread, g_rng), left, muzzle) || any;
+        any = FireLine(controller, def, eye, math::Line(aim, g_shotSpread, g_rng), left, muzzle) || any;
     }
     ++g_shots;
     // v61: the sack and the icicle always hit hard; the shotgun when half its load or more went into one of them.
@@ -555,7 +633,6 @@ void FireQueued(void* controller) {
     else game::PlaySound("Shoot_01", &at, kLoud[int(g_gun)]);
     audio::music::DisarmPitch();
     if (melee) g_tracers[(g_tracerAt + 15) % 16].age = 10.f;   // no line for a swing
-    g_view.pitch = std::min(math::kPitchLimit, g_view.pitch + def.kick * 0.35f);   // a part of the kick stays in the aim
 }
 
 } // namespace
@@ -611,11 +688,12 @@ void Frame(double dtIn) {
         g_episode = e;
         g_levelNo = l;
         // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
+        g_kit.clips = core::PluginMain::Instance().GetConfig().blizzard_reload;   // v62
         const int given = math::EnterLevel(g_kit, math::LevelIndex(e, l), kLastGun);
+        for (int g = 0; g < int(math::Gun::Count); ++g) if (g_kit.have[g]) math::Load(g_kit, math::Gun(g));   // every level begins with full clips
         const math::Gun hidden = math::Hidden(g_kit, kLastGun);
-        if (hidden != math::Gun::Count) Note(false, "A weapon is hidden here: find %d presents", math::kUnlockAt);
-        Log("level %d-%d (%d of %d): the mode is on (health %d); %d weapons handed over, %s", e, l, g_kit.level, math::kLevels, g_health, given,
-            hidden != math::Gun::Count ? math::Def(hidden).name : "none hidden here");
+        Log("level %d-%d (%d of %d): the mode is on (health %d); %d weapons handed over, %s; reloads %s", e, l, g_kit.level, math::kLevels, g_health, given,
+            hidden != math::Gun::Count ? math::Def(hidden).name : "no weapon here", g_kit.clips ? "on" : "off");
     }
     if (uint8_t* s = game::CharSettings(); s && s != g_settings) {
         float v = 0.5f;
@@ -633,6 +711,9 @@ void Frame(double dtIn) {
         g_vel = {};
         g_view.pitch = 0.f;
         g_protectUntil = Now() + 1.5;
+        g_reloadAt = -1.0;
+        g_zoomWant = 0;
+        g_punchUp = g_punchSide = 0.f;
         for (int a = 1; a < int(math::Ammo::Count); ++a)   // never back with nothing for what he owns
             for (int g = 0; g < int(math::Gun::Count); ++g)
                 if (g_kit.have[g] && int(math::Def(math::Gun(g)).ammo) == a) g_kit.ammo[a] = std::max(g_kit.ammo[a], math::kAmmoWith[a] / 2);
@@ -697,7 +778,77 @@ void Frame(double dtIn) {
     g_turnX = g_turnY = 0.f;
     for (auto& t : g_tracers) t.age += dt;
     for (auto& b : g_blasts) b.age += dt;
+    for (auto& m : g_marks) m.age += dt;
     StepFalling(dt);
+    // v62: the view comes back from the shots by itself; the scope comes up and down smoothly.
+    {
+        const float back = std::exp(-math::kPunchBack * dt);
+        g_punchUp *= back;
+        g_punchSide *= back;
+        if (!alive) { g_zoomWant = 0; g_reloadAt = -1.0; }
+        const float want = math::kZoom[ZoomNow()];
+        g_zoomK += (want - g_zoomK) * std::min(1.f, dt * 16.f);
+        if (std::fabs(g_zoomK - want) < 0.002f) g_zoomK = want;
+        g_kit.clips = core::PluginMain::Instance().GetConfig().blizzard_reload;
+    }
+    // v62: the weapon this level holds lies in the world: at one of its checkpoints, the best guarded one that isn't
+    // the first. Looked for once, when the level's things are there.
+    if (!g_pick.tried && g_lvl.time > 0.3f) {
+        g_pick.tried = true;
+        if (const math::Gun hidden = math::Hidden(g_kit, kLastGun); hidden != math::Gun::Count) {
+            std::vector<math::Spot> spots;
+            std::vector<Target> all;
+            Targets(all);
+            game::ForEachElement([&](const game::Element& e) {
+                if (e.behaviour == game::kBehaviourSavepoint && !(e.flags & 2u) && spots.size() < 32) spots.push_back({ { e.pos.x, e.pos.y, e.pos.z }, 0 });
+                return true;
+            });
+            for (math::Spot& sp : spots)
+                for (const Target& t : all) sp.guards += math::Len(math::Sub(t.ball[0], sp.at)) < 16.f;
+            game::Vec3 feet{};
+            game::GetPos(feet);
+            const int at = math::PickSpot(spots.data(), int(spots.size()), { feet.x, feet.y, feet.z });
+            if (at >= 0) {
+                g_pick.on = true;
+                g_pick.gun = hidden;
+                g_pick.at = { spots[size_t(at)].at.x, spots[size_t(at)].at.y + 1.5f, spots[size_t(at)].at.z };   // over the checkpoint: no ground to look for
+                Note(false, "A weapon lies somewhere here");
+                Log("the %s lies at (%.0f %.0f %.0f), %.0f m from the start, %d creatures around it (%d checkpoints)", math::Def(hidden).name, double(g_pick.at.x),
+                    double(g_pick.at.y), double(g_pick.at.z), double(math::Len(math::Sub(g_pick.at, { feet.x, feet.y, feet.z }))), spots[size_t(at)].guards, int(spots.size()));
+            } else {
+                Note(false, "A weapon is hidden here: find %d presents", math::kUnlockAt);
+                Log("no checkpoint for the %s: it comes with present %d", math::Def(hidden).name, math::kUnlockAt);
+            }
+        }
+    }
+    if (alive) {
+        game::Vec3 feet{};
+        game::GetPos(feet);
+        const auto close = [&](V3 at, float reach) { return std::fabs(at.y - (feet.y + 0.9f)) < 2.6f && std::hypot(at.x - feet.x, at.z - feet.z) < reach; };
+        if (g_pick.on && !g_pick.taken && close(g_pick.at, kTakeFrom)) {
+            g_pick.taken = true;
+            math::Give(g_kit, g_pick.gun);
+            Note(true, "%s", math::Def(g_pick.gun).name);
+            Select(g_pick.gun);
+            game::PlaySound("Player_Extralife", &feet, 1.0f);
+            Log("picked up the %s after %.0f s", math::Def(g_pick.gun).name, double(g_lvl.time));
+        }
+        static constexpr const char* kKind[int(math::Ammo::Count)] = { "", "Pellets", "Shells", "Icicles", "Baubles", "Stars" };
+        for (size_t i = 0; i < g_boxes.size();) {
+            Box& b = g_boxes[i];
+            b.age += dt;
+            const bool take = close(b.at, kTakeFrom) && g_kit.ammo[int(b.kind)] < math::kAmmoMost[int(b.kind)];
+            if (take) {
+                math::AddAmmo(g_kit, b.kind, b.count);
+                Note(false, "%s +%d", kKind[int(b.kind)], b.count);
+                audio::music::ArmPitch(2.0f);
+                game::PlaySound("Jumper_Action", &feet, 0.6f);
+                audio::music::DisarmPitch();
+            }
+            if (take || b.age > kBoxLife) g_boxes.erase(g_boxes.begin() + i);
+            else ++i;
+        }
+    }
     // v61: nothing done for a while, and he looks his weapon over.
     if (!playing || speed > 0.5f || std::fabs(g_swayX) > 0.05f || std::fabs(g_swayY) > 0.05f || Now() - g_shotAt < 1.0 || g_raise < 1.f) g_activeAt = Now();
     // Those about to strike, wherever they are: marked around the crosshair, since in first person half of them are behind him.
@@ -799,9 +950,9 @@ void Input(uint32_t* out) {
         // The view.
         const float sens = cfg.controls_enabled ? cfg.mouse_sensitivity : 1.f, stickSens = cfg.controls_enabled ? cfg.right_stick_sensitivity : 1.f;
         const float invY = cfg.controls_enabled && cfg.invert_camera_y ? -1.f : 1.f;
-        const float perCount = math::kMouseDegrees * sens / g_mouseScale;
-        const float dx = float(g_mouseX) * perCount + rx * math::kStickDegrees * stickSens * dt;
-        const float dy = float(g_mouseY) * perCount * invY - ry * math::kStickDegrees * 0.6f * stickSens * invY * dt;
+        const float perCount = math::kMouseDegrees * sens / g_mouseScale * g_zoomK;   // v62: slower behind the scope, by as much as it shows less
+        const float dx = float(g_mouseX) * perCount + rx * math::kStickDegrees * stickSens * g_zoomK * dt;
+        const float dy = float(g_mouseY) * perCount * invY - ry * math::kStickDegrees * 0.6f * stickSens * invY * g_zoomK * dt;
         g_mouseX = g_mouseY = 0;
         const math::View before = g_view;
         math::Turn(g_view, dx, dy);
@@ -827,18 +978,52 @@ void Input(uint32_t* out) {
             if (g_wheel) { step += g_wheel > 0 ? -1 : 1; g_wheel = 0; }   // up: the one before
             if (step) Select(math::NextGun(g_kit, g_wantGun, step > 0 ? 1 : -1));
         }
+        // v62: the scope (the icicle rifle's): the right mouse button or the left trigger, near, far, down.
+        {
+            const bool aimNow = (focused && g_savedRight > 0) || pad.bLeftTrigger > 60;
+            if (aimNow && !g_aimPrev && g_gun == math::Gun::Icicle && g_wantGun == g_gun && g_reloadAt < 0.0) {
+                const int was = g_zoomWant;
+                g_zoomWant = (g_zoomWant + 1) % math::kZooms;
+                if (was == 0) g_scopeAt = now;
+            }
+            g_aimPrev = aimNow;
+            if (g_gun != math::Gun::Icicle) g_zoomWant = 0;
+        }
+        // The clip: R or X changes it; the change is done when its time is up.
+        {
+            static bool prev = false;
+            const bool ask = (focused && Key('R')) || (pad.wButtons & XINPUT_GAMEPAD_X) != 0;
+            if (ask && !prev) StartReload();
+            prev = ask;
+            if (g_reloadAt >= 0.0 && now - g_reloadAt >= double(math::FeelOf(g_gun).reload)) {
+                math::Load(g_kit, g_gun);
+                g_reloadAt = -1.0;
+                g_nextShot = std::max(g_nextShot, now + 0.08);
+            }
+        }
         // The trigger.
         const bool fire = g_fireHeld || pad.bRightTrigger > 60;
         const math::GunDef& def = math::Def(g_gun);
-        if (fire && (def.automatic || !g_firePrev) && now >= g_nextShot && g_wantGun == g_gun && g_raise > 0.9f) {
-            if (math::Ready(g_kit, g_gun)) {
-                if (def.ammo != math::Ammo::None) g_kit.ammo[int(def.ammo)] -= def.perShot;
+        if (fire && (def.automatic || !g_firePrev) && now >= g_nextShot && g_wantGun == g_gun && g_raise > 0.9f && g_reloadAt < 0.0) {
+            const bool scoped = ZoomNow() > 0;
+            if (math::Spend(g_kit, g_gun)) {
+                // The spray: how many shots it already has says how wide this one falls and where it throws the view.
+                const int spray = math::SprayAfter(g_spray, float(now - g_shotAt));
+                g_shotSpread = math::Spread(g_gun, MoveShare(), !g_grounded, spray, scoped);
+                const math::Punch punch = math::Recoil(g_gun, spray);
+                g_punchUp = std::min(math::kPunchMost, g_punchUp + punch.up);
+                g_punchSide = std::clamp(g_punchSide + punch.side, -math::kPunchMost * 0.5f, math::kPunchMost * 0.5f);
+                g_spray = spray + 1;
                 g_nextShot = now + def.interval;
                 g_shotAt = now;
                 ++g_kicks;
                 ++g_shotsQueued;
-                if (!math::Ready(g_kit, g_gun)) Select(math::BestGun(g_kit));   // that was the last one
-            }
+                if (scoped) g_scopeDownUntil = now + 0.95;   // the bolt is worked: the scope comes down for it
+                if (!math::CanFire(g_kit, g_gun)) {
+                    if (math::CanReload(g_kit, g_gun)) { if (!scoped) StartReload(); }   // empty: changed by itself
+                    else if (!math::Ready(g_kit, g_gun)) Select(math::BestGun(g_kit));   // that was the last one
+                }
+            } else if (math::CanReload(g_kit, g_gun)) StartReload();
         }
         g_firePrev = fire;
     }
@@ -877,6 +1062,7 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
     const bool hops = core::PluginMain::Instance().GetConfig().blizzard_hop;
     const bool hop = hops && g_jumpHeld && g_groundTime < 0.1f;
     math::Tune tune = g_tune;
+    tune.run *= math::FeelOf(g_gun).weight * (ZoomNow() > 0 ? 0.6f : 1.f);   // v62: a touch slower with the heavy ones; a walk behind the scope
     if (!hops) tune.most = tune.run;   // no more than a run, however he turns in the air
     math::Step(g_vel, alive ? g_wish : V2{}, grounded, hop, run, tune, dt);
     d[0] = g_vel.x * dt;
@@ -886,6 +1072,21 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
     if (game::GetPos(feet) && !game::ray::Usable()) game::ray::Confirm(controller, feet.x, feet.y, feet.z, grounded);
     if (alive) FireQueued(controller);
     else g_shotsQueued = 0;
+    // v62: can he see what lies in the world? (Drawn over the picture, so it must not show through walls.)
+    if (game::ray::Usable()) {
+        const V3 eye = Eye();
+        const auto sees = [&](V3 at) {
+            const V3 to = math::Sub(at, eye);
+            const float len = math::Len(to);
+            if (len > 90.f) return false;
+            if (len < 1.f) return true;
+            const V3 dir = math::Mul(to, 1.f / len);
+            game::ray::Hit hit;
+            return game::ray::Cast(controller, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, len - 0.4f, hit) != 1;
+        };
+        if (g_pick.on && !g_pick.taken) g_pick.seen = sees(g_pick.at);
+        if (!g_boxes.empty()) { Box& b = g_boxes[g_boxLook++ % g_boxes.size()]; b.seen = sees(b.at); }
+    }
     StepFlying(controller, dt);
 }
 
@@ -932,7 +1133,7 @@ void Camera(uint8_t* cam) {
     if (sinceLand >= 0.f && sinceLand < 0.25f) eye.y -= 0.06f * std::sin(sinceLand / 0.25f * 3.14159f);   // the knees give
     // v61: a hit taken throws the view (down, and away from where it came from); the sack meeting something jolts it; and
     // without health he goes down on his back: the eye sinks to the snow and the view tips up to the sky.
-    math::View look = g_view;
+    math::View look = Aim();   // v62: the shots lift it, the scope lets it wander
     if (const float since = float(now - g_hurtAt); since >= 0.f && since < 0.32f) {
         const float k = std::sin(since / 0.32f * 3.14159f) * (1.f - since / 0.32f);
         const float side = math::WrapDeg(g_hurtYaw - g_view.yaw) >= 0.f ? -1.f : 1.f;
@@ -949,6 +1150,8 @@ void Camera(uint8_t* cam) {
     }
     look.pitch = std::clamp(look.pitch, -math::kPitchLimit, math::kPitchLimit);
     const V3 at = math::Add(eye, math::Mul(math::Ahead(look), 10.f));
+    g_camEye = eye;
+    g_camView = look;
     const float e[3] = { eye.x, eye.y, eye.z }, t[3] = { at.x, at.y, at.z };
     CallLookAt(cam + 0x20, e, t);
 }
@@ -1024,7 +1227,8 @@ Hud GetHud() {
         h.threats = 2;
         h.threat[0] = { 70.f, 3.f, false };
         h.threat[1] = { -150.f, 6.f, true };
-        h.weaponIn = 7;
+        h.clip = 21; h.ammo = 96; h.spread = 1.8f; h.fov = 70.f; h.head = true;
+        if (std::getenv("SCIT_SCOPE")) { h.scope = 1.f; h.spread = 0.f; h.fov = 30.f; }
         return h;
     }
     h.show = Active() && !menu::IsOpen() && !Finished();
@@ -1062,7 +1266,17 @@ Hud GetHud() {
         h.hurtFrom = math::WrapDeg(g_hurtYaw - g_view.yaw);
     }
     const math::Gun hidden = math::Hidden(g_kit, kLastGun);
-    h.weaponIn = hidden != math::Gun::Count ? std::max(0, math::kUnlockAt - g_kit.inLevel) : 0;
+    h.weaponIn = hidden != math::Gun::Count && g_pick.tried && !g_pick.on ? std::max(0, math::kUnlockAt - g_kit.inLevel) : 0;
+    // v62
+    for (const Hud::Mark& m : g_marks)
+        if (m.age < kMarkLife && math::Len(math::Sub(m.at, g_camEye)) < 45.f) h.mark[h.marks++] = m;
+    if (math::Clipped(g_kit, g_gun)) { h.clip = g_kit.clip[int(g_gun)]; h.ammo = math::Stored(g_kit, g_gun); }
+    h.reload = g_reloadAt >= 0.0 ? std::clamp(float((now - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 1.f) : -1.f;
+    h.spread = g_gun == math::Gun::Sack || math::Def(g_gun).flies ? 0.f
+               : math::Spread(g_gun, MoveShare(), !g_grounded, math::SprayAfter(g_spray, float(now - g_shotAt)), ZoomNow() > 0);
+    h.fov = Fov(core::PluginMain::Instance().GetConfig().blizzard_fov) * 0.5f;
+    h.scope = std::clamp((0.75f - g_zoomK) / 0.25f, 0.f, 1.f);
+    h.head = g_lastHitHead;
     return h;
 }
 
@@ -1091,6 +1305,7 @@ vm::Anim WeaponAnim() {
     a.hurt = std::clamp(1.f - float(Now() - g_hurtAt) / 0.35f, 0.f, 1.f);
     a.dry = float(std::min(10.0, Now() - g_dryAt));
     a.struck = g_struck;
+    a.reload = g_reloadAt >= 0.0 ? std::clamp(float((Now() - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 0.999f) : -1.f;
     return a;
 }
 vm::Look WeaponLook() {
@@ -1100,6 +1315,26 @@ vm::Look WeaponLook() {
     l.bobScale = cfg.blizzard_bob ? 1.f : 0.f;
     return l;
 }
-bool WeaponShown() { return core::PluginMain::Instance().GetConfig().blizzard_weapon != 2; }
+bool WeaponShown() { return core::PluginMain::Instance().GetConfig().blizzard_weapon != 2 && g_zoomK > 0.75f; }   // v62: not behind the scope
+float Fov(float base) {
+    if (!Active() || g_zoomK >= 0.999f) return base;
+    return 4.f * std::atan(std::tan(base * 0.25f * math::kDeg) * g_zoomK) / math::kDeg;
+}
+int Items(Item* out, int most) {
+    int n = 0;
+    if (!Active() || Finished()) return 0;
+    const V3 r = math::Right(g_camView), u = math::Up(g_camView), a = math::Ahead(g_camView);
+    const auto put = [&](V3 at, math::Gun gun, math::Ammo kind, float age) {
+        if (n >= most) return;
+        const V3 d = math::Sub(at, g_camEye);
+        const float z = math::Dot(d, a);
+        if (z < 0.3f || z > 90.f) return;
+        out[n++] = { { math::Dot(d, r), math::Dot(d, u), z }, gun, kind, age, g_camView.yaw, g_camView.pitch };
+    };
+    if (g_pick.on && !g_pick.taken && g_pick.seen) put(g_pick.at, g_pick.gun, math::Ammo::None, g_time);
+    for (const Box& b : g_boxes)
+        if (b.seen && (b.age < kBoxLife - 5.f || std::fmod(b.age, 0.4f) < 0.25f)) put(b.at, math::Gun::Count, b.kind, b.age);   // it blinks before it goes
+    return n;
+}
 
 } // namespace scit::shooter

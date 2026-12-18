@@ -3652,14 +3652,121 @@ static int TestShooter() {
         sm::EnterLevel(full, sm::kLevels);
         for (int a = 1; a < int(sm::Ammo::Count); ++a) full.ammo[a] = 0;
         for (int i = 0; i < 100; ++i) sm::FindPresent(full, a2);
-        CHECK(full.ammo[int(sm::Ammo::Pellets)] == 200 && full.ammo[int(sm::Ammo::Shells)] == 20 && full.ammo[int(sm::Ammo::Icicles)] == 10);
-        CHECK(full.ammo[int(sm::Ammo::Baubles)] == 8 && full.ammo[int(sm::Ammo::Stars)] == 3);
+        // (v62: the presents give a little; most comes from the creatures.)
+        CHECK(full.ammo[int(sm::Ammo::Pellets)] == 100 && full.ammo[int(sm::Ammo::Shells)] == 12 && full.ammo[int(sm::Ammo::Icicles)] == 6);
+        CHECK(full.ammo[int(sm::Ammo::Baubles)] == 5 && full.ammo[int(sm::Ammo::Stars)] == 2);
         for (int i = 0; i < 400; ++i) sm::FindPresent(full, a2);
         for (int a = 1; a < int(sm::Ammo::Count); ++a) CHECK(full.ammo[a] == sm::kAmmoMost[a]);
         CHECK(a2 == sm::kArmourMost);
         // A step of the mod that has only the first weapons built hands out no later one.
         sm::Kit early;
         CHECK(sm::EnterLevel(early, sm::kLevels, int(sm::Gun::Shotgun)) == 3 && early.have[int(sm::Gun::Shotgun)] && early.have[int(sm::Gun::Rifle)] && !early.have[int(sm::Gun::Icicle)]);
+    }
+    // v62: how the weapons handle.
+    {
+        namespace en = scit::shooter::enemy;
+        // Clips: a shot comes out of the clip, the clip is filled from the store, and without the setting it is as before.
+        sm::Kit k;
+        k.clips = true;
+        sm::EnterLevel(k, 8);                                   // SMG, shotgun, rifle
+        for (int g = 0; g < int(sm::Gun::Count); ++g) if (k.have[g]) sm::Load(k, sm::Gun(g));
+        CHECK(k.clip[int(sm::Gun::Pistol)] == sm::FeelOf(sm::Gun::Pistol).clip && sm::Stored(k, sm::Gun::Pistol) < 0);
+        const int pellets = k.ammo[int(sm::Ammo::Pellets)];
+        CHECK(k.clip[int(sm::Gun::Smg)] == 30 && pellets == 2 * sm::kAmmoWith[int(sm::Ammo::Pellets)] - 30 - 2 * 25 && k.clip[int(sm::Gun::Rifle)] == 25);   // each came with its ammo, and loaded
+        for (int i = 0; i < 30; ++i) CHECK(sm::Spend(k, sm::Gun::Smg));
+        CHECK(!sm::Spend(k, sm::Gun::Smg) && !sm::CanFire(k, sm::Gun::Smg) && k.ammo[int(sm::Ammo::Pellets)] == pellets);   // the store is untouched by shots
+        CHECK(sm::CanReload(k, sm::Gun::Smg) && sm::Ready(k, sm::Gun::Smg));
+        k.ammo[int(sm::Ammo::Pellets)] = 7;
+        CHECK(sm::Load(k, sm::Gun::Smg) == 7 && k.clip[int(sm::Gun::Smg)] == 7 && k.ammo[int(sm::Ammo::Pellets)] == 0 && !sm::CanReload(k, sm::Gun::Smg));
+        k.ammo[int(sm::Ammo::Pellets)] = 5;
+        k.clip[int(sm::Gun::Rifle)] = 0;
+        CHECK(sm::Load(k, sm::Gun::Rifle) == 2 && k.ammo[int(sm::Ammo::Pellets)] == 1);                                       // two pellets a shot
+        for (int i = 0; i < 12; ++i) CHECK(sm::Spend(k, sm::Gun::Pistol));
+        CHECK(!sm::CanFire(k, sm::Gun::Pistol) && sm::Load(k, sm::Gun::Pistol) == 12);                                        // its store never ends
+        CHECK(!sm::Clipped(k, sm::Gun::Sack) && sm::Spend(k, sm::Gun::Sack) && !sm::CanReload(k, sm::Gun::Sack));
+        sm::Kit plain;
+        sm::EnterLevel(plain, 3);
+        const int before = plain.ammo[int(sm::Ammo::Pellets)];
+        CHECK(!sm::Clipped(plain, sm::Gun::Smg) && sm::Spend(plain, sm::Gun::Smg) && plain.ammo[int(sm::Ammo::Pellets)] == before - 1 && !sm::CanReload(plain, sm::Gun::Smg));
+        for (int g = 0; g < int(sm::Gun::Count); ++g) {
+            const sm::Feel& f = sm::FeelOf(sm::Gun(g));
+            CHECK(f.weight <= 1.f && f.weight >= 0.95f && f.head >= 1.f);                     // "just a tad slow"
+            if (g > int(sm::Gun::Sack)) CHECK(f.clip >= 1 && f.reload > 1.f && f.reload < 3.5f);
+            if (g > 0) CHECK(f.weight <= sm::FeelOf(sm::Gun(g - 1)).weight);
+        }
+        // Aim: the first shot standing is the most exact there is, the run and the air open it, and so does a spray.
+        for (sm::Gun g : { sm::Gun::Pistol, sm::Gun::Smg, sm::Gun::Rifle }) {
+            const float still = sm::Spread(g, 0.f, false, 0, false);
+            CHECK(still == sm::Def(g).spread && sm::Spread(g, 1.f, false, 0, false) > still && sm::Spread(g, 1.f, true, 0, false) > sm::Spread(g, 1.f, false, 0, false));
+            CHECK(sm::Spread(g, 0.f, false, 6, false) > still && sm::Spread(g, 0.f, false, 500, false) <= still + sm::FeelOf(g).sprayMost + 1e-4f);
+        }
+        // The rifle is the exact one standing and the worst on the run; the SMG the other way round.
+        CHECK(sm::Spread(sm::Gun::Rifle, 0.f, false, 0, false) < sm::Spread(sm::Gun::Smg, 0.f, false, 0, false));
+        CHECK(sm::Spread(sm::Gun::Rifle, 1.f, false, 0, false) > sm::Spread(sm::Gun::Smg, 1.f, false, 0, false));
+        // The icicle rifle: exact only behind its scope and standing.
+        CHECK(sm::Spread(sm::Gun::Icicle, 0.f, false, 0, true) == 0.f && sm::Spread(sm::Gun::Icicle, 0.f, false, 0, false) >= sm::kHipSpread);
+        CHECK(sm::Spread(sm::Gun::Icicle, 1.f, false, 0, true) > 3.f);
+        // A spray is the same spray for a moment after the last shot, then it is forgotten shot by shot.
+        CHECK(sm::SprayAfter(8, 0.1f) == 8 && sm::SprayAfter(8, sm::kSprayHold + 0.01f) == 7 && sm::SprayAfter(8, 2.f) == 0 && sm::SprayAfter(0, 0.f) == 0);
+        // The pattern: the same every time, little and straight at first, then it climbs and goes to both sides.
+        float up = 0.f, left = 0.f, right = 0.f;
+        for (int i = 0; i < 25; ++i) {
+            const sm::Punch a = sm::Recoil(sm::Gun::Rifle, i), b = sm::Recoil(sm::Gun::Rifle, i);
+            CHECK(a.up == b.up && a.side == b.side && a.up > 0.f);
+            if (i < 2) CHECK(a.side == 0.f && a.up < sm::FeelOf(sm::Gun::Rifle).up);
+            up += a.up; left = std::min(left, a.side); right = std::max(right, a.side);
+        }
+        CHECK(up > sm::kPunchMost && left < -0.3f && right > 0.3f);
+        CHECK(sm::Recoil(sm::Gun::Smg, 10).up < sm::Recoil(sm::Gun::Rifle, 10).up);
+        // The scope: two steps, each a smaller share of the view; the game's number for it shrinks with it.
+        CHECK(sm::kZoom[0] == 1.f && sm::kZoom[1] < 0.5f && sm::kZoom[2] < sm::kZoom[1]);
+        CHECK(std::fabs(sm::ZoomFov(140.f, 0) - 140.f) < 1e-3f && sm::ZoomFov(140.f, 1) < 70.f && sm::ZoomFov(140.f, 2) < sm::ZoomFov(140.f, 1) && sm::ZoomFov(140.f, 2) > 8.f);
+        // It wanders most when it has just come up, and on the move; standing a second later it is nearly still.
+        const auto reach = [](float since, float move) { float m = 0.f; for (float t = 0.f; t < 12.f; t += 0.05f) m = std::max(m, sm::Len(sm::Sway(since, move, t))); return m; };
+        CHECK(reach(0.f, 0.f) > 1.f && reach(1.5f, 0.f) < 0.25f && reach(1.5f, 1.f) > 1.2f);
+        // Head shots: double for the aimed weapons, so the rifle needs half the shots.
+        CHECK(sm::FeelOf(sm::Gun::Rifle).head == 2.f && sm::FeelOf(sm::Gun::Sack).head == 1.f && sm::FeelOf(sm::Gun::Star).head == 1.f);
+        // What a creature leaves: about every second one a box, a brute always and double; of what he is shortest of, never
+        // of what he has no weapon for, and nothing when he is full.
+        sm::Kit d;
+        sm::EnterLevel(d, 5);                                   // SMG and shotgun
+        d.ammo[int(sm::Ammo::Pellets)] = 150; d.ammo[int(sm::Ammo::Shells)] = 2;
+        CHECK(sm::Drop(d, 0.9f, 0.f, false).kind == sm::Ammo::None && sm::Drop(d, 0.1f, 0.f, false).kind == sm::Ammo::Shells);
+        CHECK(sm::Drop(d, 0.9f, 0.f, true).count == 2 * sm::Drop(d, 0.1f, 0.f, false).count);
+        d.ammo[int(sm::Ammo::Shells)] = sm::kAmmoMost[int(sm::Ammo::Shells)];
+        CHECK(sm::Drop(d, 0.1f, 0.f, false).kind == sm::Ammo::Pellets);
+        d.ammo[int(sm::Ammo::Pellets)] = sm::kAmmoMost[int(sm::Ammo::Pellets)];
+        CHECK(sm::Drop(d, 0.1f, 0.f, true).kind == sm::Ammo::None);
+        sm::Kit none;
+        CHECK(sm::Drop(none, 0.f, 0.f, true).kind == sm::Ammo::None);                // only the sack and the pistol: nothing to fill
+        for (float pick = 0.f; pick <= 1.f; pick += 0.1f) { const sm::Ammo a = sm::Drop(d, 0.f, pick, true).kind; CHECK(a == sm::Ammo::None); }
+        // Where the weapon lies: not at the first checkpoint, at the best guarded one, of equals the further.
+        const sm::Spot spots[4] = { { { 5, 0, 0 }, 9 }, { { 40, 0, 0 }, 2 }, { { 80, 0, 0 }, 4 }, { { 120, 0, 0 }, 4 } };
+        CHECK(sm::PickSpot(spots, 4, { 0, 0, 0 }) == 3 && sm::PickSpot(spots, 3, { 0, 0, 0 }) == 2 && sm::PickSpot(spots, 1, { 0, 0, 0 }) == 0 && sm::PickSpot(spots, 0, { 0, 0, 0 }) == -1);
+        // The weapon no longer comes with a present where it lies in the world.
+        sm::Kit w;
+        int arm = 0;
+        sm::EnterLevel(w, 2);
+        for (int i = 0; i < 100; ++i) CHECK(sm::FindPresent(w, arm, int(sm::Gun::Count) - 1, false).gun == sm::Gun::Count);
+        CHECK(!w.have[int(sm::Gun::Smg)] && sm::Hidden(w) == sm::Gun::Smg);
+        sm::Give(w, sm::Gun::Smg);
+        CHECK(w.have[int(sm::Gun::Smg)] && sm::Hidden(w) == sm::Gun::Count);
+        // The creatures' jobs: a rusher never throws, a leaper leaps further and sooner and never charges, a brute is slow,
+        // stays on its floor and charges from far. They take turns and come round his sides, and don't give up at once.
+        namespace br = scit::gameplay::brain;
+        br::Rules base;
+        en::Rules(base, 6.f, 1);
+        base.toss = base.jump = true;
+        base.rush = 1;
+        br::Rules alone = base;
+        CHECK(alone.attackers == br::Rules().attackers && alone.flank == 0.f && alone.commit == 0.f);   // Long Night's: as it was
+        en::Squad(base, 1);
+        CHECK(base.attackers == 3 && base.flank > 2.f && base.commit >= 4.f);
+        br::Rules r = base, l = base, b = base;
+        en::RoleRules(en::Role::Rusher, r); en::RoleRules(en::Role::Leaper, l); en::RoleRules(en::Role::Brute, b);
+        CHECK(!r.toss && r.tossNear == 0.f && r.jump && r.rush == base.rush);
+        CHECK(!l.toss && l.jump && l.rush == 0 && l.leapFar > base.leapFar && l.leapRest < base.leapRest && l.lungeLen > base.lungeLen);
+        CHECK(!b.toss && !b.jump && b.rush >= 2 && b.Chase(2.f) < r.Chase(2.f) * 0.7f && b.rushFrom > base.rushFrom);
     }
     // v61: the new motions. Every weapon takes its own time to come up, the heavy ones longest; all the way up, looked
     // over, knocked by a hit, shaken by an empty click or (the sack) stopped on what it met, it is still in the picture.

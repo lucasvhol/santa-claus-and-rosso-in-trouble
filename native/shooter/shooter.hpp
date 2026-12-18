@@ -69,6 +69,16 @@ struct Hud {
     Threat threat[4];
     float hurtFrom = 0.f;     // where the last hit came from, the same way
     int weaponIn = 0;         // presents still to find for the weapon this level hides (0: none, or found)
+    // v62
+    struct Mark { math::V3 at; float age; };   // where a shot met snow or a wall
+    int marks = 0;
+    Mark mark[24];
+    int clip = -1;            // shots in the clip; -1: this weapon has none (then `ammo` is all there is)
+    float reload = -1.f;      // 0 .. 1 through a change of the clip; -1: none
+    float spread = 0.f;       // degrees, half the cone the next shot falls in: the crosshair opens with it
+    float fov = 70.f;         // degrees from top to bottom right now
+    float scope = 0.f;        // 0 .. 1: the scope's picture
+    bool head = false;        // the last hit was in the head
     char note[48] = {};       // what was just found
     float noteAge = 10.f;
     bool noteBig = false;     // a new weapon
@@ -87,6 +97,11 @@ Summary GetSummary();
 // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=blizzard<weapon 0..7> shows a sample HUD and the weapon,
 // blizzardend the summary. 0: no preview.
 int Preview();
+// v62: the view's angle with the scope up (`base` and the result as the game counts it).
+float Fov(float base);
+// v62: what lies in the world and can be seen: the level's weapon and boxes of ammo, in view space (x right, y up, z ahead).
+struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; };   // gun == Count: a box of `kind`
+int Items(Item* out, int most);
 vm::Anim WeaponAnim();
 vm::Look WeaponLook();
 bool WeaponShown();

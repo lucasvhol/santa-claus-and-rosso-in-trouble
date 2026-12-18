@@ -24,6 +24,34 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v62: Blizzard: weapons found in the world, gunplay, the scope, creatures with a job each
+
+- **Weapons lie in the world**: the weapon a level holds (levels 2, 4, 7, 10, 13, 17 as before) turns slowly over one of the level's
+  checkpoints, the best guarded one that is not the first. Walk into it to take it. The "twelfth present" rule and its countdown are gone
+  (kept only for a level without a checkpoint). One left behind is yours in the next level.
+- **Ammo from the creatures**: about every second one shot leaves a box of what you are shortest of (a brute always, and double); walk over
+  it within 45 s. Presents give a little on top and armour as before.
+- **Gunplay** in the manner of the tactical shooters:
+  - *Reloads* (Mod Options > Blizzard > Reloads, on by default): every weapon has a clip, R or X changes it, an empty one is changed by
+    itself; each change has its own length and motion. Off: one store per weapon, as before.
+  - The first shot standing goes where it is aimed; the run and the air open the cone, and so does a held spray. The crosshair's bars
+    stand as wide as the next shot may fall.
+  - A spray lifts and turns the view in a pattern that is the same every time, and the view comes back down by itself.
+  - A hit in the head counts double (1.5 for the shotgun), with its own mark on the crosshair; a creature killed that way is lifted off
+    its feet first.
+  - The heavy weapons are a touch slower to run with (5 % at most, the star cannon).
+- **The Icicle Rifle's scope**: right mouse button or left trigger, near, far, down. The view narrows, the mouse slows by as much, the
+  weapon leaves the picture for a round window with a fine cross. Exact only scoped and standing; the aim wanders when the scope has just
+  come up and on the move; a shot from the hip goes wide; the scope comes down while the bolt is worked. Its model has a real scope now.
+- **Creatures with a job each**: rushers (trolls, hedgehogs) run and strike and no longer throw; leapers (little yetis, penguins) jump
+  further and sooner and never charge; brutes (the big troll, polar bears) walk slowly, stay on their floor and charge from far. Two to
+  four attack at once by difficulty and the others come round to your sides; one that has left its path stays after you for at least
+  six seconds; a sound when one first sees you.
+- Small things: the flash lights the weapon and the hands, shots leave marks on snow and walls for a few seconds.
+- Not done of the plan: a hand that leaves the weapon in a reload, cases that land on the ground, guards placed at a weapon (the place
+  is chosen by the creatures already there).
+- Developer: `scit_shooter_view <out.bmp> <weapon> reload`; `SCIT_SCOPE=1` with `SCIT_UI_PREVIEW=blizzard5` shows the scope.
+
 ### v61: Blizzard: weapons in their time, balance, animations
 
 - **Weapons come with the levels**, not with a count of presents (the first play had five of the eight within a minute; a level holds a

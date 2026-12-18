@@ -679,14 +679,29 @@ Model MakeIcicle() {
     ice.Bar(0.f, 0.036f, 0.760f, 0.800f, 0.0035f, 0.0002f, kFrost, 8, false, false);
     for (int i = 0; i < 3; ++i) frost.Ring(0.f, 0.036f, 0.330f + 0.130f * float(i), 0.0125f - 0.003f * float(i), 0.0030f, kFrost, 12, 6);
     met.Bar(0.f, 0.036f, 0.186f, 0.200f, 0.0172f, 0.0172f, kGun, 14);                          // the iron collar that holds it
-    // The scope: an iron tube with a lens of ice at each end.
-    met.Bar(0.f, 0.078f, -0.030f, 0.150f, 0.0125f, 0.0125f, kGunDark, 14);
-    met.Bar(0.f, 0.078f, 0.140f, 0.160f, 0.0185f, 0.0185f, kGun, 14);
-    met.Bar(0.f, 0.078f, -0.040f, -0.028f, 0.0160f, 0.0160f, kGun, 14);
-    ice.Ball(0.f, 0.078f, 0.160f, 0.0165f, 0.0165f, 0.0060f, kIce, 12, 6);
-    ice.Ball(0.f, 0.078f, -0.040f, 0.0140f, 0.0140f, 0.0050f, kFrost, 12, 6);
-    met.RBox(0.f, 0.062f, 0.010f, 0.0040f, 0.0060f, 0.0060f, 0.0015f, kSteel, 0.03f);
-    met.RBox(0.f, 0.062f, 0.110f, 0.0040f, 0.0060f, 0.0060f, 0.0015f, kSteel, 0.03f);
+    // The scope. v62: a real one: a long worn tube that widens to a bell at the front and to the eyepiece at the back,
+    // two turrets on its middle, held by two rings with their screws, and a lens of ice in each end with a point of
+    // light on the front one.
+    constexpr float sy = 0.082f;
+    met.Bar(0.f, sy, -0.050f, 0.170f, 0.0118f, 0.0118f, kGunDark, 16);                         // the tube
+    met.Bar(0.f, sy, 0.170f, 0.205f, 0.0118f, 0.0205f, kGunDark, 16, false, false);            // widening to the bell
+    met.Bar(0.f, sy, 0.205f, 0.250f, 0.0205f, 0.0205f, kBluedDark, 16);
+    met.Bar(0.f, sy, 0.246f, 0.252f, 0.0218f, 0.0218f, kGun, 16);                              // its worn rim
+    met.Bar(0.f, sy, -0.078f, -0.050f, 0.0165f, 0.0125f, kGunDark, 16, true, false);           // the eyepiece
+    met.Bar(0.f, sy, -0.084f, -0.076f, 0.0178f, 0.0178f, kGun, 16);
+    ice.Ball(0.f, sy, 0.249f, 0.0190f, 0.0190f, 0.0050f, kIceDeep, 14, 6);                     // the front lens, deep blue
+    ice.Ball(0.006f, sy + 0.007f, 0.2535f, 0.0040f, 0.0040f, 0.0012f, 0xFFF2FAFF, 8, 4);       // ... and the light in it
+    ice.Ball(0.f, sy, -0.083f, 0.0150f, 0.0150f, 0.0040f, kFrost, 12, 6);
+    met.Bar(0.f, sy + 0.012f, 0.052f, 0.068f, 0.0062f, 0.0062f, kGun, 10);                     // the turret on top (lying along z: a knob)
+    met.RBox(0.f, sy + 0.017f, 0.060f, 0.0058f, 0.0060f, 0.0058f, 0.0020f, kGunDark, 0.03f);
+    met.RBox(0.016f, sy, 0.060f, 0.0060f, 0.0058f, 0.0058f, 0.0020f, kGunDark, 0.03f);         // ... and the one on its side
+    for (float rz : { 0.000f, 0.120f }) {                                                      // the rings and their feet
+        met.Bar(0.f, sy, rz - 0.007f, rz + 0.007f, 0.0142f, 0.0142f, kSteel, 14);
+        met.RBox(0.f, 0.064f, rz, 0.0060f, 0.0070f, 0.0070f, 0.0015f, kGun, 0.03f);
+        met.Ball(0.0140f, sy + 0.004f, rz, 0.0022f, 0.0022f, 0.0022f, kGold, 6, 4);
+    }
+    met.RBox(0.f, 0.0555f, 0.060f, 0.0075f, 0.0022f, 0.075f, 0.0010f, kGunDark, 0.03f);        // the rail they stand on
+    met.RBox(0.f, 0.046f, -0.105f, 0.0120f, 0.0070f, 0.040f, 0.0050f, kBluedDark);             // a rest for his cheek on the stock
     Stock(mo, 0.026f, -0.070f, 0.160f, kDarkWood);
     Guard(mo, 0.050f, kGun);
     Grip(mo, lean, kDarkWood, kWood, kGun);
@@ -942,6 +957,12 @@ constexpr DrawStyle kDraw[int(math::Gun::Count)] = {
 };
 // The shotgun's pump on the way up: back and home in the last part of it.
 float DrawWork(math::Gun g, const Anim& a) {
+    if (a.reload >= 0.f && a.reload < 1.f && (g == math::Gun::Shotgun || g == math::Gun::Icicle)) {   // v62: and after a new clip
+        const float t = (a.reload - 0.76f) / 0.22f;
+        if (t <= 0.f || t >= 1.f) return 0.f;
+        const float way = t < 0.45f ? t / 0.45f : 1.f - (t - 0.45f) / 0.55f;
+        return way * way * (3.f - 2.f * way);
+    }
     if (g != math::Gun::Shotgun) return 0.f;
     const float t = (Clamp01(a.raise) - 0.50f) / 0.46f;
     if (t <= 0.f || t >= 1.f) return 0.f;
@@ -991,6 +1012,23 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
                 - inspect * 16.f + hurtK * 6.f;
     float roll = a.swayX * 3.f + std::sin(a.bob) * 1.2f * amount + twist * kick * (1.5f + mo.lift * 0.30f) + shake * 1.2f + lowered * ds.roll + coming * ds.overRoll
                  + work * (g == math::Gun::Icicle ? 9.f : 5.f) + drift * 0.35f + inspect * 38.f + hurtK * 14.f + dry * 3.f;
+    if (a.reload >= 0.f && a.reload < 1.f && g != math::Gun::Sack) {
+        // v62: the clip is changed. The weapon comes down and is turned on its side, the left hand works at it (a jerk as
+        // the old one leaves and a push as the new one goes home), and it comes back up. The long ones tip their mouths
+        // up instead of down; the launcher and the cannon are broken open, further and slower.
+        const float t = a.reload;
+        const float in = Clamp01(t / 0.22f), outK = Clamp01((1.f - t) / 0.24f);
+        const float down = std::min(in * in * (3.f - 2.f * in), outK * outK * (3.f - 2.f * outK));
+        const float jerk = std::exp(-(t - 0.36f) * (t - 0.36f) / 0.0018f), push = std::exp(-(t - 0.66f) * (t - 0.66f) / 0.0014f);
+        const bool longOne = g == math::Gun::Rifle || g == math::Gun::Icicle || g == math::Gun::Shotgun;
+        const bool heavy = g == math::Gun::Bauble || g == math::Gun::Star;
+        y += -0.075f * down - 0.012f * jerk + 0.016f * push;
+        x += -0.035f * down;
+        z += -0.02f * down;
+        pitch += (longOne ? 16.f : heavy ? -30.f : -14.f) * down - 4.f * jerk + 5.f * push;
+        roll += (heavy ? -22.f : 42.f) * down + 6.f * jerk - 5.f * push;
+        yaw += (longOne ? -16.f : -8.f) * down;
+    }
     if (g == math::Gun::Sack) {
         // The swing: wound up, then across in front of him, and back to rest. v61: three swings in turn (down from the
         // right shoulder, flat from right to left, up from below), and one that meets something stops there for a moment
@@ -1034,7 +1072,7 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
         return Mul(Move(0.f, 0.042f, 0.452f), RotZ(spin));
     }
     if (g == math::Gun::Icicle && part == kSlide) {    // the bolt: lifted, pulled back and pushed home after the shot
-        const float way = Work(g, a);
+        const float way = std::max(Work(g, a), DrawWork(g, a));
         return Mul(Move(0.f, 0.f, 0.030f - 0.060f * way), RotZ(-35.f * std::min(1.f, way * 4.f)));
     }
     if (part == kSlide) {
@@ -1192,6 +1230,95 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
         }
         if (out.ix.size() > first) out.batches.push_back({ glow ? int(paint::kPlain) : run, glow, first, out.ix.size() - first });
     }
+}
+
+// ---- v62: things lying in the world ----
+namespace {
+// Collected until Finish: corners with their surface (kMats: glows).
+struct LooseTri { int mat; uint16_t ix[3]; };
+std::vector<LooseTri> g_loose;
+void AddPart(const Part& p, const M34& m, Drawn& out, int matOverride = -1) {
+    if (out.v.size() + p.v.size() > 60000) return;
+    const uint16_t base = uint16_t(out.v.size());
+    for (const Vtx& v : p.v) {
+        Vtx o = v;
+        Apply(m, v.p, o.p);
+        Turn(m, v.n, o.n);
+        out.v.push_back(o);
+    }
+    const int mat = p.glow ? int(paint::kMats) : matOverride >= 0 ? matOverride : p.mat;
+    for (size_t i = 0; i + 2 < p.ix.size(); i += 3) g_loose.push_back({ mat, { uint16_t(base + p.ix[i]), uint16_t(base + p.ix[i + 1]), uint16_t(base + p.ix[i + 2]) } });
+}
+Model g_boxes[int(math::Ammo::Count)];
+bool g_boxBuilt[int(math::Ammo::Count)] = {};
+const Model& BoxModel(math::Ammo kind) {
+    const int i = std::clamp(int(kind), 1, int(math::Ammo::Count) - 1);
+    if (!g_boxBuilt[i]) {
+        g_boxBuilt[i] = true;
+        // A small worn crate with iron corners and a band in the colour of what it holds, and a sign of it on top.
+        static constexpr uint32_t band[int(math::Ammo::Count)] = { 0, 0xFFA8842F, 0xFF8A211B, 0xFF7FB6D0, 0xFF27502F, 0xFFD9B23C };
+        Model mo;
+        mo.parts.reserve(8);
+        const Kit k{ mo };
+        Maker wood = k(paint::kWood), met = k(paint::kMetal), lac = k(paint::kLacquer);
+        wood.RBox(0.f, 0.f, 0.f, 0.070f, 0.045f, 0.050f, 0.006f, kDarkWood);
+        lac.RBox(0.f, 0.f, 0.f, 0.072f, 0.016f, 0.052f, 0.003f, band[i], 0.03f);
+        for (float sx : { -1.f, 1.f }) for (float sz : { -1.f, 1.f }) met.RBox(sx * 0.064f, 0.f, sz * 0.044f, 0.008f, 0.047f, 0.008f, 0.002f, kGunDark, 0.03f);
+        switch (math::Ammo(i)) {
+        case math::Ammo::Pellets: for (int n = 0; n < 4; ++n) met.Bar(-0.036f + 0.024f * float(n), 0.050f, -0.020f, 0.020f, 0.0050f, 0.0050f, kGold, 8); break;
+        case math::Ammo::Shells: for (int n = 0; n < 3; ++n) lac.Bar(-0.030f + 0.030f * float(n), 0.052f, -0.024f, 0.024f, 0.0080f, 0.0080f, kRed, 10); break;
+        case math::Ammo::Icicles: { Maker ice = k(paint::kIce); for (int n = 0; n < 3; ++n) ice.Bar(-0.030f + 0.030f * float(n), 0.050f, -0.040f, 0.044f, 0.0070f, 0.0008f, 0xFF9CC4D6, 8); break; }
+        case math::Ammo::Baubles: lac.Ball(-0.024f, 0.062f, 0.f, 0.020f, 0.020f, 0.020f, kRed, 12, 8); lac.Ball(0.026f, 0.060f, 0.004f, 0.018f, 0.018f, 0.018f, kGreen, 12, 8); break;
+        default: lac.Star(0.f, 0.050f, 0.f, 0.040f, 0.017f, 5, 0xFFE8C860, kGold); break;
+        }
+        Shade(mo);
+        g_boxes[i] = std::move(mo);
+    }
+    return g_boxes[i];
+}
+}
+void BuildLoose(math::Gun g, const M34& at, Drawn& out) {
+    const Model& mo = Weapon(g);
+    const Anim rest;
+    // Around its own middle (between the grip and the mouth), so it turns in place.
+    const M34 m = Mul(at, Move(-mo.muzzle[0] * 0.5f, -0.03f, -mo.muzzle[2] * 0.45f));
+    for (const Part& p : mo.parts) {
+        if (p.mat == paint::kSanta || p.glow || p.id == kFlash) continue;   // not his arms, and no flash
+        AddPart(p, Mul(m, PartMove(g, p.id, rest)), out);
+    }
+}
+void BuildBox(math::Ammo kind, const M34& at, Drawn& out) {
+    for (const Part& p : BoxModel(kind).parts) AddPart(p, at, out);
+}
+void BuildGlow(const float c[3], float radius, uint32_t colour, Drawn& out) {
+    Part p;
+    p.glow = true;
+    Vtx v{};
+    v.n[2] = -1.f;
+    for (int k = 0; k < 3; ++k) v.p[k] = c[k];
+    v.c = colour;
+    p.v.push_back(v);
+    constexpr int seg = 14;
+    for (int i = 0; i < seg; ++i) {
+        const float a = 2.f * kPi * float(i) / float(seg);
+        v.p[0] = c[0] + std::cos(a) * radius; v.p[1] = c[1] + std::sin(a) * radius; v.p[2] = c[2];
+        v.c = 0xFF000000u;                    // added to the picture: black is nothing
+        p.v.push_back(v);
+    }
+    for (int i = 0; i < seg; ++i) { p.ix.push_back(0); p.ix.push_back(uint16_t(1 + i)); p.ix.push_back(uint16_t(1 + (i + 1) % seg)); }
+    AddPart(p, M34{}, out);
+}
+void Finish(Drawn& out) {
+    out.ix.clear();
+    out.batches.clear();
+    for (int run = 0; run <= int(paint::kMats); ++run) {
+        const bool glow = run == int(paint::kMats);
+        if (glow) out.glowFrom = out.ix.size();
+        const size_t first = out.ix.size();
+        for (const LooseTri& t : g_loose) if (t.mat == run) { out.ix.push_back(t.ix[0]); out.ix.push_back(t.ix[1]); out.ix.push_back(t.ix[2]); }
+        if (out.ix.size() > first) out.batches.push_back({ glow ? int(paint::kPlain) : run, glow, first, out.ix.size() - first });
+    }
+    g_loose.clear();
 }
 
 void Muzzle(math::Gun g, const Anim& a, const Look& look, float out[3]) {

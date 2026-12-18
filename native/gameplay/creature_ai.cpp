@@ -131,6 +131,7 @@ constexpr size_t kMax = 16;
 std::vector<Slot> g_slots;
 int g_active = 0;                 // attacking now
 size_t g_next = 0;
+bool g_sideNext = false;
 double g_scanWait = 0.0;
 bool g_wasDead = false;
 V g_santa, g_santaVel;
@@ -146,6 +147,12 @@ bool Managed(const uint8_t* elem) { const Slot* s = Find(elem); return s && s->b
 float Walk(const Slot& s) {
     float v = 0.f;
     return game::ReadF(s.type + game::kTypeSpeed, v) && std::isfinite(v) ? std::clamp(std::fabs(v), 0.5f, 25.f) : 1.5f;
+}
+// v62: in the first-person mode every kind has its own job (shooter/enemy_brain.hpp); everywhere else one set for all.
+brain::Rules RulesOf(const Slot& s) {
+    brain::Rules r = g_rules;
+    if (shooter::Active()) shooter::enemy::RoleRules(shooter::enemy::RoleOf(s.id, false), r);
+    return r;
 }
 void Write(Slot& s, const brain::Out& o) {
     if (o.place) { WriteV(s.elem + game::kElemPos, o.at); s.b.pos = o.at; }
@@ -164,7 +171,11 @@ void Write(Slot& s, const brain::Out& o) {
     }
     const game::Vec3 head{ s.b.pos.x, s.b.pos.y + std::min(2.2f, 0.8f + s.reach * 0.6f), s.b.pos.z };
     switch (o.cue) {
-    case brain::Cue::Notice: game::SpawnPresentSparkle(head, 1); Log("%u noticed Santa", s.id); break;
+    case brain::Cue::Notice:
+        game::SpawnPresentSparkle(head, 1);
+        if (shooter::Active()) game::PlaySound("Goblin_Idle", &head, 0.7f);   // v62: a fight has a start
+        Log("%u noticed Santa", s.id);
+        break;
     case brain::Cue::Warn:
         game::SpawnPresentSparkle(head, 2);
         game::PlaySound("Goblin_Idle", &head, 0.9f);
@@ -263,6 +274,7 @@ void Scan() {
         game::ReadF(e.type + game::kTypeSphereRadius, rad);
         s.reach = std::clamp(rad + body, 0.6f, 4.5f);
         s.b.combo = brain::ComboOf(id);
+        s.b.side = (g_sideNext = !g_sideNext) ? 1.f : -1.f;   // v62: in turn to his left and his right
         s.b.pos = s.last = p;
         g_slots.push_back(s);
         return true;
@@ -312,7 +324,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_rules.pace = brain::PaceOf(set.quick);
     brain::Climb(g_rules, set.quick);   // v49
     if (set.nightmare) brain::Hunt(g_rules, game::MoveSpeed());
-    if (shooter::Active()) shooter::enemy::Rules(g_rules, game::MoveSpeed(), c.blizzard_level);   // v58: the first-person mode's own
+    if (shooter::Active()) { shooter::enemy::Rules(g_rules, game::MoveSpeed(), c.blizzard_level); shooter::enemy::Squad(g_rules, c.blizzard_level); }   // v58: the first-person mode's own
     if (night::Active()) shooter::enemy::Rules(g_rules, game::MoveSpeed(), 1);                    // v60: the loot mode hunts the same way
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
@@ -364,7 +376,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (s.held) { ++i; continue; }                                                  // v61: until it is marked defeated
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
-        brain::Out o = brain::Tick(s.b, g_rules, g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
+        brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
         if (!follows) { o = brain::Home(s.b, g_active); s.b.noFloor = true; }
         Write(s, o);
         outOfReach = outOfReach || brain::OutOfReach(s.b, g_santa);
@@ -406,7 +418,7 @@ void Probe(void* controller) {
     for (; k < n && done < 4; ++k) {
         Slot& s = g_slots[(g_next + k) % n];
         const bool knew = s.b.noFloor;
-        if (brain::Probe(s.b, g_santa, g_rules, ray)) ++done;
+        if (brain::Probe(s.b, g_santa, RulesOf(s), ray)) ++done;
         if (s.b.noFloor && !knew) Log("%u has no fixed floor under it: left on its path", s.id);
     }
     g_next = (g_next + k) % n;

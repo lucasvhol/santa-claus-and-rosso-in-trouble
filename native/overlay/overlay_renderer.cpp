@@ -1675,6 +1675,17 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         RectV(0, 0, W, e, Argb(a, 200, 20, 16), Argb(0, 200, 20, 16));
         RectV(0, H - e, W, e, Argb(0, 200, 20, 16), Argb(a, 200, 20, 16));
     }
+    // v62: where shots met snow or a wall: a small dark hole with a pale rim, as large as it would look there, fading.
+    for (int i = 0; i < h.marks; ++i) {
+        float x = 0.f, y = 0.f, tx = 0.f, ty = 0.f;
+        bool on = false;
+        const shooter::math::V3& at = h.mark[i].at;
+        if (!rendering::world_camera::Project({ at.x, at.y, at.z }, W, H, x, y, &on) || !on) continue;
+        if (!rendering::world_camera::Project({ at.x, at.y + 0.07f, at.z }, W, H, tx, ty)) continue;
+        const float px = std::clamp(std::fabs(y - ty), 1.f, 14.f * hk), fade = std::clamp((8.f - h.mark[i].age) / 3.f, 0.f, 1.f);
+        Circle(x, y, px * 1.5f, Argb(int(90.f * fade), 235, 240, 250));
+        Circle(x, y, px, Argb(int(200.f * fade), 30, 32, 40));
+    }
     // The lines of the last shots, from the muzzle to where they ended.
     float mx = 0.f, my = 0.f;
     if (h.tracers && shooter::view::MuzzleOnScreen(W, H, mx, my)) {
@@ -1726,25 +1737,74 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             Circle(x, y, px * grow * 0.55f, Argb(int(220.f * (1.f - t) * (1.f - t)), 255, 252, 235));
         }
     }
+    // v62: behind the scope: everything dark but a round window, with its fine cross and a mark for the range.
+    if (h.scope > 0.01f) {
+        const float R = H * 0.46f;
+        const D3DCOLOR dark = Argb(int(255.f * h.scope), 6, 8, 12), soft = Argb(0, 6, 8, 12);
+        Rect(0, 0, cx - R, H, dark);
+        Rect(cx + R, 0, W - (cx + R), H, dark);
+        Rect(cx - R, 0, 2.f * R, cy - R, dark);
+        Rect(cx - R, cy + R, 2.f * R, H - (cy + R), dark);
+        const auto TriG = [&](float ax, float ay, float bx, float by, float qx, float qy, D3DCOLOR ca, D3DCOLOR cb, D3DCOLOR cq) {
+            UseTex(atlas_);
+            const float u = (white_.u0 + white_.u1) * 0.5f, v = (white_.v0 + white_.v1) * 0.5f;
+            verts_.push_back(Vertex{ ax - 0.5f, ay - 0.5f, 0.0f, 1.0f, ca, u, v });
+            verts_.push_back(Vertex{ bx - 0.5f, by - 0.5f, 0.0f, 1.0f, cb, u, v });
+            verts_.push_back(Vertex{ qx - 0.5f, qy - 0.5f, 0.0f, 1.0f, cq, u, v });
+        };
+        constexpr int seg = 48;
+        for (int i = 0; i < seg; ++i) {      // the corners between the square and the circle, and a soft inner edge
+            const float a0 = 6.2831853f * float(i) / float(seg), a1 = 6.2831853f * float(i + 1) / float(seg);
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            const float k0 = 1.f / std::max(std::fabs(c0), std::fabs(s0)), k1 = 1.f / std::max(std::fabs(c1), std::fabs(s1));
+            const float x0 = cx + c0 * R, y0 = cy + s0 * R, x1 = cx + c1 * R, y1 = cy + s1 * R;
+            const float X0 = cx + c0 * R * k0 * 1.01f, Y0 = cy + s0 * R * k0 * 1.01f, X1 = cx + c1 * R * k1 * 1.01f, Y1 = cy + s1 * R * k1 * 1.01f;
+            Tri(x0, y0, X0, Y0, X1, Y1, dark);
+            Tri(x0, y0, X1, Y1, x1, y1, dark);
+            const float r2 = R * 0.90f, u0 = cx + c0 * r2, v0 = cy + s0 * r2, u1 = cx + c1 * r2, v1 = cy + s1 * r2;
+            TriG(x0, y0, x1, y1, u0, v0, dark, dark, soft);
+            TriG(x1, y1, u1, v1, u0, v0, dark, soft, soft);
+        }
+        const D3DCOLOR line = Argb(int(230.f * h.scope), 10, 12, 16);
+        const float th = std::max(1.f, std::round(1.2f * hk)), thick = std::max(2.f, std::round(3.5f * hk)), gap = R * 0.10f;
+        Rect(cx - R, cy - th * 0.5f, R - gap, th, line);  Rect(cx + gap, cy - th * 0.5f, R - gap, th, line);
+        Rect(cx - th * 0.5f, cy - R, th, R - gap, line);  Rect(cx - th * 0.5f, cy + gap, th, R - gap, line);
+        Rect(cx - R, cy - thick * 0.5f, R * 0.45f, thick, line);  Rect(cx + R * 0.55f, cy - thick * 0.5f, R * 0.45f, thick, line);
+        Rect(cx - thick * 0.5f, cy + R * 0.55f, thick, R * 0.45f, line);
+        Rect(cx - 1.f, cy - 1.f, 2.f, 2.f, Argb(int(255.f * h.scope), 220, 40, 30));
+    }
     // The crosshair: four short bars and a point; a gold cross over it when a shot hits, red for the last one.
+    // v62: the bars stand as far apart as the next shot may fall (the cone at this view's angle).
     {
-        const float gap = 5.f * hk, len = 7.f * hk, th = std::max(1.f, std::round(1.5f * hk));
+        const float cone = std::tan(std::clamp(h.spread, 0.f, 20.f) * 0.0174533f) / std::tan(std::clamp(h.fov, 5.f, 120.f) * 0.5f * 0.0174533f) * H * 0.5f;
+        const float gap = std::max(4.f * hk, cone + 2.f * hk), len = 7.f * hk, th = std::max(1.f, std::round(1.5f * hk));
         auto bar = [&](float x, float y, float w2, float h2) {
             Rect(x - 1.f, y - 1.f, w2 + 2.f, h2 + 2.f, Argb(170, 30, 12, 8));
             Rect(x, y, w2, h2, kCream);
         };
-        bar(cx - gap - len, cy - th * 0.5f, len, th);
-        bar(cx + gap, cy - th * 0.5f, len, th);
-        bar(cx - th * 0.5f, cy - gap - len, th, len);
-        bar(cx - th * 0.5f, cy + gap, th, len);
-        bar(cx - th * 0.5f, cy - th * 0.5f, th, th);
+        if (h.scope < 0.5f) {
+            bar(cx - gap - len, cy - th * 0.5f, len, th);
+            bar(cx + gap, cy - th * 0.5f, len, th);
+            bar(cx - th * 0.5f, cy - gap - len, th, len);
+            bar(cx - th * 0.5f, cy + gap, th, len);
+            bar(cx - th * 0.5f, cy - th * 0.5f, th, th);
+        }
         if (h.hit > 0.f) {
-            const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : Argb(int(255.f * h.hit), 255, 214, 96);
-            const float a = (9.f + 5.f * (1.f - h.hit)) * hk, b = a + 8.f * hk, w = 1.6f * hk;
+            // A hit in the head: the cross is larger and white-hot, with a second one inside it.
+            const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : h.head ? Argb(int(255.f * h.hit), 255, 250, 235) : Argb(int(255.f * h.hit), 255, 214, 96);
+            const float big = h.head ? 1.45f : 1.f;
+            const float a = (9.f + 5.f * (1.f - h.hit)) * hk * big, b = a + 8.f * hk * big, w = 1.6f * hk * big;
             for (int q = 0; q < 4; ++q) {
                 const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
                 Tri(cx + sx * a - sy * w, cy + sy * a + sx * w, cx + sx * a + sy * w, cy + sy * a - sx * w, cx + sx * b, cy + sy * b, c);
+                if (h.head) Tri(cx + sx * a * 0.45f - sy * w, cy + sy * a * 0.45f + sx * w, cx + sx * a * 0.45f + sy * w, cy + sy * a * 0.45f - sx * w, cx + sx * a * 0.8f, cy + sy * a * 0.8f, Argb(int(255.f * h.hit), 235, 50, 40));
             }
+        }
+        // The clip being changed: a thin bar that fills under the crosshair.
+        if (h.reload >= 0.f) {
+            const float bw = 90.f * hk, bh = std::max(3.f, 4.f * hk), by = cy + 46.f * hk;
+            Rect(cx - bw * 0.5f - 1.f, by - 1.f, bw + 2.f, bh + 2.f, Argb(170, 30, 12, 8));
+            Rect(cx - bw * 0.5f, by, bw * h.reload, bh, kGoldC);
         }
     }
     // v61: danger around the crosshair. A creature about to strike is a red wedge on a ring, where it is (the top is
@@ -1812,10 +1872,16 @@ void OverlayRenderer::DrawShooter(float W, float H) {
     // The weapon and what is left for it.
     {
         const float y = H - 74.f * hk;
-        const std::string n = h.ammo < 0 ? std::string() : Fmt("%d", h.ammo);
+        // v62: with clips the large number is what is in the clip, and the store stands small beside it.
+        const bool clip = h.clip >= 0;
+        const int big = clip ? h.clip : h.ammo;
+        const std::string n = big < 0 ? std::string() : Fmt("%d", big);
+        const std::string store = clip && h.ammo >= 0 ? Fmt("%d", h.ammo) : std::string();
+        const float storeW = store.empty() ? 0.f : GameMeasure(26.f * hk, store) + 12.f * hk;
         const char* name = shooter::math::Def(h.gun).name;
         const float nameW = GameMeasure(24.f * hk, name);
-        if (!n.empty()) HudNumber(h.ammo == 0 ? hudart::kRed : hudart::kGold, n, W - 40.f * hk - hudart::Measure(n) * hk, y, hk);
+        if (!n.empty()) HudNumber(big == 0 ? hudart::kRed : hudart::kGold, n, W - 40.f * hk - storeW - hudart::Measure(n) * hk, y, hk);
+        if (!store.empty()) GameTextOutlined(26.f * hk, W - 40.f * hk - storeW + 12.f * hk, y + 14.f * hk, store, h.ammo == 0 ? Argb(255, 235, 80, 60) : kCream, kLine);
         GameTextOutlined(24.f * hk, W - 40.f * hk - nameW, y - (n.empty() ? -8.f : 30.f) * hk, name, kCream, kLine);
     }
 }

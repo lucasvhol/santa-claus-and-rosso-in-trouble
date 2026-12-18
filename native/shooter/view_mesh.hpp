@@ -63,6 +63,8 @@ struct Anim {
     float hurt = 0.f;         // 1 right after a hit taken .. 0: it is knocked down and aside
     float dry = 10.f;         // s since he asked for a weapon that has nothing left: a small shake of the one in his hand
     bool struck = false;      // the sack's swing met something: it stops there for a moment
+    // v62
+    float reload = -1.f;      // 0 .. 1 through a change of the clip; -1: none
 };
 // v61: how long each takes to come up (s); put away in a little over half of that. The heavy ones are slow to change to.
 float DrawTime(math::Gun g);
@@ -91,6 +93,13 @@ bool RealArms();
 arms::Pose RightPose();
 arms::Pose LeftPose();
 void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
+// v62: things lying in the world, in view space like everything here. A weapon without his arms, or a box of ammo, with
+// its middle at `at` (which also turns and sizes it); added to `out` (cleared by the caller), with a soft glow behind it.
+void BuildLoose(math::Gun g, const M34& at, Drawn& out);
+void BuildBox(math::Ammo kind, const M34& at, Drawn& out);
+void BuildGlow(const float centre[3], float radius, uint32_t colour, Drawn& out);
+// Closes `out` after several of the above: the batches by surface, what glows last.
+void Finish(Drawn& out);
 // The muzzle in view space (for the tracer's start).
 void Muzzle(math::Gun g, const Anim& a, const Look& look, float out[3]);
 

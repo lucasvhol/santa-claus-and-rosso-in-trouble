@@ -268,6 +268,10 @@ int main(int argc, char** argv) {
         a[0].hurt = 1.f; a[1].hurt = 0.5f; a[2].dry = 0.03f;
         for (int i = 3; i < 6; ++i) { a[i].shot = 0.20f; a[i].shots = unsigned(i - 3); a[i].struck = true; }
     }
+    if (argc > 3 && !strcmp(argv[3], "reload")) {         // v62: the clip being changed, in six steps
+        const float r[6] = { 0.10f, 0.25f, 0.36f, 0.55f, 0.66f, 0.86f };
+        for (int i = 0; i < 6; ++i) { a[i] = vm::Anim{}; a[i].reload = r[i]; }
+    }
     if (argc > 6) { g_orbit = true; g_yaw = float(atof(argv[5])); g_pitch = float(atof(argv[6])); if (argc > 7) g_far = float(atof(argv[7])); }
     if (argc > 4 && !strcmp(argv[3], "big")) {            // one pose alone, at 1280 x 720; then: yaw pitch [distance]
         Image one{ 1280, 720, std::vector<uint8_t>(size_t(1280) * 720 * 3), std::vector<float>(size_t(1280) * 720, 1e9f) };

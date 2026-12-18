@@ -107,6 +107,7 @@ struct ModConfig {
     int blizzard_level = 1;        // 0 easy, 1 normal, 2 hard: how the creatures fight and how hard they hit
     int blizzard_weapon = 0;       // the weapon in the picture: 0 right, 1 middle, 2 not shown
     bool blizzard_bob = true;      // it sways with his steps
+    bool blizzard_reload = true;   // v62: weapons have clips that are changed (R / X); off: one store, as before
     bool blizzard_hop = true;      // jump held: the next hop at once, and speed gained in the air is kept
     float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
     int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)

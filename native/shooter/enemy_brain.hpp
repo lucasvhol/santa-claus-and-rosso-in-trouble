@@ -72,6 +72,39 @@ inline void Rules(gameplay::brain::Rules& r, float santaRun, int level) {
     r.tossRest = kRest[l];
     r.ball = kBall[l];
 }
+// v62, Blizzard only (Long Night keeps the hunt above as it was): they take turns, two to four at once, the others come
+// round to his side meanwhile; and one that has left its path stays after him for a while, whatever is in its way.
+inline void Squad(gameplay::brain::Rules& r, int level) {
+    static constexpr int kAtOnce[3] = { 2, 3, 4 };
+    r.attackers = kAtOnce[std::clamp(level, 0, 2)];
+    r.flank = 3.5f;
+    r.commit = 6.f;
+}
+// v62: one clear job each, on top of the rules above (the first play had every troll running, leaping, charging and
+// throwing from 28 m all at once). The ones the game itself makes throw (snowmen, yetis) are not the brain's: they stay
+// where they are and throw, which is their job.
+inline void RoleRules(Role role, gameplay::brain::Rules& r) {
+    switch (role) {
+    case Role::Rusher:                      // runs at him and strikes; gets up to him where it must; never throws
+        r.toss = false; r.tossNear = 0.f;
+        break;
+    case Role::Leaper:                      // jumps: up, down, across, and at him from further off; never throws or charges
+        r.toss = false; r.tossNear = 0.f;
+        r.rush = 0;
+        r.leapRest = 0.3f;
+        r.leapFar += 2.f;
+        r.lungeLen = 3.4f;
+        break;
+    case Role::Brute:                       // walks, slowly, and charges from far; stays on its floor
+        r.toss = false; r.tossNear = 0.f;
+        r.jump = false;
+        r.run *= 0.62f;
+        r.rush = std::max(r.rush, 2);
+        r.rushFrom = 16.f;
+        break;
+    default: break;
+    }
+}
 // A creature shot comes back after this long (s), once he is this far (m) from its place; 0: it stays down.
 inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : 30.f; }
 constexpr float kBackFrom = 18.f;

@@ -498,6 +498,10 @@ std::vector<Page> BuildPages() {
             return c.blizzard_hop ? L"Hold jump to hop without a pause. Turning in the air with a side key builds speed, and hops keep it."
                                   : L"Jumps as in the original game, and never faster than a run.";
         }));
+        pg.rows.push_back(HelpFn(Toggle(L"Reloads", c.blizzard_reload), [&c]() -> std::wstring {
+            return c.blizzard_reload ? L"Weapons have clips. R or X changes one; an empty one is changed by itself."
+                                     : L"No clips: every weapon shoots straight from its store.";
+        }));
         static const std::vector<float> fovs = { 110.f, 125.f, 140.f, 155.f };
         pg.rows.push_back(Help(Choice(L"View", { L"Narrow", L"Normal", L"Wide", L"Very wide" },
                                       [&c] {

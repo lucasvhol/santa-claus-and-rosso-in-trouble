@@ -152,9 +152,9 @@ struct GunDef {
 // arm's length and nothing beyond a room; the icicle is one line through everything in a row; the last two burst.
 constexpr GunDef kGuns[int(Gun::Count)] = {
     { "Sack",            Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
-    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.3f, 40, 60.f,  1.4f, false, false, 0.f },
-    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 4.0f, 13, 22.f,  0.5f, false, false, 0.f },
-    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.8f, 30, 70.f,  0.9f, false, false, 0.f },
+    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f },
+    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.6f, 13, 22.f,  0.5f, false, false, 0.f },
+    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 30, 70.f, 0.9f, false, false, 0.f },
     { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.5f, 20, 14.f,  4.0f, false, false, 0.f },
     { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f },
     { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 220, 60.f,  2.5f, true,  false, 3.5f },
@@ -164,6 +164,71 @@ inline const GunDef& Def(Gun g) { return kGuns[std::clamp(int(g), 0, int(Gun::Co
 constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 200, 24, 10, 8, 5 };
 
 constexpr int kHealth = 100, kArmourMost = 100;
+
+// ---- v62: how a weapon handles -------------------------------------------------------------------------------
+// In the manner of the tactical shooters: a clip that is emptied and changed, a first shot that goes where it is aimed,
+// a spray that climbs and wanders the same way every time (so it can be learned and held down), and aim that is worse
+// on the run and worst in the air. `spread` in the table above is the standing first shot.
+struct Feel {
+    int clip;             // shots in it (0: none, as the sack)
+    float reload;         // s to change it
+    float weight;         // x his run with it in hand
+    float runSpread;      // degrees more at a full run
+    float airSpread;      // degrees more in the air
+    float sprayAdd;       // degrees more with every shot of a spray
+    float sprayMost;      // ... up to this
+    float up;             // degrees the view climbs a shot, once a spray is going
+    float side;           // degrees it wanders to the sides
+    float head;           // x damage for a hit in the head
+};
+constexpr Feel kFeel[int(Gun::Count)] = {
+    { 0,  0.f,  1.00f,  0.f,  0.f,  0.f,   0.f,  0.f,  0.f,  1.f },    // sack
+    { 12, 1.3f, 1.00f,  1.2f, 3.5f, 0.45f, 2.2f, 1.1f, 0.20f, 2.f },   // pistol: good on the move, little to hold down
+    { 30, 1.9f, 0.99f,  0.6f, 2.5f, 0.12f, 2.4f, 0.50f, 0.40f, 2.f },  // SMG: the one that sprays well on the run
+    { 25, 2.3f, 0.98f,  3.0f, 7.0f, 0.35f, 4.5f, 0.85f, 0.60f, 2.f },  // rifle: taps and bursts while standing
+    { 6,  2.6f, 0.975f, 1.0f, 2.5f, 0.f,   0.f,  3.5f, 0.50f, 1.5f },  // shotgun
+    { 5,  3.0f, 0.97f,  5.0f, 9.0f, 0.f,   0.f,  3.0f, 0.30f, 2.f },   // icicle rifle: see Spread (the scope)
+    { 4,  2.8f, 0.96f,  0.f,  0.f,  0.f,   0.f,  2.5f, 0.40f, 1.f },   // launcher
+    { 1,  3.2f, 0.95f,  0.f,  0.f,  0.f,   0.f,  3.5f, 0.20f, 1.f },   // star cannon: only a touch slower (5 %)
+};
+inline const Feel& FeelOf(Gun g) { return kFeel[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
+constexpr float kHipSpread = 4.f;            // the icicle rifle without its scope
+constexpr float kSprayHold = 0.28f, kSprayFade = 0.09f;   // s a spray is still the same spray; then one shot less every so long
+// How many shots of the spray still count, `since` s after the last one.
+inline int SprayAfter(int count, float since) {
+    return since <= kSprayHold ? count : std::max(0, count - 1 - int((since - kSprayHold) / kSprayFade));
+}
+// Half the cone a shot falls in (degrees). `move`: 0 standing .. 1 at a full run; `spray`: shots already in this spray.
+inline float Spread(Gun g, float move, bool air, int spray, bool scoped) {
+    const GunDef& d = Def(g);
+    const Feel& f = FeelOf(g);
+    float s = d.spread + f.runSpread * std::clamp(move, 0.f, 1.f) + (air ? f.airSpread : 0.f) + std::min(f.sprayMost, f.sprayAdd * float(std::max(0, spray)));
+    if (g == Gun::Icicle && !scoped) s += kHipSpread;
+    return s;
+}
+// What shot number `spray` (0 the first) does to the view: up, and to the right (+) or left. The same every time: the
+// first three climb little and go straight, then it climbs fully and sways, first to one side and then the other.
+struct Punch { float up = 0.f, side = 0.f; };
+inline Punch Recoil(Gun g, int spray) {
+    const Feel& f = FeelOf(g);
+    const int i = std::max(0, spray);
+    const float ramp = i < 3 ? 0.55f + 0.15f * float(i) : 1.f;
+    return { f.up * ramp, f.side * std::sin(float(i) * 0.9f) * std::min(1.f, float(i) / 4.f) * (i < 2 ? 0.f : 1.f) };
+}
+constexpr float kPunchMost = 9.f;            // degrees a spray lifts the view at most
+constexpr float kPunchBack = 5.5f;           // 1 / s: how fast the view comes back down by itself
+// The scope: nothing, near, far. The share of the view's angle (by its tangent), and of the mouse's speed.
+constexpr int kZooms = 3;
+constexpr float kZoom[kZooms] = { 1.f, 0.40f, 0.16f };
+inline float ZoomFov(float fov, int zoom) {   // `fov` as the game counts it: twice the angle from top to bottom
+    const float half = fov * 0.25f * kDeg;
+    return 4.f * std::atan(std::tan(half) * kZoom[std::clamp(zoom, 0, kZooms - 1)]) / kDeg;
+}
+// Where a scoped aim wanders (degrees): wide when the scope has just come up, steady after a second, wider on the move.
+inline V2 Sway(float sinceUp, float move, float time) {
+    const float amp = 0.10f + 1.3f * std::exp(-std::max(0.f, sinceUp) * 3.5f) + 1.6f * std::clamp(move, 0.f, 1.f);
+    return { amp * std::sin(time * 1.3f), amp * 0.7f * std::sin(time * 2.1f + 1.f) };
+}
 
 // ---- what he owns ----------------------------------------------------------------------------------------
 // v61: the weapons come with the levels, not with a count of presents (the first play had five of the eight within a
@@ -181,22 +246,88 @@ struct Kit {
     int presents = 0;                              // found in this mode so far
     int level = 1;                                 // 1 .. 20: where he is
     int inLevel = 0;                               // presents found in this level
+    // v62: with clips (the Reloads setting) a shot comes out of the weapon's clip, and the clip is filled from the store.
+    bool clips = false;
+    int clip[int(Gun::Count)] = {};
 };
-inline bool Ready(const Kit& k, Gun g) {            // owned, and something to shoot with it
+inline bool Clipped(const Kit& k, Gun g) { return k.clips && FeelOf(g).clip > 0; }
+inline int Stored(const Kit& k, Gun g) {            // shots in the store; -1: endless
     const GunDef& d = Def(g);
-    return k.have[int(g)] && (d.ammo == Ammo::None || k.ammo[int(d.ammo)] >= d.perShot);
+    return d.ammo == Ammo::None ? -1 : k.ammo[int(d.ammo)] / std::max(1, d.perShot);
+}
+inline bool Ready(const Kit& k, Gun g) {            // owned, and something to shoot with it (in the clip or to put in it)
+    const GunDef& d = Def(g);
+    if (!k.have[int(g)]) return false;
+    if (Clipped(k, g) && k.clip[int(g)] > 0) return true;
+    return d.ammo == Ammo::None || k.ammo[int(d.ammo)] >= d.perShot;
+}
+inline bool CanFire(const Kit& k, Gun g) { return Clipped(k, g) ? k.have[int(g)] && k.clip[int(g)] > 0 : Ready(k, g); }
+inline bool CanReload(const Kit& k, Gun g) {
+    return Clipped(k, g) && k.have[int(g)] && k.clip[int(g)] < FeelOf(g).clip && Stored(k, g) != 0;
+}
+// A shot leaves: out of the clip, or straight out of the store. False: nothing to shoot.
+inline bool Spend(Kit& k, Gun g) {
+    if (!CanFire(k, g)) return false;
+    const GunDef& d = Def(g);
+    if (Clipped(k, g)) --k.clip[int(g)];
+    else if (d.ammo != Ammo::None) k.ammo[int(d.ammo)] -= d.perShot;
+    return true;
+}
+// The clip is changed: filled from the store as far as that goes. The shots put in.
+inline int Load(Kit& k, Gun g) {
+    if (!CanReload(k, g)) return 0;
+    const GunDef& d = Def(g);
+    const int room = FeelOf(g).clip - k.clip[int(g)], have = Stored(k, g), n = have < 0 ? room : std::min(room, have);
+    k.clip[int(g)] += n;
+    if (d.ammo != Ammo::None) k.ammo[int(d.ammo)] -= n * d.perShot;
+    return n;
 }
 constexpr int kAmmoWith[int(Ammo::Count)] = { 0, 80, 8, 5, 4, 2 };    // what comes with a weapon
 // Ammo from the presents: this much of a kind with every so-many-th present. A level's hundred presents hold less than
 // its creatures take, so the strong weapons run dry and the pistol and the sack stay in use.
-constexpr int kAmmoFound[int(Ammo::Count)] = { 0, 2, 1, 1, 1, 1 };
-constexpr int kAmmoEvery[int(Ammo::Count)] = { 0, 1, 5, 10, 12, 33 };
+// v62: most of it comes from the creatures now (Drop below); the presents give a little on top.
+constexpr int kAmmoFound[int(Ammo::Count)] = { 0, 1, 1, 1, 1, 1 };
+constexpr int kAmmoEvery[int(Ammo::Count)] = { 0, 1, 8, 16, 20, 50 };
 constexpr int kArmourEvery = 10, kArmourFound = 10;
 inline void AddAmmo(Kit& k, Ammo a, int n) { k.ammo[int(a)] = std::min(kAmmoMost[int(a)], k.ammo[int(a)] + n); }
 inline void Give(Kit& k, Gun g) {
     if (k.have[int(g)]) return;
     k.have[int(g)] = true;
     AddAmmo(k, Def(g).ammo, kAmmoWith[int(Def(g).ammo)]);
+    if (Clipped(k, g)) Load(k, g);            // it comes loaded
+}
+// v62: what a creature shot leaves behind: a box of the kind he is shortest of, among those he has a weapon for.
+// `roll` and `pick` 0 .. 1; `big`: a brute (always, and more). Nothing: None.
+constexpr int kAmmoDrop[int(Ammo::Count)] = { 0, 14, 3, 2, 1, 1 };
+struct Dropped { Ammo kind = Ammo::None; int count = 0; };
+inline Dropped Drop(const Kit& k, float roll, float pick, bool big) {
+    if (!big && roll >= 0.5f) return {};
+    Ammo best = Ammo::None;
+    float least = 2.f;
+    for (int g = 0; g < int(Gun::Count); ++g) {
+        const Ammo a = Def(Gun(g)).ammo;
+        if (!k.have[g] || a == Ammo::None) continue;
+        // How full he is of it, and the rare kinds a little less likely than their emptiness alone would make them.
+        const float full = float(k.ammo[int(a)]) / float(kAmmoMost[int(a)]) + (a == Ammo::Stars ? 0.35f : a == Ammo::Baubles ? 0.2f : 0.f) + 0.25f * pick * float((g * 7) % 3);
+        if (full < least) { least = full; best = a; }
+    }
+    if (best == Ammo::None || k.ammo[int(best)] >= kAmmoMost[int(best)]) return {};
+    return { best, kAmmoDrop[int(best)] * (big ? 2 : 1) };
+}
+// v62: where a level's weapon lies. Of its checkpoints, not the one nearest the start (while there is another): the one
+// with most creatures around it (it is guarded), and of equals the one further on. -1: the level has none.
+struct Spot { V3 at; int guards; };
+inline int PickSpot(const Spot* spots, int n, V3 start) {
+    if (n <= 0) return -1;
+    int first = 0;
+    for (int i = 1; i < n; ++i) if (Len(Sub(spots[i].at, start)) < Len(Sub(spots[first].at, start))) first = i;
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+        if (n > 1 && i == first) continue;
+        if (best < 0 || spots[i].guards > spots[best].guards ||
+            (spots[i].guards == spots[best].guards && Len(Sub(spots[i].at, start)) > Len(Sub(spots[best].at, start)))) best = i;
+    }
+    return best;
 }
 // The weapon hidden in the level he is in, while he hasn't got it; Count: none.
 inline Gun Hidden(const Kit& k, int lastGun = int(Gun::Count) - 1) {
@@ -215,11 +346,12 @@ inline int EnterLevel(Kit& k, int index, int lastGun = int(Gun::Count) - 1) {
     return given;
 }
 struct Found { Gun gun = Gun::Count; int armour = 0; bool ammo = false; };   // gun == Count: no new weapon
-inline Found FindPresent(Kit& k, int& armour, int lastGun = int(Gun::Count) - 1) {
+// `byPresents`: this level has no place for its weapon to lie (v62: it lies in the world), so it comes with a present.
+inline Found FindPresent(Kit& k, int& armour, int lastGun = int(Gun::Count) - 1, bool byPresents = true) {
     Found f;
     ++k.presents;
     ++k.inLevel;
-    if (const Gun g = Hidden(k, lastGun); g != Gun::Count && k.inLevel >= kUnlockAt) {
+    if (const Gun g = Hidden(k, lastGun); byPresents && g != Gun::Count && k.inLevel >= kUnlockAt) {
         Give(k, g);
         f.gun = g;
     } else {
