@@ -2,8 +2,9 @@
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Chimney. It starts on the last roof, goes down into the market square and up its clock tower.
-level 601 like 201 time 600 face 0 name The Last Chimney
+level 601 like 201 time 1140 face 0 name The Last Chimney
 mixed
+lamps 0.05
 look roofs
 base stone
 floor -1 -1 3 3 10 d8
@@ -45,7 +46,60 @@ line Raven_Elevator -8.5 37 13.4  -13.5 37 13.4
 trap A -11 33 12
 look yard
 floor -13 28 4 4 12.2 d10
-exit -12 29 12.2
+save -13 29
+# ---- the second act (v51)
+base stone
+look roofs
+hop pillar d8 -15.2 28.6 13.4
+hop pillar d8 -17.3 29.4 14.6
+plat 15.2 -21.5 29 4 e
+hop pillar d8 -23.2 28.6 16.4
+plat 17 -27.4 29 4 e
+look street
+road 17.4 -29.1 29 -33.1 29 d6
+walk Wintertroll -31.1 29 17.4  -33.1 29 17.4
+road 17.4 -33.1 30 -33.1 33 d6
+push e -33.1 31 17.4
+look yard
+floor -35.1 34 5 5 17.4 d8
+save -34.1 35
+walk PolarBear -35.1 38 17.4  -32.1 38 17.4
+walk Wintertroll -32.1 37 17.4  -35.1 37 17.4
+foe Campfire -31.1 38 17.4 s
+look street
+road 17.4 -36.1 37 -40.1 37 d6
+walk Wintertroll -37.1 37 17.4  -39.1 37 17.4
+lift S -42.3 37 17.6  -47.3 37 21.8
+line Raven_Elevator -44.8 34.5 21.1  -44.8 39.5 21.1
+look roofs
+road 22.2 -49.6 37 -51.6 37 d6
+plat 22.8 -56.6 37 5 e
+hop pillar d8 -58.3 37.4 24
+hop pillar d8 -60.5 36.6 25.2
+look yard
+road 25.6 -62.7 37 -66.7 37 d6
+walk Wintertroll -64.7 37 25.6  -66.7 37 25.6
+floor -70.7 35 4 5 25.6 d8
+save -68.7 38
+look street
+road 25.6 -69.7 40 -69.7 45 d6
+push e -69.7 43 25.6
+walk Wintertroll -69.7 42 25.6  -69.7 45 25.6
+look roofs
+hop pillar d8 -69.3 47.1 26.8
+hop pillar d8 -70 49.3 28
+plat 28.6 -69.7 51 4
+look yard
+road 29 -69.7 55.2 -69.7 58.2 d6
+mill n -69.7 56.2 29
+hop stone d4 -69.3 60.3 30.2
+hop stone d4 -70 62.5 31.4
+floor -71.7 64.6 5 5 32 d8
+prop DECO_Lantern -72 68.9 33
+prop DECO_Lantern -67.4 68.9 33
+exit -69.7 66.6 32
+look yard
+base stone
 # a balcony over the square
 hop pillar d6 15.2 21 4.8  17 22.4 6.2
 floor 19 21 3 2 7 d8
@@ -71,8 +125,9 @@ woods 81 50 16 -5 hills 8
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Out of Town. Past the last houses, over the frozen canal and through the old gate, into the fields.
-level 602 like 202 time 660 face 0 name Out of Town
+level 602 like 202 time 1140 face 0 name Out of Town
 mixed
+lamps 0.06
 look street
 base stone
 floor -1 -1 3 3 6 d6
@@ -125,7 +180,56 @@ road 17 13 43 17 43 17 39 d9
 foe Ice_Prick_A 17 41 17 s
 look clearing
 floor 15 34 4 4 17.6 d10
-exit 16 35 17.6
+save 18 35
+# ---- the second act (v51)
+look clearing
+base grass
+road 17.6 19 35 23 35 d6
+walk Hedgehog 20 35 17.6  22 35 17.6
+look forest
+log 18.2 25 35 29 35
+line Raven_Elevator 27 37.5 19.8  27 32.5 19.8
+road 18.2 31.2 35 34.2 35 d6
+walk Hedgehog 32.2 35 18.2  34.2 35 18.2
+look clearing
+floor 32.2 36 5 5 18.2 d8
+save 35.2 37
+walk Yeti_Little 32.2 40 18.2  35.2 40 18.2
+foe Campfire 36.2 40 18.2 s
+look forest
+base snow
+hop treeS 38.6 39.4 19.4
+hop tree 41.5 38.6 20.7
+spin S 44.9 39 21.5
+hop treeS 47.9 39.4 22.5
+road 22.5 50.3 39 54.3 39 d6
+walk Yeti_Little 52.3 39 22.5  54.3 39 22.5
+road 23.5 54.3 40 54.3 43 d6
+foe Ice_Prick_A 54.3 41.4 23.5 s
+look clearing
+floor 52.3 44 5 5 23.5 d8
+save 54.3 45
+walk Yeti_Little 52.3 48 23.5  55.3 48 23.5
+walk Hedgehog 55.3 47 23.5  52.3 47 23.5
+look forest
+log 24.1 54.3 50 54.3 54
+line Raven_Elevator 51.8 52 25.7  56.8 52 25.7
+road 24.1 54.3 56.2 54.3 58.2 d6
+road 25.1 54.3 59.2 54.3 61.2 d6
+road 26.1 54.3 62.2 54.3 64.2 d6
+hop ground 54.7 66.5 27.3
+hop ground 54 69.1 28.5
+road 29.1 54.3 71.3 54.3 74.3 d6
+walk Hedgehog 54.3 72.3 29.1  54.3 74.3 29.1
+log 29.7 54.3 76.3 54.3 80.3
+line Raven_Elevator 51.8 78.3 31.3  56.8 78.3 31.3
+look clearing
+floor 52.3 82.4 5 5 30.3 d8
+prop DECO_Lantern 52 86.7 31.3
+prop DECO_Lantern 56.6 86.7 31.3
+exit 54.3 84.4 30.3
+look clearing
+base snow
 # down by the canal
 look yard
 hop iceS 8.6 10.6 4.4  10.4 12 4.8
@@ -155,8 +259,9 @@ woods 82 60 12 -6 hills 12
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Old Trail. Back through the woods of the first journey, with the great turning trunk in the middle.
-level 603 like 203 time 660 face 0 name The Old Trail
+level 603 like 203 time 1320 face 0 name The Old Trail
 mixed
+lamps 0.08
 look forest
 base grass
 floor -1 -1 3 3 2 d7
@@ -203,7 +308,58 @@ walk Hedgehog 12 39 18.4  14 39 18.4  14 37 18.4
 hop tree 14 32.6 19.6
 look clearing
 floor 13 27 4 4 20 d12
-exit 14 28 20
+save 16 28
+# ---- the second act (v51)
+look forest
+base snow
+hop treeS 18.4 28.4 21.2
+hop tree 21.3 27.6 22.5
+spin L 25.2 28 23.3
+hop treeB 29.5 28.4 24.3
+log 24.9 32.4 28 36.4 28
+line Raven_Elevator 34.4 30.5 26.5  34.4 25.5 26.5
+look clearing
+floor 38.5 26 5 5 25.5 d8
+save 39.5 29
+walk Yeti_Little 42.5 30 25.5  42.5 27 25.5
+foe Campfire 42.5 26 25.5 s
+look forest
+road 25.5 41.5 31 41.5 35 d6
+foe Ice_Prick_A 41.5 33.4 25.5 s
+hop ground 41.9 37.4 26.7
+hop ground 41.1 39.9 27.9
+lift S 41.5 42.3 28.1  41.5 47.3 32.3
+line Raven_Elevator 39 44.8 31.6  44 44.8 31.6
+road 32.7 41.5 49.6 41.5 52.6 d6
+walk Yeti_Little 41.5 50.6 32.7  41.5 52.6 32.7
+log 33.3 43.5 52.6 47.5 52.6
+line Raven_Elevator 45.5 55.1 34.9  45.5 50.1 34.9
+look clearing
+floor 49.6 50.6 5 5 33.9 d8
+save 50.6 52.6
+walk Yeti_Little 53.6 54.6 33.9  53.6 51.6 33.9
+look forest
+road 33.9 54.6 52.6 57.6 52.6 d6
+walk Hedgehog 55.6 52.6 33.9  57.6 52.6 33.9
+spin S 60.4 52.6 34.7
+hop ground 63.4 52.2 35.9
+hop ground 66 52.9 37.1
+road 37.7 68.2 52.6 72.2 52.6 d6
+foe Ice_Prick_A 70.6 52.6 37.7 s
+log 38.3 72.2 54.6 72.2 58.6
+line Raven_Elevator 69.7 56.6 39.9  74.7 56.6 39.9
+look clearing
+floor 70.2 60.7 5 4 38.9 d8
+save 72.2 61.7
+walk Yeti_Little 70.2 63.7 38.9  73.2 63.7 38.9
+look forest
+road 38.9 72.2 64.7 72.2 66.7 d6
+hop treeS 72.5 69 40.1
+hop tree 71.8 72 41.4
+hop treeB 72.5 75.6 42.7
+exit 72.2 75.6 42.7
+look clearing
+base snow
 # the stream
 look forest
 hop groundS -3 0 1
@@ -233,8 +389,9 @@ woods 83 60 0 -9 hills 16 giants 14
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Watchtower. The last tower on the edge of the land: from its top you see all of the way so far.
-level 604 like 204 time 780 face 0 name The Watchtower
+level 604 like 204 time 1680 face 0 name The Watchtower
 mixed
+lamps 0.10
 look forest
 base snow
 floor -1 -1 3 3 4 d8
@@ -275,7 +432,79 @@ hop ground 19.8 36 28.8
 hop groundS 17.8 34.6 29.8
 look clearing
 floor 13 32 4 4 30.2 d14
-exit 14 33 30.2
+save 14 35
+# ---- the second act (v51)
+look ridge
+base snow
+road 30.2 14 36 14 41 d6
+walk Yeti_Little 14 38 30.2  14 41 30.2
+trap A 14 43 30.6
+road 31 14 45.3 14 48.3 d6
+foe Ice_Prick_A 14 47.7 31 s
+log 31.6 12 48.3 8 48.3
+line Raven_Elevator 10 45.8 33.2  10 50.8 33.2
+look clearing
+floor 1.9 46.3 5 5 32.2 d8
+save 4.9 49.3
+walk PolarBear 1.9 46.3 32.2  1.9 49.3 32.2
+foe Campfire 1.9 50.3 32.2 s
+look ridge
+road 32.2 2.9 51.3 2.9 55.3 d6
+push e 2.9 53.3 32.2
+hop ground 2.6 57.6 33.4
+hop ground 3.3 60.2 34.6
+base stone
+look yard
+road 35.2 2.9 62.4 2.9 64.4 d6
+hop stone d2 2.9 65.4 36.4
+hop stone d2 4.9 65.4 37.6
+hop stone d2 5.9 66.4 38.8
+hop stone d2 5.9 68.4 40
+hop stone d2 5.9 70.4 41.2
+hop stone d2 4.9 71.4 42.4
+hop stone d2 2.9 71.4 43.6
+floor 0.9 66.4 5 5 44.8 d15.6
+foe Campfire 0.9 66.4 44.8 s
+save 2.9 70.4
+road 44.8 2.9 71.4 2.9 75.4 d3
+mill n 2.9 73.4 44.8
+look ridge
+base snow
+log 45.4 2.9 77.4 2.9 81.4
+line Raven_Elevator 0.4 79.4 47  5.4 79.4 47
+road 45.4 2.9 83.6 2.9 86.6 d6
+walk Yeti_Little 2.9 84.6 45.4  2.9 86.6 45.4
+look clearing
+floor 0.9 87.6 5 5 45.4 d8
+save 1.9 88.6
+walk PolarBear 0.9 91.6 45.4  3.9 91.6 45.4
+look ridge
+road 45.4 -0.1 90.6 -5.1 90.6 d6
+push n -1.1 90.6 45.4
+foe Ice_Prick_A -4.5 90.6 45.4 s
+trap A -7.1 90.6 45.8
+trap B -9.2 90.6 46.2
+road 46.6 -11.5 90.6 -14.5 90.6 d6
+lift S -16.7 90.6 46.8  -21.7 90.6 51
+line Raven_Elevator -19.2 88.1 50.3  -19.2 93.1 50.3
+base stone
+look yard
+road 51.4 -24 90.6 -26 90.6 d6
+hop stone d2 -27 90.6 52.6
+hop stone d2 -27 92.6 53.8
+hop stone d2 -28 93.6 55
+hop stone d2 -30 93.6 56.2
+hop stone d2 -32 93.6 57.4
+hop stone d2 -33 92.6 58.6
+hop stone d2 -33 90.6 59.8
+floor -32 88.6 5 5 61 d15.6
+exit -30 90.6 61
+prop DECO_Lantern -31.7 92.3 62
+prop DECO_Lantern -28.3 88.9 62
+prop DECO_Lantern -31.7 88.9 62
+prop DECO_Lantern -28.3 92.3 62
+look clearing
+base snow
 # the wood store
 look clearing
 hop stone d4 11.4 13 7.2  13.2 14.6 8.6

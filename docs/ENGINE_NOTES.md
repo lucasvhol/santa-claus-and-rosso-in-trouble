@@ -433,3 +433,17 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - `Theme(31..35, dir, level)`: the sky by level. `[31]`..`[35]` in scit-hard-themes.ini change all four levels of one.
 - The level-completed window after 35/4 says "Merry Christmas, Santa!" (`CompletedThunk`, the second of `kRvaTitleCalls`).
 - A change to the look or the rule needs `kPlanBuilderHome` raised; a changed plan shows by itself.
+
+## The exit and the piece under Santa (v51)
+- `0x4302C0` (called from the player's update near `0x453C7C`, once per grid cell of 6 m) walks the cell's elements (`+0x6C` next). Skipped:
+  element flag bit 0, type flag bit 15. Footprint: type flag bit 7 = a square, else round, half size `type+0xF4`, grown by Santa's radius.
+  It takes an element when `Santa.y - element.y` (signed) is smaller than the best so far, which starts at 10 and then holds the absolute
+  value. So of two at the same height the first wins, and one above Santa wins over one he stands on.
+- `0x453F06`: the taken element's behaviour 5 / 7 / 8. For 8 (exit) the level ends when `|element.y - Santa.y| < 0.2` (`0x69513C`), for a
+  jump pad the limit is 0.3 (`0x695144`).
+- An exit level with its floor tile ties with the tile: the level may never end. The originals put the exit's top 1 m over the pavement.
+  `Settle()` in blueprint.cpp does the same for every plan, the scenery keeps 3.6 m away, and `Check()` reports any piece at or over the
+  exit's height within reach of its top. `SCIT_FLUSH_EXIT=1` builds the old way, to see the check fire.
+- `lamps <0..1>` in a plan: lanterns at open sides whatever the look. Homeward rises from 0.05 to 0.64 over its 20 levels. Lanterns can be
+  stood on, so more of them can open a short cut past a checkpoint; the check for that shows it.
+- The game stops its loop while its window is not in front, so nothing can be tried in the running game from a script in the background.

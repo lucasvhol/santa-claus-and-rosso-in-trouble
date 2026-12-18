@@ -154,6 +154,9 @@ struct Dresser {
                 for (int t = 0; t < back; ++t) { const float n = x; x = z; z = -n; }
                 if (std::fabs(x) > 1.35f || std::fabs(z) > 1.35f) continue;
                 const Vec3 p{ c.x * kCell + x, c.y, c.z * kCell + z };
+                bool atExit = false;   // v51: nothing on or against the exit
+                for (const Item& i : D.items) atExit = atExit || (!i.dress && S.el.Get(i.r.element).name == "Platform_Exit" && std::hypot(i.r.a.x - p.x, i.r.a.z - p.z) < 3.6f && std::fabs(i.r.a.y - p.y) < 4.f);
+                if (atExit) continue;
                 if (d.solid) {
                     if (c.side || shape == 0 || shape == 1 || shape == 5 || (std::fabs(x) < 0.7f && std::fabs(z) < 0.7f)) continue;   // never on a narrow path
                     bool ok = true;
@@ -181,7 +184,7 @@ struct Dresser {
                 const float run = std::floor((alongX ? c.x : c.z) / 4.f), line = alongX ? c.z : c.x;
                 const uint32_t h = ((uint32_t(int(run * 131) + int(line * 8) * 17 + s * 7 + int(c.y * 3) * 5 + 90000) + D.woodSeed * 97u) * 2654435761u) >> 12;
                 if (float(h % 1000u) / 1000.f < kFence[c.look]) Add(c.family == kIron ? "DECO_IronFence" : "DECO_Fence", { c.x * kCell, c.y, c.z * kCell }, ((c.family == kIron ? 0 : 3) - s) & 3);
-                if (Unit() >= kLamp[c.look]) continue;
+                if (Unit() >= (D.lamps >= 0.f ? D.lamps : kLamp[c.look])) continue;
                 const Vec3 d = Dir(s);
                 const Vec3 p{ c.x * kCell + d.x * 1.1f, c.y + 1.f, c.z * kCell + d.z * 1.1f };
                 bool ok = true;

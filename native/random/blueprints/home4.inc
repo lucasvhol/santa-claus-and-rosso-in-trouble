@@ -2,8 +2,9 @@
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Rusty Gate. The front court, the gate between its two towers, and up onto the wall.
-level 601 like 501 time 840 face 0 name The Rusty Gate
+level 601 like 501 time 1680 face 0 name The Rusty Gate
 mixed
+lamps 0.20
 look yard
 base stone
 floor -1 -1 3 3 4 d8
@@ -41,8 +42,8 @@ foe BuildWall_FirePlace 10 10 12.4 s
 # on the wall
 base stone
 floor 14 8 4 5 12 d16
-walk PolarBear_Quick 15 12 12  17 12 12
-save 15 9
+walk PolarBear_Quick 15 8 12  17 8 12
+save 15 12
 base iron
 road 12.6 16 13 16 18
 hammer n 16 16 12.6
@@ -61,7 +62,60 @@ walk Wintertroll 27 17 19.4  29 17 19.4
 drum n S 29 20 20
 base stone
 floor 28 23 4 4 20.4 d16
-exit 29 25 20.4
+save 31 24
+# ---- the second act (v51)
+look works
+base iron
+road 20.4 32 24 37 24
+push n 34 24 20.4
+walk Wintertroll 36 24 20.4  37 24 20.4
+drum e M 41 24 21
+row a 39.4 24 21  42.6 24 21 4
+base stone
+floor 44.9 22 5 5 21.4 d8
+save 45.9 25
+walk PolarBear_Quick 48.9 26 21.4  48.9 23 21.4
+base iron
+road 21.4 47.9 27 47.9 32
+hammer n 47.9 29 21.4
+fan 47.9 35.4 22
+base stone
+floor 45.9 39 5 5 22.4 d8
+save 48.9 40
+walk Wintertroll 45.9 43 22.4  48.9 43 22.4
+foe Campfire 49.9 43 22.4 s
+base iron
+lift S 52.1 42 22.6  57.1 42 26.8
+line Raven_Elevator 54.6 44.5 26.1  54.6 39.5 26.1
+road 27.2 59.4 42 64.4 42
+mill e 61.4 42 27.2
+walk Wintertroll 63.4 42 27.2  64.4 42 27.2
+drum e S 67.4 42 27.8
+row a 66.8 42 27.8  68 42 27.8 2
+road 28.2 70.3 42 73.3 42
+trap A 75.3 42 28.6
+base stone
+floor 77.5 40 5 5 29 d8
+save 78.5 43
+walk PolarBear_Quick 81.5 44 29  81.5 41 29
+base iron
+road 29 80.5 45 80.5 50
+hammer n 80.5 46 29
+push e 80.5 49 29
+drum n L 80.5 53.5 29.6
+row a 80.5 52.4 29.6  80.5 54.6 29.6 3
+road 30 80.5 56.9 80.5 60.9
+walk Wintertroll 80.5 58.9 30  80.5 60.9 30
+trap B 80.5 62.9 30.4
+road 30.8 80.5 65.2 80.5 68.2
+lift L 80.5 70.4 31  80.5 70.4 36.8
+base stone
+floor 78.5 72.7 5 5 37.2 d8
+prop DECO_Lantern 78.2 77 38.2
+prop DECO_Lantern 82.8 77 38.2
+exit 80.5 74.7 37.2
+look works
+base stone
 # the gatekeeper's shed
 look yard
 hop stone d4 -3 0.4 5  -5.2 1.6 6.4
@@ -89,8 +143,9 @@ woods 95 14 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Sleeping Machines. Wheels that stand still, until you come by.
-level 602 like 502 time 900 face 0 name The Sleeping Machines
+level 602 like 502 time 1740 face 0 name The Sleeping Machines
 mixed
+lamps 0.40
 look works
 base stone
 floor -1 -1 3 3 6 d9
@@ -143,7 +198,53 @@ road 21.4 8 18 4 18
 hammer e 6 18 21.4
 base stone
 floor -1 16 4 4 22 d4
-exit 0 18 22
+save -1 17
+# ---- the second act (v51)
+look works
+drum e L -4.5 17 22.6
+row a -3.4 17 22.6  -5.6 17 22.6 3
+base iron
+road 23 -7.9 17 -12.9 17
+hammer e -9.9 17 23
+trap A -14.9 17 23.4
+trap B -17 17 23.8
+base stone
+floor -23.2 15 5 5 24.2 d8
+save -20.2 18
+walk Wintertroll -23.2 15 24.2  -23.2 18 24.2
+fan -22.2 22.4 24.8
+base iron
+road 25.2 -22.2 26 -22.2 32
+mill n -22.2 30 25.2
+push e -22.2 27 25.2
+drum n XL -22.2 36.5 25.8
+row a -22.2 34.4 25.8  -22.2 38.6 25.8 5
+base stone
+floor -24.2 40.9 5 5 26.2 d8
+save -23.2 41.9
+walk PolarBear_Quick -24.2 44.9 26.2  -21.2 44.9 26.2
+foe Campfire -20.2 44.9 26.2 s
+lift L -26.4 43.9 26.4  -26.4 43.9 32.2
+base iron
+road 32.6 -28.7 43.9 -33.7 43.9
+walk Wintertroll -30.7 43.9 32.6  -33.7 43.9 32.6
+drum e M -37.7 43.9 33.2
+row a -36.1 43.9 33.2  -39.3 43.9 33.2 4
+road 33.6 -41.6 43.9 -46.6 43.9
+hammer e -43.6 43.9 33.6
+trap A -48.6 43.9 34
+road 34.4 -50.9 43.9 -53.9 43.9
+drum e S -56.9 43.9 35
+row a -56.3 43.9 35  -57.5 43.9 35 2
+road 35.4 -59.8 43.9 -63.8 43.9
+push n -61.8 43.9 35.4
+base stone
+floor -68.8 41.9 5 5 35.4 d8
+prop DECO_Lantern -69.1 41.6 36.4
+prop DECO_Lantern -69.1 46.2 36.4
+exit -66.8 43.9 35.4
+look works
+base stone
 # the coal store
 hop stone d3 -3 0.4 5  -5.2 1.8 3.8
 floor -9 1 3 3 3 d7
@@ -169,8 +270,9 @@ woods 96 10 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Great Wheel. Around the tower that drove it all, out over the yard, and around it again.
-level 603 like 503 time 960 face 0 name The Great Wheel
+level 603 like 503 time 1860 face 0 name The Great Wheel
 mixed
+lamps 0.44
 look works
 base stone
 floor -1 -1 3 3 4 d8
@@ -213,7 +315,60 @@ road 30.8 25 1 21 1
 walk Wintertroll 24 1 30.8  23 1 30.8
 base stone
 floor 16 -1 4 4 31.4 d16
-exit 17 1 31.4
+save 17 -1
+# ---- the second act (v51)
+look works
+base iron
+road 31.4 17 -2 17 -7
+mill n 17 -4 31.4
+drum n M 17 -10.9 32
+row a 17 -9.3 32  17 -12.5 32 4
+base stone
+floor 15 -17.9 5 4 32.4 d8
+save 17 -15.9
+walk Wintertroll 19 -17.9 32.4  16 -17.9 32.4
+road 32.4 17 -18.9 17 -20.9 d4
+hop stone d2 17 -21.9 33.6
+hop stone d2 15 -21.9 34.8
+hop stone d2 14 -22.9 36
+hop stone d2 14 -24.9 37.2
+hop stone d2 14 -26.9 38.4
+hop stone d2 15 -27.9 39.6
+hop stone d2 17 -27.9 40.8
+hop stone d2 19 -27.9 42
+floor 15 -26.9 5 5 43.2 d16.8
+foe Wintertroll_Auto_Big 15 -22.9 43.2 s
+save 15 -24.9
+fan 11.6 -24.9 43.8
+base iron
+road 44.2 8 -24.9 3 -24.9
+hammer e 6 -24.9 44.2
+walk Wintertroll 4 -24.9 44.2  3 -24.9 44.2
+drum e S 0 -24.9 44.8
+row a 0.6 -24.9 44.8  -0.6 -24.9 44.8 2
+road 45.2 -2.9 -24.9 -5.9 -24.9
+base stone
+floor -10.9 -26.9 5 5 45.2 d8
+save -7.9 -23.9
+walk PolarBear_Quick -10.9 -26.9 45.2  -10.9 -23.9 45.2
+base iron
+road 45.2 -9.9 -21.9 -9.9 -16.9
+mill n -9.9 -20.9 45.2
+push e -9.9 -17.9 45.2
+lift S -9.9 -14.7 45.4  -9.9 -9.7 49.6
+line Raven_Elevator -12.4 -12.2 48.9  -7.4 -12.2 48.9
+road 50 -9.9 -7.4 -9.9 -0.4
+hammer n -9.9 -1.4 50
+walk Wintertroll -9.9 -5.4 50  -9.9 -3.4 50
+drum n M -9.9 3.6 50.6
+row a -9.9 2 50.6  -9.9 5.2 50.6 4
+base stone
+floor -11.9 7.5 5 5 51 d8
+prop DECO_Lantern -12.2 11.8 52
+prop DECO_Lantern -7.6 11.8 52
+exit -9.9 9.5 51
+look works
+base stone
 # the oil store
 hop stone d3 3 0.4 5  5.2 1.6 6.4
 floor 7 1 3 3 7 d9
@@ -239,8 +394,9 @@ woods 97 10 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Shift. Every machine there is, one more time, and then the lights go out behind you.
-level 604 like 504 time 1080 face 0 name The Last Shift
+level 604 like 504 time 1800 face 0 name The Last Shift
 mixed
+lamps 0.48
 look works
 base stone
 floor -1 -1 3 3 5 d9
@@ -295,7 +451,51 @@ road 23 3 31 3 33
 lift S 3 35.4 23.2  3 35.4 28
 base stone
 floor 1 38 5 4 28.4 d16
-exit 3 40 28.4
+save 3 41
+# ---- the second act (v51)
+look works
+base iron
+road 28.4 3 42 3 47
+hammer n 3 44 28.4
+drum n S 3 50 29
+row a 3 49.4 29  3 50.6 29 2
+drum n M 3 54.9 29.6
+row a 3 53.3 29.6  3 56.5 29.6 4
+base stone
+floor 1 58.9 5 5 30 d8
+save 4 59.9
+walk Wintertroll 1 62.9 30  4 62.9 30
+lift L 7.2 61.9 30.2  7.2 61.9 36
+base iron
+road 36.4 9.5 61.9 15.5 61.9
+mill e 13.5 61.9 36.4
+push n 10.5 61.9 36.4
+fan 18.9 61.9 37
+base stone
+floor 22.5 59.9 5 5 37.4 d8
+save 23.5 62.9
+walk PolarBear_Quick 26.5 63.9 37.4  26.5 60.9 37.4
+foe Wintertroll_Auto_Big 26.5 63.9 37.4 s
+lift S 25.5 66.1 37.6  25.5 66.1 42.4
+base iron
+road 42.8 25.5 68.4 25.5 72.4
+hammer n 25.5 70.4 42.8
+trap A 25.5 74.4 43.2
+trap B 25.5 76.5 43.6
+road 44 25.5 78.8 25.5 83.8
+mill n 25.5 80.8 44
+walk Wintertroll 25.5 82.8 44  25.5 83.8 44
+drum n XL 25.5 88.2 44.6
+row a 25.5 86.1 44.6  25.5 90.3 44.6 5
+base stone
+floor 23.5 92.7 5 5 45 d8
+prop DECO_Lantern 23.2 97 46
+prop DECO_Lantern 27.8 97 46
+exit 25.5 94.7 45
+prop Kamin 23.9 97.9 45
+prop Kamin 27.1 97.9 45
+look works
+base stone
 # the first bench
 hop stone d3 -3 0.4 6  -5.2 1.6 7.4
 floor -9 1 3 3 8 d10

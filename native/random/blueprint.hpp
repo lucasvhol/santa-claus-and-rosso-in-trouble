@@ -30,6 +30,7 @@
 //   rail <n|e|s|w> x z n y                a fence of n tiles along that side
 //   sign <n|e|s|w> x z y
 //   side ... endside                      what is between is only for Santa's new moves (checked with their reach)
+//   lamps <0..1>                          v51: how often a lantern stands at an open side of the way, whatever the look
 //   mixed                                 v50: narrow ways and wide places both (else a level with a look is mostly narrow)
 //   look <bare|forest|clearing|street|roofs|yard|cave|ridge|works|home>
 //                                         v30: what lies on and stands beside everything laid from here on, as in the originals.

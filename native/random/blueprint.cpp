@@ -242,6 +242,7 @@ struct Draft {
     float face = 0.f;
     std::string name;
     uint32_t woodSeed = 0;
+    float lamps = -1.f;        // v51: how often a lantern stands at an open side (0..1), for every look; -1: as the look has it
     bool mixed = false;        // v50: narrow ways and wide places
     bool looks = false;        // v30: the plan asks for a look along the way
     int trees = 0, houses = 0, hills = 0, vulcan = 0, giants = 0;
@@ -277,6 +278,7 @@ public:
     void Command(Reader r) {
         const std::string c = r.t[0];
         if (c == "side") side_ = true;
+        else if (c == "lamps") D.lamps = r.F();
         else if (c == "mixed") D.mixed = true;
         else if (c == "look") {
             static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard", "cave", "ridge", "works", "home" };
@@ -634,6 +636,20 @@ public:
             levelwalk::BoxesAt(e, i.r, i.r.a, false, tmp);
             tops.insert(tops.end(), tmp.begin(), tmp.end());
         }
+        // v51: the game ends a level only when Santa stands on the exit itself (0x453F2E), so it rises 1 m out of what it stands in, as in the originals.
+        for (Item& i : D.items) {
+            if (S.el.Get(i.r.element).name != "Platform_Exit") continue;
+            float top = -1e9f;
+            for (const Item& o : D.items) {
+                const auto& e = S.el.Get(o.r.element);
+                if (&o == &i || !e.Standable()) continue;
+                tmp.clear();
+                levelwalk::BoxesAt(e, o.r, o.r.a, false, tmp);
+                for (const Rect& b : tmp)
+                    if (b.x0 < i.r.a.x + 1.6f && b.x1 > i.r.a.x - 1.6f && b.z0 < i.r.a.z + 1.6f && b.z1 > i.r.a.z - 1.6f && b.y1 > i.r.a.y - 0.7f && b.y1 < i.r.a.y + 0.9f) top = std::max(top, b.y1);
+            }
+            if (top > -1e8f && !getenv("SCIT_FLUSH_EXIT")) i.r.a.y = i.r.b.y = top + 1.f;   // the variable: the old way, to try the check
+        }
         for (Late& l : later_) {
             if (!l.known) {
                 float y = -1e9f;
@@ -949,6 +965,26 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
                 say("the checkpoint at " + Cells(r.a) + " can be passed by (" + std::to_string(int(best)) + " m)");
                 if (getenv("ROUTE")) { std::string s; for (int n : way) s += "(" + Cells((gm.Nodes()[size_t(n)].r.x0 + gm.Nodes()[size_t(n)].r.x1) / 2, (gm.Nodes()[size_t(n)].r.z0 + gm.Nodes()[size_t(n)].r.z1) / 2, gm.Nodes()[size_t(n)].r.y1) + ") "; say("   " + s); }
             }
+        }
+    }
+    // v51: the exit ends the level only when the game takes it for the piece under Santa (0x4302C0, 0x453F1D): of the pieces
+    // whose footprint he is in, the one with the smallest height difference, where one above him or level with him can win
+    // over the exit. So its top is the highest thing where he can stand on it, as in the original levels (1 m over the floor).
+    for (const Record& r : lv.records) {
+        if (el.Of(r.element) != levelwalk::kExit) continue;
+        for (const Record& o : lv.records) {
+            const auto& e = el.Get(o.element);
+            const auto k = el.Of(o.element);
+            if (&o == &r || k == levelwalk::kEnemy || k == levelwalk::kLife || (k >= levelwalk::kPresentA && k <= levelwalk::kPresentC)) continue;
+            float half = 0.5f;
+            for (const levelwalk::Box& bx : e.boxes) half = std::max({ half, std::fabs(bx.ox) + bx.hx, std::fabs(bx.oz) + bx.hz });
+            if (!e.Phys() && e.hasVisual) half = std::max({ half, std::fabs(e.visual.ox) + e.visual.hx, std::fabs(e.visual.oz) + e.visual.hz });
+            const float reach = half + 2.6f;   // the exit's top is 4.2 m wide, Santa 0.5 m
+            for (const Vec3& at : { o.a, e.Moves() ? o.b : o.a })
+                if (std::fabs(at.x - r.a.x) < reach && std::fabs(at.z - r.a.z) < reach && at.y > r.a.y - 0.05f && at.y < r.a.y + 10.f) {
+                    say("the exit at " + Cells(r.a) + " would not end the level: the game takes " + e.name + " at " + Cells(at) + " for the piece under Santa");
+                    break;
+                }
         }
     }
     if (exits != 1) say(std::to_string(exits) + " exits reachable");

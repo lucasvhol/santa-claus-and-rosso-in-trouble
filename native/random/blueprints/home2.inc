@@ -2,8 +2,9 @@
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Silent Lake. Wide ice, hardly a soul, and an old light tower on the far shore.
-level 601 like 301 time 720 face 0 name The Silent Lake
+level 601 like 301 time 1380 face 0 name The Silent Lake
 mixed
+lamps 0.13
 look forest
 base snow
 floor -1 -1 3 3 3 d8
@@ -45,7 +46,50 @@ hop iceL 49 13.2 17
 cap A 51.4 12 18.2
 cap B 53.8 10.6 19.4
 floor 56 8 4 4 20 ice d10
-exit 57 10 20
+save 59 9
+# ---- the second act (v51)
+look cave
+base snow
+hop iceL 61.4 9.3 20.4
+hop iceS 63.7 8.7 20.8
+floor 65.8 7 5 5 21.2 d8 ice
+save 66.8 9
+walk Penguin_Walk_Only 69.8 11 21.2  69.8 8 21.2
+walk Penguin_Walk_Only 68.8 8 21.2  68.8 11 21.2
+lift L 72 9 21.4  81 9 21.2
+line Raven_Elevator 76.5 11.5 22.7  76.5 6.5 22.7
+look clearing
+floor 83.3 7 5 5 21.6 d8
+save 84.3 10
+walk Yeti_Little 87.3 11 21.6  87.3 8 21.6
+foe Campfire 87.3 7 21.6 s
+look cave
+cap A 85.9 12.8 22.8
+cap B 86.7 15.6 24
+tube 24.6 86.3 18.4 86.3 23.4
+road 25.2 86.3 25.4 86.3 28.4 d6
+walk Yeti_Little 86.3 26.4 25.2  86.3 28.4 25.2
+road 25.2 87.3 28.4 89.3 28.4 d6
+hop iceL 91.6 28.8 25.8
+hop iceL 94.2 28.1 26.4
+floor 96.5 26.4 5 5 26.8 d8 ice
+save 97.5 28.4
+walk Penguin_Walk_Only 100.5 30.4 26.8  100.5 27.4 26.8
+tube 27.4 102.5 28.4 107.5 28.4
+road 28 109.5 28.4 113.5 28.4 d6
+walk Yeti_Little 111.5 28.4 28  113.5 28.4 28
+hop iceL 115.8 28.8 28.6
+hop iceL 118.4 28.1 29.2
+cap A 120.4 28.8 30.4
+cap B 123.1 28 31.6
+cap A 125.8 28.8 32.8
+look clearing
+floor 128.3 26.4 5 5 33.4 d8
+prop DECO_Lantern 132.6 30.7 34.4
+prop DECO_Lantern 132.6 26.1 34.4
+exit 130.3 28.4 33.4
+look cave
+base snow
 # a fisherman's hut
 look forest
 hop iceS -8.4 13 2.8  -10.4 14.6 3.2
@@ -74,8 +118,9 @@ woods 85 40 0 -8 hills 18 giants 8
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Under the Ice. Pipes, hammers and the great hall of ice mushrooms.
-level 602 like 302 time 720 face 0 name Under the Ice
+level 602 like 302 time 1200 face 0 name Under the Ice
 mixed
+lamps 0.15
 look cave
 base snow
 floor -1 -1 3 3 2 d8
@@ -118,7 +163,42 @@ road 19.4 35 42 31 42 d9
 walk Yeti_Little 32 42 19.4  31 42 19.4
 cap B 28.8 41 20.8
 floor 23 39 4 4 21.4 d10
-exit 24 40 21.4
+save 24 42
+# ---- the second act (v51)
+look cave
+base snow
+tube 22 24 44 24 49
+cap A 23.6 50.9 23.2
+cap B 24.4 53.6 24.4
+floor 22 56.5 5 5 25 d8
+save 25 57.5
+walk PolarBear 22 60.5 25  25 60.5 25
+road 25 27 59.5 31 59.5 d6
+hammer e 29 59.5 25
+lift S 33.2 59.5 25.2  38.2 59.5 29.4
+line Raven_Elevator 35.7 62 28.7  35.7 57 28.7
+road 29.8 40.5 59.5 42.5 59.5 d6
+cap B 44.9 59.9 31
+cap D 48.3 59.5 32.2
+save 48.3 59.5 32.2
+tube 32.8 51.4 59.5 56.4 59.5
+road 33.4 58.4 59.5 61.4 59.5 d6
+walk Yeti_Little 59.4 59.5 33.4  61.4 59.5 33.4
+road 33.4 61.4 60.5 61.4 64.5 d6
+hammer n 61.4 62.5 33.4
+floor 59.4 65.5 5 5 33.4 d8
+save 61.4 66.5
+walk Wintertroll 59.4 69.5 33.4  62.4 69.5 33.4
+foe Campfire 63.4 69.5 33.4 s
+cap A 61 71.3 34.6
+cap B 61.8 74 35.8
+tube 36.4 61.4 76.9 61.4 80.9
+floor 59.4 83 5 5 37 d8
+prop DECO_Lantern 59.1 87.3 38
+prop DECO_Lantern 63.7 87.3 38
+exit 61.4 85 37
+look cave
+base snow
 # a blind passage
 hop snow -2.9 0.6 1  -4.9 2.2 -0.4
 floor -9 2 3 3 -1 d5
@@ -142,8 +222,9 @@ woods 86 30 0 -10 hills 18
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Crystal Tower. A tower of ice, climbed on the outside; a frozen pipe leads away from its top.
-level 603 like 303 time 780 face 0 name The Crystal Tower
+level 603 like 303 time 1560 face 0 name The Crystal Tower
 mixed
+lamps 0.18
 look cave
 base snow
 floor -2 -2 5 5 2 d8
@@ -178,7 +259,51 @@ look cave
 hop iceS 38 10.8 31
 hop iceL 36 9.2 32.2
 floor 31 7 4 4 32.6 ice d12
-exit 32 8 32.6
+save 32 7
+# ---- the second act (v51)
+look cave
+base snow
+tube 33.2 32 5 32 0
+cap A 32.4 -1.9 34.4
+cap B 31.6 -4.6 35.6
+floor 30 -10.5 5 4 36.2 d8 ice
+save 32 -8.5
+walk Penguin_Walk_Only 34 -10.5 36.2  31 -10.5 36.2
+road 36.2 32 -11.5 32 -13.5 d6
+hop ice d2 32 -14.5 37.4
+hop ice d2 30 -14.5 38.6
+hop ice d2 29 -15.5 39.8
+hop ice d2 29 -17.5 41
+hop ice d2 29 -19.5 42.2
+hop ice d2 30 -20.5 43.4
+hop ice d2 32 -20.5 44.6
+hop ice d2 34 -20.5 45.8
+floor 30 -19.5 5 5 47 d16.8 ice
+foe Wintertroll_Auto 30 -15.5 47 s
+save 30 -17.5
+tube 47.6 28 -17.5 23 -17.5
+road 48.2 21 -17.5 18 -17.5 d6
+walk Yeti_Little 20 -17.5 48.2  18 -17.5 48.2
+hop iceL 15.7 -17.9 49.2
+hop iceL 13.1 -17.1 50.2
+cap A 11.1 -17.9 51.4
+cap B 8.4 -17.1 52.6
+floor 1.4 -19.5 5 5 53.2 d8 ice
+save 4.4 -18.5
+walk Penguin_Walk_Only 1.4 -19.5 53.2  1.4 -16.5 53.2
+road 53.2 2.4 -20.5 2.4 -24.5 d6
+hammer n 2.4 -22.5 53.2
+lift S 2.4 -26.7 53.4  2.4 -31.7 57.6
+line Raven_Elevator 4.9 -29.2 56.9  -0.1 -29.2 56.9
+tube 58.4 2.4 -34 2.4 -39
+cap A 2.8 -40.9 59.6
+cap B 2 -43.6 60.8
+floor 0.4 -50.5 5 5 61.4 d8 ice
+prop DECO_Lantern 4.7 -50.8 62.4
+prop DECO_Lantern 0.1 -50.8 62.4
+exit 2.4 -48.5 61.4
+look cave
+base snow
 # below the start
 hop snow 4.2 0 1  6 1.6 -0.4
 floor 8 1 3 3 -1 d5
@@ -202,8 +327,9 @@ woods 87 30 0 -9 hills 18
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Back to the Stars. Up out of the caves, lift after lift, until there is only sky left.
-level 604 like 304 time 840 face 0 name Back to the Stars
+level 604 like 304 time 1500 face 0 name Back to the Stars
 mixed
+lamps 0.21
 look cave
 base snow
 floor -1 -1 3 3 0 d6
@@ -250,7 +376,58 @@ hop groundS 37 47 33
 spin S 34.6 48.4 34
 look clearing
 floor 29 46 4 4 34.6 d14
-exit 30 48 34.6
+save 30 49
+# ---- the second act (v51)
+look ridge
+base snow
+lift S 30 51.2 34.8  30 51.2 40.6
+road 41 30 53.5 30 56.5 d6
+walk Wintertroll 30 54.5 41  30 56.5 41
+lift S 32.2 56.5 41.2  32.2 56.5 47
+road 47.4 34.5 56.5 36.5 56.5 d6
+look clearing
+floor 37.5 54.5 5 5 47.4 d8
+save 38.5 57.5
+walk Yeti_Little 41.5 58.5 47.4  41.5 55.5 47.4
+foe Campfire 41.5 54.5 47.4 s
+look forest
+spin S 40.5 61.3 48.2
+hop ground 40.1 64.3 49.4
+hop ground 40.9 66.8 50.6
+lift S 40.5 69.2 50.8  40.5 74.2 55
+line Raven_Elevator 38 71.8 54.3  43 71.8 54.3
+log 55.8 40.5 76.5 40.5 80.5
+line Raven_Elevator 38 78.5 57.4  43 78.5 57.4
+look clearing
+floor 38.5 82.6 5 5 56.4 d8
+save 40.5 83.6
+walk PolarBear 38.5 86.6 56.4  41.5 86.6 56.4
+look ridge
+road 56.4 40.5 87.6 40.5 89.6 d6
+base stone
+hop stone d2 40.5 90.6 57.6
+hop stone d2 42.5 90.6 58.8
+hop stone d2 43.5 91.6 60
+hop stone d2 43.5 93.6 61.2
+hop stone d2 43.5 95.6 62.4
+hop stone d2 42.5 96.6 63.6
+hop stone d2 40.5 96.6 64.8
+floor 38.5 91.6 5 5 66 d15.6
+save 40.5 95.6
+base snow
+lift S 40.5 97.8 66.2  40.5 97.8 71
+road 71.4 40.5 100.1 40.5 103.1 d6
+walk Wintertroll 40.5 101.1 71.4  40.5 103.1 71.4
+hop ground 40.1 105.5 72.6
+hop ground 40.9 108 73.8
+hop ground 40.1 110.6 75
+lift S 40.5 113 75.2  40.5 113 81
+floor 38.5 115.3 4 4 81.4 d8
+prop DECO_Lantern 38.2 118.6 82.4
+prop DECO_Lantern 41.8 118.6 82.4
+exit 40 117.3 81.4
+look clearing
+base snow
 # the last cave
 look cave
 hop snow 2.9 0.4 1  4.9 1.8 2.4

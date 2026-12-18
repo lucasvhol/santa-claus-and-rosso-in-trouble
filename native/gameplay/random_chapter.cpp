@@ -351,7 +351,7 @@ bool InstallStaged() {
 // so a theme edit in scit-hard-themes.ini shows the next time the chapter starts).
 int g_toneShown = -1;   // v29: what the files in the slot have: 1 the chapter's own look, 0 the original level's, -1 not known
 void ApplyHardTheme(int c) {
-    const bool tone = core::PluginMain::Instance().GetConfig().chapter_tone, own = tone && !scit::random::IsHard2(c);   // Hard 2 is in the originals' colours
+    const bool tone = core::PluginMain::Instance().GetConfig().chapter_tone, own = (tone || scit::random::IsHome(c)) && !scit::random::IsHard2(c);   // v51: the way home always has its own sky   // Hard 2 is in the originals' colours
     g_toneShown = tone;
     const auto look = [c](int level) { return scit::random::Theme(scit::random::IsHome(c) ? c : scit::random::HardChapterOf(c), GameDir(), level); };
     const scit::random::HardTheme t = look(1);

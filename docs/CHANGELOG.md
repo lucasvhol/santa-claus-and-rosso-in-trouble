@@ -2,12 +2,20 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Fixed: the exit of some levels did not end the level** (v51). In Homeward, and in Journeys, the exit stood level with the floor. The game
+  ends a level only when the exit is the piece it finds under Santa, and with a floor tile at the same height it could find the tile. Every
+  exit now stands 1 m out of the floor, as in the original levels, with nothing on it. The level tests apply the game's own rule to all 60.
+- **Homeward is twice as long** (v51): every level has a second part after its landmark, 550 to 700 m in all, with 6 to 10 checkpoints and
+  longer time limits. *The Last Mountain* is the longest level of the mod. *Home* ends in a long walk through the village, with penguins and
+  snowmen beside the way, and lanterns that grow in number from the first level to the last.
+  - The sky of Homeward always shows, whatever *Chapter colours* says.
+  - The 15 drawn chapters are prepared again the first time (Towers and Journeys for their exits); Homeward takes about 460 MB.
 - **Homeward, the last set of levels** (v50): five chapters, 20 levels. Every present is delivered, and Santa walks home through all the lands he
   has crossed: *Last Rounds* (sunset), *The Long Night*, *The Storm*, *The Old Workshop* and *Home* (Christmas morning). Every level has narrow
   paths as in Journeys and wide places or towers as in Towers, with tricks of the original levels. Open from the start, under *Start Game*.
-  - The sky changes along the way, in *Home* with every level. It needs *Chapter colours* on *Own* (All settings > Screen).
+  - The sky changes along the way, in *Home* with every level.
   - Best times, ghosts, Time Attack and co-op work as in the other sets. For co-op both need this version.
-  - The mod prepares the five chapters in the background the first time; they take about 320 MB.
+  - The mod prepares the five chapters in the background the first time.
 - **High ground is a breather, not a safe place** (v49), wherever creatures fight:
   - On ledges of 0.7 to 1.5 m a creature stood below Santa, warned, couldn't step up and rested, over and over. Now it only warns when its
     strike has a way to him, and leaps up otherwise. Next to an edge it shortens its lunge instead of giving it up.

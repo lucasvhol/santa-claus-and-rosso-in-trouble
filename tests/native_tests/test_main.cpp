@@ -2403,7 +2403,7 @@ static int TestPlans(std::initializer_list<int> chapters) {
         for (auto& r : reports) {
             for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
             CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
-            CHECK(!sr::IsHome(ch) || (r.narrow >= 30 && r.wide >= 20 && r.nearby >= 50 && r.length > 240.f && r.saves >= 3));   // v50: narrow ways and wide places both
+            CHECK(!sr::IsHome(ch) || (r.narrow >= 30 && r.wide >= 20 && r.nearby >= 50 && r.length > 540.f && r.saves >= 6));   // v50: narrow ways and wide places both
             CHECK(!sr::IsHard2(ch) || (r.narrow >= 60 && r.nearby >= 50));   // v30: as narrow and as full as the originals
         }
     }

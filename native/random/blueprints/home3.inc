@@ -2,8 +2,9 @@
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Into the Wind. Narrow ridges where the wind shoves, with a field in the middle to breathe.
-level 601 like 401 time 780 face 0 name Into the Wind
+level 601 like 401 time 1440 face 0 name Into the Wind
 mixed
+lamps 0.24
 look ridge
 base snow
 floor -1 -1 3 3 6 d10
@@ -51,7 +52,57 @@ road 23.8 14 30 14 34 d12
 foe Ice_Prick_A 14 32.4 23.8 s
 look clearing
 floor 12 36 5 4 24.4 d14
-exit 14 38 24.4
+save 14 39
+# ---- the second act (v51)
+look ridge
+base snow
+road 24.4 14 40 14 46 d6
+push e 14 42 24.4
+walk Yeti_Little 14 44 24.4  14 46 24.4
+log 25 14 48 14 52
+line Raven_Elevator 11.5 50 26.6  16.5 50 26.6
+road 25 14 54.2 14 58.2 d6
+push e 14 56.2 25
+look clearing
+floor 9 56.2 5 5 25 d8
+save 12 59.2
+walk PolarBear 9 56.2 25  9 59.2 25
+foe Campfire 9 60.2 25 s
+look ridge
+hop ground 9.7 62.6 26.2
+hop ground 10.3 65.1 27.4
+hop ground 9.7 67.7 28.6
+trap A 10 69.9 29
+trap B 10 72 29.4
+road 29.8 10 74.2 10 78.2 d6
+walk Yeti_Little 10 76.2 29.8  10 78.2 29.8
+lift S 10 80.5 30  10 85.5 34.2
+line Raven_Elevator 7.5 83 33.5  12.5 83 33.5
+look clearing
+floor 8 87.8 5 5 34.6 d8
+save 9 88.8
+walk Wintertroll 8 91.8 34.6  11 91.8 34.6
+look ridge
+road 34.6 7 90.8 2 90.8 d6
+push n 6 90.8 34.6
+foe Ice_Prick_A 3.6 90.8 34.6 s
+log 35.2 0 90.8 -5 90.8
+line Raven_Elevator -2.5 88.2 36.8  -2.5 93.2 36.8
+road 35.2 -7.2 90.8 -10.2 90.8 d6
+walk Yeti_Little -9.2 90.8 35.2  -10.2 90.8 35.2
+hop ground -12.5 91.1 36.4
+hop ground -15.1 90.4 37.6
+hop ground -17.6 91.1 38.8
+road 39.2 -20 90.8 -23 90.8 d6
+foe Ice_Prick_A -21.4 90.8 39.2 s
+look clearing
+floor -28 88.8 5 5 39.8 d8
+foe Campfire -28 92.8 39.8 s
+prop DECO_Lantern -28.3 88.5 40.8
+prop DECO_Lantern -28.3 93 40.8
+exit -26 90.8 39.8
+look clearing
+base snow
 # out of the wind
 look ridge
 hop ground 2.9 1 4.8  4.9 2.6 3.4
@@ -82,8 +133,9 @@ woods 91 30 0 -10 hills 16 vulcan 4
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Fallen Bridge. The middle has fallen: down to the wreck, up the last pier, and on to the tower.
-level 602 like 402 time 840 face 0 name The Fallen Bridge
+level 602 like 402 time 1500 face 0 name The Fallen Bridge
 mixed
+lamps 0.27
 look ridge
 base stone
 floor -1 -1 3 3 10 d14
@@ -126,7 +178,53 @@ hop pillar d10 19 44.8 23.6  17.2 43 25
 road 25.6 15 42 11 42 d3
 mill e 13 42 25.6
 floor 6 40 4 4 26 d18
-exit 7 42 26
+save 6 41
+# ---- the second act (v51)
+look ridge
+base stone
+road 26 5 41 -2 41 d3
+mill e 3 41 26
+push n 0 41 26
+trap A -4 41 26.4
+road 26.8 -6.3 41 -11.3 41 d3
+foe BuildWall_FirePlace -8.3 41 27.8 s
+walk Wintertroll -9.3 41 26.8  -11.3 41 26.8
+floor -16.3 39 5 5 26.8 d14
+save -13.3 42
+walk PolarBear -16.3 39 26.8  -16.3 42 26.8
+road 26.8 -15.3 44 -15.3 51 d3
+mill n -15.3 46 26.8
+push e -15.3 49 26.8
+trap B -15.3 53 27.2
+trap A -15.3 55.1 27.6
+road 28 -15.3 57.4 -15.3 60.4 d3
+floor -17.3 61.4 5 4 28 d14
+save -15.3 62.4
+walk Wintertroll -17.3 64.4 28  -14.3 64.4 28
+foe Campfire -13.3 64.4 28 s
+road 28 -15.3 65.4 -15.3 67.4 d3
+hop stone d2 -15.3 68.4 29.2
+hop stone d2 -13.3 68.4 30.4
+hop stone d2 -12.3 69.4 31.6
+hop stone d2 -12.3 71.4 32.8
+hop stone d2 -12.3 73.4 34
+hop stone d2 -13.3 74.4 35.2
+hop stone d2 -15.3 74.4 36.4
+floor -17.3 69.4 5 5 37.6 d15.6
+foe Wintertroll_Auto_Big -17.3 69.4 37.6 s
+save -17.3 71.4
+road 37.6 -18.3 71.4 -22.3 71.4 d3
+mill e -20.3 71.4 37.6
+hop stone d6 -24.4 71.1 38.8
+hop stone d6 -26.6 71.8 40
+road 40.6 -28.6 71.4 -33.6 71.4 d3
+foe BuildWall_FirePlace -30.6 71.4 41.6 s
+floor -38.6 69.4 5 5 41.2 d14
+prop DECO_Lantern -38.9 69.1 42.2
+prop DECO_Lantern -38.9 73.7 42.2
+exit -36.6 71.4 41.2
+look ridge
+base stone
 # under the first arch
 hop pillar d8 -3 0 8.6  -4.8 1.8 7.2
 floor -9 1 3 3 6 d8
@@ -152,8 +250,9 @@ woods 92 30 0 -8 hills 22 giants 4
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Lost Fortress. Nobody guards it any more, but not everybody has left.
-level 603 like 403 time 900 face 0 name The Lost Fortress
+level 603 like 403 time 1800 face 0 name The Lost Fortress
 mixed
+lamps 0.30
 look ridge
 base stone
 floor -1 -1 3 3 6 d10
@@ -198,7 +297,69 @@ road 30.2 0 47 -5 47 d4
 push n -3 47 30.2
 floor -10 45 4 4 30.6 d16
 foe Wintertroll_Auto -10 45 30.6 n
-exit -9 47 30.6
+save -9 48
+# ---- the second act (v51)
+look ridge
+base stone
+road 30.6 -9 49 -9 54 d4
+foe BuildWall_FirePlace -9 51 31.6 s
+walk Wintertroll -9 53 30.6  -9 54 30.6
+look yard
+floor -11 55 5 5 30.6 d8
+save -10 56
+walk PolarBear -11 59 30.6  -8 59 30.6
+walk Wintertroll -8 58 30.6  -11 58 30.6
+foe Campfire -7 59 30.6 s
+hop stone d5 -13.2 57.6 31.8
+hop stone d5 -15.3 58.4 33
+hop stone d5 -17.4 57.6 34.2
+look ridge
+road 34.8 -19.4 58 -24.4 58 d4
+mill e -21.4 58 34.8
+road 34.8 -24.4 59 -24.4 62 d4
+foe BuildWall_FirePlace -24.4 60 35.8 s
+look yard
+floor -26.4 63 5 5 34.8 d8
+save -24.4 64
+walk PolarBear_Quick -26.4 67 34.8  -23.4 67 34.8
+road 34.8 -24.4 68 -24.4 70 d4
+hop stone d2 -24.4 71 36
+hop stone d2 -22.4 71 37.2
+hop stone d2 -21.4 72 38.4
+hop stone d2 -21.4 74 39.6
+hop stone d2 -21.4 76 40.8
+hop stone d2 -22.4 77 42
+hop stone d2 -24.4 77 43.2
+floor -26.4 72 5 5 44.4 d15.6
+foe Wintertroll_Auto -26.4 72 44.4 s
+save -22.4 74
+road 44.4 -21.4 74 -17.4 74 d3
+mill e -19.4 74 44.4
+trap A -15.4 74 44.8
+floor -13.2 72 5 5 45.2 d8
+save -12.2 75
+walk Wintertroll -9.2 76 45.2  -9.2 73 45.2
+road 45.2 -10.2 77 -10.2 82 d4
+push e -10.2 81 45.2
+foe BuildWall_FirePlace -10.2 78 46.2 s
+hop stone d5 -9.9 84.2 46.4
+hop stone d5 -10.6 86.3 47.6
+hop stone d5 -9.9 88.5 48.8
+road 49.4 -10.2 90.5 -10.2 94.5 d4
+walk PolarBear_Quick -10.2 92.5 49.4  -10.2 94.5 49.4
+trap A -10.2 96.5 49.8
+trap B -10.2 98.6 50.2
+road 50.6 -10.2 100.9 -10.2 102.9 d4
+hop stone d2 -10.2 103.9 51.8
+hop stone d2 -8.2 103.9 53
+hop stone d2 -7.2 104.9 54.2
+hop stone d2 -7.2 106.9 55.4
+hop stone d2 -7.2 108.9 56.6
+hop stone d2 -8.2 109.9 57.8
+floor -12.2 104.9 5 5 59 d14.4
+exit -10.2 106.9 59
+look ridge
+base stone
 # the dry moat
 hop pillar d8 2 18 7.2  0.2 19.8 5.8
 floor -4 18 3 3 5 d8
@@ -224,8 +385,9 @@ woods 93 30 4 -8 hills 18
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Above the Clouds. Three pinnacles, each higher than the last, and then the storm lies below.
-level 604 like 404 time 960 face 0 name Above the Clouds
+level 604 like 404 time 1620 face 0 name Above the Clouds
 mixed
+lamps 0.33
 look ridge
 base snow
 floor -1 -1 3 3 4 d10
@@ -262,7 +424,53 @@ log 40.2 16 38 16 34
 line Raven_Elevator 13.5 36 42  18.5 36 42
 look clearing
 floor 14 29 4 4 40.6 d12
-exit 15 30 40.6
+save 17 30
+# ---- the second act (v51)
+look ridge
+base snow
+log 41.2 19 30 23 30
+line Raven_Elevator 21 32.5 42.8  21 27.5 42.8
+hop ground 25.4 30.4 42.4
+hop ground 27.9 29.6 43.6
+hop ground 30.5 30.4 44.8
+look clearing
+floor 32.8 28 5 5 45.4 d8
+save 33.8 31
+walk Yeti_Little 36.8 32 45.4  36.8 29 45.4
+foe Campfire 36.8 28 45.4 s
+look ridge
+road 45.4 35.8 33 35.8 36 d6
+foe Ice_Prick_A 35.8 35.4 45.4 s
+hop stone d2 35.8 37 46.6
+hop stone d2 37.8 37 47.8
+hop stone d2 38.8 38 49
+hop stone d2 38.8 40 50.2
+hop stone d2 38.8 42 51.4
+hop stone d2 37.8 43 52.6
+hop stone d2 35.8 43 53.8
+hop stone d2 33.8 43 55
+floor 33.8 38 5 5 56.2 d16.8
+foe Wintertroll_Auto 37.8 38 56.2 s
+save 35.8 42
+fan 35.8 45.4 56.8
+road 57.2 35.8 49 35.8 52 d6
+walk PolarBear 35.8 51 57.2  35.8 52 57.2
+lift S 35.8 54.2 57.4  35.8 54.2 63.2
+road 63.6 35.8 56.5 35.8 58.5 d6
+hop ground 36.1 60.9 64.8
+hop ground 35.4 63.4 66
+log 66.6 35.8 65.6 35.8 69.6
+line Raven_Elevator 33.2 67.6 68.2  38.2 67.6 68.2
+road 67.2 35.8 71.6 35.8 75.6 d6
+foe Ice_Prick_A 35.8 74 67.2 s
+lift S 35.8 77.8 67.4  35.8 77.8 73.2
+look clearing
+floor 33.8 80.1 4 4 73.6 d8
+prop DECO_Lantern 33.5 83.4 74.6
+prop DECO_Lantern 37 83.4 74.6
+exit 35.2 82.1 73.6
+look clearing
+base snow
 # a cave in the foot
 look ridge
 hop groundS -2.9 0.4 5.2
