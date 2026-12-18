@@ -2,6 +2,9 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **After the first play** (v53): the carols are soft and slower now (harp, flute, music box, celesta, voices; no drums or trumpets), in the
+  sound of *Deck the Halls*, which stays as it was. MIDI music plays 2.2 times louder, your own files too. Homeward has far fewer lanterns.
+  *Home*, the last level, has one obstacle from each land again before the village, the square with its tree and the steps to the door.
 - **Carols, a soundtrack by place** (v52): *Sound > Soundtrack > Carols*. One piece for the menus, one for each of the 20 level slots
   (chapter 1 level 1 and so on, in every set of levels), one for the end of a level. Homeward has its own 20 versions: evening sounds, then
   music boxes for the night, strings for the storm, toys for the workshop, *Silent Night* on the last walk and *Joy to the World* at the door.

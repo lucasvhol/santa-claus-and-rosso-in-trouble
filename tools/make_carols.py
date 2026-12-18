@@ -18,7 +18,7 @@ GLOCK, MUSICBOX, VIBES, GUITAR, BASS, STRINGS, FLUTE, CLARINET, HARP, CELESTA, T
 
 # name, key, eighths in a bar, quarter notes a minute, lead instruments per verse, feel, [(melody, chords), ...]
 SONGS = [
-    ("Jingle Bells", "G", 8, 184, (GLOCK, CLARINET, TRUMPET), "two", [
+    ("Jingle Bells", "G", 8, 120, (MUSICBOX, CELESTA, FLUTE), "dream", [
         ("D2B2A2G2|D6DD|D2B2A2G2|E8|E2c2B2A2|F8|d2d2c2A2|B8|D2B2A2G2|D8|D2B2A2G2|E6E2|E2c2B2A2|d2d2d2d2|e2d2c2A2|G4d4",
          "G|G|G|C|C|D|D|G|G|G|G|C|C|D|D|G"),
         ("B2B2B4|B2B2B4|B2d2G3A|B8|c2c2c3c|c2B2B2BB|B2A2A2B2|A4d4|B2B2B4|B2B2B4|B2d2G3A|B8|c2c2c3c|c2B2B2BB|d2d2c2A2|G8",
@@ -26,65 +26,65 @@ SONGS = [
     ("Deck the Halls", "F", 8, 152, (HARP, FLUTE, GLOCK), "two", [
         ("c3BA2G2|F2G2A2F2|GABGA3G|F2E2F4|c3BA2G2|F2G2A2F2|GABGA3G|F2E2F4|G3AB2G2|A3Bc2G2|A=Bc2def2|e2d2c4|c3BA2G2|F2G2A2F2|ddddc3B|A2G2F4",
          "F|F|C7 F|C7 F|F|F|C7 F|C7 F|C7|F C7|F|G7 C|F|F|Bb F|C7 F")]),
-    ("Joy to the World", "D", 4, 96, (TRUMPET, STRINGS, TRUMPET), "four", [
+    ("Joy to the World", "D", 4, 76, (HARP, FLUTE, CHOIR), "dream", [
         ("d2c3/2B/2|A3G|F2E2|D3A|B3B|c3c|d3d|dcBA|A3/2G/2Fd|dcBA|A3/2G/2FF|FFFF/2G/2|A3G/2F/2|EEEE/2F/2|G3F/2E/2|Dd2B|A3/2G/2FG|F2E2|D4",
          "D|D|D A7|D|G|A7|D|D|D|D|D|D|D|A7|A7|D|D|D A7|D")]),
-    ("O Christmas Tree", "F", 6, 108, (CLARINET, VIBES, STRINGS), "waltz", [
+    ("O Christmas Tree", "F", 6, 88, (CELESTA, FLUTE, HARP), "dream", [
         ("z4C2|F3/2F/2F2G2|A3/2A/2A3A|GAB2E2|G2F2C2|F3/2F/2F2G2|A3/2A/2A3A|GAB2E2|G2F2zc|cAd3c|cBB3B|BGc3B|BAA2C2|F3/2F/2F2G2|A3/2A/2A3A|GAB2E2|G2F2z2",
          "F|F|F|C7|F|F|F|C7|F|F|C7|C7|F|F|F|C7|F")]),
-    ("Silent Night", "C", 6, 66, (MUSICBOX, CHOIR, CELESTA), "lullaby", [
+    ("Silent Night", "C", 6, 60, (MUSICBOX, CHOIR, CELESTA), "dream", [
         ("G3/2A/2GE3|G3/2A/2GE3|d2dB3|c2cG3|A2Ac3/2B/2A|G3/2A/2GE3|A2Ac3/2B/2A|G3/2A/2GE3|d2df3/2d/2B|c3e3|c3/2G/2EG3/2F/2D|C6",
          "C|C|G7|C|F|C|F|C|G7|C|C G7|C")]),
-    ("We Wish You a Merry Christmas", "G", 6, 168, (GLOCK, CLARINET, FLUTE), "waltz", [
+    ("We Wish You a Merry Christmas", "G", 6, 120, (HARP, FLUTE, CELESTA), "dream", [
         ("z4D2|G2GAGF|E2E2E2|A2ABAG|F2D2D2|B2BcBA|G2E2DD|E2A2F2|G4D2|G2G2G2|F4F2|G2F2E2|D4A2|B2A2G2|d2D2DD|E2A2F2|G4z2",
          "G|G|C|A7|D|B7|Em|C C D7|G|G|D|Em|D|G|G|C C D7|G")]),
-    ("God Rest Ye Merry Gentlemen", "Em", 8, 138, (CLARINET, HARP, STRINGS), "two", [
+    ("God Rest Ye Merry Gentlemen", "Em", 8, 108, (HARP, FLUTE, CHOIR), "dream", [
         ("z6E2|E2B2B2A2|G2F2E2D2|E2F2G2A2|B6E2|E2B2B2A2|G2F2E2D2|E2F2G2A2|B6B2|c2A2B2c2|d2e2B2A2|G2E2F2G2|A4G2A2|B4c2B2|B2A2G2F2|E4GFE2|A4G2A2|B2c2d2e2|B2A2G2F2|E6z2",
          "Em|Em|Em|C|B|Em|Em|C|B|Am|G|Em|D|G|Em B7|Em|Am|G|Em B7|Em")]),
-    ("Angels We Have Heard on High", "F", 8, 126, (FLUTE, CHOIR, GLOCK), "four", [
+    ("Angels We Have Heard on High", "F", 8, 100, (FLUTE, CHOIR, CELESTA), "dream", [
         ("A2A2A2c2|c3BA4|A2G2A2c2|A3GF4|A2A2A2c2|c3BA4|A2G2A2c2|A3GF4|c4dcBA|B4cBAG|A4BAGF|G3CC4|F2G2A2B2|A4G4|c4dcBA|B4cBAG|A4BAGF|G3CC4|F2G2A2B2|A4G4|F8",
          "F|C7 F|F|C7 F|F|C7 F|F|C7 F|F Dm|Gm C7|F Dm|C|F|F C7|F Dm|Gm C7|F Dm|C|F|F C7|F")]),
-    ("The First Noel", "D", 6, 112, (VIBES, FLUTE, STRINGS), "waltz", [
+    ("The First Noel", "D", 6, 92, (HARP, FLUTE, CHOIR), "dream", [
         ("z4FE|D3EFG|A4Bc|d2c2B2|A4Bc|d2c2B2|A2B2c2|d2A2G2|F4FE|D3EFG|A4Bc|d2c2B2|A4Bc|d2c2B2|A2B2c2|d2A2G2|F4FE|D3EFG|A4dc|B4B2|A6|d2c2B2|A2B2c2|d2A2G2|F4z2",
          "D|D|A|G|D|G|A7|D|D|D|A|G|D|G|A7|D|D|D|D|G|D|G|A7|D|D")]),
-    ("O Come All Ye Faithful", "G", 8, 116, (STRINGS, TRUMPET, TRUMPET), "four", [
+    ("O Come All Ye Faithful", "G", 8, 92, (FLUTE, CHOIR, HARP), "dream", [
         ("z6G2|G4D2G2|A4D4|B2A2B2c2|B4A2G2|G4F2E2|F2G2A2B2|F4E3D|D6z2|d4c2B2|c4B4|A2B2G2A2|F3ED2G2|G2F2G2A2|G4D2B2|B2A2B2c2|B4A2B2|c2B2A2G2|F4G2c2|B4A3G|G6z2",
          "G|G|D|G|G|Em|D|D A7|D|G|C G|D7|D|G|G|G|G|Am|D7|G D7|G")]),
     # v52: more tunes, all long out of copyright (see CREDITS).
-    ("Good King Wenceslas", "G", 8, 132, (CLARINET, FLUTE, TRUMPET), "two", [
+    ("Good King Wenceslas", "G", 8, 100, (HARP, FLUTE, CELESTA), "dream", [
         ("G2G2G2A2|G2G2D4|E2D2E2F2|G4G4|G2G2G2A2|G2G2D4|E2D2E2F2|G4G4|d2c2B2A2|B2A2G4|E2D2E2F2|G4G4|D2D2E2F2|G2G2A4|d2c2B2A2|G4c4|G8",
          "G|G|C D|G|G|G|C D|G|G D|Em|C D|G|G|G D|G D|G C|G")]),
-    ("Hark the Herald Angels Sing", "G", 8, 112, (TRUMPET, STRINGS, TRUMPET), "four", [
+    ("Hark the Herald Angels Sing", "G", 8, 92, (CELESTA, CHOIR, FLUTE), "dream", [
         ("D2G2G3F|G2B2B2A2|d2d2d3c|B2A2B4|D2G2G3F|G2B2B2A2|d2A2A3F|F2E2D4|d2d2d2G2|c2B2B2A2|d2d2d2G2|c2B2B2A2|e2e2e2d2|c2B2c4|A2Bcd3G|G2A2B4|e3ee2d2|c2B2c4|A2Bcd3G|G2A2G4",
          "G|G D|G|D G|G|G D|D|A7 D|G|C D|G|C D|C|Am|D G|D G|C|Am|D G|D7 G")]),
-    ("We Three Kings", "Em", 6, 150, (CLARINET, STRINGS, TRUMPET), "six", [
+    ("We Three Kings", "Em", 6, 120, (FLUTE, HARP, CHOIR), "dream", [
         ("B2AG2E|FGFE3|B2AG2E|FGFE3|G2GA2A|B2BdcB|ABAG2F|E6|F3A3|G2GG2D|G2EG3|G2GG2D|G2EG3|G2GA2B|c2BA2B|G2GG2D|G2EG3",
          "Em|B7 Em|Em|B7 Em|G D|G|Am Em|B7 Em|D7|G|C G|G|C G|G D|C D|G|C G")]),
-    ("Jolly Old Saint Nicholas", "G", 8, 132, (GLOCK, CLARINET, FLUTE), "two", [
+    ("Jolly Old Saint Nicholas", "G", 8, 100, (MUSICBOX, CELESTA, FLUTE), "dream", [
         ("B2B2B2B2|A2A2A4|G2G2G2G2|B8|E2E2E2E2|D2D2G4|A2G2A2B2|A8|B2B2B2B2|A2A2A4|G2G2G2G2|B8|E2E2E2E2|D2D2G4|A2G2A2B2|G8",
          "G|D|Em|G|C|G|D7|D7|G|D|Em|G|C|G|D7|G")]),
-    ("Greensleeves", "Em", 6, 132, (FLUTE, HARP, STRINGS), "six", [
+    ("Greensleeves", "Em", 6, 108, (FLUTE, HARP, CHOIR), "dream", [
         ("z5E|G2AB3/2^c/2B|A2FD3/2E/2F|G2EE3/2^D/2E|F2^DB,2E|G2AB3/2^c/2B|A2FD3/2E/2F|G3/2F/2E^D3/2^C/2^D|E3E3|d3d3/2^c/2B|A2FD3/2E/2F|G2EE3/2^D/2E|F2^DB,3|d3d3/2^c/2B|A2FD3/2E/2F|G3/2F/2E^D3/2^C/2^D|E6",
          "Em|Em|D|Em|B7|Em|D|Em B7|Em|G|D|Em|B7|G|D|Em B7|Em")]),
-    ("I Saw Three Ships", "G", 6, 168, (FLUTE, CLARINET, GLOCK), "six", [
+    ("I Saw Three Ships", "G", 6, 126, (HARP, FLUTE, CELESTA), "dream", [
         ("z5D|G2GA2B|d2BA2c|B2GG2B|A2FD2D|G2GA2B|d2BA2c|B2GGAB|A3G3",
          "G|G D|G D|G|D|G D|G D|G C|D G")]),
-    ("O Come O Come Emmanuel", "Em", 8, 96, (CLARINET, CHOIR, STRINGS), "four", [
+    ("O Come O Come Emmanuel", "Em", 8, 84, (FLUTE, CHOIR, HARP), "dream", [
         ("z6E2|G2B2B2B2|A2c2B2A2|G6A2|B2G2E2G2|A2F2E2D2|E6A2|A2E2E2F2|G4F2E2|D6G2|A2B2B2B2|A2c2B2A2|G6d2|d6B2|B6B2|A2c2B2A2|G6A2|B2G2E2G2|A2F2E2D2|E8",
          "Em|Em|Am D|G|Em|Am B7|Em|Am|Em D|D|G|Am D|G|D|Em|Am D|G|Em|Am B7|Em")]),
-    ("Auld Lang Syne", "G", 8, 104, (CLARINET, STRINGS, CHOIR), "four", [
+    ("Auld Lang Syne", "G", 8, 84, (HARP, FLUTE, CHOIR), "dream", [
         ("z6D2|G3GG2B2|A3GA2B2|G3GB2d2|e6e2|d3BB2G2|A3GA2B2|G3EE2D2|G6e2|d3BB2G2|A3GA2e2|d3BB2d2|e6e2|d3BB2G2|A3GA2B2|G3EE2D2|G8",
          "G|G|D7|G|C|G|D7|C D7|G|G|D7|G|C|G|D7|C D7|G")]),
-    ("Away in a Manger", "F", 6, 88, (MUSICBOX, FLUTE, CHOIR), "waltz", [
+    ("Away in a Manger", "F", 6, 76, (MUSICBOX, FLUTE, CHOIR), "dream", [
         ("z4c2|c3BA2|A2G2F2|F2E2D2|C4C2|C3DC2|C2G2E2|D2C2F2|A4c2|c3BA2|A2G2F2|F2E2D2|C4C2|B3AG2|A2G2F2|G2D2E2|F4z2",
          "F|F|F|Bb|F|C7|C7|Bb F|F|F|F|Bb|F|C7|F|Gm C7|F")]),
-    ("While Shepherds Watched", "F", 8, 104, (FLUTE, STRINGS, TRUMPET), "four", [
+    ("While Shepherds Watched", "F", 8, 88, (FLUTE, HARP, CHOIR), "dream", [
         ("z6F2|A2A2G2F2|B2B2A2G2|A2c2c2=B2|c6c2|d2c2B2A2|G2F2E2A2|G2F2F2E2|F6z2",
          "F|F|Bb F|F G7|C|Bb F|C7 F|C7 F|F")]),
-    ("Santa Comes Tomorrow", "C", 8, 120, (MUSICBOX, GLOCK, CLARINET), "two", [
+    ("Santa Comes Tomorrow", "C", 8, 96, (MUSICBOX, CELESTA, HARP), "dream", [
         ("C2C2G2G2|A2A2G4|F2F2E2E2|D2D2C4|G2G2F2F2|E2E2D4|G2G2F2F2|E2E2D4|C2C2G2G2|A2A2G4|F2F2E2E2|D2D2C4",
          "C|F C|F C|G7 C|C F|C G7|C F|C G7|C|F C|F C|G7 C")]),
-    ("Carol of the Bells", "Em", 6, 168, (GLOCK, CELESTA, STRINGS), "waltz", [
+    ("Carol of the Bells", "Em", 6, 132, (CELESTA, HARP, CHOIR), "dream", [
         ("G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2", "Em|Em|D|D|C|C|B7|B7"),
         ("B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2", "Em|Em|D|D|C|C|B7|B7"),
         ("e2deB2|e2deB2|e2deB2|e2deB2|e2d2c2|B2A2G2|F2G2A2|B6", "Em|Em|C|C|Am|Em|B7|B7"),
@@ -105,26 +105,26 @@ CREDITS = {
 
 # v52: Homeward's own versions, one for each of its 20 levels: file name, tune, quarter notes a minute, lead instruments, feel.
 HOME = [
-    ("Homeward 01 - Jingle Bells", "Jingle Bells", 160, (VIBES, CLARINET, STRINGS), "two"),
-    ("Homeward 02 - Deck the Halls", "Deck the Halls", 132, (CLARINET, VIBES, FLUTE), "two"),
-    ("Homeward 03 - Good King Wenceslas", "Good King Wenceslas", 116, (STRINGS, CLARINET, TRUMPET), "four"),
-    ("Homeward 04 - We Wish You a Merry Christmas", "We Wish You a Merry Christmas", 144, (VIBES, FLUTE, STRINGS), "waltz"),
-    ("Homeward 05 - O Christmas Tree", "O Christmas Tree", 84, (MUSICBOX, CELESTA, CHOIR), "lullaby"),
-    ("Homeward 06 - Greensleeves", "Greensleeves", 96, (CELESTA, FLUTE, CHOIR), "lullaby"),
-    ("Homeward 07 - Carol of the Bells", "Carol of the Bells", 132, (MUSICBOX, CELESTA, CHOIR), "lullaby"),
-    ("Homeward 08 - Away in a Manger", "Away in a Manger", 72, (CELESTA, CHOIR, MUSICBOX), "lullaby"),
-    ("Homeward 09 - We Three Kings", "We Three Kings", 162, (STRINGS, TRUMPET, STRINGS), "six"),
-    ("Homeward 10 - God Rest Ye Merry Gentlemen", "God Rest Ye Merry Gentlemen", 152, (STRINGS, CLARINET, TRUMPET), "two"),
-    ("Homeward 11 - O Come O Come Emmanuel", "O Come O Come Emmanuel", 104, (CHOIR, STRINGS, TRUMPET), "four"),
-    ("Homeward 12 - Hark the Herald Angels Sing", "Hark the Herald Angels Sing", 108, (STRINGS, TRUMPET, TRUMPET), "four"),
-    ("Homeward 13 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 126, (MUSICBOX, GLOCK, PIANO), "two"),
-    ("Homeward 14 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 112, (GLOCK, PIANO, MUSICBOX), "two"),
-    ("Homeward 15 - I Saw Three Ships", "I Saw Three Ships", 156, (PIANO, GLOCK, CLARINET), "six"),
-    ("Homeward 16 - Angels We Have Heard on High", "Angels We Have Heard on High", 108, (CELESTA, CHOIR, STRINGS), "four"),
-    ("Homeward 17 - Auld Lang Syne", "Auld Lang Syne", 92, (PIANO, STRINGS, CHOIR), "four"),
-    ("Homeward 18 - O Come All Ye Faithful", "O Come All Ye Faithful", 108, (TRUMPET, CHOIR, TRUMPET), "four"),
-    ("Homeward 19 - The First Noel", "The First Noel", 100, (MUSICBOX, FLUTE, STRINGS), "waltz"),
-    ("Homeward 20 - Silent Night", "Silent Night", 60, (CHOIR, MUSICBOX, STRINGS), "lullaby"),
+    ("Homeward 01 - Jingle Bells", "Jingle Bells", 104, (CELESTA, MUSICBOX, CHOIR), "dream"),
+    ("Homeward 02 - Deck the Halls", "Deck the Halls", 112, (HARP, FLUTE, CELESTA), "dream"),
+    ("Homeward 03 - Good King Wenceslas", "Good King Wenceslas", 88, (FLUTE, CHOIR, HARP), "dream"),
+    ("Homeward 04 - We Wish You a Merry Christmas", "We Wish You a Merry Christmas", 104, (MUSICBOX, FLUTE, CHOIR), "dream"),
+    ("Homeward 05 - O Christmas Tree", "O Christmas Tree", 76, (MUSICBOX, CELESTA, CHOIR), "dream"),
+    ("Homeward 06 - Greensleeves", "Greensleeves", 92, (CELESTA, FLUTE, CHOIR), "dream"),
+    ("Homeward 07 - Carol of the Bells", "Carol of the Bells", 112, (MUSICBOX, CELESTA, CHOIR), "dream"),
+    ("Homeward 08 - Away in a Manger", "Away in a Manger", 66, (CELESTA, CHOIR, MUSICBOX), "dream"),
+    ("Homeward 09 - We Three Kings", "We Three Kings", 104, (CHOIR, FLUTE, HARP), "dream"),
+    ("Homeward 10 - God Rest Ye Merry Gentlemen", "God Rest Ye Merry Gentlemen", 92, (FLUTE, CHOIR, CELESTA), "dream"),
+    ("Homeward 11 - O Come O Come Emmanuel", "O Come O Come Emmanuel", 76, (CHOIR, FLUTE, HARP), "dream"),
+    ("Homeward 12 - Hark the Herald Angels Sing", "Hark the Herald Angels Sing", 84, (FLUTE, CHOIR, HARP), "dream"),
+    ("Homeward 13 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 88, (MUSICBOX, CELESTA, CHOIR), "dream"),
+    ("Homeward 14 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 84, (CELESTA, MUSICBOX, FLUTE), "dream"),
+    ("Homeward 15 - I Saw Three Ships", "I Saw Three Ships", 108, (MUSICBOX, HARP, FLUTE), "dream"),
+    ("Homeward 16 - Angels We Have Heard on High", "Angels We Have Heard on High", 88, (CELESTA, CHOIR, FLUTE), "dream"),
+    ("Homeward 17 - Auld Lang Syne", "Auld Lang Syne", 76, (MUSICBOX, FLUTE, CHOIR), "dream"),
+    ("Homeward 18 - O Come All Ye Faithful", "O Come All Ye Faithful", 80, (CHOIR, FLUTE, HARP), "dream"),
+    ("Homeward 19 - The First Noel", "The First Noel", 84, (MUSICBOX, FLUTE, CHOIR), "dream"),
+    ("Homeward 20 - Silent Night", "Silent Night", 56, (CHOIR, MUSICBOX, CELESTA), "dream"),
 ]
 
 
@@ -180,6 +180,10 @@ def arrange(song):
     B = bar * EIGHTH
     tracks = {k: [] for k in ("lead", "second", "chords", "bass", "drums", "bells")}
     progs = {"lead": [], "second": [(0, STRINGS)], "chords": [(0, GUITAR)], "bass": [(0, BASS)], "bells": [(0, GLOCK)]}
+    dream = feel == "dream"   # v53: harp, a soft pad of strings and voices, no drums; the ethereal sound of the set
+    if dream:
+        feel = "lullaby"
+        progs["second"] = [(0, CHOIR)]
     if feel == "lullaby":
         progs["chords"] = [(0, HARP)]
     at = 0
@@ -198,8 +202,10 @@ def arrange(song):
             c = next(c for c in reversed(cs) if c[0] <= s)
             accent = 8 if s % B == 0 else 0
             high = 12 if leads[verse] in (GLOCK, MUSICBOX, CELESTA, FLUTE) else 0
-            tracks["lead"].append((at + s, int(l * 0.94), p + high, 96 + accent))
-            if verse >= 1:   # a second voice: the chord tone below
+            tracks["lead"].append((at + s, int(l * 0.94), p + high, 108 + accent))
+            if dream:
+                pass
+            elif verse >= 1:   # a second voice: the chord tone below
                 low = max((q for q in range(p - 10, p - 2) if q % 12 in c[3]), default=p - 12)
                 tracks["second"].append((at + s, int(l * 0.97), low, 56 + accent))
             if verse == 2 and s % (2 * EIGHTH) == 0 and l >= 2 * EIGHTH and leads[verse] != GLOCK:
@@ -207,6 +213,9 @@ def arrange(song):
         if verse >= 0:
             progs["lead"].append((at, leads[verse]))
         for s, l, root, tones in cs:
+            if dream:   # the pad: the chord held, quietly, a little fuller in later verses
+                for p in sorted(near(t, 64) for t in tones[:3])[:(2 if verse < 1 else 3)]:
+                    tracks["second"].append((at + s, l - 20, p, 40 + 6 * max(verse, 0)))
             low, mid = near(root, 40), sorted(near(t, 57) for t in tones)
             fifth = near(tones[2], low + 3)
             steps = l // EIGHTH
@@ -290,10 +299,10 @@ def midi(song):
     head = [text(3, song[0]), text(2, (CREDITS.get(song[0], "Traditional") + ". Arranged for SCIT HD Enhanced, MIT licence").encode("ascii", "replace").decode()), (0, 0, b"\xff\x51\x03" + (60000000 // bpm).to_bytes(3, "big")),
             (0, 0, bytes([0xFF, 0x58, 4, 6, 3, 36, 8]) if song[5] == "six" else bytes([0xFF, 0x58, 4, num, 2, 24, 8]))]
     chunks = [chunk(head)]
-    mix = dict(lead=(0, 108, 64), second=(1, 74, 44), chords=(2, 84, 84), bass=(3, 96, 64), bells=(4, 64, 90), drums=(9, 80, 70))
+    mix = dict(lead=(0, 127, 64), second=(1, 92, 44), chords=(2, 104, 84), bass=(3, 112, 64), bells=(4, 80, 90), drums=(9, 84, 70))
     for name, notes in tracks.items():
         ch, vol, pan = mix[name]
-        ev = [(0, 0, bytes([0xB0 | ch, 7, vol])), (0, 0, bytes([0xB0 | ch, 10, pan])), (0, 0, bytes([0xB0 | ch, 91, 50]))]
+        ev = [(0, 0, bytes([0xB0 | ch, 7, vol])), (0, 0, bytes([0xB0 | ch, 11, 127])), (0, 0, bytes([0xB0 | ch, 10, pan])), (0, 0, bytes([0xB0 | ch, 91, 90]))]
         ev += [(t, 1, bytes([0xC0 | ch, p])) for t, p in progs.get(name, [])]
         for t, l, p, v in notes:
             ev += [(t, 3, bytes([0x90 | ch, p, v])), (t + max(l, 30), 2, bytes([0x80 | ch, p, 0]))]

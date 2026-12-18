@@ -12,7 +12,7 @@ constexpr int kPlanBuilder = 3;   // New: bump when BuildBlueprints or its light
 
 constexpr int kPlanBuilder2 = 2;  // the same for Hard 2: its look is made by blueprint_dress.inc
 
-constexpr int kPlanBuilderHome = 2;  // and for Homeward (v50): its own look and the "mixed" rule
+constexpr int kPlanBuilderHome = 3;  // and for Homeward (v50): its own look and the "mixed" rule
 
 constexpr int kNewHard = 10, kHard2 = 20, kHome = 30, kHardIds = 36;   // ids are below kHardIds
 constexpr int HardChapterOf(int id) { return id % 10; }

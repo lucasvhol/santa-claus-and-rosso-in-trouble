@@ -3085,6 +3085,7 @@ static int TestMusic() {
         where = { true, false, false, 2, 4 };
         fake::Run(3);
         CHECK(fake::Hears("Greensleeves.mid", 0, 3));
+        CHECK(std::fabs(fake::Heard()->vol - 0.5f * 2.2f) < 1e-3f);   // v53: MIDI plays louder than the game's volume says
         const int before2 = fake::g_plays;
         fake::Run(50);   // 20 s long: it goes round, nothing else is started
         CHECK(fake::Hears("Greensleeves.mid", 0, 20) && fake::g_plays == before2);
@@ -3109,6 +3110,9 @@ static int TestMusic() {
         cfg.music_source = mu::kCarols;
         fake::Run(3);
         CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 6));
+        cfg.music_source = mu::kClassic;   // and an mp3 after it is back at the game's volume
+        fake::Run(3);
+        CHECK(fake::Heard() && std::fabs(fake::Heard()->vol - 0.5f) < 1e-3f);
         h.place = nullptr;
     }
     cfg = before;

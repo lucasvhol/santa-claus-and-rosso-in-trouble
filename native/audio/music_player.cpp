@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <unordered_set>
@@ -101,6 +102,14 @@ Deck g_deck;                     // v35: what plays next, and where an interrupt
 unsigned g_lastMs = 0, g_lengthMs = 0;   // how far the current track is, and its length (0 unknown)
 unsigned g_diedAt = ~0u;         // where the current track stopped without the game or us asking
 float g_volume = 1.f;            // the volume the game gave its music channel: our next one gets the same
+// v53: FMOD's MIDI player (Windows' gm.dls) is far quieter than an mp3, so MIDI files play this much louder.
+constexpr float kMidiGain = 2.2f;
+float g_given = -1.f;            // what the mod last gave the channel, to tell its own volume from one the game set
+float GainOf(const std::wstring& path) {
+    const size_t n = path.size();
+    auto ends = [&](const wchar_t* e) { const size_t k = wcslen(e); return n > k && _wcsicmp(path.c_str() + n - k, e) == 0; };
+    return ends(L".mid") || ends(L".midi") ? kMidiGain : 1.f;
+}
 enum class Fade { None, Out, In } g_fade = Fade::None;
 double g_fadeSince = 0;
 bool g_endSeen = false;          // the current track's end was told to the deck
@@ -411,7 +420,7 @@ int PlayInto(const Deck::Cue& cue, void* group, int paused, void** outChannel, i
     if (from > 0 && ch) g_setPosition(ch, from, kMs);
     if (!outChannel && ch && g_setVolume) {   // started by us: the game won't set its volume
         if (from > 0) { g_fade = Fade::In; g_fadeSince = Now(); }
-        g_setVolume(ch, from > 0 ? 0.f : g_volume);
+        g_setVolume(ch, g_given = from > 0 ? 0.f : g_volume * GainOf(cue.track.path));
     }
     if (hold && ch && !paused) g_setPaused(ch, 0);
     if (outChannel) *outChannel = ch;
@@ -482,7 +491,7 @@ void StartPrepared(int source, bool inLevel, const char* why) {
     Began(p.cue.track, ours ? p.sound : nullptr, p.channel, p.sound, source, inLevel, p.cue.ms);
     g_setMode(p.channel, TracksFor(source, inLevel).size() > 1 ? kLoopOff : kLoopNormal);
     g_loopFix = false;
-    if (g_setVolume) g_setVolume(p.channel, p.cue.ms > 0 ? 0.f : g_volume);
+    if (g_setVolume) g_setVolume(p.channel, g_given = p.cue.ms > 0 ? 0.f : g_volume * GainOf(p.cue.track.path));
     if (p.cue.ms > 0) { g_fade = Fade::In; g_fadeSince = Now(); }
     g_setPaused(p.channel, 0);
     LogPlaying(p.cue.ms, why);
@@ -494,7 +503,7 @@ bool TrackFits(int source, bool inLevel) {
     }
     return false;
 }
-void SetFade(double level) { if (g_channel && g_setVolume) g_setVolume(g_channel, g_volume * float(std::clamp(level, 0.0, 1.0))); }
+void SetFade(double level) { if (g_channel && g_setVolume) g_setVolume(g_channel, g_given = g_volume * GainOf(g_current) * float(std::clamp(level, 0.0, 1.0))); }
 // The track that plays belongs to this soundtrack / place too: it just goes on.
 void Adopt(int source, bool inLevel) {
     if (g_fade != Fade::None) { SetFade(1.0); g_fade = Fade::None; }
@@ -603,7 +612,14 @@ void Tick() {
     const bool playing = Playing();
     if (playing) {
         ReadPosition();
-        if (g_fade == Fade::None && g_getVolume && g_activeSource >= 0) g_getVolume(g_channel, &g_volume);
+        if (g_fade == Fade::None && g_getVolume && g_activeSource >= 0) {
+            float v = g_volume;
+            const float gain = GainOf(g_current);
+            if (g_getVolume(g_channel, &v) == 0 && (gain == 1.f || std::fabs(v - g_given) > 1e-4f)) {   // the game's own volume
+                g_volume = v;
+                if (gain != 1.f && g_setVolume) g_setVolume(g_channel, g_given = v * gain);
+            }
+        }
         // Another soundtrack, or the front end / level changed.
         // v52: with Carols also another level, or the end of this one.
         const bool moved = source != g_activeSource || inLevel != g_activeLevel || (source == kCarols && !TrackFits(source, inLevel));

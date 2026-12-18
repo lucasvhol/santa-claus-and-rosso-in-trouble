@@ -4,7 +4,7 @@ R"PLAN(
 # Into the Wind. Narrow ridges where the wind shoves, with a field in the middle to breathe.
 level 601 like 401 time 1440 face 0 name Into the Wind
 mixed
-lamps 0.24
+lamps 0.07
 look ridge
 base snow
 floor -1 -1 3 3 6 d10
@@ -135,7 +135,7 @@ R"PLAN(
 # The Fallen Bridge. The middle has fallen: down to the wreck, up the last pier, and on to the tower.
 level 602 like 402 time 1500 face 0 name The Fallen Bridge
 mixed
-lamps 0.27
+lamps 0.08
 look ridge
 base stone
 floor -1 -1 3 3 10 d14
@@ -252,7 +252,7 @@ R"PLAN(
 # The Lost Fortress. Nobody guards it any more, but not everybody has left.
 level 603 like 403 time 1800 face 0 name The Lost Fortress
 mixed
-lamps 0.30
+lamps 0.09
 look ridge
 base stone
 floor -1 -1 3 3 6 d10
@@ -387,7 +387,7 @@ R"PLAN(
 # Above the Clouds. Three pinnacles, each higher than the last, and then the storm lies below.
 level 604 like 404 time 1620 face 0 name Above the Clouds
 mixed
-lamps 0.33
+lamps 0.10
 look ridge
 base snow
 floor -1 -1 3 3 4 d10

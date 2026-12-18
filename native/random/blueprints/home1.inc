@@ -4,7 +4,7 @@ R"PLAN(
 # The Last Chimney. It starts on the last roof, goes down into the market square and up its clock tower.
 level 601 like 201 time 1140 face 0 name The Last Chimney
 mixed
-lamps 0.05
+lamps 0.02
 look roofs
 base stone
 floor -1 -1 3 3 10 d8
@@ -127,7 +127,7 @@ R"PLAN(
 # Out of Town. Past the last houses, over the frozen canal and through the old gate, into the fields.
 level 602 like 202 time 1140 face 0 name Out of Town
 mixed
-lamps 0.06
+lamps 0.03
 look street
 base stone
 floor -1 -1 3 3 6 d6
@@ -261,7 +261,7 @@ R"PLAN(
 # The Old Trail. Back through the woods of the first journey, with the great turning trunk in the middle.
 level 603 like 203 time 1320 face 0 name The Old Trail
 mixed
-lamps 0.08
+lamps 0.03
 look forest
 base grass
 floor -1 -1 3 3 2 d7
@@ -391,7 +391,7 @@ R"PLAN(
 # The Watchtower. The last tower on the edge of the land: from its top you see all of the way so far.
 level 604 like 204 time 1680 face 0 name The Watchtower
 mixed
-lamps 0.10
+lamps 0.04
 look forest
 base snow
 floor -1 -1 3 3 4 d8

@@ -4,7 +4,7 @@ R"PLAN(
 # The Silent Lake. Wide ice, hardly a soul, and an old light tower on the far shore.
 level 601 like 301 time 1380 face 0 name The Silent Lake
 mixed
-lamps 0.13
+lamps 0.04
 look forest
 base snow
 floor -1 -1 3 3 3 d8
@@ -120,7 +120,7 @@ R"PLAN(
 # Under the Ice. Pipes, hammers and the great hall of ice mushrooms.
 level 602 like 302 time 1200 face 0 name Under the Ice
 mixed
-lamps 0.15
+lamps 0.05
 look cave
 base snow
 floor -1 -1 3 3 2 d8
@@ -224,7 +224,7 @@ R"PLAN(
 # The Crystal Tower. A tower of ice, climbed on the outside; a frozen pipe leads away from its top.
 level 603 like 303 time 1560 face 0 name The Crystal Tower
 mixed
-lamps 0.18
+lamps 0.06
 look cave
 base snow
 floor -2 -2 5 5 2 d8
@@ -329,7 +329,7 @@ R"PLAN(
 # Back to the Stars. Up out of the caves, lift after lift, until there is only sky left.
 level 604 like 304 time 1500 face 0 name Back to the Stars
 mixed
-lamps 0.21
+lamps 0.06
 look cave
 base snow
 floor -1 -1 3 3 0 d6

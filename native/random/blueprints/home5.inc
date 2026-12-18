@@ -4,7 +4,7 @@ R"PLAN(
 # Old Friends. A piece of every land on the way: the town, the lake, the storm, the workshop and the woods.
 level 601 like 303 time 1560 face 0 name Old Friends
 mixed
-lamps 0.52
+lamps 0.15
 # the town
 look street
 base stone
@@ -116,22 +116,8 @@ look home
 base stone
 road 44.2 62 78.3 69 78.3 d6
 row a 62 78.3 44.2  69 78.3 44.2 8
-prop DECO_Lantern 62 78.8 45.2
-prop DECO_Lantern 62 77.9 45.2
-prop DECO_Lantern 63 78.8 45.2
 prop DECO_Lantern 63 77.9 45.2
-prop DECO_Lantern 64 78.8 45.2
-prop DECO_Lantern 64 77.9 45.2
-prop DECO_Lantern 65 78.8 45.2
-prop DECO_Lantern 65 77.9 45.2
-prop DECO_Lantern 66 78.8 45.2
-prop DECO_Lantern 66 77.9 45.2
 prop DECO_Lantern 67 78.8 45.2
-prop DECO_Lantern 67 77.9 45.2
-prop DECO_Lantern 68 78.8 45.2
-prop DECO_Lantern 68 77.9 45.2
-prop DECO_Lantern 69 78.8 45.2
-prop DECO_Lantern 69 77.9 45.2
 floor 70 76.3 5 5 44.2 d8
 prop DECO_Lantern 74.3 80.6 45.2
 prop DECO_Lantern 74.3 76 45.2
@@ -169,7 +155,7 @@ R"PLAN(
 # The Last Mountain. The highest climb of all; from the top you can see the lights of home.
 level 602 like 504 time 2700 face 0 name The Last Mountain
 mixed
-lamps 0.56
+lamps 0.16
 look ridge
 base snow
 floor -1 -1 3 3 4 d10
@@ -340,7 +326,7 @@ R"PLAN(
 # The Lights of Home. Downhill at last: ridge, woods, fields, and the first houses.
 level 603 like 202 time 1260 face 0 name The Lights of Home
 mixed
-lamps 0.60
+lamps 0.17
 look clearing
 base snow
 floor -1 -1 3 3 34 d10
@@ -389,12 +375,8 @@ look home
 base stone
 road 4.6 50 60 55 60 d6
 walk Hedgehog 53 60 4.6  55 60 4.6
-prop DECO_Lantern 50 60.5 5.6
-prop DECO_Lantern 50 59.5 5.6
-prop DECO_Lantern 52 60.5 5.6
-prop DECO_Lantern 52 59.5 5.6
-prop DECO_Lantern 54 60.5 5.6
-prop DECO_Lantern 54 59.5 5.6
+prop DECO_Lantern 51 59.5 5.6
+prop DECO_Lantern 55 60.5 5.6
 road 3.6 56 60 58 60 d6
 road 2.6 59 60 61 60 d6
 look clearing
@@ -408,73 +390,33 @@ base snow
 log 2.8 65 64 65 68
 road 2.8 65 70.2 65 74.2 d6
 walk Yeti_Little 65 72.2 2.8  65 74.2 2.8
-prop DECO_Lantern 64.5 70.2 3.8
-prop DECO_Lantern 65.5 70.2 3.8
-prop DECO_Lantern 64.5 72.2 3.8
-prop DECO_Lantern 65.5 72.2 3.8
-prop DECO_Lantern 64.5 74.2 3.8
-prop DECO_Lantern 65.5 74.2 3.8
+prop DECO_Lantern 65.5 71.2 3.8
 hop treeS 64.7 76.5 2
 hop treeS 65.3 79.1 1.2
 plat 0.6 65 81 4
 look home
 base stone
 road 0.2 65 85.2 65 88.2 d6
-prop DECO_Lantern 64.5 85.2 1.2
-prop DECO_Lantern 65.5 85.2 1.2
-prop DECO_Lantern 64.5 87.2 1.2
-prop DECO_Lantern 65.5 87.2 1.2
+prop DECO_Lantern 65.5 86.2 1.2
 floor 63 89.2 5 5 0.2 d8
 save 66 90.2
 road 0.2 68 92.2 75 92.2 d6
 row a 68 92.2 0.2  75 92.2 0.2 8
-prop DECO_Lantern 68 92.6 1.2
-prop DECO_Lantern 68 91.7 1.2
-prop DECO_Lantern 70 92.6 1.2
-prop DECO_Lantern 70 91.7 1.2
-prop DECO_Lantern 72 92.6 1.2
-prop DECO_Lantern 72 91.7 1.2
-prop DECO_Lantern 74 92.6 1.2
-prop DECO_Lantern 74 91.7 1.2
+prop DECO_Lantern 69 91.7 1.2
+prop DECO_Lantern 73 92.6 1.2
 lift S 77.2 92.2 0.4  82.2 92.2 -2.8
 road -2.4 84.5 92.2 88.5 92.2 d6
-prop DECO_Lantern 84.5 92.6 -1.4
-prop DECO_Lantern 84.5 91.7 -1.4
-prop DECO_Lantern 85.5 92.6 -1.4
 prop DECO_Lantern 85.5 91.7 -1.4
-prop DECO_Lantern 86.5 92.6 -1.4
-prop DECO_Lantern 86.5 91.7 -1.4
-prop DECO_Lantern 87.5 92.6 -1.4
-prop DECO_Lantern 87.5 91.7 -1.4
-prop DECO_Lantern 88.5 92.6 -1.4
-prop DECO_Lantern 88.5 91.7 -1.4
 floor 89.5 90.2 5 5 -2.4 d8
 save 90.5 93.2
 road -2.4 92.5 95.2 92.5 98.2 d6
-prop DECO_Lantern 92 95.2 -1.4
-prop DECO_Lantern 93 95.2 -1.4
-prop DECO_Lantern 92 96.2 -1.4
 prop DECO_Lantern 93 96.2 -1.4
-prop DECO_Lantern 92 97.2 -1.4
-prop DECO_Lantern 93 97.2 -1.4
-prop DECO_Lantern 92 98.2 -1.4
-prop DECO_Lantern 93 98.2 -1.4
 road -3.4 92.5 99.2 92.5 101.2 d6
 road -4.4 92.5 102.2 92.5 104.2 d6
 road -4.4 92.5 105.2 92.5 110.2 d6
 walk Penguin_Walk_Only 92.5 107.2 -4.4  92.5 110.2 -4.4
-prop DECO_Lantern 92 105.2 -3.4
-prop DECO_Lantern 93 105.2 -3.4
-prop DECO_Lantern 92 106.2 -3.4
 prop DECO_Lantern 93 106.2 -3.4
-prop DECO_Lantern 92 107.2 -3.4
-prop DECO_Lantern 93 107.2 -3.4
-prop DECO_Lantern 92 108.2 -3.4
-prop DECO_Lantern 93 108.2 -3.4
-prop DECO_Lantern 92 109.2 -3.4
-prop DECO_Lantern 93 109.2 -3.4
 prop DECO_Lantern 92 110.2 -3.4
-prop DECO_Lantern 93 110.2 -3.4
 floor 89.5 111.2 7 5 -4.4 d8
 prop DECO_Lantern 89.2 115.5 -3.4
 prop DECO_Lantern 95.8 115.5 -3.4
@@ -514,9 +456,9 @@ woods 103 70 14 -8 hills 14 giants 8
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Home. Nobody in the way any more: the green, the chapel, the lane, and Santa's own door.
-level 604 like 104 time 1620 face 0 name Home
+level 604 like 104 time 1920 face 0 name Home
 mixed
-lamps 0.64
+lamps 0.18
 look home
 base stone
 floor -1 -1 3 3 1 d4
@@ -550,191 +492,104 @@ save 27 51
 # ---- the second act (v51)
 look home
 base stone
-road 3.6 27 52 27 59 d6
-row a 27 52 3.6  27 59 3.6 8
-prop DECO_Lantern 26.6 52 4.6
-prop DECO_Lantern 27.4 52 4.6
-prop DECO_Lantern 26.6 54 4.6
-prop DECO_Lantern 27.4 54 4.6
-prop DECO_Lantern 26.6 56 4.6
-prop DECO_Lantern 27.4 56 4.6
-prop DECO_Lantern 26.6 58 4.6
-prop DECO_Lantern 27.4 58 4.6
-road 2.6 30 53 30 54 d4
-walk Penguin_Walk_Only 30 53 2.6  30 54 2.6
-road 2.6 24 53 24 54 d4
-walk Penguin_Walk_Only 24 53 2.6  24 54 2.6
-road 2.6 30 57 30 58 d4
-walk Penguin_Walk_Only 30 57 2.6  30 58 2.6
-road 2.6 24 57 24 58 d4
-walk Penguin_Walk_Only 24 57 2.6  24 58 2.6
-floor 24 60 7 7 3.6 d8
-save 27 61
-prop DECO_Fir_Tree_Giant 35.5 63 -3.4
-prop DECO_Lantern 30.4 66.4 4.6
-prop DECO_Lantern 23.6 66.4 4.6
-prop DECO_Lantern 30.4 59.6 4.6
-prop DECO_Lantern 23.6 59.6 4.6
-road 4.6 27 67 27 69 d6
-road 5.6 27 70 27 72 d6
-road 5.6 27 73 27 80 d6
-row b 27 73 5.6  27 80 5.6 8
-prop DECO_Lantern 26.6 73 6.6
-prop DECO_Lantern 27.4 73 6.6
-prop DECO_Lantern 26.6 74 6.6
-prop DECO_Lantern 27.4 74 6.6
-prop DECO_Lantern 26.6 75 6.6
-prop DECO_Lantern 27.4 75 6.6
-prop DECO_Lantern 26.6 76 6.6
-prop DECO_Lantern 27.4 76 6.6
-prop DECO_Lantern 26.6 77 6.6
-prop DECO_Lantern 27.4 77 6.6
-prop DECO_Lantern 26.6 78 6.6
-prop DECO_Lantern 27.4 78 6.6
-prop DECO_Lantern 26.6 79 6.6
-prop DECO_Lantern 27.4 79 6.6
-prop DECO_Lantern 26.6 80 6.6
-prop DECO_Lantern 27.4 80 6.6
-road 4.6 30 74 30 75 d4
-walk Snowman 30 74 4.6  30 75 4.6
-road 4.6 24 74 24 75 d4
-walk Snowman 24 74 4.6  24 75 4.6
-road 4.6 30 78 30 79 d4
-walk Snowman 30 78 4.6  30 79 4.6
-road 4.6 24 78 24 79 d4
-walk Snowman 24 78 4.6  24 79 4.6
-floor 25 81 5 5 5.6 d8
-save 28 82
-road 5.6 30 84 37 84 d6
-row a 30 84 5.6  37 84 5.6 8
-prop DECO_Lantern 30 84.5 6.6
-prop DECO_Lantern 30 83.5 6.6
-prop DECO_Lantern 31 84.5 6.6
-prop DECO_Lantern 31 83.5 6.6
-prop DECO_Lantern 32 84.5 6.6
-prop DECO_Lantern 32 83.5 6.6
-prop DECO_Lantern 33 84.5 6.6
-prop DECO_Lantern 33 83.5 6.6
-prop DECO_Lantern 34 84.5 6.6
-prop DECO_Lantern 34 83.5 6.6
-prop DECO_Lantern 35 84.5 6.6
-prop DECO_Lantern 35 83.5 6.6
-prop DECO_Lantern 36 84.5 6.6
-prop DECO_Lantern 36 83.5 6.6
-prop DECO_Lantern 37 84.5 6.6
-prop DECO_Lantern 37 83.5 6.6
-road 6.6 38 84 40 84 d6
-road 6.6 41 84 46 84 d6
-prop DECO_Lantern 41 84.5 7.6
-prop DECO_Lantern 41 83.5 7.6
-prop DECO_Lantern 42 84.5 7.6
-prop DECO_Lantern 42 83.5 7.6
-prop DECO_Lantern 43 84.5 7.6
-prop DECO_Lantern 43 83.5 7.6
-prop DECO_Lantern 44 84.5 7.6
-prop DECO_Lantern 44 83.5 7.6
-prop DECO_Lantern 45 84.5 7.6
-prop DECO_Lantern 45 83.5 7.6
-prop DECO_Lantern 46 84.5 7.6
-prop DECO_Lantern 46 83.5 7.6
-floor 47 82 5 5 6.6 d8
-save 48 85
-road 6.6 50 87 50 96 d6
-row b 50 87 6.6  50 96 6.6 10
-prop DECO_Lantern 49.5 87 7.6
-prop DECO_Lantern 50.5 87 7.6
-prop DECO_Lantern 49.5 88 7.6
-prop DECO_Lantern 50.5 88 7.6
-prop DECO_Lantern 49.5 89 7.6
-prop DECO_Lantern 50.5 89 7.6
-prop DECO_Lantern 49.5 90 7.6
-prop DECO_Lantern 50.5 90 7.6
-prop DECO_Lantern 49.5 91 7.6
-prop DECO_Lantern 50.5 91 7.6
-prop DECO_Lantern 49.5 92 7.6
-prop DECO_Lantern 50.5 92 7.6
-prop DECO_Lantern 49.5 93 7.6
-prop DECO_Lantern 50.5 93 7.6
-prop DECO_Lantern 49.5 94 7.6
-prop DECO_Lantern 50.5 94 7.6
-prop DECO_Lantern 49.5 95 7.6
-prop DECO_Lantern 50.5 95 7.6
-prop DECO_Lantern 49.5 96 7.6
-prop DECO_Lantern 50.5 96 7.6
-floor 48 97 5 5 6.6 d8
-save 51 98
-road 6.6 53 100 62 100 d6
-row a 53 100 6.6  62 100 6.6 10
-prop DECO_Lantern 53 100.5 7.6
-prop DECO_Lantern 53 99.5 7.6
-prop DECO_Lantern 54 100.5 7.6
-prop DECO_Lantern 54 99.5 7.6
-prop DECO_Lantern 55 100.5 7.6
-prop DECO_Lantern 55 99.5 7.6
-prop DECO_Lantern 56 100.5 7.6
-prop DECO_Lantern 56 99.5 7.6
-prop DECO_Lantern 57 100.5 7.6
-prop DECO_Lantern 57 99.5 7.6
-prop DECO_Lantern 58 100.5 7.6
-prop DECO_Lantern 58 99.5 7.6
-prop DECO_Lantern 59 100.5 7.6
-prop DECO_Lantern 59 99.5 7.6
-prop DECO_Lantern 60 100.5 7.6
-prop DECO_Lantern 60 99.5 7.6
-prop DECO_Lantern 61 100.5 7.6
-prop DECO_Lantern 61 99.5 7.6
-prop DECO_Lantern 62 100.5 7.6
-prop DECO_Lantern 62 99.5 7.6
-road 7.6 63 100 65 100 d6
-road 8.6 66 100 68 100 d6
-floor 69 98 5 5 8.6 d8
-save 70 101
-road 8.6 72 103 72 114 d6
-prop DECO_Lantern 71.5 103 9.6
-prop DECO_Lantern 72.5 103 9.6
-prop DECO_Lantern 71.5 104 9.6
-prop DECO_Lantern 72.5 104 9.6
-prop DECO_Lantern 71.5 105 9.6
-prop DECO_Lantern 72.5 105 9.6
-prop DECO_Lantern 71.5 106 9.6
-prop DECO_Lantern 72.5 106 9.6
-prop DECO_Lantern 71.5 107 9.6
-prop DECO_Lantern 72.5 107 9.6
-prop DECO_Lantern 71.5 108 9.6
-prop DECO_Lantern 72.5 108 9.6
-prop DECO_Lantern 71.5 109 9.6
-prop DECO_Lantern 72.5 109 9.6
-prop DECO_Lantern 71.5 110 9.6
-prop DECO_Lantern 72.5 110 9.6
-prop DECO_Lantern 71.5 111 9.6
-prop DECO_Lantern 72.5 111 9.6
-prop DECO_Lantern 71.5 112 9.6
-prop DECO_Lantern 72.5 112 9.6
-prop DECO_Lantern 71.5 113 9.6
-prop DECO_Lantern 72.5 113 9.6
-prop DECO_Lantern 71.5 114 9.6
-prop DECO_Lantern 72.5 114 9.6
-road 7.6 75 104 75 105 d4
-walk Penguin_Walk_Only 75 104 7.6  75 105 7.6
-road 7.6 69 104 69 105 d4
-walk Penguin_Walk_Only 69 104 7.6  69 105 7.6
-road 7.6 75 108 75 109 d4
-walk Penguin_Walk_Only 75 108 7.6  75 109 7.6
-road 7.6 69 108 69 109 d4
-walk Penguin_Walk_Only 69 108 7.6  69 109 7.6
-road 7.6 75 112 75 113 d4
-walk Penguin_Walk_Only 75 112 7.6  75 113 7.6
-road 7.6 69 112 69 113 d4
-walk Penguin_Walk_Only 69 112 7.6  69 113 7.6
-floor 69 115 7 6 8.6 d8
-exit 72 118 8.6
-row a 70 116 8.6  70 119 8.6 4
-row a 74 116 8.6  74 119 8.6 4
-prop House_03 72 123 8
-prop House_01 67 117.5 7.6 1
-prop House_02 77.2 117.5 7.6 3
-prop DECO_Lantern 70.4 120.3 9.6
-prop DECO_Lantern 73.6 120.3 9.6
+road 3.6 27 52 27 57 d6
+row a 27 52 3.6  27 57 3.6 6
+prop DECO_Lantern 27.4 53 4.6
+prop DECO_Lantern 26.6 57 4.6
+look roofs
+hop pillar d8 26.6 59.1 4.8
+hop pillar d8 27.4 61.3 6
+plat 6.6 27 63 4
+hop pillar d8 26.6 67.2 7.8
+look home
+floor 25 69.3 5 5 8.2 d8
+save 28 70.3
+walk Wintertroll 25 73.3 8.2  28 73.3 8.2
+look cave
+base snow
+cap A 30.9 71.9 9.4
+cap B 33.6 72.7 10.6
+tube 11.2 36.4 72.3 40.4 72.3
+cap A 42.3 71.9 12.4
+floor 44.7 70.3 5 5 13 d8 ice
+save 45.7 73.3
+walk Penguin_Walk_Only 48.7 74.3 13  48.7 71.3 13
+look ridge
+road 13 47.7 75.3 47.7 79.3 d6
+push e 47.7 77.3 13
+log 13.6 47.7 81.3 47.7 85.3
+line Raven_Elevator 45.2 83.3 15.2  50.2 83.3 15.2
+trap A 47.7 87.3 14
+trap B 47.7 89.4 14.4
+road 14.8 47.7 91.7 47.7 94.7 d6
+foe Ice_Prick_A 47.7 94.1 14.8 s
+look clearing
+floor 45.7 95.7 5 5 14.8 d8
+save 48.7 96.7
+walk Yeti_Little 45.7 99.7 14.8  48.7 99.7 14.8
+foe Campfire 49.7 99.7 14.8 s
+look works
+base iron
+road 14.8 50.7 98.7 55.7 98.7
+hammer e 52.7 98.7 14.8
+drum e M 59.7 98.7 15.4
+row a 58.1 98.7 15.4  61.3 98.7 15.4 4
+road 15.8 63.6 98.7 66.6 98.7
+mill e 64.6 98.7 15.8
+base stone
+floor 67.6 96.7 5 5 16.2 d8
+save 68.6 99.7
+walk PolarBear_Quick 71.6 100.7 16.2  71.6 97.7 16.2
+look home
+lift S 70.6 102.9 16.4  70.6 107.9 20.6
+road 21 70.6 110.2 70.6 117.2 d6
+row a 70.6 110.2 21  70.6 117.2 21 8
+prop DECO_Lantern 71.1 111.2 22
+prop DECO_Lantern 70.2 115.2 22
+road 20 73.6 111.2 73.6 112.2 d4
+walk Penguin_Walk_Only 73.6 111.2 20  73.6 112.2 20
+road 20 67.6 111.2 67.6 112.2 d4
+walk Penguin_Walk_Only 67.6 111.2 20  67.6 112.2 20
+road 20 73.6 115.2 73.6 116.2 d4
+walk Penguin_Walk_Only 73.6 115.2 20  73.6 116.2 20
+road 20 67.6 115.2 67.6 116.2 d4
+walk Penguin_Walk_Only 67.6 115.2 20  67.6 116.2 20
+floor 67.6 118.2 7 7 21 d8
+save 70.6 119.2
+prop DECO_Fir_Tree_Big 70.6 121.2 21
+prop DECO_Lantern 74 124.6 22
+prop DECO_Lantern 67.2 124.6 22
+prop DECO_Lantern 74 117.8 22
+prop DECO_Lantern 67.2 117.8 22
+row b 68.6 119.2 21  68.6 123.2 21 5
+row b 72.6 119.2 21  72.6 123.2 21 5
+road 22 70.6 125.2 70.6 127.2 d6
+road 23 70.6 128.2 70.6 130.2 d6
+road 24 70.6 131.2 70.6 133.2 d6
+road 24 70.6 134.2 70.6 141.2 d6
+row a 70.6 134.2 24  70.6 141.2 24 8
+prop DECO_Lantern 71.1 135.2 25
+prop DECO_Lantern 70.2 139.2 25
+road 23 73.6 135.2 73.6 136.2 d4
+walk Snowman 73.6 135.2 23  73.6 136.2 23
+road 23 67.6 135.2 67.6 136.2 d4
+walk Snowman 67.6 135.2 23  67.6 136.2 23
+road 23 73.6 139.2 73.6 140.2 d4
+walk Snowman 73.6 139.2 23  73.6 140.2 23
+road 23 67.6 139.2 67.6 140.2 d4
+walk Snowman 67.6 139.2 23  67.6 140.2 23
+hop pillar d8 70.3 143.3 25
+hop pillar d8 71 145.5 26
+hop pillar d8 70.3 147.6 27
+floor 67.6 149.7 7 6 27.6 d8
+exit 70.6 152.7 27.6
+row a 68.6 150.7 27.6  68.6 153.7 27.6 4
+row a 72.6 150.7 27.6  72.6 153.7 27.6 4
+prop House_03 70.6 157.7 27
+prop House_01 65.6 152.2 26.6 1
+prop House_02 75.8 152.2 26.6 3
+prop DECO_Lantern 69 155 28.6
+prop DECO_Lantern 72.2 155 28.6
 look home
 base stone
 # the old oak

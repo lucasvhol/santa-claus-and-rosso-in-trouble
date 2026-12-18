@@ -4,7 +4,7 @@ R"PLAN(
 # The Rusty Gate. The front court, the gate between its two towers, and up onto the wall.
 level 601 like 501 time 1680 face 0 name The Rusty Gate
 mixed
-lamps 0.20
+lamps 0.11
 look yard
 base stone
 floor -1 -1 3 3 4 d8
@@ -145,7 +145,7 @@ R"PLAN(
 # The Sleeping Machines. Wheels that stand still, until you come by.
 level 602 like 502 time 1740 face 0 name The Sleeping Machines
 mixed
-lamps 0.40
+lamps 0.12
 look works
 base stone
 floor -1 -1 3 3 6 d9
@@ -272,7 +272,7 @@ R"PLAN(
 # The Great Wheel. Around the tower that drove it all, out over the yard, and around it again.
 level 603 like 503 time 1860 face 0 name The Great Wheel
 mixed
-lamps 0.44
+lamps 0.13
 look works
 base stone
 floor -1 -1 3 3 4 d8
@@ -396,7 +396,7 @@ R"PLAN(
 # The Last Shift. Every machine there is, one more time, and then the lights go out behind you.
 level 604 like 504 time 1800 face 0 name The Last Shift
 mixed
-lamps 0.48
+lamps 0.14
 look works
 base stone
 floor -1 -1 3 3 5 d9
