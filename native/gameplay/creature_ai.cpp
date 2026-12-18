@@ -426,6 +426,8 @@ void Probe(void* controller) {
 
 bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem)); }
 bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && (s->held || brain::Harmless(s->b)); }
+// v64: one that has left its path and has no free line to him is behind a wall or a house: its touch is nothing.
+bool Walled(uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.engaged && !s->b.los && s->b.unseen > 0.15f; }
 bool Rushing(uint8_t* elem, float* dx, float* dz) {
     const Slot* s = Find(elem);
     if (!s || s->b.st != brain::St::Charge || !s->b.rushing) return false;

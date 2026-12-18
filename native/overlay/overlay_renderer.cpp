@@ -1828,36 +1828,6 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         if (h.hurt > 0.f) wedge(h.hurtFrom, ring + 34.f * hk, 26.f * hk, 44.f * hk, Argb(int(220.f * h.hurt), 170, 16, 12));
     }
     // v61: the weapon this level hides, as a small count over the health until it is found.
-    // v63: the level's weapon: a gold mark where it lies, with its name and how far it is; at the picture's edge
-    // (an arrow) while it is behind him or off to a side.
-    if (h.pick && h.scope < 0.5f) {
-        float x = 0.f, y = 0.f;
-        bool on = false;
-        const bool ahead = rendering::world_camera::Project({ h.pickAt.x, h.pickAt.y + 1.3f, h.pickAt.z }, W, H, x, y, &on);
-        const float pulse = 0.8f + 0.2f * std::sin(float(Now()) * 4.f), m = 60.f * hk;
-        const D3DCOLOR gold = Argb(int(255.f * pulse), 255, 208, 84), edge = Argb(200, 60, 24, 8);
-        const std::string far_ = Fmt("%d m", int(h.pickDist + 0.5f));
-        const char* name = shooter::math::Def(h.pickGun).name;
-        if (ahead && on && x > m && x < W - m && y > m && y < H - m) {
-            const float s = (h.pickDist < 12.f ? 9.f : 7.f) * hk;
-            Tri(x, y - s - 2.f, x + s + 2.f, y, x, y + s + 2.f, edge);  Tri(x, y - s - 2.f, x - s - 2.f, y, x, y + s + 2.f, edge);
-            Tri(x, y - s, x + s, y, x, y + s, gold);                    Tri(x, y - s, x - s, y, x, y + s, gold);
-            if (h.pickDist < 30.f) GameTextOutlined(22.f * hk, x - GameMeasure(22.f * hk, name) * 0.5f, y - s - 30.f * hk, name, kGoldC, kLine);
-            GameTextOutlined(18.f * hk, x - GameMeasure(18.f * hk, far_) * 0.5f, y + s + 4.f * hk, far_, kCream, kLine);
-        } else {
-            // From the middle of the picture toward it; behind him the projection is mirrored.
-            float dx = x - cx, dy = y - cy;
-            if (!ahead) { dx = 0.f; dy = 1.f; }
-            const float l = std::max(1.f, std::hypot(dx, dy));
-            dx /= l; dy /= l;
-            const float reach = std::min((W * 0.5f - m) / std::max(0.001f, std::fabs(dx)), (H * 0.5f - m) / std::max(0.001f, std::fabs(dy)));
-            const float ax = cx + dx * reach, ay = cy + dy * reach, s = 13.f * hk;
-            Tri(ax + dx * (s + 3.f), ay + dy * (s + 3.f), ax - dy * (s * 0.7f + 3.f) - dx * 3.f, ay + dx * (s * 0.7f + 3.f) - dy * 3.f, ax + dy * (s * 0.7f + 3.f) - dx * 3.f, ay - dx * (s * 0.7f + 3.f) - dy * 3.f, edge);
-            Tri(ax + dx * s, ay + dy * s, ax - dy * s * 0.7f, ay + dx * s * 0.7f, ax + dy * s * 0.7f, ay - dx * s * 0.7f, gold);
-            const float tx = std::clamp(ax - dx * 34.f * hk - GameMeasure(18.f * hk, far_) * 0.5f, 8.f, W - 80.f * hk), ty = std::clamp(ay - dy * 34.f * hk - 9.f * hk, 8.f, H - 30.f * hk);
-            GameTextOutlined(18.f * hk, tx, ty, far_, kCream, kLine);
-        }
-    }
     // Health with a heart, armour with a shield: two numbers of one kind on one line (v63).
     {
         const float y = H - 74.f * hk, size = 62.f * hk;

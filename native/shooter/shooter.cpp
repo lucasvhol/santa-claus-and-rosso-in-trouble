@@ -244,10 +244,18 @@ void Found() {
     if (f.armour) Note(false, "Armour %d", f.armour);
 }
 
-struct Bird { uint8_t* elem; V3 home, to; float speed, t, len; };
+// v64: `clear`: nothing stands between it and him right now (asked in his own move, where the rays are); `up` >= 0: it
+// has broken off and climbs back from `upFrom`.
+struct Bird { uint8_t* elem; V3 home, to; float speed, t, len; bool clear = true; float up = -1.f; V3 upFrom{}; };
 std::vector<Bird> g_birds;
 float g_birdRest = 0.f, g_birdLook = 0.f;
-uint32_t g_dives = 0;
+uint32_t g_dives = 0, g_divesOff = 0, g_divesNot = 0;
+uint32_t g_walled = 0;
+// The one that would dive next: its line to him is looked at first. state: 0 none, 1 asked, 2 free, 3 not free.
+struct BirdAsk { uint8_t* elem = nullptr; V3 home; int state = 0; };
+BirdAsk g_birdAsk;
+struct Shy { uint8_t* elem; float left; };   // found walled in: not asked again for a while
+std::vector<Shy> g_birdShy;
 
 void ResetForLevel() {
     g_vel = g_wish = g_meant = {};
@@ -257,6 +265,8 @@ void ResetForLevel() {
     g_fall.clear();
     g_boxes.clear();
     g_birds.clear();   // (another level: its things are gone with it)
+    g_birdAsk = {};
+    g_birdShy.clear();
     g_birdRest = 3.f;
     g_pick = {};
     g_spray = 0;
@@ -494,6 +504,25 @@ void StepBirds(float dt, bool alive, V3 head) {
         Bird& b = g_birds[i];
         uint32_t flags = 0;
         if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u)) { g_birds.erase(g_birds.begin() + i); continue; }
+        if (b.up >= 0.f) {   // v64: broken off: straight back up to its place
+            b.up += dt / 0.9f;
+            const float k = std::min(1.f, b.up), s = k * k * (3.f - 2.f * k);
+            if (k >= 1.f) {
+                WritePos(b.elem + game::kElemPos, b.home);
+                game::WriteF(b.elem + game::kElemSpeed, b.speed);
+                g_birds.erase(g_birds.begin() + i);
+            } else {
+                WritePos(b.elem + game::kElemPos, { b.upFrom.x + (b.home.x - b.upFrom.x) * s, b.upFrom.y + (b.home.y - b.upFrom.y) * s, b.upFrom.z + (b.home.z - b.upFrom.z) * s });
+                ++i;
+            }
+            continue;
+        }
+        if (!b.clear && b.t < 0.5f) {   // something has come between them on the way down
+            b.up = 0.f;
+            b.upFrom = enemy::DiveAt(b.home, b.to, b.t);
+            if (++g_divesOff <= 8) Log("a raven breaks its dive off: something in the way (%u so far)", g_divesOff);
+            continue;
+        }
         b.t += dt / b.len;
         if (b.t < enemy::kDiveAim) b.to = head;   // it still follows him
         if (b.t >= 1.f) {
@@ -510,7 +539,37 @@ void StepBirds(float dt, bool alive, V3 head) {
     g_birdRest -= dt;
     g_birdLook -= dt;
     const int most = enemy::DivesAtOnce(core::PluginMain::Instance().GetConfig().blizzard_level);
-    if (g_birdRest > 0.f || g_birdLook > 0.f || int(g_birds.size()) >= most || gameplay::creature_ai::Sheltered()) return;
+    for (size_t i = 0; i < g_birdShy.size();) { g_birdShy[i].left -= dt; if (g_birdShy[i].left <= 0.f) g_birdShy.erase(g_birdShy.begin() + i); else ++i; }
+    if (g_birdRest > 0.f || int(g_birds.size()) >= most || gameplay::creature_ai::Sheltered()) { g_birdAsk = {}; return; }
+    // v64: only with a free line to him, all the way. The one asked about last time: free, and it goes; not, and it is
+    // left alone for a while.
+    if (g_birdAsk.state == 1) {         // still waiting for his move to look (without the rays: nobody dives)
+        if (!game::ray::Usable()) g_birdAsk = {};
+        return;
+    }
+    if (g_birdAsk.state == 3) {
+        g_birdShy.push_back({ g_birdAsk.elem, 2.5f });
+        if (++g_divesNot <= 8) Log("a raven stays on its path: no free line to him (%u so far)", g_divesNot);
+        g_birdAsk = {};
+    }
+    if (g_birdAsk.state == 2) {
+        const float d = math::Len(math::Sub(g_birdAsk.home, head));
+        Bird b{ g_birdAsk.elem, {}, head, 0.f, 0.f, enemy::DiveTime(d) };
+        g_birdAsk = {};
+        uint32_t flags = 0;
+        if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u) || IsFalling(b.elem)) return;
+        if (!ReadPos(b.elem + game::kElemPos, b.home) || !game::ReadF(b.elem + game::kElemSpeed, b.speed)) return;
+        game::WriteF(b.elem + game::kElemSpeed, 0.f);
+        g_birds.push_back(b);
+        g_birdRest = enemy::kDiveRest / float(most);
+        const game::Vec3 from{ b.home.x, b.home.y, b.home.z };
+        audio::music::ArmPitch(1.7f);
+        game::PlaySound("Goblin_Idle", &from, 1.0f);   // its cry as it leaves its path
+        audio::music::DisarmPitch();
+        if (++g_dives <= 12) Log("a raven dives from %.0f m (%.1f s; %u so far)", double(d), double(b.len), g_dives);
+        return;
+    }
+    if (g_birdLook > 0.f) return;
     g_birdLook = 0.25f;
     std::vector<Target> all;
     Targets(all);
@@ -520,20 +579,13 @@ void StepBirds(float dt, bool alive, V3 head) {
         if (t.role != enemy::Role::Flyer) continue;
         bool busy = false;
         for (const Bird& b : g_birds) busy = busy || b.elem == t.elem;
+        for (const Shy& s : g_birdShy) busy = busy || s.elem == t.elem;
         const float d = math::Len(math::Sub(t.ball[0], head));
         if (!busy && d < bestD && d > 2.5f) { best = &t; bestD = d; }
     }
     if (!best) return;
-    Bird b{ best->elem, {}, head, 0.f, 0.f, enemy::DiveTime(bestD) };
-    if (!ReadPos(b.elem + game::kElemPos, b.home) || !game::ReadF(b.elem + game::kElemSpeed, b.speed)) return;
-    game::WriteF(b.elem + game::kElemSpeed, 0.f);
-    g_birds.push_back(b);
-    g_birdRest = enemy::kDiveRest / float(most);
-    const game::Vec3 from{ b.home.x, b.home.y, b.home.z };
-    audio::music::ArmPitch(1.7f);
-    game::PlaySound("Goblin_Idle", &from, 1.0f);   // its cry as it leaves its path
-    audio::music::DisarmPitch();
-    if (++g_dives <= 12) Log("a raven dives from %.0f m (%.1f s; %u so far)", double(bestD), double(b.len), g_dives);
+    g_birdAsk = { best->elem, {}, 1 };
+    if (!ReadPos(best->elem + game::kElemPos, g_birdAsk.home)) g_birdAsk = {};
 }
 
 // One line of a shot. True: it hit a creature.
@@ -882,7 +934,6 @@ void Frame(double dtIn) {
                 g_pick.on = true;
                 g_pick.gun = hidden;
                 g_pick.at = { place.at.x, place.at.y + 0.25f, place.at.z };
-                Note(true, "%s ahead", math::Def(hidden).name);
                 Log("the %s lies at (%.0f %.0f %.0f), %.0f m from the start (%s; %d checkpoints, %d presents)", math::Def(hidden).name, double(g_pick.at.x),
                     double(g_pick.at.y), double(g_pick.at.z), double(math::Len(math::Sub(g_pick.at, { feet.x, feet.y, feet.z }))),
                     place.how == 1 ? "between presents before the first checkpoint" : place.how == 2 ? "at the first checkpoint" : "among the presents",
@@ -1159,6 +1210,19 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
             return game::ray::Cast(controller, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, len - 0.4f, hit) != 1;
         };
         if (g_pick.on && !g_pick.taken) g_pick.seen = sees(g_pick.at);
+        // v64: the ravens: is the way free? For the one that would dive next, from its place; for those on their way
+        // down, from where they are now.
+        const auto freeFrom = [&](V3 from) {
+            const V3 to = math::Sub(eye, from);
+            const float len = math::Len(to);
+            if (len < 1.2f) return true;
+            const V3 dir = math::Mul(to, 1.f / len);
+            game::ray::Hit hit;
+            return game::ray::Cast(controller, from.x, from.y, from.z, dir.x, dir.y, dir.z, len - 0.6f, hit) != 1;
+        };
+        if (g_birdAsk.state == 1) g_birdAsk.state = freeFrom(g_birdAsk.home) && sees(g_birdAsk.home) ? 2 : 3;
+        for (Bird& b : g_birds)
+            if (b.up < 0.f && b.t < 0.5f) b.clear = freeFrom(enemy::DiveAt(b.home, b.to, b.t));
         if (!g_boxes.empty()) { Box& b = g_boxes[g_boxLook++ % g_boxes.size()]; b.seen = sees(b.at); }
     }
     StepFlying(controller, dt);
@@ -1243,6 +1307,12 @@ int Touch(uint8_t* type, const float* pos) {
     // The creature brain's own rules first: nothing of theirs right after a start, and a staggered one is harmless.
     if ((creature || how == game::kBehaviourBullet) && gameplay::creature_ai::Sheltered()) return 1;
     if (creature && gameplay::creature_ai::Harmless(elem)) return 1;
+    // v64: nothing hits him through a wall: not one that has run round a house and reached through it, not a raven
+    // that lost its line or is on its way back up.
+    if (creature && gameplay::creature_ai::Walled(elem)) { if (++g_walled <= 8) Log("a touch through a wall is not counted (%u so far)", g_walled); return 1; }
+    if (creature)
+        for (const Bird& b : g_birds)
+            if (b.elem == elem && (!b.clear || b.up >= 0.f)) return 1;
     int damage = how == game::kBehaviourBullet ? math::kBallDamage : math::kTrapDamage;
     if (creature) {
         uint32_t id = 0;
