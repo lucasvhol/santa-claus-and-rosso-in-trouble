@@ -274,7 +274,7 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetVertexShader(nullptr);
     dev->SetPixelShader(nullptr);
     dev->SetFVF(kFvf);
-    const D3DMATRIX id = Identity(), proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1));   // the weapon's own lens
+    const D3DMATRIX id = Identity(), proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1), shooter::WeaponLook().fovY);   // the weapon's own lens (v65: the player's)
     dev->SetTransform(D3DTS_WORLD, &id);
     dev->SetTransform(D3DTS_VIEW, &id);
     dev->SetTransform(D3DTS_PROJECTION, &proj);
@@ -419,7 +419,7 @@ bool MuzzleOnScreen(float W, float H, float& x, float& y) {
     float p[3];
     vm::Muzzle(shooter::CurrentGun(), shooter::WeaponAnim(), shooter::WeaponLook(), p);
     if (p[2] < vm::kNear) return false;
-    const float f = 1.f / std::tan(vm::kFovY * 0.5f * math::kDeg);
+    const float f = 1.f / std::tan(shooter::WeaponLook().fovY * 0.5f * math::kDeg);
     x = (0.5f + 0.5f * p[0] * f / p[2] * H / W) * W;
     y = (0.5f - 0.5f * p[1] * f / p[2]) * H;
     return true;

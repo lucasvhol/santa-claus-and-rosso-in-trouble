@@ -109,6 +109,11 @@ struct ModConfig {
     bool blizzard_bob = true;      // it sways with his steps
     bool blizzard_reload = true;   // v62: weapons have clips that are changed (R / X); off: one store, as before
     bool blizzard_hop = true;      // jump held: the next hop at once, and speed gained in the air is kept
+    // v65: the weapon's own picture. Its lens in degrees from top to bottom (smaller: the weapon looks longer and nearer),
+    // where it is held beside its usual place in centimetres (right, up, away), and the hand it is held in.
+    float blizzard_gun_fov = 54.f;
+    float blizzard_gun_x = 0.f, blizzard_gun_y = 0.f, blizzard_gun_z = 0.f;
+    bool blizzard_left = false;
     float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
     int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
     bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels

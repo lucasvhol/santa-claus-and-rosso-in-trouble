@@ -96,6 +96,11 @@ float InspectTime(math::Gun g);   // v64: s
 struct Look {
     bool centre = false;      // the weapon in the middle of the picture instead of the right
     float bobScale = 1.f;
+    // v65, the player's own settings: the weapon's lens (degrees top to bottom), where it is held beside its usual place
+    // (metres: right, up, away), and held in the left hand (the whole picture mirrored).
+    float fovY = 54.f;
+    float ofs[3] = {};
+    bool left = false;
     int noArms = 0;           // v65, for the picture tool: 1 the weapon alone, 2 with the gloves but no sleeves
 };
 // Where the weapon as a whole is, and where each moving part is within it.

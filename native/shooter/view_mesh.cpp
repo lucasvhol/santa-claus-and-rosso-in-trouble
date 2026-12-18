@@ -985,7 +985,7 @@ M34 RotZ(float deg) {   // a positive angle rolls the top (+y) to the left (-x)
 namespace {
 Model g_modelSets[2][int(math::Gun::Count)];
 bool g_builtSets[2][int(math::Gun::Count)] = {};
-int g_look = 0;   // v64
+int g_look = 1;   // v64; v65: the second look is the one in the game (approved from the sheet); 0 is kept for comparing
 }
 void SetLook(int look) { g_look = look == 1 ? 1 : 0; }
 int LookNow() { return g_look; }
@@ -1181,12 +1181,13 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         const float jerk = std::exp(-(t - 0.36f) * (t - 0.36f) / 0.0018f), push = std::exp(-(t - 0.66f) * (t - 0.66f) / 0.0014f);
         const bool longOne = g == math::Gun::Rifle || g == math::Gun::Icicle || g == math::Gun::Shotgun;
         const bool heavy = g == math::Gun::Bauble || g == math::Gun::Star;
-        y += -0.075f * down - 0.012f * jerk + 0.016f * push;
+        y += (heavy ? -0.075f : 0.045f) * down - 0.012f * jerk + 0.016f * push;   // v65: lifted, so the clip is in the picture
         x += -0.035f * down;
         z += -0.02f * down;
-        pitch += (longOne ? 16.f : heavy ? -30.f : -14.f) * down - 4.f * jerk + 5.f * push;
-        roll += (heavy ? -22.f : 42.f) * down + 6.f * jerk - 5.f * push;
-        yaw += (longOne ? -16.f : -8.f) * down;
+        // v65: turned less far over: the clip and the hand at it are seen from the side, not the weapon from below.
+        pitch += (heavy ? -30.f : 12.f) * down - 4.f * jerk + 5.f * push;
+        roll += (heavy ? -22.f : 16.f) * down + 6.f * jerk - 5.f * push;
+        yaw += (heavy ? -8.f : -8.f) * down;
     }
     if (a.inspect >= 0.f && a.inspect < 1.f) {
         // v64: he looks it over because he was asked to. His left hand lets go; the weapon is brought up before him and
@@ -1246,7 +1247,7 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         else                         // and back: his hand across to the left first, then out to the right
             play(0.24f, 0.46f, 0.60f, { -0.21f, 0.01f, 0.05f, -26.f, -16.f, 58.f, -34.f }, { 0.06f, 0.00f, 0.11f, 20.f, -6.f, -40.f, 16.f });
     }
-    x += g_try[0]; y += g_try[1]; z += g_try[2]; yaw += g_try[3]; pitch += g_try[4];
+    x += g_try[0] + (look.centre ? 0.f : look.ofs[0]); y += g_try[1] + look.ofs[1]; z += g_try[2] + look.ofs[2]; yaw += g_try[3]; pitch += g_try[4];
     inHand += g_try[28];
     M34 m = Move(x, y, z);
     m = Mul(m, RotY(yaw));
@@ -1478,6 +1479,10 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
         }
         if (out.ix.size() > first) out.batches.push_back({ glow ? int(paint::kPlain) : run, glow, first, out.ix.size() - first });
     }
+    if (look.left && !look.centre) {   // v65: in his left hand: the same picture seen in a mirror
+        for (Vtx& v : out.v) { v.p[0] = -v.p[0]; v.n[0] = -v.n[0]; }
+        for (size_t i = 0; i + 2 < out.ix.size(); i += 3) std::swap(out.ix[i + 1], out.ix[i + 2]);
+    }
 }
 
 // ---- v62: things lying in the world ----
@@ -1599,6 +1604,7 @@ void Finish(Drawn& out) {
 
 void Muzzle(math::Gun g, const Anim& a, const Look& look, float out[3]) {
     Apply(Rig(g, a, look), Weapon(g).muzzle, out);
+    if (look.left && !look.centre) out[0] = -out[0];
 }
 
 } // namespace scit::shooter::vm

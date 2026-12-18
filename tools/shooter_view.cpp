@@ -88,7 +88,7 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
         }
     std::vector<int> matOf(d.ix.size() / 3, 0);
     for (const auto& b : d.batches) for (size_t t = b.first / 3; t < (b.first + b.count) / 3; ++t) matOf[t] = b.mat;
-    const float f = 1.f / std::tan(vm::kFovY * 0.5f * math::kDeg);
+    const float f = 1.f / std::tan(look.fovY * 0.5f * math::kDeg);
     const float L[3] = { -0.33f, 0.72f, -0.61f };   // toward the light: above, a little left, behind the eye
     std::vector<float> sx(d.v.size()), sy(d.v.size()), sz(d.v.size());
     for (size_t i = 0; i < d.v.size(); ++i) {
@@ -262,6 +262,11 @@ int main(int argc, char** argv) {
     vm::Look look;
     if (const char* lk = std::getenv("SCIT_LOOK")) vm::SetLook(atoi(lk));   // v64: 1: the second look
     look.centre = argc > 3 && !strcmp(argv[3], "centre");
+    if (const char* e = std::getenv("SCIT_VIEW")) {   // v65: the player's weapon view: lens, right, up, away (cm), left hand
+        float v[5] = { 54.f, 0.f, 0.f, 0.f, 0.f };
+        sscanf(e, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+        look.fovY = v[0]; look.ofs[0] = v[1] * 0.01f; look.ofs[1] = v[2] * 0.01f; look.ofs[2] = v[3] * 0.01f; look.left = v[4] != 0.f;
+    }
     vm::Anim a[6];
     a[1].shot = 0.02f;                                    // the flash
     a[2].shot = 0.06f; a[2].shots = 3;                    // the kick at its top

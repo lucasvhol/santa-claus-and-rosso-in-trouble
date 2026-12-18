@@ -319,7 +319,12 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "blizzard_bob") res.config.blizzard_bob = ParseBool(val, &ok);
             else if (key == "blizzard_hop") res.config.blizzard_hop = ParseBool(val, &ok);
             else if (key == "blizzard_reload") res.config.blizzard_reload = ParseBool(val, &ok);
-            else if (key == "blizzard_fov") res.config.blizzard_fov = std::clamp(ParseFloat(val, &ok), 100.f, 160.f);
+            else if (key == "blizzard_fov") res.config.blizzard_fov = std::clamp(ParseFloat(val, &ok), 100.f, 190.f);
+            else if (key == "blizzard_gun_fov") res.config.blizzard_gun_fov = std::clamp(ParseFloat(val, &ok), 40.f, 75.f);
+            else if (key == "blizzard_gun_x") res.config.blizzard_gun_x = std::clamp(ParseFloat(val, &ok), -8.f, 8.f);
+            else if (key == "blizzard_gun_y") res.config.blizzard_gun_y = std::clamp(ParseFloat(val, &ok), -6.f, 6.f);
+            else if (key == "blizzard_gun_z") res.config.blizzard_gun_z = std::clamp(ParseFloat(val, &ok), -12.f, 12.f);
+            else if (key == "blizzard_left") res.config.blizzard_left = ParseBool(val, &ok);
             else if (key == "ranks") { res.config.ranks = ParseBool(val, &ok); sawRanks = true; }
             else if (key == "key_strafe") res.config.key_strafe = ParseBool(val, &ok);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
@@ -517,6 +522,11 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_hop = " << (cfg.blizzard_hop ? "true" : "false") << "\n";
     out << "blizzard_reload = " << (cfg.blizzard_reload ? "true" : "false") << "\n";
     out << "blizzard_fov = " << cfg.blizzard_fov << "\n";
+    out << "blizzard_gun_fov = " << cfg.blizzard_gun_fov << "\n";
+    out << "blizzard_gun_x = " << cfg.blizzard_gun_x << "\n";
+    out << "blizzard_gun_y = " << cfg.blizzard_gun_y << "\n";
+    out << "blizzard_gun_z = " << cfg.blizzard_gun_z << "\n";
+    out << "blizzard_left = " << (cfg.blizzard_left ? "true" : "false") << "\n";
     out << "ranks = " << (cfg.ranks ? "true" : "false") << "\n";
     out << "key_strafe = " << (cfg.key_strafe ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";

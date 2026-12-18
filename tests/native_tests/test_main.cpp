@@ -3920,12 +3920,13 @@ static int TestShooter() {
             vm::Drawn d;
             vm::Build(sm::Gun(g), moments[m], {}, d);
             CHECK(!d.v.empty() && d.ix.size() % 3 == 0 && d.glowFrom % 3 == 0 && d.glowFrom <= d.ix.size() && d.v.size() < 65000);
-            CHECK((d.glowFrom < d.ix.size()) == ((m == 1 || m == 2) && g != int(sm::Gun::Sack)));   // the flash, then sparks and smoke
+            if (g < int(sm::Gun::Bauble))   // (v65: the launcher and the star cannon of the second look have lit parts of their own)
+                CHECK((d.glowFrom < d.ix.size()) == ((m == 1 || m == 2) && g != int(sm::Gun::Sack)));   // the flash, then sparks and smoke
             for (uint16_t i : d.ix) CHECK(i < d.v.size());
             float mz[3];
             vm::Muzzle(sm::Gun(g), moments[m], {}, mz);
             if (m == 5) { CHECK(mz[1] < -0.3f); continue; }   // put away: below the picture
-            const float top = g == int(sm::Gun::Sack) ? 0.3f : 0.06f;   // the sack is swung from over his shoulder; a heavy kick lifts a mouth to the eye's height
+            const float top = g == int(sm::Gun::Sack) ? 0.3f : 0.09f;   // (v65: the long shotgun of the second look)   // the sack is swung from over his shoulder; a heavy kick lifts a mouth to the eye's height
             if (!(mz[2] > 0.4f && mz[2] < 1.9f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top)) std::printf("  weapon %d, moment %d: muzzle %.3f %.3f %.3f\n", g, m, mz[0], mz[1], mz[2]);
             CHECK(mz[2] > 0.4f && mz[2] < 1.9f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top);
             int behind = 0;

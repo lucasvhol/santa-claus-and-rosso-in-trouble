@@ -173,7 +173,7 @@ void PluginMain::SetShooterMode(bool on) {
         shooter_config_.creature_speed = level == 2 ? 1.25f : level == 1 ? 1.15f : 1.f;
         shooter_config_.creature_tough = 0;
         shooter_config_.creature_knock = 0;
-        shooter_config_.fov_degrees = std::clamp(config_.blizzard_fov, 100.f, 160.f);           // shooter_math.hpp kViewFov: 70 degrees from top to bottom
+        shooter_config_.fov_degrees = std::clamp(config_.blizzard_fov, 100.f, 190.f);           // shooter_math.hpp kViewFov: 70 degrees from top to bottom
         presets::NormalizeMasters(shooter_config_);
     }
     shooter_ = on;

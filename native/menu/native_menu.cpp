@@ -502,14 +502,38 @@ std::vector<Page> BuildPages() {
             return c.blizzard_reload ? L"Weapons have clips. R or X changes one; an empty one is changed by itself."
                                      : L"No clips: every weapon shoots straight from its store.";
         }));
-        static const std::vector<float> fovs = { 110.f, 125.f, 140.f, 155.f };
-        pg.rows.push_back(Help(Choice(L"View", { L"Narrow", L"Normal", L"Wide", L"Very wide" },
-                                      [&c] {
-                                          for (size_t i = 0; i < fovs.size(); ++i) if (std::fabs(c.blizzard_fov - fovs[i]) < 1.f) return int(i);
-                                          return -1;
-                                      },
-                                      [&c](int i) { c.blizzard_fov = fovs[size_t(i)]; }),
-                               L"How much of the world the first-person view takes in. The weapon keeps its size."));
+        // v65: in degrees, as shooters count it (from side to side on a 4:3 screen); the game keeps twice the angle from top to bottom.
+        static const auto shown = [](float game) { return 2.f * std::atan(std::tan(game * 0.25f * 0.0174533f) * 4.f / 3.f) / 0.0174533f; };
+        static const auto kept = [](float deg) { return 4.f * std::atan(std::tan(deg * 0.5f * 0.0174533f) * 0.75f) / 0.0174533f; };
+        Row fov{ L"Field of view",
+                 [&c] { return Fmt(L"%.0f", double(std::round(shown(c.blizzard_fov)))); },
+                 [&c](int dir) { c.blizzard_fov = kept(std::clamp(std::round(shown(c.blizzard_fov) / 2.f) * 2.f + 2.f * float(dir), 70.f, 110.f)); } };
+        pg.rows.push_back(Help(fov, L"How much of the world is seen, in degrees: 90 is the classic shooter view. The weapon keeps its size."));
+        p.push_back(std::move(pg));
+    }
+    // -- v65: the weapon's own picture --
+    {
+        Page pg{ L"Weapon view", {} };
+        struct Place { float x, y, z; };
+        static const std::vector<Place> places = { { 0.f, 0.f, 0.f }, { -1.5f, 1.f, -5.f }, { 1.5f, -1.5f, 6.f } };
+        pg.rows.push_back(HelpEach(Choice(L"Position", { L"Classic", L"Close", L"Far" },
+                                          [&c] {
+                                              for (size_t i = 0; i < places.size(); ++i)
+                                                  if (std::fabs(c.blizzard_gun_x - places[i].x) < 0.1f && std::fabs(c.blizzard_gun_y - places[i].y) < 0.1f && std::fabs(c.blizzard_gun_z - places[i].z) < 0.1f) return int(i);
+                                              return -1;
+                                          },
+                                          [&c](int i) { c.blizzard_gun_x = places[size_t(i)].x; c.blizzard_gun_y = places[size_t(i)].y; c.blizzard_gun_z = places[size_t(i)].z; }),
+                                   [&c] { return std::fabs(c.blizzard_gun_z) < 0.1f ? 0 : c.blizzard_gun_z < 0.f ? 1 : 2; },
+                                   { L"Where the weapon is held, as the mode came.", L"Nearer and higher: more of the weapon and of Santa's arms.", L"Further away and lower: more of the world." }));
+        pg.rows.push_back(Help(Number(L"Side", c.blizzard_gun_x, -8.f, 8.f, 0.5f, L"%+.1f cm"), L"The weapon further right (+) or nearer the middle (-)."));
+        pg.rows.push_back(Help(Number(L"Height", c.blizzard_gun_y, -6.f, 6.f, 0.5f, L"%+.1f cm"), L"The weapon higher (+) or lower (-)."));
+        pg.rows.push_back(Help(Number(L"Distance", c.blizzard_gun_z, -12.f, 12.f, 1.f, L"%+.0f cm"), L"The weapon further away (+) or nearer (-). Nearer shows more of his arms."));
+        pg.rows.push_back(Help(Number(L"Weapon lens", c.blizzard_gun_fov, 40.f, 75.f, 1.f, L"%.0f"),
+                               L"The weapon's own field of view, in degrees: 54 as it came. Higher makes the weapon and arms look longer and smaller, lower nearer and larger."));
+        pg.rows.push_back(Help(Choice(L"Hand", { L"Right", L"Left" }, [&c] { return c.blizzard_left ? 1 : 0; }, [&c](int i) { c.blizzard_left = i == 1; }),
+                               L"The hand the weapon is held in: the picture is mirrored."));
+        Row reset{ L"Weapon view", [] { return std::wstring(L"Reset"); }, [&c](int) { const core::ModConfig d; c.blizzard_gun_x = c.blizzard_gun_y = c.blizzard_gun_z = 0.f; c.blizzard_gun_fov = d.blizzard_gun_fov; c.blizzard_left = false; } };
+        pg.rows.push_back(Help(reset, L"Puts the rows above back to how they came."));
         p.push_back(std::move(pg));
     }
 
@@ -936,7 +960,7 @@ std::vector<Page> BuildPages() {
     // v64: what was installed decides what is here (core::ModConfig::edition).
     const auto page = [&p](const wchar_t* name) -> Page* { for (Page& g : p) if (wcscmp(g.name, name) == 0) return &g; return nullptr; };
     const auto hide = [](Row& r) { r.visible = [] { return false; }; };
-    if (!core::HasBlizzard(c)) { if (Page* b = page(L"Blizzard")) for (Row& r : b->rows) hide(r); }
+    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Weapon view" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
     if (core::BlizzardOnly(c)) {
         // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
         Page* first = page(L"Mod Options");
@@ -951,7 +975,7 @@ std::vector<Page> BuildPages() {
                 r.button = true;
                 first->rows.push_back(Help(std::move(r), text));
             };
-            press(L"Blizzard", 0, L"Everything about the first-person mode: creatures, the weapon in the picture, hops, reloads and the view.");
+            press(L"Blizzard", 0, L"Everything about the first-person mode: creatures, hops, reloads, the view, and where and how the weapon is held.");
             press(L"Screen", 5, L"Window, frame rate and the FPS counter.");
             press(L"Sound", 6, L"The soundtrack and the volumes.");
         }
@@ -984,7 +1008,7 @@ std::vector<Category>& Categories() {
             { L"Your style", L"What is set now.", {}, {} },   // kSummaryGroup
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Game mode", L"Blizzard" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
+            { L"Game mode", L"Blizzard", L"Weapon view" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
             { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
