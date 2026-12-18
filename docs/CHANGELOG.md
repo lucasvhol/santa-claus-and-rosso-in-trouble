@@ -45,7 +45,18 @@
 - **HUD**: health with its heart and armour with a shield as two numbers on one line; the row of numbered boxes is gone: after a change
   of weapon a short list stands up the right side for a moment, each weapon a small outline with its number, the one in hand in gold.
 - The last five session logs are kept (`scit-enhanced.old1.log` is the session before this one).
-- Still to do of this plan: the creatures' own ways of attacking (next).
+- **Creatures, the first two of their own ways** (Blizzard only; Long Night and the normal game are as they were):
+  - *Hedgehogs* are no longer small trolls: they roll at you from up to 22 m, fast and nearly straight, again and again, and never
+    leap or throw. While one rolls a shot does three tenths of its damage; shoot it when it has stopped.
+  - *Ravens* no longer only fly their path: within 20 m one leaves it with a cry, stoops at your head in a loop and climbs back to
+    where it left; one at a time on Easy, two on Normal, three on Hard. It follows you for the first part of the dive and then holds
+    its line, so a late step aside is enough. One shot brings a raven down, and it can leave ammo like the others.
+  - Census of the 20 levels: trolls (ids 2, 366, 367 big, 397, 399), hedgehogs (1), ravens (9, 10, 369, 398), penguins (11, 12),
+    polar bears (13, 14, 15, 400), little yetis (20), and the game's own throwers: snowmen (3, 4, 6, 7, 8, 368) and yetis (16 to 19).
+    The creature brain drives 1, 2, 366, 367, 20, 11, 13, 14, 15, 400; the ravens are driven by the mode since this version; the
+    throwers, the rolling penguin (12) and the trolls on lifts (397, 399) still do only what the game makes them do.
+- Still to do of this plan: penguins sliding in packs, little yetis in ambush, snowmen that lead their throws, the big yetis' ice
+  blocks, the bears' roar and slam, the trolls' calls, a new behaviour with every chapter, elites.
 
 ### v62: Blizzard: weapons found in the world, gunplay, the scope, creatures with a job each
 

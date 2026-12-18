@@ -3782,6 +3782,24 @@ static int TestShooter() {
         CHECK(!r.toss && r.tossNear == 0.f && r.jump && r.rush == base.rush);
         CHECK(!l.toss && l.jump && l.rush == 0 && l.leapFar > base.leapFar && l.leapRest < base.leapRest && l.lungeLen > base.lungeLen);
         CHECK(!b.toss && !b.jump && b.rush >= 2 && b.Chase(2.f) < r.Chase(2.f) * 0.7f && b.rushFrom > base.rushFrom);
+        // v63: the hedgehog is no small troll: it rolls at him from far, nearly straight, and is all spines while it rolls.
+        CHECK(en::RoleOf(1, false) == en::Role::Roller && en::RoleOf(366, false) == en::Role::Rusher && en::RoleOf(9, false) == en::Role::Flyer && en::RoleOf(398, false) == en::Role::Flyer);
+        br::Rules h = base;
+        en::RoleRules(en::Role::Roller, h);
+        CHECK(!h.toss && !h.jump && h.rush == 3 && h.rushFrom > b.rushFrom && h.rushTurn < base.rushTurn * 0.5f);
+        CHECK(en::Rolled(40) == 12 && en::Rolled(1) == 1 && en::Rolled(350) < 140);
+        CHECK(en::Of(en::Role::Roller).health == en::Of(en::Role::Rusher).health && en::Of(en::Role::Flyer).touch == en::Of(en::Role::Rusher).touch);   // Long Night's numbers stand
+        // The ravens: one shot of anything brings one down, in every chapter but not on Hard's last ones with the SMG.
+        CHECK(en::HealthAt(en::Role::Flyer, 1, 1) <= sm::Def(sm::Gun::Pistol).damage && en::HealthAt(en::Role::Flyer, 5, 2) <= 2 * sm::Def(sm::Gun::Pistol).damage);
+        // A dive: from its place down to him at the half, out to a side on the way, and back exactly to its place.
+        const sm::V3 from{ 10, 12, 0 }, to{ 0, 1.6f, 0 };
+        const sm::V3 d0 = en::DiveAt(from, to, 0.f), dh = en::DiveAt(from, to, 0.5f), d1 = en::DiveAt(from, to, 1.f), dq = en::DiveAt(from, to, 0.25f);
+        CHECK(sm::Len(sm::Sub(d0, from)) < 1e-3f && sm::Len(sm::Sub(d1, from)) < 1e-3f && sm::Len(sm::Sub(dh, to)) < 1e-3f);
+        CHECK(std::fabs(dq.z) > 1.5f && dq.y < from.y && dq.y > to.y);
+        float lastY = from.y;
+        for (float u = 0.02f; u <= 0.5f; u += 0.02f) { const float y = en::DiveAt(from, to, u).y; CHECK(y <= lastY + 1e-4f); lastY = y; }   // down all the way, never back up
+        CHECK(en::DiveTime(5.f) >= 1.4f && en::DiveTime(20.f) > en::DiveTime(10.f) && en::DiveTime(100.f) <= 3.2f);
+        CHECK(en::DivesAtOnce(0) == 1 && en::DivesAtOnce(2) == 3);
     }
     // v61: the new motions. Every weapon takes its own time to come up, the heavy ones longest; all the way up, looked
     // over, knocked by a hit, shaken by an empty click or (the sack) stopped on what it met, it is still in the picture.

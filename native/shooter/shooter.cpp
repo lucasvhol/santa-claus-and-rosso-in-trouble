@@ -244,6 +244,11 @@ void Found() {
     if (f.armour) Note(false, "Armour %d", f.armour);
 }
 
+struct Bird { uint8_t* elem; V3 home, to; float speed, t, len; };
+std::vector<Bird> g_birds;
+float g_birdRest = 0.f, g_birdLook = 0.f;
+uint32_t g_dives = 0;
+
 void ResetForLevel() {
     g_vel = g_wish = g_meant = {};
     g_presentsSeen = -1;
@@ -251,6 +256,8 @@ void ResetForLevel() {
     g_downed.clear();
     g_fall.clear();
     g_boxes.clear();
+    g_birds.clear();   // (another level: its things are gone with it)
+    g_birdRest = 3.f;
     g_pick = {};
     g_spray = 0;
     g_punchUp = g_punchSide = 0.f;
@@ -368,9 +375,28 @@ void Burst(V3 at, int n) {
     }
 }
 
+// v63: the ravens' dives (enemy_brain.hpp). One that dives is taken off its path (its speed 0) and set along the dive
+// picture by picture; at the end it is back where it left, with its speed.
+bool BirdTaken(uint8_t* elem, float& speed) {   // it was shot on its dive: what it flew at before
+    for (size_t i = 0; i < g_birds.size(); ++i)
+        if (g_birds[i].elem == elem) { speed = g_birds[i].speed; g_birds.erase(g_birds.begin() + i); return true; }
+    return false;
+}
+void EndDives() {
+    for (const Bird& b : g_birds) {
+        uint32_t flags = 0;
+        if (!game::ReadU32(b.elem + game::kElemFlags, flags)) continue;
+        WritePos(b.elem + game::kElemPos, b.home);
+        game::WriteF(b.elem + game::kElemSpeed, b.speed);
+    }
+    g_birds.clear();
+}
+
 // A creature takes `damage` at `at`. True: that was its last.
 bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
     if (head) { damage = int(float(damage) * math::FeelOf(g_gun).head + 0.5f); ++g_heads; }
+    // v63: a hedgehog rolling at him is all spines.
+    if (t.role == enemy::Role::Roller && (gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem))) damage = enemy::Rolled(damage);
     g_lastHitHead = head;
     auto it = g_hp.find(t.elem);
     if (it == g_hp.end()) {
@@ -399,6 +425,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
         f.pop = head;   // v62: a hit in the head lifts it off its feet first
         f.sink = std::clamp((t.radius[0] - 0.12f) * 2.f + 0.5f, 1.0f, 4.f);
         game::ReadF(t.elem + game::kElemSpeed, sp);
+        BirdTaken(t.elem, sp);   // v63: shot on its dive
         f.speed = sp;
         game::WriteF(t.elem + game::kElemSpeed, 0.f);
         gameplay::creature_ai::Hold(t.elem);
@@ -458,6 +485,55 @@ void StepFalling(float dt) {
         g_downed.push_back({ f.elem, f.ball, Now() });
         g_fall.erase(g_fall.begin() + i);
     }
+}
+
+// v63: the ravens, once a picture.
+void StepBirds(float dt, bool alive, V3 head) {
+    if (!alive) { EndDives(); return; }
+    for (size_t i = 0; i < g_birds.size();) {
+        Bird& b = g_birds[i];
+        uint32_t flags = 0;
+        if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u)) { g_birds.erase(g_birds.begin() + i); continue; }
+        b.t += dt / b.len;
+        if (b.t < enemy::kDiveAim) b.to = head;   // it still follows him
+        if (b.t >= 1.f) {
+            WritePos(b.elem + game::kElemPos, b.home);
+            game::WriteF(b.elem + game::kElemSpeed, b.speed);
+            g_birds.erase(g_birds.begin() + i);
+            continue;
+        }
+        const V3 at = enemy::DiveAt(b.home, b.to, b.t), next = enemy::DiveAt(b.home, b.to, std::min(1.f, b.t + 0.03f));
+        WritePos(b.elem + game::kElemPos, at);
+        if (std::hypot(next.x - at.x, next.z - at.z) > 0.01f) game::WriteF(b.elem + game::kElemYawTo, 180.f - std::atan2(next.x - at.x, next.z - at.z) / math::kDeg);
+        ++i;
+    }
+    g_birdRest -= dt;
+    g_birdLook -= dt;
+    const int most = enemy::DivesAtOnce(core::PluginMain::Instance().GetConfig().blizzard_level);
+    if (g_birdRest > 0.f || g_birdLook > 0.f || int(g_birds.size()) >= most || gameplay::creature_ai::Sheltered()) return;
+    g_birdLook = 0.25f;
+    std::vector<Target> all;
+    Targets(all);
+    const Target* best = nullptr;
+    float bestD = enemy::kDiveFrom;
+    for (const Target& t : all) {
+        if (t.role != enemy::Role::Flyer) continue;
+        bool busy = false;
+        for (const Bird& b : g_birds) busy = busy || b.elem == t.elem;
+        const float d = math::Len(math::Sub(t.ball[0], head));
+        if (!busy && d < bestD && d > 2.5f) { best = &t; bestD = d; }
+    }
+    if (!best) return;
+    Bird b{ best->elem, {}, head, 0.f, 0.f, enemy::DiveTime(bestD) };
+    if (!ReadPos(b.elem + game::kElemPos, b.home) || !game::ReadF(b.elem + game::kElemSpeed, b.speed)) return;
+    game::WriteF(b.elem + game::kElemSpeed, 0.f);
+    g_birds.push_back(b);
+    g_birdRest = enemy::kDiveRest / float(most);
+    const game::Vec3 from{ b.home.x, b.home.y, b.home.z };
+    audio::music::ArmPitch(1.7f);
+    game::PlaySound("Goblin_Idle", &from, 1.0f);   // its cry as it leaves its path
+    audio::music::DisarmPitch();
+    if (++g_dives <= 12) Log("a raven dives from %.0f m (%.1f s; %u so far)", double(bestD), double(b.len), g_dives);
 }
 
 // One line of a shot. True: it hit a creature.
@@ -774,6 +850,7 @@ void Frame(double dtIn) {
     for (auto& b : g_blasts) b.age += dt;
     for (auto& m : g_marks) m.age += dt;
     StepFalling(dt);
+    StepBirds(dt, alive, Eye());
     // v62: the view comes back from the shots by itself; the scope comes up and down smoothly.
     {
         const float back = std::exp(-math::kPunchBack * dt);

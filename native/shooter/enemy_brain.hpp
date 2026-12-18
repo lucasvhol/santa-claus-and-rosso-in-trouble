@@ -9,8 +9,8 @@
 
 namespace scit::shooter::enemy {
 
-enum class Role : int { Rusher, Thrower, Leaper, Brute, Count };
-constexpr const char* kRoleName[int(Role::Count)] = { "rusher", "thrower", "leaper", "brute" };
+enum class Role : int { Rusher, Thrower, Leaper, Brute, Roller, Flyer, Count };   // v63: the hedgehog rolls, the ravens dive
+constexpr const char* kRoleName[int(Role::Count)] = { "rusher", "thrower", "leaper", "brute", "roller", "flyer" };
 
 // By its number in the game's elements.txt (the same numbers the creature brain goes by), and by whether its kind
 // throws by itself (behaviour 12). v54 went by the size of its ball, and every troll of the first level was a brute.
@@ -18,7 +18,9 @@ inline Role RoleOf(uint32_t id, bool throws) {
     switch (id) {
     case 367: case 13: case 14: case 15: case 400: return Role::Brute;    // the big troll, the polar bears
     case 20: case 11: return Role::Leaper;                                // the little yeti and its like
-    case 1: case 2: case 366: case 397: case 399: return Role::Rusher;    // trolls
+    case 1: return Role::Roller;                                          // the hedgehog
+    case 9: case 10: case 369: case 398: return Role::Flyer;              // the ravens
+    case 2: case 366: case 397: case 399: return Role::Rusher;            // trolls
     default: return throws ? Role::Thrower : Role::Rusher;
     }
 }
@@ -34,12 +36,14 @@ constexpr Stats kStats[int(Role::Count)] = {
     { 80, 20, 0.60f },     // thrower: weak up close, flinches easily
     { 60, 24, 0.70f },     // leaper: small and quick
     { 300, 45, 0.10f },    // brute: big, slow to stop
+    { 100, 28, 0.40f },    // roller, flyer: as the common one here (Long Night counts on these numbers);
+    { 100, 28, 0.40f },    // what they are in Blizzard is below
 };
 inline const Stats& Of(Role r) { return kStats[std::clamp(int(r), 0, int(Role::Count) - 1)]; }
 // v61, Blizzard: what one takes. Enough to reach him (the first play's log had every rusher down in under a second, 6 to
 // 12 m away): the pistol needs five shots for the common one. More with every chapter, as he has more to shoot with by
 // then, and by the mode's difficulty.
-constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 600 };
+constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 600, 140, 40 };   // a raven: one shot of anything
 inline int HealthAt(Role r, int chapter, int level) {
     static constexpr int kLevel[3] = { 80, 100, 120 };
     const int c = std::clamp(chapter, 1, 5);
@@ -102,8 +106,33 @@ inline void RoleRules(Role role, gameplay::brain::Rules& r) {
         r.rush = std::max(r.rush, 2);
         r.rushFrom = 16.f;
         break;
+    case Role::Roller:                      // v63, the hedgehog: curls up and rolls at him, fast and nearly straight,
+        r.toss = false; r.tossNear = 0.f;   // from far off and again and again; it neither leaps nor throws
+        r.jump = false;
+        r.rush = 3;
+        r.rushFrom = 22.f;
+        r.rushTurn = 0.9f;
+        r.chargeSign = 0.5f;
+        break;
     default: break;
     }
+}
+// v63: a hedgehog rolled up is all spines: a shot does this much of its damage (at least 1) until it has uncurled.
+inline int Rolled(int damage) { return std::max(1, damage * 3 / 10); }
+// v63: the ravens. One flies its own path until he is near; then, one at a time, it stoops at his head, goes through and
+// climbs back to where it left its path. The place it makes for follows him for the first part of the way and then
+// stands, so a step aside is enough if it is taken late.
+constexpr float kDiveFrom = 20.f, kDiveAim = 0.40f, kDiveRest = 2.5f, kDiveSide = 2.2f;
+inline int DivesAtOnce(int level) { return level <= 0 ? 1 : level == 1 ? 2 : 3; }
+inline float DiveTime(float dist) { return std::clamp(dist / 7.f, 1.4f, 3.2f); }
+// Where it is `u` (0 .. 1) of the way: down to `to` at the half, and back up to `from` on the other side of a loop.
+inline math::V3 DiveAt(math::V3 from, math::V3 to, float u) {
+    u = std::clamp(u, 0.f, 1.f);
+    const float w = std::sin(u * 3.14159265f), k = w * w;                  // 0, 1 at the half, 0
+    const math::V3 d = math::Sub(to, from);
+    const float l = std::max(0.01f, std::hypot(d.x, d.z));
+    const float side = std::sin(u * 6.2831853f) * kDiveSide;               // out to one side going down, the other coming up
+    return { from.x + d.x * k - d.z / l * side, from.y + d.y * k, from.z + d.z * k + d.x / l * side };
 }
 // A creature shot comes back after this long (s), once he is this far (m) from its place; 0: it stays down.
 inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : 30.f; }
