@@ -195,7 +195,10 @@ void Found() {
         game::Vec3 at{};
         game::GetPos(at);
         game::PlaySound("Player_Extralife", &at, 1.0f);
-        Log("present %d: %s", g_kit.presents, math::Def(f.gun).name);
+        Log("present %d of level %d: %s", g_kit.inLevel, g_kit.level, math::Def(f.gun).name);
+    } else if (const math::Gun hidden = math::Hidden(g_kit, kLastGun); hidden != math::Gun::Count) {
+        const int left = math::kUnlockAt - g_kit.inLevel;   // the way to the weapon this level holds
+        Note(false, left == 1 ? "A weapon: 1 more present" : "A weapon: %d more presents", left);
     } else if (f.armour) Note(false, f.ammo ? "Ammo and armour %d" : "Armour %d", f.armour);
     else if (f.ammo) Note(false, "Ammo");
 }
@@ -281,7 +284,7 @@ void Burst(V3 at, int n) {
 bool Damage(Target& t, int damage, V3 at, float dist) {
     auto it = g_hp.find(t.elem);
     if (it == g_hp.end()) {
-        it = g_hp.emplace(t.elem, enemy::Of(t.role).health).first;
+        it = g_hp.emplace(t.elem, enemy::HealthAt(t.role, g_episode, core::PluginMain::Instance().GetConfig().blizzard_level)).first;
         if (++g_met[int(t.role)] <= 3) Log("a %s (ball %.2f m, %d health)", enemy::kRoleName[int(t.role)], double(t.radius[0] - 0.12f), it->second);
     }
     it->second -= damage;
@@ -510,7 +513,12 @@ void Frame(double dtIn) {
         game::SessionLevel(e, l);
         g_episode = e;
         g_levelNo = l;
-        Log("level %d-%d: the mode is on (health %d)", e, l, g_health);
+        // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
+        const int given = math::EnterLevel(g_kit, math::LevelIndex(e, l), kLastGun);
+        const math::Gun hidden = math::Hidden(g_kit, kLastGun);
+        if (hidden != math::Gun::Count) Note(false, "A weapon is hidden here: find %d presents", math::kUnlockAt);
+        Log("level %d-%d (%d of %d): the mode is on (health %d); %d weapons handed over, %s", e, l, g_kit.level, math::kLevels, g_health, given,
+            hidden != math::Gun::Count ? math::Def(hidden).name : "none hidden here");
     }
     if (uint8_t* s = game::CharSettings(); s && s != g_settings) {
         float v = 0.5f;

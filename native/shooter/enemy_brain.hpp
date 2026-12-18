@@ -28,7 +28,7 @@ struct Stats {
     int touch;        // what its touch costs him
     float pain;       // the chance that a hit of 25 makes it flinch (more for a harder hit, less for a lighter)
 };
-// v58: three or four mistakes end a life on Normal.
+// v58: three or four mistakes end a life on Normal. (Long Night builds on these numbers too: its own rules scale them.)
 constexpr Stats kStats[int(Role::Count)] = {
     { 100, 28, 0.40f },    // rusher: the common one
     { 80, 20, 0.60f },     // thrower: weak up close, flinches easily
@@ -36,6 +36,21 @@ constexpr Stats kStats[int(Role::Count)] = {
     { 300, 45, 0.10f },    // brute: big, slow to stop
 };
 inline const Stats& Of(Role r) { return kStats[std::clamp(int(r), 0, int(Role::Count) - 1)]; }
+// v61, Blizzard: what one takes. Enough to reach him (the first play's log had every rusher down in under a second, 6 to
+// 12 m away): the pistol needs five shots for the common one. More with every chapter, as he has more to shoot with by
+// then, and by the mode's difficulty.
+constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 600 };
+inline int HealthAt(Role r, int chapter, int level) {
+    static constexpr int kLevel[3] = { 80, 100, 120 };
+    const int c = std::clamp(chapter, 1, 5);
+    return kBlizzardHealth[std::clamp(int(r), 0, int(Role::Count) - 1)] * (100 + 15 * (c - 1)) / 100 * kLevel[std::clamp(level, 0, 2)] / 100;
+}
+// How long a weapon takes for that much if every shot hits whole: the first shot at once, then its pace.
+inline float TimeToKill(math::Gun g, int health) {
+    const math::GunDef& d = math::Def(g);
+    const int a_shot = d.damage * d.pellets;
+    return float((health + a_shot - 1) / a_shot - 1) * d.interval;
+}
 // The mode's own difficulty (0 easy, 1 normal, 2 hard): what a hit of theirs costs.
 inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : damage * 3 / 2; }
 

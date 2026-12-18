@@ -32,6 +32,7 @@ bool g_loggedHide = false;
 
 IDirect3DTexture9* g_tex[paint::kMats] = {};
 bool g_texTried[paint::kMats] = {};
+bool g_prepared = false;
 // Santa's model and picture, read once from the game's own files.
 arms::Arm g_right, g_left;
 std::vector<uint8_t> g_santa;      // RGBA
@@ -189,8 +190,19 @@ void Draw(IDirect3DDevice9* dev) {
     const Hud hud = shooter::GetHud();
     if (!hud.show || !shooter::WeaponShown()) return;
     const vm::Anim anim = shooter::WeaponAnim();
-    if (anim.raise <= 0.001f) return;
+    // v61: everything is made in the level's first picture, while the weapon is still down. Each model and each surface
+    // used to be made when it was first shown, and every new weapon stopped the picture for 40 to 70 ms.
     LoadArmsOnce();
+    if (!g_prepared) {
+        g_prepared = true;
+        const ULONGLONG t0 = GetTickCount64();
+        for (int g = 0; g < int(math::Gun::Count); ++g) vm::Weapon(math::Gun(g));
+        for (int m = 0; m < paint::kMats; ++m) Texture(dev, m);
+        char b[120];
+        std::snprintf(b, sizeof b, "all weapons and surfaces made ahead in %llu ms", GetTickCount64() - t0);
+        Log(b);
+    }
+    if (anim.raise <= 0.001f) return;
     vm::Build(shooter::CurrentGun(), anim, shooter::WeaponLook(), g_drawn);
     if (g_drawn.ix.empty()) return;
 

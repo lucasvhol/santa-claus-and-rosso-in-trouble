@@ -147,54 +147,88 @@ struct GunDef {
     bool through;         // goes on through creatures
     float blast;          // m, where it bursts
 };
+// v61: each has its own job. The pistol is exact and slow and never runs dry; the SMG sprays and is for close work; the
+// rifle is the one for the middle distance and eats two pellets a shot; the shotgun is the strongest thing there is at
+// arm's length and nothing beyond a room; the icicle is one line through everything in a row; the last two burst.
 constexpr GunDef kGuns[int(Gun::Count)] = {
-    { "Sack",            Ammo::None,    0, 0.55f, true,  1, 0.f,  45,  2.6f, 0.f,  false, true,  0.f },
-    { "Cracker Pistol",  Ammo::None,    0, 0.30f, false, 1, 0.5f, 34, 60.f,  1.2f, false, false, 0.f },
-    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 3.2f, 14, 40.f,  0.5f, false, false, 0.f },
-    { "Candy Cane Rifle", Ammo::Pellets, 1, 0.13f, true, 1, 1.1f, 24, 70.f,  0.8f, false, false, 0.f },
-    { "Chimney Shotgun", Ammo::Shells,  1, 0.85f, false, 8, 5.5f, 15, 25.f,  4.0f, false, false, 0.f },
-    { "Icicle Rifle",    Ammo::Icicles, 1, 1.30f, false, 1, 0.f, 150, 150.f, 3.0f, false, true,  0.f },
-    { "Bauble Launcher", Ammo::Baubles, 1, 0.90f, false, 1, 0.f, 110, 60.f,  2.5f, true,  false, 3.5f },
-    { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 260, 90.f,  3.5f, true,  true,  5.f },
+    { "Sack",            Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
+    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.3f, 40, 60.f,  1.4f, false, false, 0.f },
+    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 4.0f, 13, 22.f,  0.5f, false, false, 0.f },
+    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.8f, 30, 70.f,  0.9f, false, false, 0.f },
+    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.5f, 20, 14.f,  4.0f, false, false, 0.f },
+    { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f },
+    { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 220, 60.f,  2.5f, true,  false, 3.5f },
+    { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 500, 90.f,  3.5f, true,  true,  5.f },
 };
 inline const GunDef& Def(Gun g) { return kGuns[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
-constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 300, 40, 20, 15, 5 };
+constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 200, 24, 10, 8, 5 };
 
 constexpr int kHealth = 100, kArmourMost = 100;
 
 // ---- what he owns ----------------------------------------------------------------------------------------
+// v61: the weapons come with the levels, not with a count of presents (the first play had five of the eight within a
+// minute: a level holds a hundred presents). The game has twenty levels, four a chapter; a weapon is hidden in the level
+// named here and comes with the twelfth present found there. Whoever starts later has what the levels before held.
+constexpr int kLevels = 20, kUnlockAt = 12;
+inline int LevelIndex(int episode, int level) {      // 1 .. 20; anything else (a chapter of the mod's) counts as the last
+    return episode >= 1 && episode <= 5 ? (episode - 1) * 4 + std::clamp(level, 1, 4) : kLevels;
+}
+struct Unlock { int level; Gun gun; };
+constexpr Unlock kUnlocks[] = { { 2, Gun::Smg }, { 4, Gun::Shotgun }, { 7, Gun::Rifle }, { 10, Gun::Icicle }, { 13, Gun::Bauble }, { 17, Gun::Star } };
 struct Kit {
     bool have[int(Gun::Count)] = { true, true };
     int ammo[int(Ammo::Count)] = {};
     int presents = 0;                              // found in this mode so far
+    int level = 1;                                 // 1 .. 20: where he is
+    int inLevel = 0;                               // presents found in this level
 };
 inline bool Ready(const Kit& k, Gun g) {            // owned, and something to shoot with it
     const GunDef& d = Def(g);
     return k.have[int(g)] && (d.ammo == Ammo::None || k.ammo[int(d.ammo)] >= d.perShot);
 }
-constexpr int kAmmoWith[int(Ammo::Count)] = { 0, 60, 10, 6, 4, 2 };   // what comes with a weapon
-constexpr int kAmmoFound[int(Ammo::Count)] = { 0, 25, 4, 2, 2, 1 };   // ... and with a present after that
+constexpr int kAmmoWith[int(Ammo::Count)] = { 0, 80, 8, 5, 4, 2 };    // what comes with a weapon
+// Ammo from the presents: this much of a kind with every so-many-th present. A level's hundred presents hold less than
+// its creatures take, so the strong weapons run dry and the pistol and the sack stay in use.
+constexpr int kAmmoFound[int(Ammo::Count)] = { 0, 2, 1, 1, 1, 1 };
+constexpr int kAmmoEvery[int(Ammo::Count)] = { 0, 1, 5, 10, 12, 33 };
+constexpr int kArmourEvery = 10, kArmourFound = 10;
 inline void AddAmmo(Kit& k, Ammo a, int n) { k.ammo[int(a)] = std::min(kAmmoMost[int(a)], k.ammo[int(a)] + n); }
-// The presents are the mode's pickups. The n-th one found (from 1) brings a weapon at these counts, in this order.
-struct Unlock { int at; Gun gun; };
-constexpr Unlock kUnlocks[] = { { 2, Gun::Smg }, { 5, Gun::Shotgun }, { 9, Gun::Rifle }, { 14, Gun::Icicle }, { 20, Gun::Bauble }, { 28, Gun::Star } };
+inline void Give(Kit& k, Gun g) {
+    if (k.have[int(g)]) return;
+    k.have[int(g)] = true;
+    AddAmmo(k, Def(g).ammo, kAmmoWith[int(Def(g).ammo)]);
+}
+// The weapon hidden in the level he is in, while he hasn't got it; Count: none.
+inline Gun Hidden(const Kit& k, int lastGun = int(Gun::Count) - 1) {
+    for (const Unlock& u : kUnlocks)
+        if (u.level == k.level && int(u.gun) <= lastGun && !k.have[int(u.gun)]) return u.gun;
+    return Gun::Count;
+}
+// A level begins. He gets what the levels before it held and he hasn't got (a start further on, or a weapon left behind).
+// The number of weapons handed over.
+inline int EnterLevel(Kit& k, int index, int lastGun = int(Gun::Count) - 1) {
+    k.level = std::clamp(index, 1, kLevels);
+    k.inLevel = 0;
+    int given = 0;
+    for (const Unlock& u : kUnlocks)
+        if (u.level < k.level && int(u.gun) <= lastGun && !k.have[int(u.gun)]) { Give(k, u.gun); ++given; }
+    return given;
+}
 struct Found { Gun gun = Gun::Count; int armour = 0; bool ammo = false; };   // gun == Count: no new weapon
 inline Found FindPresent(Kit& k, int& armour, int lastGun = int(Gun::Count) - 1) {
     Found f;
     ++k.presents;
-    for (const Unlock& u : kUnlocks)
-        if (u.at == k.presents && int(u.gun) <= lastGun && !k.have[int(u.gun)]) {
-            k.have[int(u.gun)] = true;
-            AddAmmo(k, Def(u.gun).ammo, kAmmoWith[int(Def(u.gun).ammo)]);
-            f.gun = u.gun;
-        }
-    if (f.gun == Gun::Count) {
+    ++k.inLevel;
+    if (const Gun g = Hidden(k, lastGun); g != Gun::Count && k.inLevel >= kUnlockAt) {
+        Give(k, g);
+        f.gun = g;
+    } else {
         bool kinds[int(Ammo::Count)] = {};
-        for (int g = 0; g < int(Gun::Count); ++g) if (k.have[g]) kinds[int(Def(Gun(g)).ammo)] = true;
+        for (int g2 = 0; g2 < int(Gun::Count); ++g2) if (k.have[g2]) kinds[int(Def(Gun(g2)).ammo)] = true;
         for (int a = 1; a < int(Ammo::Count); ++a)
-            if (kinds[a] && k.ammo[a] < kAmmoMost[a]) { AddAmmo(k, Ammo(a), kAmmoFound[a]); f.ammo = true; }
+            if (kinds[a] && k.presents % kAmmoEvery[a] == 0 && k.ammo[a] < kAmmoMost[a]) { AddAmmo(k, Ammo(a), kAmmoFound[a]); f.ammo = true; }
     }
-    if (k.presents % 3 == 0 && armour < kArmourMost) { f.armour = std::min(15, kArmourMost - armour); armour += f.armour; }
+    if (k.presents % kArmourEvery == 0 && armour < kArmourMost) { f.armour = std::min(kArmourFound, kArmourMost - armour); armour += f.armour; }
     return f;
 }
 // The next weapon he can use, `step` places on (+1 / -1), around the ends. The same one if there is no other.

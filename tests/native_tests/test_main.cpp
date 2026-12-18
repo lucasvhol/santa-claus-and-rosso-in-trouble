@@ -3562,10 +3562,28 @@ static int TestShooter() {
         }
         const en::Stats &brute = en::Of(en::Role::Brute), &little = en::Of(en::Role::Leaper);
         CHECK(brute.health > 3 * little.health && brute.touch > little.touch && brute.pain < little.pain);
-        // The pistol takes a rusher in three shots, the shotgun's whole load takes one at once, the brute needs more than one.
-        CHECK(en::Of(en::Role::Rusher).health <= 3 * sm::Def(sm::Gun::Pistol).damage);
-        CHECK(en::Of(en::Role::Rusher).health <= sm::Def(sm::Gun::Shotgun).damage * sm::Def(sm::Gun::Shotgun).pellets);
-        CHECK(brute.health > sm::Def(sm::Gun::Star).damage);
+        // v61, the balance. On Normal in the first chapter the pistol needs about a second and a half for the common one
+        // (the first play: under a second, and none ever reached him), the brute is a fight of several seconds with it,
+        // and every weapon found later is quicker than the pistol at what it is for.
+        const int rusher = en::HealthAt(en::Role::Rusher, 1, 1), leaper = en::HealthAt(en::Role::Leaper, 1, 1), big = en::HealthAt(en::Role::Brute, 1, 1);
+        CHECK(en::TimeToKill(sm::Gun::Pistol, rusher) > 1.2f && en::TimeToKill(sm::Gun::Pistol, rusher) < 2.0f);
+        CHECK(en::TimeToKill(sm::Gun::Pistol, big) > 4.5f && en::TimeToKill(sm::Gun::Shotgun, big) < en::TimeToKill(sm::Gun::Pistol, big));
+        CHECK(en::TimeToKill(sm::Gun::Shotgun, leaper) == 0.f && en::TimeToKill(sm::Gun::Shotgun, rusher) > 0.f);   // one load for a small one only
+        for (sm::Gun g : { sm::Gun::Smg, sm::Gun::Rifle, sm::Gun::Shotgun, sm::Gun::Icicle, sm::Gun::Bauble, sm::Gun::Star })
+            CHECK(en::TimeToKill(g, rusher) < en::TimeToKill(sm::Gun::Pistol, rusher));
+        // The icicle takes anything but a brute at once in every chapter and on every difficulty; the star doesn't end a brute.
+        for (int c = 1; c <= 5; ++c)
+            for (int l = 0; l < 3; ++l) {
+                CHECK(en::TimeToKill(sm::Gun::Icicle, en::HealthAt(en::Role::Rusher, c, l)) == 0.f);
+                CHECK(en::HealthAt(en::Role::Brute, c, 1) > sm::Def(sm::Gun::Star).damage);
+                if (c > 1) CHECK(en::HealthAt(en::Role::Rusher, c, l) > en::HealthAt(en::Role::Rusher, c - 1, l));
+                if (l > 0) CHECK(en::HealthAt(en::Role::Rusher, c, l) > en::HealthAt(en::Role::Rusher, c, l - 1));
+            }
+        // Each has its job: the pistol is the most exact of the quick ones and the slowest of them, the SMG and the shotgun
+        // reach no further than a room, the rifle reaches far and costs more a shot.
+        CHECK(sm::Def(sm::Gun::Pistol).spread < sm::Def(sm::Gun::Rifle).spread && sm::Def(sm::Gun::Rifle).spread < sm::Def(sm::Gun::Smg).spread);
+        CHECK(sm::Def(sm::Gun::Smg).range < 25.f && sm::Def(sm::Gun::Shotgun).range < sm::Def(sm::Gun::Smg).range && sm::Def(sm::Gun::Rifle).range > 60.f);
+        CHECK(sm::Def(sm::Gun::Rifle).perShot > sm::Def(sm::Gun::Smg).perShot);
         sm::Rng rng;
         int small_n = 0, brute_n = 0;
         for (int i = 0; i < 2000; ++i) { small_n += en::Pain(en::Role::Leaper, 15, rng); brute_n += en::Pain(en::Role::Brute, 15, rng); }
@@ -3583,32 +3601,65 @@ static int TestShooter() {
         CHECK(en::FlightOf(sm::Gun::Bauble).gravity > 0.f && en::FlightOf(sm::Gun::Star).gravity == 0.f);
         CHECK(en::FlightOf(sm::Gun::Bauble).speed > t.most * run && en::FlightOf(sm::Gun::Star).speed > en::FlightOf(sm::Gun::Bauble).speed);
     }
-    // What he owns: the sack and the pistol from the start; presents bring the rest in order, then ammo for what he has.
+    // What he owns: the sack and the pistol from the start. v61: the other six come with the levels, one about every
+    // three, each with the twelfth present found in its level; the presents after it bring ammo for what he has.
     {
         sm::Kit k;
         int armour = 0;
         CHECK(sm::Ready(k, sm::Gun::Sack) && sm::Ready(k, sm::Gun::Pistol) && !sm::Ready(k, sm::Gun::Smg));
         CHECK(sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Sack && sm::NextGun(k, sm::Gun::Sack, -1) == sm::Gun::Pistol);
         CHECK(sm::BestGun(k) == sm::Gun::Pistol);
+        CHECK(sm::LevelIndex(1, 1) == 1 && sm::LevelIndex(2, 3) == 7 && sm::LevelIndex(5, 4) == sm::kLevels && sm::LevelIndex(11, 2) == sm::kLevels);
+        // The whole first level: a hundred presents and no new weapon (the first play had four in its first minute).
+        CHECK(sm::EnterLevel(k, 1) == 0 && sm::Hidden(k) == sm::Gun::Count);
+        for (int i = 0; i < 100; ++i) CHECK(sm::FindPresent(k, armour).gun == sm::Gun::Count);
+        for (int g = 2; g < int(sm::Gun::Count); ++g) CHECK(!k.have[g]);
+        CHECK(armour == 100 && k.ammo[int(sm::Ammo::Pellets)] == 0);                // nothing for what he hasn't got
+        // The second: the SMG with the twelfth present, not before, and with its first ammo.
+        CHECK(sm::EnterLevel(k, 2) == 0 && sm::Hidden(k) == sm::Gun::Smg);
+        for (int i = 1; i < sm::kUnlockAt; ++i) CHECK(sm::FindPresent(k, armour).gun == sm::Gun::Count);
         sm::Found f = sm::FindPresent(k, armour);
-        CHECK(f.gun == sm::Gun::Count && !f.ammo && !f.armour);                     // nothing to fill yet
-        f = sm::FindPresent(k, armour);
         CHECK(f.gun == sm::Gun::Smg && sm::Ready(k, sm::Gun::Smg) && k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)]);
+        CHECK(sm::Hidden(k) == sm::Gun::Count);
         f = sm::FindPresent(k, armour);
-        CHECK(f.gun == sm::Gun::Count && f.ammo && f.armour == 15 && armour == 15);
-        CHECK(k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)] + sm::kAmmoFound[int(sm::Ammo::Pellets)]);
-        CHECK(k.ammo[int(sm::Ammo::Shells)] == 0);                                  // none for what he hasn't got
+        CHECK(f.gun == sm::Gun::Count && f.ammo && k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)] + sm::kAmmoFound[int(sm::Ammo::Pellets)]);
+        CHECK(k.ammo[int(sm::Ammo::Shells)] == 0);
         CHECK(sm::BestGun(k) == sm::Gun::Smg && sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Smg);
         k.ammo[int(sm::Ammo::Pellets)] = 0;
         CHECK(!sm::Ready(k, sm::Gun::Smg) && sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Sack && sm::BestGun(k) == sm::Gun::Pistol);
-        for (int i = 0; i < 400; ++i) sm::FindPresent(k, armour);
-        for (int g = 0; g < int(sm::Gun::Count); ++g) CHECK(k.have[g]);
-        for (int a = 1; a < int(sm::Ammo::Count); ++a) CHECK(k.ammo[a] == sm::kAmmoMost[a]);
-        CHECK(armour == sm::kArmourMost);
+        // A weapon left behind (he took the exit with fewer than twelve presents) is his when the next level begins.
+        CHECK(sm::EnterLevel(k, 4) == 0 && sm::Hidden(k) == sm::Gun::Shotgun);
+        CHECK(sm::EnterLevel(k, 5) == 1 && k.have[int(sm::Gun::Shotgun)] && k.ammo[int(sm::Ammo::Shells)] == sm::kAmmoWith[int(sm::Ammo::Shells)]);
+        // A start further on has what the levels before held, and nothing of what comes later.
+        sm::Kit late;
+        CHECK(sm::EnterLevel(late, 13) == 4 && late.have[int(sm::Gun::Icicle)] && !late.have[int(sm::Gun::Bauble)] && sm::Hidden(late) == sm::Gun::Bauble);
+        // The whole game: every weapon in its turn, never two in one level, the last before the last chapter is over.
+        sm::Kit all;
+        int owned = 2, a2 = 0;
+        for (int l = 1; l <= sm::kLevels; ++l) {
+            sm::EnterLevel(all, l);
+            for (int i = 0; i < 100; ++i) sm::FindPresent(all, a2);
+            int now = 0;
+            for (int g = 0; g < int(sm::Gun::Count); ++g) now += all.have[g];
+            CHECK(now - owned <= 1);
+            if (l == 1) CHECK(now == 2);
+            if (l == 8) CHECK(now == 5);
+            owned = now;
+        }
+        CHECK(owned == int(sm::Gun::Count) && sm::kUnlocks[5].level <= 17);
+        // What a level's presents hold: less than a full store of any kind but the pellets, and never more than the most.
+        sm::Kit full;
+        sm::EnterLevel(full, sm::kLevels);
+        for (int a = 1; a < int(sm::Ammo::Count); ++a) full.ammo[a] = 0;
+        for (int i = 0; i < 100; ++i) sm::FindPresent(full, a2);
+        CHECK(full.ammo[int(sm::Ammo::Pellets)] == 200 && full.ammo[int(sm::Ammo::Shells)] == 20 && full.ammo[int(sm::Ammo::Icicles)] == 10);
+        CHECK(full.ammo[int(sm::Ammo::Baubles)] == 8 && full.ammo[int(sm::Ammo::Stars)] == 3);
+        for (int i = 0; i < 400; ++i) sm::FindPresent(full, a2);
+        for (int a = 1; a < int(sm::Ammo::Count); ++a) CHECK(full.ammo[a] == sm::kAmmoMost[a]);
+        CHECK(a2 == sm::kArmourMost);
         // A step of the mod that has only the first weapons built hands out no later one.
         sm::Kit early;
-        for (int i = 0; i < 60; ++i) sm::FindPresent(early, armour, int(sm::Gun::Shotgun));
-        CHECK(early.have[int(sm::Gun::Shotgun)] && early.have[int(sm::Gun::Rifle)] && !early.have[int(sm::Gun::Icicle)] && !early.have[int(sm::Gun::Star)]);
+        CHECK(sm::EnterLevel(early, sm::kLevels, int(sm::Gun::Shotgun)) == 3 && early.have[int(sm::Gun::Shotgun)] && early.have[int(sm::Gun::Rifle)] && !early.have[int(sm::Gun::Icicle)]);
     }
     // The weapon in the hand: in front of the eye, on its own side of the picture, inside the lens' near and far ends,
     // and still there in every moment of its motion; the flash only right after a shot.
