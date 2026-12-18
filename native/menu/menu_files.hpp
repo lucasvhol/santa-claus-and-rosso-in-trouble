@@ -25,7 +25,7 @@ constexpr uint32_t kRandomNameId  = 11;
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
-constexpr int kSetRows        = 4;   // v41: "Choose your levels", before New Game, in New Game's geometry
+constexpr int kSetRows        = 5;   // v41: "Choose your levels", before New Game, in New Game's geometry
 // v41: a page's buttons stand in a box of their own below the settings. v48: two places for it: up to 5 buttons below 2 settings
 // (the first page), up to 2 below 5 (the summary of a play style). Buttons are numbered through: 0-4, 5-6.
 constexpr int kButtonSets     = 2;

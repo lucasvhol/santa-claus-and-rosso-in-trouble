@@ -2,6 +2,12 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Homeward, the last set of levels** (v50): five chapters, 20 levels. Every present is delivered, and Santa walks home through all the lands he
+  has crossed: *Last Rounds* (sunset), *The Long Night*, *The Storm*, *The Old Workshop* and *Home* (Christmas morning). Every level has narrow
+  paths as in Journeys and wide places or towers as in Towers, with tricks of the original levels. Open from the start, under *Start Game*.
+  - The sky changes along the way, in *Home* with every level. It needs *Chapter colours* on *Own* (All settings > Screen).
+  - Best times, ghosts, Time Attack and co-op work as in the other sets. For co-op both need this version.
+  - The mod prepares the five chapters in the background the first time; they take about 320 MB.
 - **High ground is a breather, not a safe place** (v49), wherever creatures fight:
   - On ledges of 0.7 to 1.5 m a creature stood below Santa, warned, couldn't step up and rested, over and over. Now it only warns when its
     strike has a way to him, and leaps up otherwise. Next to an edge it shortens its lunge instead of giving it up.

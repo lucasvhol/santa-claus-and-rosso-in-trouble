@@ -138,7 +138,7 @@ struct Dresser {
 
     // What lay on a tile with the same edges in the originals, turned the same way.
     void OnTiles() {
-        static const float kOften[] = { 0.f, 0.55f, 0.9f, 0.4f, 0.45f, 0.5f, 0.6f, 0.7f, 0.35f };
+        static const float kOften[] = { 0.f, 0.55f, 0.9f, 0.4f, 0.45f, 0.5f, 0.6f, 0.7f, 0.35f, 0.6f };
         for (const Cell& c : D.cells) {
             if (c.family < 0 || !c.look || c.family == kIce || c.family == kStoneIce || c.family == kIron) continue;
             const int group = c.family == kGrass ? 0 : 1, m = Edges(c);
@@ -170,7 +170,7 @@ struct Dresser {
 
     // Fences in runs, and a lantern now and then, only along sides that lead nowhere.
     void Edging() {
-        static const float kFence[] = { 0.f, 0.22f, 0.f, 0.55f, 0.3f, 0.85f, 0.12f, 0.2f, 0.6f }, kLamp[] = { 0.f, 0.f, 0.f, 0.2f, 0.1f, 0.13f, 0.f, 0.f, 0.2f };
+        static const float kFence[] = { 0.f, 0.22f, 0.f, 0.55f, 0.3f, 0.85f, 0.12f, 0.2f, 0.6f, 0.45f }, kLamp[] = { 0.f, 0.f, 0.f, 0.2f, 0.1f, 0.13f, 0.f, 0.f, 0.2f, 0.7f };
         for (const Cell& c : D.cells) {
             if (c.family < 0 || !c.look || c.side || (c.family == kIron && c.look != 8)) continue;
             const int m = Edges(c);
@@ -349,6 +349,18 @@ struct Dresser {
             if (Unit() < 0.2f) { const auto [x, z] = place(out + 1.8f + 1.5f * Unit(), Between(-1, 1)); Put("Kamin", x, z, y - Between(0.f, 2.f), 0.8f, 2.f, 0); }
             break;
         }
+        case 9: {   // v50, home: houses and firs close by, lanterns all along (Edging)
+            static const float kHalf[] = { 3.8f, 4.3f };
+            if (Unit() < 0.4f)
+                for (int t = 0; t < 4; ++t) {
+                    const int kind = int(rng() % 2), turn = int(rng() & 3);
+                    const auto [x, z] = place(out + kHalf[kind] + 1.4f + 1.5f * Unit(), Between(-1.5f, 1.5f));
+                    if (House(x, z, y - Between(0.5f, 2.f), kind, turn, true)) break;
+                }
+            if (Unit() < 0.5f) tree(1.1f, 2.f, 0.3f, 2.f, 3);
+            if (Unit() < 0.4f) painted(11.f, 9.f, 4.f, 2.f, 6.f);
+            break;
+        }
         default: break;
         }
     }
@@ -436,7 +448,18 @@ void Style(const Stock& S, const Draft& D, BlueprintReport& rep) {
         narrow += std::min(run(1, 0), run(0, 1)) <= 2;
         ++n;
     }
+    if (D.mixed) for (const Item& i : D.items) if (i.look && !i.dress && !i.front) { ++narrow; ++n; }   // trunks, platforms, drums: one place each
     rep.narrow = n ? 100 * narrow / n : 0;
+    if (D.mixed) {   // v50: how much of it is in places of 4 x 4 and more
+        std::set<std::tuple<int, int, int>> wide;
+        for (const Cell& c : D.cells) {
+            if (c.family < 0) continue;
+            bool all = true;
+            for (int i = 0; i < 16 && all; ++i) all = at.count(Dresser::Key(c.x + float(i % 4), c.z + float(i / 4), c.y)) != 0;
+            for (int i = 0; i < 16 && all; ++i) wide.insert(Dresser::Key(c.x + float(i % 4), c.z + float(i / 4), c.y));
+        }
+        rep.wide = n ? 100 * int(wide.size()) / n : 0;
+    }
     for (const Item& i : D.items) {
         const std::string& e = S.el.Get(i.r.element).name;
         if (e.rfind("DECO_", 0) != 0 && e.rfind("House", 0) != 0 && e.rfind("Tree", 0) != 0 && e.rfind("Hill", 0) != 0 && e.rfind("Deco_", 0) != 0 && e.rfind("Mushroom_Ice", 0) != 0 && e.rfind("Cogwheel", 0) != 0) continue;

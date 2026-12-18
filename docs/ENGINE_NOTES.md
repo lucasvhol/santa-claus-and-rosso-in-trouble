@@ -425,3 +425,11 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - `Perch` counts the time out of reach for all of them; `creature_ai::Perched()` lets a snowball push him off (moves.cpp). Log: "he stood out of reach for".
 - The test "high ground" in `TestCreatures` lets one creature deal with Santa on 324 ledges and posts; 181 of them were safe before.
 - Tests run in parts: `ctest -j 6`. `scit_native_tests` alone runs everything, with names only those groups.
+
+## Homeward (v50)
+- Ids 31-35 (`kHome`), plans `random/blueprints/home1.inc` .. `home5.inc`, `chapter_levels = 4`. `IsHard2` is 21-25 only.
+- `mixed` in a plan: at least 30% narrow floor (trunks, platforms and drums count as one place each) and 20% in places of 4 x 4 tiles and more.
+- `look home`: houses and firs close by, lanterns all along. New looks go at the end of the tables, or the older chapters change.
+- `Theme(31..35, dir, level)`: the sky by level. `[31]`..`[35]` in scit-hard-themes.ini change all four levels of one.
+- The level-completed window after 35/4 says "Merry Christmas, Santa!" (`CompletedThunk`, the second of `kRvaTitleCalls`).
+- A change to the look or the rule needs `kPlanBuilderHome` raised; a changed plan shows by itself.

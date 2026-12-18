@@ -197,7 +197,7 @@ add_executable(scit_native_tests
 )
 target_link_libraries(scit_native_tests PRIVATE scit_core scit_setup_core)
 # v49: in parts, so `ctest -j 6` runs them side by side; the program without arguments runs everything.
-set(SCIT_SLOW_TESTS TestPlans1 TestPlans2 TestPlans3 TestPlans4 TestRandomV9)
+set(SCIT_SLOW_TESTS TestPlans1 TestPlans2 TestPlans3 TestPlans4 TestPlans5 TestPlans6 TestRemix TestRandomV9)
 add_test(NAME scit_native_tests COMMAND scit_native_tests --rest ${SCIT_SLOW_TESTS})
 foreach(part ${SCIT_SLOW_TESTS})
     add_test(NAME scit_native_${part} COMMAND scit_native_tests ${part})

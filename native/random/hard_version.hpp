@@ -12,12 +12,15 @@ constexpr int kPlanBuilder = 2;   // New: bump when BuildBlueprints or its light
 
 constexpr int kPlanBuilder2 = 1;  // the same for Hard 2: its look is made by blueprint_dress.inc
 
-constexpr int kNewHard = 10, kHard2 = 20, kHardIds = 26;   // ids are below kHardIds
-constexpr int HardChapterOf(int id) { return id % 10; }
-constexpr bool IsNewHard(int id) { return id > kNewHard; }   // drawn as a plan: Hard and Hard 2
-constexpr bool IsHard2(int id) { return id > kHard2; }
+constexpr int kPlanBuilderHome = 1;  // and for Homeward (v50): its own look and the "mixed" rule
 
-bool HardExists(int id);               // 1-5, and 11-15, 21-25 where there is a plan
+constexpr int kNewHard = 10, kHard2 = 20, kHome = 30, kHardIds = 36;   // ids are below kHardIds
+constexpr int HardChapterOf(int id) { return id % 10; }
+constexpr bool IsNewHard(int id) { return id > kNewHard; }   // drawn as a plan: Towers, Journeys, Homeward
+constexpr bool IsHard2(int id) { return id > kHard2 && id <= kHard2 + 5; }
+constexpr bool IsHome(int id) { return id > kHome; }   // v50: 31-35, the way home
+
+bool HardExists(int id);               // 1-5, and 11-15, 21-25, 31-35 where there is a plan
 int HardVersionOf(int id);             // what chapter.txt must say (0: no such chapter)
 unsigned HardFingerprint();            // all of them in one number: both sides of a co-op game must have the same
 std::string HardChapterTitle(int id);  // "Moonlit Towers", "Frozen Wilds", ... (New only, else empty)

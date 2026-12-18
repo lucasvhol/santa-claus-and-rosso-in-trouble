@@ -115,14 +115,14 @@ bool HardOk(int c) {
 const std::vector<int>& HardIds() {
     static const std::vector<int> ids = [] {
         std::vector<int> v;
-        for (int base : { scit::random::kHard2, scit::random::kNewHard, 0 })
+        for (int base : { scit::random::kHome, scit::random::kHard2, scit::random::kNewHard, 0 })
             for (int c = 1; c <= 5; ++c) if (scit::random::HardExists(base + c)) v.push_back(base + c);
         return v;
     }();
     return ids;
 }
 std::string HardName(int id) {
-    return std::string(scit::random::IsHard2(id) ? "Journeys" : scit::random::IsNewHard(id) ? "Towers" : "Remix") + " chapter " + std::to_string(scit::random::HardChapterOf(id));
+    return std::string(scit::random::IsHome(id) ? "Homeward" : scit::random::IsHard2(id) ? "Journeys" : scit::random::IsNewHard(id) ? "Towers" : "Remix") + " chapter " + std::to_string(scit::random::HardChapterOf(id));
 }
 
 void Notify(const std::string& text, double seconds) {
@@ -353,7 +353,8 @@ int g_toneShown = -1;   // v29: what the files in the slot have: 1 the chapter's
 void ApplyHardTheme(int c) {
     const bool tone = core::PluginMain::Instance().GetConfig().chapter_tone, own = tone && !scit::random::IsHard2(c);   // Hard 2 is in the originals' colours
     g_toneShown = tone;
-    const scit::random::HardTheme t = scit::random::Theme(scit::random::HardChapterOf(c), GameDir());
+    const auto look = [c](int level) { return scit::random::Theme(scit::random::IsHome(c) ? c : scit::random::HardChapterOf(c), GameDir(), level); };
+    const scit::random::HardTheme t = look(1);
     int n = 0;
     for (int l = 1; l <= 4; ++l) {
         const std::wstring name = L"\\60" + std::to_wstring(l) + L".txt";
@@ -362,7 +363,7 @@ void ApplyHardTheme(int c) {
         if (in) ss << in.rdbuf();
         std::ofstream out(LevelsDir() + name, std::ios::binary | std::ios::trunc);
         if (!out) continue;
-        out << (own ? scit::random::ApplyTheme(ss.str(), t) : ss.str());
+        out << (own ? scit::random::ApplyTheme(ss.str(), look(l)) : ss.str());
         ++n;
     }
     char nm[96] = "";
@@ -514,7 +515,7 @@ bool StartHard(int c) {
         return false;
     }
     g_want = c;
-    if (g_noBuilder) Notify("Towers, Journeys and Remix: scit-levels.exe is missing (reinstall the mod)", 6.0);
+    if (g_noBuilder) Notify("The extra chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
     else if (g_fails >= 3) Notify(HardName(c) + " could not be built (see scit-enhanced.log)", 6.0);
     else if (g_building == c) Notify("Preparing " + HardName(c) + "... about a minute", 6.0);
     else Notify(HardName(c) + " is next to be prepared, then pick it again", 6.0);
@@ -556,6 +557,7 @@ std::wstring HardStageName(int id, int level) {
 }
 
 int HardId(int c) {
+    if (core::PluginMain::Instance().GetConfig().chapter_levels == 4) return scit::random::HardExists(scit::random::kHome + c) ? scit::random::kHome + c : 0;
     if (core::PluginMain::Instance().GetConfig().chapter_levels == 3) return scit::random::HardExists(scit::random::kHard2 + c) ? scit::random::kHard2 + c : 0;
     const int id = scit::random::kNewHard + c;
     return core::PluginMain::Instance().GetConfig().hard_new && scit::random::HardExists(id) ? id : c;

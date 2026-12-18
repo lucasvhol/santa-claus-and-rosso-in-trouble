@@ -242,6 +242,7 @@ struct Draft {
     float face = 0.f;
     std::string name;
     uint32_t woodSeed = 0;
+    bool mixed = false;        // v50: narrow ways and wide places
     bool looks = false;        // v30: the plan asks for a look along the way
     int trees = 0, houses = 0, hills = 0, vulcan = 0, giants = 0;
     float ground = -4.f;
@@ -276,11 +277,12 @@ public:
     void Command(Reader r) {
         const std::string c = r.t[0];
         if (c == "side") side_ = true;
+        else if (c == "mixed") D.mixed = true;
         else if (c == "look") {
-            static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard", "cave", "ridge", "works" };
+            static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard", "cave", "ridge", "works", "home" };
             const std::string m = r.W();
-            for (look_ = 0; look_ < 9 && m != kLooks[look_];) ++look_;
-            if (look_ == 9) throw std::string("unknown look " + m);
+            for (look_ = 0; look_ < 10 && m != kLooks[look_];) ++look_;
+            if (look_ == 10) throw std::string("unknown look " + m);
             D.looks = true;
         } else if (c == "plat") {   // snowy slabs, 2.5 m each, towards +x or +z
             const float y = r.F(), x = r.F(), z = r.F();
@@ -1092,7 +1094,8 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
             Dresser(S, D).Run();
             Backdrop(S, D);
             Style(S, D, rep);
-            if (rep.narrow < 60) rep.problems.push_back("only " + std::to_string(rep.narrow) + "% of the floor is narrow");
+            if (rep.narrow < (D.mixed ? 30 : 60)) rep.problems.push_back("only " + std::to_string(rep.narrow) + "% of the floor is narrow");
+            if (D.mixed && rep.wide < 20) rep.problems.push_back("only " + std::to_string(rep.wide) + "% of the floor is wide");
             if (rep.nearby < 50) rep.problems.push_back("bare: " + std::to_string(rep.nearby) + " trees and houses near the way");
         } else Woods(S, D);
         const Source& base = S.src.at(D.like);
@@ -1179,7 +1182,7 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
 }
 
 std::string BlueprintOf(int id) {
-    static const std::vector<const char*> plans[10] = {
+    static const std::vector<const char*> plans[15] = {
         {
 #include "random/blueprints/chapter1.inc"
         },
@@ -1210,10 +1213,25 @@ std::string BlueprintOf(int id) {
         {
 #include "random/blueprints/clockwork.inc"
         },
+        {
+#include "random/blueprints/home1.inc"
+        },
+        {
+#include "random/blueprints/home2.inc"
+        },
+        {
+#include "random/blueprints/home3.inc"
+        },
+        {
+#include "random/blueprints/home4.inc"
+        },
+        {
+#include "random/blueprints/home5.inc"
+        },
     };
     std::string s;
-    const int c = HardChapterOf(id), at = IsHard2(id) ? 4 + c : c - 1;
-    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 10) for (const char* p : plans[at]) s += p;
+    const int c = HardChapterOf(id), at = IsHome(id) ? 9 + c : IsHard2(id) ? 4 + c : c - 1;
+    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 15) for (const char* p : plans[at]) s += p;
     return s;
 }
 
@@ -1226,7 +1244,7 @@ int HardVersionOf(int id) {
         for (int i = kNewHard + 1; i < kHardIds; ++i) {
             const std::string plan = BlueprintOf(i);
             if (plan.empty()) continue;
-            uint32_t h = 2166136261u ^ uint32_t(IsHard2(i) ? 1000 * kPlanBuilder + kPlanBuilder2 : kPlanBuilder);
+            uint32_t h = 2166136261u ^ uint32_t(IsHome(i) ? 1000 * kPlanBuilder + 100 + kPlanBuilder2 + kPlanBuilderHome : IsHard2(i) ? 1000 * kPlanBuilder + kPlanBuilder2 : kPlanBuilder);
             for (unsigned char ch : plan) if (ch != '\r') h = (h ^ ch) * 16777619u;
             v[size_t(i)] = int(h & 0x7FFFFFFFu) | 1;
         }
@@ -1237,15 +1255,16 @@ int HardVersionOf(int id) {
 
 unsigned HardFingerprint() {
     uint32_t h = uint32_t(kHardVersion);
-    for (int base : { kNewHard, kHard2 })
+    for (int base : { kNewHard, kHard2, kHome })
         for (int c = 1; c <= 5; ++c) h = h * 16777619u ^ uint32_t(HardVersionOf(base + c));
     return h;
 }
 
 std::string HardChapterTitle(int id) {
-    static const char* const names[2][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
-                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "The Clockwork" } };
-    return IsNewHard(id) && HardExists(id) ? names[IsHard2(id)][HardChapterOf(id) - 1] : "";
+    static const char* const names[3][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
+                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "The Clockwork" },
+                                             { "Last Rounds", "The Long Night", "The Storm", "The Old Workshop", "Home" } };
+    return IsNewHard(id) && HardExists(id) ? names[IsHome(id) ? 2 : IsHard2(id) ? 1 : 0][HardChapterOf(id) - 1] : "";
 }
 
 std::string HardLevelNames(int id) {

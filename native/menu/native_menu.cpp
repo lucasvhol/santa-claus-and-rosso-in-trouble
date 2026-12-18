@@ -765,7 +765,7 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Toggle(L"Frame time graph", c.show_frametime_graph), L"A small graph of how smoothly frames arrive."));
         pg.rows.push_back(Help(Toggle(L"Ranks", c.ranks), L"S to D at the exit and under the levels. Off: Time Attack shows only the time. Your bests are kept either way."));
         pg.rows.push_back(Help(Choice(L"Chapter colours", { L"Original", L"Own" }, [&c] { return c.chapter_tone ? 1 : 0; }, [&c](int i) { c.chapter_tone = i == 1; }),
-                               L"The light, sky and fog of the Towers and Remix chapters. Shows when a level starts."));
+                               L"The light, sky and fog of Towers, Remix and Homeward. Shows when a level starts."));
         p.push_back(std::move(pg));
     }
 
@@ -850,7 +850,7 @@ std::vector<Page> BuildPages() {
         };
         say(L"Presents, lives", L"Shared", L"Presents, checkpoints, defeated creatures and lives count for both.");
         say(L"Moves and looks", L"Your own", L"Dash, sack, ledges, animations, 3D movement, camera, suit and music: each player's own settings.");
-        say(L"Levels", L"All but Random", L"The original levels, and Towers, Journeys and Remix chapters that are ready on both PCs.");
+        say(L"Levels", L"All but Random", L"The original levels, and the extra chapters that are ready on both PCs.");
         say(L"Game mode", L"Original Game", L"Every other mode pauses while you play together.");
         say(L"Creatures", L"Original", L"No chasing, rushing, throwing or extra speed and toughness while you play together.");
         say(L"Ranks and bests", L"Team rank only", L"Nothing is saved as a best. The Team style has a rank of its own.");
@@ -986,10 +986,11 @@ const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, 
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
-// ---- v41: which levels the chapters are. Asked before New Game; chapter_levels 0 original, 1 Towers, 2 Remix, 3 Journeys. ----
-const wchar_t* SetName(int which) { return which == 1 ? L"Towers" : which == 3 ? L"Journeys" : which == 2 ? L"Remix" : L"Original"; }
+// ---- v41: which levels the chapters are. Asked before New Game; chapter_levels 0 original, 1 Towers, 2 Remix, 3 Journeys, 4 Homeward (v50). ----
+const wchar_t* SetName(int which) { return which == 4 ? L"Homeward" : which == 1 ? L"Towers" : which == 3 ? L"Journeys" : which == 2 ? L"Remix" : L"Original"; }
 const wchar_t* SetInfo(int which) {
-    return which == 1 ? L"Open levels, built upwards." : which == 3 ? L"Narrow paths through forest, town and more."
+    return which == 4 ? L"The last journey: Santa's way home, from sunset to morning."
+         : which == 1 ? L"Open levels, built upwards." : which == 3 ? L"Narrow paths through forest, town and more."
          : which == 2 ? L"The original levels, longer and harder." : L"The game's own levels.";
 }
 int SetRowOf(int which) { for (int i = 0; i < kSetRows; ++i) if (LevelSet(i) == which) return i; return 0; }
@@ -1471,7 +1472,7 @@ void DressChapters(bool now = false, bool first = false) {
     static std::wstring shown[6];
     uint8_t* w = ChapterWindow();
     if (!w || (!now && ((*reinterpret_cast<uint32_t*>(w + 4) & 1) || LevelWindow(w)))) { last = -1; return; }   // behind the level window they are locked
-    const int which = std::clamp(Cfg().chapter_levels, 0, 3);
+    const int which = std::clamp(Cfg().chapter_levels, 0, 4);
     const bool fresh = now || last != which;
     if (!fresh && Now() - at < 0.25) return;
     at = Now();
@@ -1516,6 +1517,13 @@ void __fastcall TitleThunk(void* names, void*, int idx, const std::wstring* s) {
         return;
     }
     NamesText(names, idx, s);
+}
+// v50: the window after a level. The very last one of the way home has its own words.
+const std::wstring kMerryChristmas = L"Merry Christmas, Santa!";
+void __fastcall CompletedThunk(void* names, void* edx, int idx, const std::wstring* s) {
+    int l = 0;
+    if (HardPlaying(l) == scit::random::kHome + 5 && l == 4) { NamesText(names, idx, &kMerryChristmas); return; }
+    TitleThunk(names, edx, idx, s);
 }
 void __fastcall NumberThunk(void* names, void*, int idx, const std::wstring* s) {
     int l = 0;
@@ -1678,7 +1686,7 @@ void PickSet(int row) {
     UseLevels(LevelSet(row));
     Close(false);
     core::PluginMain::Instance().SaveConfig();
-    Log("Levels: %s", Cfg().chapter_levels == 1 ? "Towers" : Cfg().chapter_levels == 3 ? "Journeys" : Cfg().chapter_levels == 2 ? "Remix" : "Original");
+    Log("Levels: %s", Cfg().chapter_levels == 4 ? "Homeward" : Cfg().chapter_levels == 1 ? "Towers" : Cfg().chapter_levels == 3 ? "Journeys" : Cfg().chapter_levels == 2 ? "Remix" : "Original");
     DressChapters(true, true);   // before it shows: the focus is taken over then
     if (!GameCommand(kCmdNewGame, 0)) return;
     DressChapters(true);         // and after: showing it sets the savegame's locks
@@ -2101,7 +2109,7 @@ void Install(bool native_window) {
     for (uint32_t call : kRvaStartCalls)
         if (!game::PatchCall(call, kRvaGetText, reinterpret_cast<void*>(&StartNameThunk))) Log("A level start's name call differs: it says Hard there");
     for (uint32_t call : kRvaTitleCalls)
-        if (!game::PatchCall(call, kRvaElemText, reinterpret_cast<void*>(&TitleThunk))) Log("A stage title call differs: Hard stages keep the chapter's name there");
+        if (!game::PatchCall(call, kRvaElemText, reinterpret_cast<void*>(call == kRvaTitleCalls[1] ? &CompletedThunk : &TitleThunk))) Log("A stage title call differs: Hard stages keep the chapter's name there");
     Log("Menu command hook installed%s", native_window ? ", Mod Options button active" : " (no native window)");
 }
 
@@ -2187,7 +2195,7 @@ void OnFrame() {
     RunTour();
 }
 
-int LevelSet(int row) { static constexpr int k[kSetRows] = { 0, 1, 3, 2 }; return k[std::clamp(row, 0, kSetRows - 1)]; }   // Original, Towers, Journeys, Remix
+int LevelSet(int row) { static constexpr int k[kSetRows] = { 0, 1, 3, 4, 2 }; return k[std::clamp(row, 0, kSetRows - 1)]; }   // Original, Towers, Journeys, Homeward, Remix
 void UseLevels(int which) {
     Cfg().chapter_levels = which;
     if (which) Cfg().hard_new = which != 2;
@@ -2219,8 +2227,9 @@ std::vector<MenuText> AllTexts() {
     list(HubList());
     Cfg() = saved;
     for (int i = 0; i < kSetRows; ++i) { out.push_back({ MenuText::List, SetName(i) }); out.push_back({ MenuText::Title, SetName(i) }); out.push_back({ MenuText::Help, SetInfo(i) }); }
+    out.push_back({ MenuText::Title, kMerryChristmas });
     out.push_back({ MenuText::List, ChapterRow(0) });
-    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {
+    for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35 }) {
         if (!scit::random::HardExists(id)) continue;
         out.push_back({ MenuText::List, gameplay::random_chapter::HardChapterName(id) + L" (failed)" });
         for (int l = 1; l <= 4; ++l) {

@@ -30,7 +30,8 @@
 //   rail <n|e|s|w> x z n y                a fence of n tiles along that side
 //   sign <n|e|s|w> x z y
 //   side ... endside                      what is between is only for Santa's new moves (checked with their reach)
-//   look <bare|forest|clearing|street|roofs|yard|cave|ridge|works>
+//   mixed                                 v50: narrow ways and wide places both (else a level with a look is mostly narrow)
+//   look <bare|forest|clearing|street|roofs|yard|cave|ridge|works|home>
 //                                         v30: what lies on and stands beside everything laid from here on, as in the originals.
 //                                         With it, the scenery of "woods" stands on the height of the way beside it.
 //   plat y x z n [e]                      n snowy slabs in a row, 2.5 m each and 4 m wide, going north (or east)
@@ -48,6 +49,7 @@ namespace scit::random {
 struct BlueprintReport {
     int number = 0;
     std::string name;
+    int wide = -1;                           // v50, "mixed": % of the floor in places of 4 x 4 tiles and more
     int narrow = -1, nearby = 0;             // v30, with a look: % of the floor one or two tiles wide, scenery within 10 m of it
     int tiles = 0, walls = 0, records = 0, presents[3] = {}, creatures = 0, saves = 0;
     float length = 0;                        // m from the start to the exit, the shortest way
@@ -55,7 +57,7 @@ struct BlueprintReport {
     std::string route;                       // the places of the shortest way (for the designer)
 };
 
-// The plans of a Hard chapter (four levels) by its id (1-5 = 11-15), or empty when it has none yet.
+// The plans of a Hard chapter (four levels) by its id (11-15, 21-25, 31-35), or empty when it has none yet.
 std::string BlueprintOf(int id);
 // Builds levels 601-604 from plans. False only when it can't be built; design mistakes are in the reports.
 bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, levelgen::Chapter& out,

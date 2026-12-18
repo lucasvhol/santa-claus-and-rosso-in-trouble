@@ -337,7 +337,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else if (key == "random_replay") res.config.random_replay = ParseBool(val, &ok);
-            else if (key == "chapter_levels") res.config.chapter_levels = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "chapter_levels") res.config.chapter_levels = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "chapter_tone") res.config.chapter_tone = ParseBool(val, &ok);
             else if (key == "hard_new") res.config.hard_new = ParseBool(val, &ok);
             else if (key == "ta_ghost") res.config.ta_ghost = ParseBool(val, &ok);

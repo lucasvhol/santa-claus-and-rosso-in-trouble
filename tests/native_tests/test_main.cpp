@@ -2249,8 +2249,8 @@ int TestCreatures() {
     {   // v41: "Choose your levels": each choice brings its own five chapters
         auto& c = scit::core::PluginMain::Instance().GetConfig();
         const auto saved = c;
-        const int first[] = { 0, scit::random::kNewHard, scit::random::kHard2, 0 };   // Original, Towers, Journeys, Remix
-        for (int row = 0; row < 4; ++row) {
+        const int first[] = { 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kHome, 0 };   // Original, Towers, Journeys, Homeward, Remix
+        for (int row = 0; row < 5; ++row) {
             scit::menu::UseLevels(scit::menu::LevelSet(row));
             CHECK((c.chapter_levels == 0) == (row == 0));
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == c.chapter_levels);   // remembered
@@ -2403,6 +2403,7 @@ static int TestPlans(std::initializer_list<int> chapters) {
         for (auto& r : reports) {
             for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
             CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
+            CHECK(!sr::IsHome(ch) || (r.narrow >= 30 && r.wide >= 20 && r.nearby >= 50 && r.length > 240.f && r.saves >= 3));   // v50: narrow ways and wide places both
             CHECK(!sr::IsHard2(ch) || (r.narrow >= 60 && r.nearby >= 50));   // v30: as narrow and as full as the originals
         }
     }
@@ -2412,6 +2413,38 @@ int TestPlans1() { return TestPlans({ 1, 2, 3 }); }
 int TestPlans2() { return TestPlans({ 4, 5 }); }
 int TestPlans3() { return TestPlans({ 21, 22, 23 }); }
 int TestPlans4() { return TestPlans({ 24, 25 }); }
+int TestPlans5() { return TestPlans({ 31, 32, 33 }); }   // v50: Homeward
+int TestPlans6() { return TestPlans({ 34, 35 }); }
+
+int TestRemix() {   // apart from TestRandomV9, for the time it takes
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    scit::random::GameData g;
+    std::string err;
+    if (!g.Open(dir, err)) { std::printf("  (remix: game paks not found, skipped)\n"); return 0; }
+    // v10 Hard chapters: the same files every time, every level walkable, longer than its original,
+    // fewer checkpoints, one origin per record.
+    {
+        const levelgen::ReadFn read = [&g](const std::string& path, std::string& out) { return g.Read(path, out); };
+        levelgen::Library lib;
+        CHECK(lib.Load(read, err));
+        levelgen::Chapter a, b;
+        CHECK(levelgen::BuildHardChapter(lib, 1, a, err) && levelgen::BuildHardChapter(lib, 1, b, err));
+        CHECK(a.files == b.files && a.levels.size() == 4);
+        int detours = 0, thinned = 0;
+        for (const auto& l : a.levels) {
+            CHECK(l.routeOk && l.overlaps == 0);
+            CHECK(int(l.origin.size()) == l.records && l.slotOf.size() == l.origin.size());
+            detours += !l.detour.empty();
+            thinned += l.hard.find("checkpoints taken out") != std::string::npos;
+        }
+        CHECK(detours >= 2 && thinned >= 3);
+        std::printf("  hard: chapter 1 the same twice, %d of 4 levels with a detour, %d with fewer checkpoints\n", detours, thinned);
+    }
+    return 0;
+}
 
 int TestRandomV9() {
     // Tile sides: one quarter turn takes +z to +x, so local +x faces world -z.
@@ -2496,14 +2529,15 @@ int TestRandomV9() {
         CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
         CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
         CHECK(sr::HardExists(21) && sr::HardExists(22) && sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
+        CHECK(!sr::HardExists(30) && !sr::HardExists(36) && sr::IsHome(31) && !sr::IsHard2(31) && sr::IsNewHard(35) && sr::HardChapterOf(34) == 4 && sr::HardChapterTitle(35) == "Home");
         CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23) == "Glimmer Caves");
-        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
+        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }
         CHECK(sr::HardChapterTitle(12) == "Frozen Wilds" && sr::HardChapterTitle(2).empty());
         CHECK(scit::core::ParseConfigToml("").config.chapter_levels == 0);
-        for (int which : { 2, 3 }) {
+        for (int which : { 2, 3, 4 }) {
             c.chapter_levels = which;
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == which);
         }
@@ -2710,25 +2744,6 @@ int TestRandomV9() {
         lo::CloseEndpoint(a);
         lo::CloseEndpoint(b);
     }
-    // v10 Hard chapters: the same files every time, every level walkable, longer than its original,
-    // fewer checkpoints, one origin per record.
-    {
-        const levelgen::ReadFn read = [&g](const std::string& path, std::string& out) { return g.Read(path, out); };
-        levelgen::Library lib;
-        CHECK(lib.Load(read, err));
-        levelgen::Chapter a, b;
-        CHECK(levelgen::BuildHardChapter(lib, 1, a, err) && levelgen::BuildHardChapter(lib, 1, b, err));
-        CHECK(a.files == b.files && a.levels.size() == 4);
-        int detours = 0, thinned = 0;
-        for (const auto& l : a.levels) {
-            CHECK(l.routeOk && l.overlaps == 0);
-            CHECK(int(l.origin.size()) == l.records && l.slotOf.size() == l.origin.size());
-            detours += !l.detour.empty();
-            thinned += l.hard.find("checkpoints taken out") != std::string::npos;
-        }
-        CHECK(detours >= 2 && thinned >= 3);
-        std::printf("  hard: chapter 1 the same twice, %d of 4 levels with a detour, %d with fewer checkpoints\n", detours, thinned);
-    }
     return 0;
 }
 
@@ -2749,6 +2764,13 @@ int TestHardThemesV12() {
     CHECK(out.find("AmbientLightColor 3 9 9 9 9") != std::string::npos);   // not in the theme: kept
     CHECK(out.find("SnowFieldSampleDims") != std::string::npos);
     for (int c = 1; c <= 5; ++c) CHECK(!scit::random::Theme(c).name.empty() && !scit::random::Theme(c).lines.empty());
+    for (int c = 31; c <= 35; ++c)   // v50: Homeward, every level's own sky: the same keys, readable numbers
+        for (int l = 1; l <= 4; ++l) {
+            const auto h = scit::random::Theme(c, L"", l);
+            CHECK(!h.name.empty() && h.lines.size() >= 8);
+            for (const auto& [key, value] : h.lines) { std::istringstream in(value); float f = 0; int n = 0; while (in >> f) ++n; CHECK(in.eof() && n == (key.rfind("Sky", 0) == 0 ? 6 : key.find("Ranges") != std::string::npos || key.find("Angles") != std::string::npos ? 2 : key[0] == 'F' || key[0] == 'S' ? 3 : 4)); }
+        }
+    CHECK(scit::random::Theme(35, L"", 4).lines != scit::random::Theme(35, L"", 3).lines);
     return 0;
 }
 
@@ -3077,7 +3099,7 @@ static int TestInstaller() {
         CHECK(cfg.loaded_from_file && !cfg.had_parse_errors && cfg.config.preset == preset && scit::core::presets::Detect(cfg.config) == scit::core::presets::Find(preset));
         CHECK(cfg.config.gameplay_enabled == (std::string(preset) == "Recommended") && cfg.config.camera_enabled == cfg.config.gameplay_enabled);   // in force from the first start
         const st::Look l = st::Inspect(dir);
-        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 15 && l.chaptersReady == 0);
+        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 20 && l.chaptersReady == 0);
         CHECK(FolderNow(dir).size() == vanilla.size() + 4);   // two programs, the settings, the list
         CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
     }
@@ -3164,9 +3186,9 @@ static int TestInstaller() {
     Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v) + "\n");
     CHECK(!st::ChapterReady(dir, id));
     Put(hard / L"levels" / L"601.dat", "level");
-    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 14);
+    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 19);
     Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v + 1) + "\n");
-    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 15);
+    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 20);
     fs::remove_all(root);
     std::printf("  installer: install, update, roll back, set aside, uninstall\n");
     return 0;
@@ -3267,10 +3289,13 @@ int main(int argc, char** argv) {
         GROUP(TestModesV8),
         GROUP(TestCreatures),
         GROUP(TestRandomV9),
+        GROUP(TestRemix),
         GROUP(TestPlans1),
         GROUP(TestPlans2),
         GROUP(TestPlans3),
         GROUP(TestPlans4),
+        GROUP(TestPlans5),
+        GROUP(TestPlans6),
         GROUP(TestHardThemesV12),
         GROUP(TestScoreGuard),
         GROUP(TestRide),

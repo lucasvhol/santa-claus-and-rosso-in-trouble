@@ -4,7 +4,7 @@ An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not
 
 - **The original game stays the original game.** Pick *Classic* and it plays exactly as it did.
 - **New animations and moves** for Santa: 3D movement, dash, ledge grabs, a sack swing. Each one can be switched on its own.
-- **Three new sets of chapters**: Towers, Journeys and Remix, five chapters each, next to the original levels. *Start Game*
+- **Four new sets of chapters**: Towers, Journeys, Homeward (Santa's way home, from sunset to Christmas morning) and Remix, five chapters each, next to the original levels. *Start Game*
   asks which ones you want to play.
 - **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Hunt, Full Hunt, Time Attack against your own ghost,
   and the experimental Nightmare, for those who dodge and parry well.
@@ -45,7 +45,7 @@ Windows blocks the mod and it can't be used.
   |---|---|
   | Presents, checkpoints, defeated creatures and lives are shared | Every other game mode: you play the Original Game |
   | Each player's own moves, animations, camera, suit and music | Creatures that chase, rush or throw, and their extra speed and toughness |
-  | The original levels, and Towers, Journeys and Remix chapters ready on both PCs | Ranks, bests and ghosts (the Team style has a rank of its own) |
+  | The original levels, and the extra chapters ready on both PCs | Ranks, bests and ghosts (the Team style has a rank of its own) |
   | Team style: bubbles, twin presents, a shared exit | Levels of the Random chapter |
 
 - **Leaderboards**: *Original* and *Original + new look* send scores as the game does. Once you play with anything that changes

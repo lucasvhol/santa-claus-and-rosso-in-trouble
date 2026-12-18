@@ -92,6 +92,52 @@ HardTheme BuiltIn(int c) {
     return t;
 }
 
+HardTheme Homeward(int c, int level) {   // v50: one evening, one night and one morning
+    HardTheme t;
+    const bool late = level >= 3;
+    const auto set = [&t](const char* a0, const char* a1, const char* sun, const char* angles, const char* fog, const char* range, const char* sky, const char* glow) {
+        t.lines = { { "AmbientLightColor 0", a0 }, { "AmbientLightColor 1", a1 }, { "DirectionalLightColor", sun }, { "DirectionalLightAngles", angles },
+                    { "FogColor", fog }, { "FogDepthRanges", range }, { "SkyColors", sky }, { "SkySunColors", glow } };
+    };
+    switch (c) {
+    case 31:
+        t.name = L"Last Rounds";
+        t.blurb = L"The sun goes down behind the town.";
+        if (!late) set("0.30 0.20 0.26\t1.55", "0.14 0.08 0.20\t1.4", "0.88 0.54 0.26\t1.3", "60.0\t-20.0", "0.26 0.11 0.08", "85  38", "2.00 0.90 0.80\t0.22 0.08 0.14", "4.4 2.4 1.0\t1.6 0.7 0.5");
+        else set("0.20 0.14 0.32\t1.5", "0.09 0.06 0.24\t1.4", "0.66 0.40 0.40\t1.15", "60.0\t-14.0", "0.14 0.06 0.13", "80  36", "1.30 0.55 1.30\t0.14 0.04 0.16", "3.6 1.6 1.4\t1.0 0.4 0.8");
+        break;
+    case 32:
+        t.name = L"The Long Night";
+        t.blurb = L"Deep blue, with only the moon for company.";
+        if (level < 4) set("0.07 0.13 0.42\t1.5", "0.03 0.05 0.28\t1.4", "0.46 0.58 0.86\t1.05", "140.0\t-40.0", "0.01 0.03 0.10", "74  32", "0.22 0.32 1.60\t0.0 0.0 0.05", "1.6 2.0 3.6\t0.3 0.4 1.5");
+        else set("0.10 0.18 0.48\t1.6", "0.05 0.08 0.32\t1.45", "0.62 0.70 0.92\t1.2", "140.0\t-35.0", "0.01 0.02 0.07", "95  45", "0.34 0.44 2.10\t0.0 0.0 0.09", "2.2 2.4 4.2\t0.5 0.6 2.0");
+        break;
+    case 33:
+        t.name = L"The Storm";
+        t.blurb = L"White fog on the ridges, and a clear sky above it.";
+        if (level < 4) {
+            set("0.22 0.26 0.36\t1.6", "0.15 0.18 0.27\t1.4", "0.42 0.45 0.50\t0.9", "100.0\t-40.0", "0.44 0.49 0.58", "58  18", "1.00 1.10 1.45\t0.40 0.45 0.56", "1.0 1.0 1.2\t0.5 0.5 0.8");
+            t.lines.push_back({ "SnowFieldSampleDims", "6.5  9.5  6.5" });
+        } else set("0.16 0.22 0.42\t1.6", "0.08 0.10 0.30\t1.45", "0.60 0.64 0.80\t1.15", "120.0\t-30.0", "0.16 0.20 0.32", "95  42", "0.60 0.75 2.00\t0.14 0.18 0.32", "2.2 2.4 3.6\t0.6 0.6 1.6");
+        break;
+    case 34:
+        t.name = L"The Old Workshop";
+        t.blurb = L"Northern lights over silent machines.";
+        if (!late) set("0.06 0.25 0.28\t1.55", "0.16 0.06 0.30\t1.4", "0.40 0.58 0.50\t1.1", "100.0\t-40.0", "0.0 0.05 0.06", "85  40", "0.20 1.50 1.10\t0.06 0.0 0.18", "1.0 3.0 2.0\t0.8 0.2 1.8");
+        else set("0.14 0.18 0.36\t1.55", "0.20 0.06 0.30\t1.4", "0.52 0.46 0.66\t1.1", "100.0\t-40.0", "0.05 0.02 0.09", "85  40", "0.70 0.70 1.80\t0.12 0.0 0.22", "2.2 1.8 3.2\t1.0 0.3 1.8");
+        break;
+    default:
+        t.name = L"Home";
+        t.blurb = L"First light, and then Christmas morning.";
+        if (level == 1) set("0.13 0.18 0.40\t1.6", "0.10 0.08 0.28\t1.45", "0.48 0.50 0.66\t1.05", "75.0\t-20.0", "0.08 0.09 0.17", "85  38", "0.60 0.60 1.70\t0.12 0.08 0.20", "2.2 1.8 2.6\t0.8 0.5 1.0");
+        else if (level == 2) set("0.22 0.19 0.36\t1.6", "0.12 0.09 0.24\t1.45", "0.70 0.52 0.50\t1.15", "75.0\t-16.0", "0.20 0.13 0.20", "92  42", "1.40 0.85 1.50\t0.24 0.12 0.24", "3.6 2.2 2.0\t1.2 0.6 0.8");
+        else if (level == 3) set("0.30 0.25 0.32\t1.65", "0.16 0.12 0.22\t1.45", "0.92 0.68 0.40\t1.3", "75.0\t-20.0", "0.34 0.23 0.20", "95  44", "1.90 1.30 1.40\t0.42 0.26 0.28", "4.6 3.0 1.6\t1.8 1.0 0.8");
+        else set("0.36 0.35 0.42\t1.7", "0.20 0.18 0.26\t1.5", "1.00 0.86 0.60\t1.45", "75.0\t-30.0", "0.48 0.42 0.40", "100  48", "1.50 1.70 2.40\t0.62 0.55 0.58", "4.8 4.0 2.6\t2.0 1.5 1.1");
+        break;
+    }
+    return t;
+}
+
 std::string Trim(const std::string& s) {
     size_t a = 0, b = s.size();
     while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
@@ -122,8 +168,8 @@ std::string LineKey(const std::string& line) {
 
 } // namespace
 
-HardTheme Theme(int chapter, const std::wstring& game_dir) {
-    HardTheme t = BuiltIn(chapter);
+HardTheme Theme(int chapter, const std::wstring& game_dir, int level) {
+    HardTheme t = chapter > 30 ? Homeward(chapter, level) : BuiltIn(chapter);
     if (game_dir.empty()) return t;
     std::ifstream in(game_dir + L"\\scit-hard-themes.ini");
     if (!in) return t;
