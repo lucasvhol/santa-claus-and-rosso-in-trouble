@@ -216,7 +216,7 @@ inline Punch Recoil(Gun g, int spray) {
     return { f.up * ramp, f.side * std::sin(float(i) * 0.9f) * std::min(1.f, float(i) / 4.f) * (i < 2 ? 0.f : 1.f) };
 }
 constexpr float kPunchMost = 9.f;            // degrees a spray lifts the view at most
-constexpr float kPunchBack = 5.5f;           // 1 / s: how fast the view comes back down by itself
+constexpr float kPunchBack = 7.5f;           // 1 / s: how fast the view comes back down by itself
 // The scope: nothing, near, far. The share of the view's angle (by its tangent), and of the mouse's speed.
 constexpr int kZooms = 3;
 constexpr float kZoom[kZooms] = { 1.f, 0.40f, 0.16f };

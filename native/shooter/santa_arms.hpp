@@ -38,6 +38,7 @@ struct Pose {
     float elbow[3] = { 0.f, 0.f, -1.f };          // from the wrist toward the elbow, in that frame
     float back = 0.085f;                           // ... and the cuff sits this far up the arm from the wrist (his own metres)
     float size = 0.62f;                           // his mittens are a cartoon's, 25 cm long: this much of that beside a weapon
+    float stretch = 1.f;                          // v63: the sleeve past the cuff this much longer, so that it leaves the picture
 };
 // side: 0 right, 1 left. False: the bones were not found.
 // `picture`: his own (RGBA, w x h), to tell the grey fur of the cuff from the green of the mitten: both hang on the

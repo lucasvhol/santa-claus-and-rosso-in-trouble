@@ -24,6 +24,29 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v63: Blizzard: weapons you can find, arms, slimmer weapons, a cleaner HUD
+
+- **Fixed: nothing after the first level.** The mode only noticed a new level when the game's level object changed, and the game keeps
+  that object from level to level. So since v61 no weapon was handed over or laid out after the first level played in a session, and the
+  per-level counts were never reset. A level is now told by its chapter and number (and by its presents being back, for a restart).
+- **The level's weapon is impossible to miss**: it lies on the route, between the presents a few metres before the first checkpoint, under
+  a tall beam of light, with a gold mark on the picture that shows its name and the metres to it (an arrow at the edge when it is not in
+  view). "Tinsel SMG ahead" when the level begins. No present holds a weapon any more; where a level has no place for it, it is handed over.
+- **A weapon in each of the first levels**: 1-2 SMG, 1-3 shotgun, 1-4 rifle; then the icicle rifle in 2-3, the launcher in 3-3, the star
+  cannon in 4-3.
+- **Arms**: both forearms are in the picture now, red sleeve, fur cuff and mitten from Santa's own model, coming in from the lower corners.
+  The grip runs through his fist (the hand was a lump beside the weapon), the cuff sits right behind the hand, the left hand is on every
+  long weapon and under the pistol.
+- **Slimmer weapons**: every weapon is about a quarter narrower and lower and a tenth longer, held further out. The pistol and the shotgun
+  are new models: a slim blued automatic with a slide that runs back (a red line and a brass star are what is left of the nutcracker), and
+  a soot-black pump gun with one long barrel (a brick panel and a cap stone are what is left of the chimney).
+- **Shooting feel**: the kick is sharper and home sooner, the flash is smaller, the view comes back faster, every weapon comes up a fifth
+  quicker.
+- **HUD**: health with its heart and armour with a shield as two numbers on one line; the row of numbered boxes is gone: after a change
+  of weapon a short list stands up the right side for a moment, each weapon a small outline with its number, the one in hand in gold.
+- The last five session logs are kept (`scit-enhanced.old1.log` is the session before this one).
+- Still to do of this plan: the creatures' own ways of attacking (next).
+
 ### v62: Blizzard: weapons found in the world, gunplay, the scope, creatures with a job each
 
 - **Weapons lie in the world**: the weapon a level holds (levels 2, 4, 7, 10, 13, 17 as before) turns slowly over one of the level's

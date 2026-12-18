@@ -91,6 +91,7 @@ void UseArms(const arms::Arm* right, const arms::Arm* left);
 bool RealArms();
 // How each arm is held when it is cut from his model.
 arms::Pose RightPose();
+void Try(int i, float v);   // v63, for the picture tool: see view_mesh.cpp
 arms::Pose LeftPose();
 void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
 // v62: things lying in the world, in view space like everything here. A weapon without his arms, or a box of ammo, with

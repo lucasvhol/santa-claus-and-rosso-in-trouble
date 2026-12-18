@@ -178,7 +178,8 @@ bool Cut(const Model& m, int side, const Pose& pose, const std::vector<uint8_t>&
         w[0] += all - mine;   // what hangs on the shoulder goes with the sleeve
         const V p = frame(V{ v.p[0], v.p[1], v.p[2] } - palmM), n = frame(V{ v.n[0], v.n[1], v.n[2] });
         // The sleeve and the cuff, slimmer about the arm's own line.
-        const V onLine = wristF + armDir * Dot(p - wristF, armDir), pArm = onLine + (p - onLine) * pose.slim + armDir * pose.back;
+        const float alongArm = Dot(p - wristF, armDir), more = std::max(0.f, alongArm - 0.10f) * (pose.stretch - 1.f);
+        const V onLine = wristF + armDir * alongArm, pArm = onLine + (p - onLine) * pose.slim + armDir * (pose.back + more);
         // The fingers' second bend, before the first.
         const float was = Dot(p - knuckleF, dirFinger);
         V pFin = was > 0.f ? p + dirFinger * (was * (pose.longer - 1.f)) : p, nFin = n;

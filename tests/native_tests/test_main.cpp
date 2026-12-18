@@ -3806,8 +3806,8 @@ static int TestShooter() {
             for (int k = 0; k < 5; ++k) {
                 vm::Muzzle(sm::Gun(g), acts[k], {}, mz);
                 if (k != 3 || g != int(sm::Gun::Sack)) {  // the sack's swing goes right across the picture: checked below
-                    if (!(mz[2] > 0.3f && mz[2] < 1.8f && mz[0] > -0.25f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f)) std::printf("  weapon %d, act %d: muzzle %.3f %.3f %.3f\n", g, k, mz[0], mz[1], mz[2]);
-                    CHECK(mz[2] > 0.3f && mz[2] < 1.8f && mz[0] > -0.25f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f);
+                    if (!(mz[2] > 0.3f && mz[2] < 2.0f && mz[0] > -0.30f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f)) std::printf("  weapon %d, act %d: muzzle %.3f %.3f %.3f\n", g, k, mz[0], mz[1], mz[2]);
+                    CHECK(mz[2] > 0.3f && mz[2] < 2.0f && mz[0] > -0.30f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f);
                 }
                 if (k == 4) CHECK(std::fabs(mz[0] - rest[0]) < 1e-4f && std::fabs(mz[1] - rest[1]) < 1e-4f);   // the look is over: as at rest
                 else if (k < 3) CHECK(std::fabs(mz[0] - rest[0]) + std::fabs(mz[1] - rest[1]) > 1e-3f);          // ... and each of the others shows
@@ -3843,8 +3843,8 @@ static int TestShooter() {
             vm::Muzzle(sm::Gun(g), moments[m], {}, mz);
             if (m == 5) { CHECK(mz[1] < -0.3f); continue; }   // put away: below the picture
             const float top = g == int(sm::Gun::Sack) ? 0.3f : 0.06f;   // the sack is swung from over his shoulder; a heavy kick lifts a mouth to the eye's height
-            if (!(mz[2] > 0.4f && mz[2] < 1.8f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top)) std::printf("  weapon %d, moment %d: muzzle %.3f %.3f %.3f\n", g, m, mz[0], mz[1], mz[2]);
-            CHECK(mz[2] > 0.4f && mz[2] < 1.8f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top);
+            if (!(mz[2] > 0.4f && mz[2] < 1.9f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top)) std::printf("  weapon %d, moment %d: muzzle %.3f %.3f %.3f\n", g, m, mz[0], mz[1], mz[2]);
+            CHECK(mz[2] > 0.4f && mz[2] < 1.9f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top);
             int behind = 0;
             for (const vm::Vtx& v : d.v) {
                 behind += v.p[2] < vm::kNear;

@@ -1858,14 +1858,28 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             GameTextOutlined(18.f * hk, tx, ty, far_, kCream, kLine);
         }
     }
-    // Health, with a heart; armour beside it when there is some.
+    // Health with a heart, armour with a shield: two numbers of one kind on one line (v63).
     {
         const float y = H - 74.f * hk, size = 62.f * hk;
         const float beat = h.health <= 25 ? 1.f + 0.1f * std::sin(float(Now()) * 8.f) : 1.f;
         HudIcon(h.health > 0 ? hudart::kHeart : hudart::kHeartLost, 52.f * hk, y + 24.f * hk, size * beat, size * beat);
         const std::string n = Fmt("%d", h.health);
         HudNumber(h.health <= 25 ? hudart::kRed : hudart::kGreen, n, 92.f * hk, y, hk);
-        if (h.armour > 0) GameTextOutlined(26.f * hk, 96.f * hk + hudart::Measure(n) * hk, y + 12.f * hk, Fmt("Armour %d", h.armour), kGoldC, kLine);
+        if (h.armour > 0) {
+            // The shield: drawn here (the game's pictures have none), in the HUD's own gold with its dark edge.
+            const float sx = 92.f * hk + hudart::Measure(n) * hk + 44.f * hk, sy = y + 24.f * hk, r = 21.f * hk;
+            const auto shield = [&](float k, D3DCOLOR c) {
+                const float w2 = r * k, top = sy - r * 1.05f * k, mid = sy + r * 0.15f * k, tip = sy + r * 1.15f * k;
+                Rect(sx - w2, top, 2.f * w2, mid - top, c);
+                Tri(sx - w2, mid, sx + w2, mid, sx, tip, c);
+            };
+            shield(1.f, kLine);
+            shield(0.84f, kGoldC);
+            shield(0.56f, Argb(255, 150, 96, 22));
+            Rect(sx - r * 0.07f, sy - r * 0.55f, r * 0.14f, r * 0.95f, kCream);
+            Rect(sx - r * 0.32f, sy - r * 0.22f, r * 0.64f, r * 0.14f, kCream);
+            HudNumber(hudart::kGold, Fmt("%d", h.armour), sx + r + 10.f * hk, y + 12.f * hk, hk * 0.78f);
+        }
     }
     // What was just found, over the weapon; a new weapon in large letters under the crosshair.
     if (h.noteAge < 2.5f && h.note[0]) {
@@ -1876,22 +1890,41 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         else GameTextOutlined(px, W - 40.f * hk - w, H - 142.f * hk, h.note, kGoldC, kLine);
         alpha_mul_ = 1.f;
     }
-    // The weapons he has, by their numbers, for a moment after a change.
-    if (h.bar < 1.6f) {
-        alpha_mul_ = std::clamp((1.6f - h.bar) / 0.3f, 0.f, 1.f);
-        const float box = 34.f * hk, gap = 6.f * hk;
+    // v63: the weapons he has, for a moment after a change: a short list up the right side, each a small outline with
+    // its number; the one in his hands in gold with its name.
+    if (h.bar < 1.8f) {
+        alpha_mul_ = std::clamp((1.8f - h.bar) / 0.3f, 0.f, 1.f);
+        // Side views in a box 100 wide and 30 high (x, y, w, h), the mouth to the left.
+        struct R4 { float x, y, w, h; };
+        static constexpr R4 kShape[int(shooter::math::Gun::Count)][5] = {
+            { { 38, 2, 26, 22 }, { 46, 22, 10, 8 }, {}, {}, {} },                                             // the sack
+            { { 30, 8, 44, 7 }, { 60, 14, 11, 15 }, { 50, 15, 9, 3 }, {}, {} },                               // the pistol
+            { { 10, 9, 22, 4 }, { 30, 6, 40, 9 }, { 44, 15, 7, 15 }, { 64, 14, 8, 12 }, {} },                 // the SMG
+            { { 0, 9, 34, 3 }, { 32, 6, 40, 8 }, { 46, 14, 8, 13 }, { 70, 8, 30, 8 }, { 64, 13, 7, 10 } },    // the rifle
+            { { 0, 7, 46, 4 }, { 10, 12, 28, 5 }, { 44, 6, 26, 9 }, { 68, 9, 32, 8 }, { 60, 14, 7, 9 } },     // the shotgun
+            { { 0, 11, 40, 2 }, { 38, 9, 34, 6 }, { 34, 2, 36, 5 }, { 70, 10, 30, 8 }, { 62, 14, 7, 9 } },    // the icicle rifle
+            { { 6, 4, 34, 13 }, { 38, 7, 30, 8 }, { 44, 14, 12, 12 }, { 66, 9, 28, 7 }, {} },                 // the launcher
+            { { 0, 3, 16, 17 }, { 14, 6, 50, 11 }, { 44, 16, 8, 11 }, { 62, 8, 30, 8 }, {} },                 // the star cannon
+        };
+        const float rowH = 34.f * hk, rowW = 132.f * hk, right = W - 40.f * hk;
         int n = 0;
         for (int g = 0; g < int(shooter::math::Gun::Count); ++g) n += (h.have >> g) & 1;
-        float x = cx - (float(n) * (box + gap) - gap) * 0.5f;
-        const float y = H - 128.f * hk;
+        float y = H - 150.f * hk - float(n) * rowH;
         for (int g = 0; g < int(shooter::math::Gun::Count); ++g) {
             if (!((h.have >> g) & 1)) continue;
             const bool cur = shooter::math::Gun(g) == h.gun, ok = ((h.ready >> g) & 1) != 0;
-            RoundRect(x - 2.f, y - 2.f, box + 4.f, box + 4.f, 6.f * hk, kLine);
-            RoundRect(x, y, box, box, 5.f * hk, cur ? kGoldC : ok ? kCream : Argb(255, 150, 132, 120));
-            const std::string d = Fmt("%d", g + 1);
-            GameText(22.f * hk, x + (box - GameMeasure(22.f * hk, d)) * 0.5f, y + 5.f * hk, d, Argb(255, 74, 14, 6));
-            x += box + gap;
+            const float x = right - rowW - (cur ? 14.f * hk : 0.f);
+            RoundRect(x, y + 2.f * hk, rowW + (cur ? 14.f * hk : 0.f), rowH - 4.f * hk, 6.f * hk, cur ? Argb(215, 70, 26, 10) : Argb(140, 30, 14, 8));
+            const D3DCOLOR c = cur ? kGoldC : ok ? kCream : Argb(255, 140, 120, 108);
+            GameText(20.f * hk, x + 9.f * hk, y + 5.f * hk, Fmt("%d", g + 1), c);
+            const float k = 0.92f * hk, ox = x + 30.f * hk + (cur ? 8.f * hk : 0.f), oy = y + 3.f * hk;
+            for (const R4& r : kShape[g])
+                if (r.w > 0.f) Rect(ox + r.x * k, oy + r.y * k, r.w * k, r.h * k, c);
+            if (cur && !(h.noteBig && h.noteAge < 2.5f)) {
+                const char* name = shooter::math::Def(h.gun).name;
+                GameTextOutlined(20.f * hk, x - 10.f * hk - GameMeasure(20.f * hk, name), y + 5.f * hk, name, kGoldC, kLine);
+            }
+            y += rowH;
         }
         alpha_mul_ = 1.f;
     }
@@ -1908,7 +1941,8 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         const float nameW = GameMeasure(24.f * hk, name);
         if (!n.empty()) HudNumber(big == 0 ? hudart::kRed : hudart::kGold, n, W - 40.f * hk - storeW - hudart::Measure(n) * hk, y, hk);
         if (!store.empty()) GameTextOutlined(26.f * hk, W - 40.f * hk - storeW + 12.f * hk, y + 14.f * hk, store, h.ammo == 0 ? Argb(255, 235, 80, 60) : kCream, kLine);
-        GameTextOutlined(24.f * hk, W - 40.f * hk - nameW, y - (n.empty() ? -8.f : 30.f) * hk, name, kCream, kLine);
+        if (h.bar >= 1.8f) GameTextOutlined(20.f * hk, W - 40.f * hk - GameMeasure(20.f * hk, name), y - (n.empty() ? -10.f : 26.f) * hk, name, kCream, kLine);
+        (void)nameW;
     }
 }
 

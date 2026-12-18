@@ -249,6 +249,10 @@ int main(int argc, char** argv) {
     if (argc > 2 && !strcmp(argv[1], "bones")) return Bones(argv[2]);
     if (argc > 2 && !strcmp(argv[1], "arm")) return ArmSheet(argc, argv);
     if (argc < 2) { std::printf("usage: scit_shooter_view <out.bmp> [gun 0..7] [centre|draw|acts]\n"); return 2; }
+    if (const char* t = std::getenv("SCIT_TRY")) {   // "x,y,z,yaw,pitch,1,rx,ry,rz,lx,ly,lz"
+        int i = 0;
+        for (const char* p = t; *p && i < 20; ++i) { vm::Try(i, float(atof(p))); while (*p && *p != ',') ++p; if (*p) ++p; }
+    }
     std::printf("Santa's own arms: %s\n", scit::shooter::view::LoadArms() ? "yes" : "no (the plain ones)");
     const math::Gun gun = math::Gun(argc > 2 ? std::clamp(atoi(argv[2]), 0, int(math::Gun::Count) - 1) : 1);
     vm::Look look;
