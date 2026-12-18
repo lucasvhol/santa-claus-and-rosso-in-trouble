@@ -418,3 +418,10 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
   arrows up +0x144, down +0x148, left +0x14C, right +0x150, Ctrl +0x130, Alt +0x138 (either one held: no movement keys).
   The scheme turns the mouse's x (+0x1E8 of the manager at 0x794500) into out[1].
 - The game makes its shaders on first use. `shader_ahead.cpp` remembers the code and hands out one made at the start.
+
+## High ground (v49)
+- `creature_brain.hpp`: `noWay` = it can't get to him from here (the strike's way was probed, a charge ended at a step, a hit came from above, or the
+  landing search found nothing); it lasts `kNoWay` s or until he moves 1 m. With `noLanding` it keeps `kKeepOff` m away and throws.
+- `Perch` counts the time out of reach for all of them; `creature_ai::Perched()` lets a snowball push him off (moves.cpp). Log: "he stood out of reach for".
+- The test "high ground" in `TestCreatures` lets one creature deal with Santa on 324 ledges and posts; 181 of them were safe before.
+- Tests run in parts: `ctest -j 6`. `scit_native_tests` alone runs everything, with names only those groups.

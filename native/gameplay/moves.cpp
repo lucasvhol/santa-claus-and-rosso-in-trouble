@@ -1267,6 +1267,7 @@ void** FindCctVtable(bool capsule, int& matches) {
 uint8_t* g_graceElem = nullptr;
 double g_graceUntil = 0.0;
 uint32_t g_stomps = 0;
+std::vector<uint8_t*> g_headHits;   // v49: jumped on since he last stood on the ground
 
 // A creature is hit: marked defeated, as the game marks a collected present. The ones that take more hits (Adventure,
 // v20 Toughness) are only stunned until then. False = its memory couldn't be written.
@@ -1462,8 +1463,11 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
     if (!game::ReadF(enemyPos + 1, ey) || feet.y < ey + yoff) return 0;
 
     uint32_t ef = 0;
+    // v39: in Nightmare jumping on heads is no way round the parry. v49: elsewhere the second jump on the same head without landing counts less.
+    const bool again = std::find(g_headHits.begin(), g_headHits.end(), elem) != g_headHits.end();
     if (!game::ReadU32(elem + game::kElemFlags, ef) ||
-        !HitCreature(elem, ef, game::Vec3{ enemyPos[0], ey + yoff, enemyPos[2] }, core::Nightmare(Cfg()) ? (Pounding() ? 2 : 1) : Pounding() ? 3 : 2)) return 0;   // v39: jumping on heads is no way round the parry
+        !HitCreature(elem, ef, game::Vec3{ enemyPos[0], ey + yoff, enemyPos[2] }, adv::HeadDamage(Pounding(), again, core::Nightmare(Cfg())))) return 0;
+    if (!again) g_headHits.push_back(elem);
     float mul = g_jumpHeld ? 1.25f : 1.0f;
     if (ExpOn() && Active().exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
     if (Pounding()) { g_exp = Exp::None; mul = std::max(mul, 1.4f); ExpLog("pound landed on a creature"); }
@@ -1517,7 +1521,8 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     const core::CreatureSet rules = core::ResolveCreatures(cfg, coop::Active());
     float rushX = 0.f, rushZ = 0.f;
     const bool rushed = creature_ai::Rushing(elem, &rushX, &rushZ);   // v38: always thrown far, the way it ran
-    const int thrown = rushed ? 2 : rules.knock;   // v37
+    const bool off = adventure::On() && !rushed && rules.knock == 0 && IsBall(elem) && creature_ai::Perched();   // v49: off his safe place
+    const int thrown = rushed ? 2 : off ? 1 : rules.knock;   // v37
     if ((!adventure::On() && !thrown) || !Playing() || !game::GetPos(feet)) return 0;
     const game::Vec3 from{ enemyPos[0], enemyPos[1], enemyPos[2] };
     const game::Vec3 away = rushed ? game::Vec3{ feet.x - rushX, feet.y, feet.z - rushZ } : from;
@@ -1554,7 +1559,7 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     bool knock = false;
     if (!adventure::Absorb(elem, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock,
                            blockable ? rules.damage : 1)) return 0;
-    if (knock) { StartKnock(feet, away, how); creature_ai::HurtSanta(elem); }
+    if (knock) { StartKnock(feet, away, how); creature_ai::HurtSanta(elem); if (off) ExpLog("a snowball pushes him off his high place"); }
     return 1;
 }
 
@@ -1884,6 +1889,7 @@ void OnSchemeInput(uint32_t* out) {
 
     // Dash
     const bool airborne = AirTime() > 0.f;
+    if (!airborne) g_headHits.clear();
     if (!airborne && g_wasAirborne) {
         if (g_airDashUsed && dashHeld && AdvDash()) g_sprint.on = true;   // v19.1: held through the landing
         g_airDashUsed = false;

@@ -1950,6 +1950,98 @@ int TestCreatures() {
             CHECK(!x.flying && x.st == br::St::Stagger && x.pos.x == 3.f && x.pos.y == 2.f);
         }
     }
+    {   // v49: the time out of reach, and jumping on heads
+        br::Perch p;
+        const auto go = [&](float s, bool out, bool struck) { for (float t = 0.f; t < s; t += dt) p.Tick(out, struck, dt); };
+        go(5.f, true, false);
+        CHECK(!p.On());
+        go(1.f, false, false);                   // a short lull
+        go(1.2f, true, false);
+        CHECK(p.On());
+        go(2.f, false, false);
+        CHECK(!p.On() && p.t == 0.f);
+        go(7.f, true, false);
+        p.Tick(true, true, dt);                  // one gets to him: not out of reach
+        CHECK(!p.On());
+        namespace av = scit::gameplay::adv;
+        CHECK(av::HeadDamage(false, false, false) == 2 && av::HeadDamage(true, false, false) == 3 && av::HeadDamage(false, true, false) == 1 && av::HeadDamage(true, true, false) == 2);
+        CHECK(av::HeadDamage(false, false, true) == 1 && av::HeadDamage(false, true, true) == 1 && av::HeadDamage(true, false, true) == 2);   // Nightmare as it was
+        br::Rules r;
+        br::Climb(r, 0);
+        CHECK(r.leapUp == br::kLeapUp && r.leapDown == br::kLeapDown && r.leapFar == br::kLeapFar);   // Normal as it was
+        br::Climb(r, 1); CHECK(r.leapUp == 3.5f);
+        br::Climb(r, 2); CHECK(r.leapUp == 4.5f);
+    }
+    {   // v49: no safe high ground. Santa stands still on a ledge (from x = 5 on) or on a post (1 m square), close to its edge.
+        struct Seen { int warns = 0, strikes = 0, tosses = 0, leaps = 0; float reachIt = 0.f, touch = 0.f, longest = 0.f; bool ok = true; };
+        const auto watch = [&](bool post, float high, float santaX, int style, bool hits) {   // style 0 Normal, 1 fierce, 2 Nightmare
+            const auto height = [&](float x, float z, float& y) {
+                if (std::fabs(z) > 8.f || x < -12.f || x > 14.f) return false;
+                y = (post ? x >= 5.f && x <= 6.f && std::fabs(z) <= 0.5f : x >= 5.f) ? high : 0.f;
+                return true;
+            };
+            const auto rayB = [&](br::V a, br::V d, float len, float& dist) {
+                float y = 0.f;
+                if (d.y < -0.9f) { if (!height(a.x, a.z, y) || a.y < y) return 0; dist = a.y - y; return dist <= len ? 1 : 0; }
+                for (float k = 0.f; k <= len; k += 0.05f) {
+                    const br::V q{ a.x + d.x * k, a.y + d.y * k, a.z + d.z * k };
+                    if (height(q.x, q.z, y) && q.y < y - 0.01f) { dist = k; return 1; }
+                }
+                return 0;
+            };
+            br::Rules r;
+            r.jump = r.toss = true;
+            r.fierce = style > 0;
+            br::Climb(r, style);
+            if (style == 2) { r.pace = br::PaceOf(3); br::Hunt(r, 6.9f); }
+            SimFoe f = make(0.f, 1.9f);
+            Seen n;
+            active = 0;
+            const br::V santa{ santaX, high, 0.f };
+            float quiet = 0.f, met = -1.f, lastHit = 0.f;
+            for (float t = 0.f; t < 40.f; t += dt) {
+                f.GameStep(dt);
+                f.b.pos = f.pos;
+                const br::St before = f.b.st;
+                const br::Out o = br::Tick(f.b, r, santa, reach, f.walk, f.prev, f.target, f.speed, active, dt);
+                if (o.place) f.pos = o.at;
+                if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+                else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
+                const bool strikes = (f.b.st == br::St::Lunge || f.b.st == br::St::Charge) && before != f.b.st;
+                if (o.cue == br::Cue::Warn) ++n.warns;
+                if (o.cue == br::Cue::Crouch) ++n.leaps;
+                n.strikes += strikes;
+                n.tosses += o.toss;
+                if (f.b.engaged && met < 0.f) met = t;
+                const bool touches = !br::Harmless(f.b) && br::HDist(f.pos, santa) < reach && std::fabs(f.pos.y - high) < 0.6f;   // next to him: that hurts too
+                n.touch += touches ? dt : 0.f;
+                quiet = strikes || touches || o.toss || o.cue == br::Cue::Crouch || f.b.flying || met < 0.f ? 0.f : quiet + dt;
+                n.longest = std::max(n.longest, quiet);
+                const float d = br::HDist(f.pos, santa), dy = std::fabs(f.pos.y - high);
+                if (met >= 0.f && t > met + 4.f && dy >= 0.6f && d < 3.2f && dy < 2.3f) {   // the sack reaches it, it can't reach him
+                    n.reachIt += dt;
+                    if (hits && t - lastHit > 0.6f) { lastHit = t; br::TakeHit(f.b, r.fierce, santa, active); }
+                }
+                float y = 0.f;
+                if (!f.b.flying) n.ok = n.ok && height(f.pos.x, f.pos.z, y) && std::fabs(f.pos.y - y) < 0.72f;
+                br::Probe(f.b, santa, r, rayB);
+            }
+            n.ok = n.ok && (met >= 0.f || (high > 5.f && style < 2)) && active <= 1;   // 6 m up only Nightmare notices him
+            if (met < 0.f) n.tosses = 99;
+            return n;
+        };
+        int wrong = 0;
+        for (int style : { 0, 1, 2 }) for (bool post : { false, true }) for (float high : { 0.5f, 0.8f, 1.f, 1.3f, 1.6f, 2.4f, 3.2f, 4.5f, 6.f }) for (float at : { 5.2f, 5.5f, 5.9f }) for (bool hits : { false, true }) {
+            const Seen n = watch(post, high, at, style, hits);
+            const bool good = n.ok && n.longest < 7.f && n.reachIt < 5.f && (high < 0.6f || n.strikes + n.tosses + n.leaps >= 4 || n.touch > 8.f);
+            if (good) continue;
+            ++wrong;
+            std::printf("  high ground: style %d %s %.1f m, Santa at %.1f%s: %d warnings, %d strikes, %d throws, %d leaps, quiet %.1f s, in sack range %.1f s%s\n", style, post ? "post" : "ledge", double(high), double(at),
+                        hits ? " hitting" : "", n.warns, n.strikes, n.tosses, n.leaps, double(n.longest), double(n.reachIt), n.ok ? "" : ", NOT ON A FLOOR");
+        }
+        std::printf("  high ground: %d of 324 places are safe for Santa\n", wrong);
+        CHECK(wrong == 0);
+    }
     {   // v24: older files
         const auto file = [](int ai) { return scit::core::ParseConfigToml("[Gameplay]\ncreature_ai = " + std::to_string(ai) + "\n").config; };
         CHECK(file(0).creature_fight == 0 && file(1).creature_fight == 1 && file(1).creature_where == 0 && file(2).creature_fight == 1 && file(2).creature_where == 1);
@@ -2290,6 +2382,37 @@ int TestModesV8() {
 
 // v9 Random chapter: tile masks, the page codec, the occlusion baker on a made-up scene, the mesh reader
 // and the level codec on the game's own files (skipped without the game's paks).
+// v27: the level plans of some chapters, apart from TestRandomV9 because building them takes the longest by far.
+static int TestPlans(std::initializer_list<int> chapters) {
+    namespace sr = scit::random;
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    sr::GameData g;
+    std::string err;
+    if (!g.Open(dir, err)) { std::printf("  (plans: game paks not found, skipped)\n"); return 0; }
+    for (int ch : chapters) {   // every plan there is: no design problem left, the game's present counts
+        const std::string plan = sr::BlueprintOf(ch);
+        if (plan.empty()) continue;
+        levelgen::Chapter built;
+        std::vector<sr::BlueprintReport> reports;
+        std::string e;
+        CHECK(sr::BuildBlueprints([&g](const std::string& p, std::string& o) { return g.Read(p, o); }, plan, built, reports, e));
+        CHECK(reports.size() == 4);
+        for (auto& r : reports) {
+            for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
+            CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
+            CHECK(!sr::IsHard2(ch) || (r.narrow >= 60 && r.nearby >= 50));   // v30: as narrow and as full as the originals
+        }
+    }
+    return 0;
+}
+int TestPlans1() { return TestPlans({ 1, 2, 3 }); }
+int TestPlans2() { return TestPlans({ 4, 5 }); }
+int TestPlans3() { return TestPlans({ 21, 22, 23 }); }
+int TestPlans4() { return TestPlans({ 24, 25 }); }
+
 int TestRandomV9() {
     // Tile sides: one quarter turn takes +z to +x, so local +x faces world -z.
     CHECK(tiles::ToWorld(0x1, 1) == 0x8 && tiles::ToWorld(0x2, 1) == 0x1 && tiles::ToWorld(0x5, 2) == 0x5);
@@ -2383,20 +2506,6 @@ int TestRandomV9() {
         for (int which : { 2, 3 }) {
             c.chapter_levels = which;
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == which);
-        }
-        for (int ch : { 1, 2, 3, 4, 5, 21, 22, 23, 24, 25 }) {   // every plan there is: no design problem left, the game's present counts
-            const std::string plan = sr::BlueprintOf(ch);
-            if (plan.empty()) continue;
-            levelgen::Chapter built;
-            std::vector<sr::BlueprintReport> reports;
-            std::string e;
-            CHECK(sr::BuildBlueprints([&g](const std::string& p, std::string& o) { return g.Read(p, o); }, plan, built, reports, e));
-            CHECK(reports.size() == 4);
-            for (auto& r : reports) {
-                for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
-                CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
-                CHECK(!sr::IsHard2(ch) || (r.narrow >= 60 && r.nearby >= 50));   // v30: as narrow and as full as the originals
-            }
         }
     }
     std::printf("  random: tile masks, DXT1, baker, mesh reader and level codec ok\n");
@@ -3131,33 +3240,58 @@ static int TestRide() {
     return 0;
 }
 
-int main() {
-    if (TestAobAndAslr() != 0) return 1;
-    if (TestConfigAndLeaderboard() != 0) return 1;
-    if (TestFramePacing() != 0) return 1;
-    if (TestHookManagerAndDisasm() != 0) return 1;
-    if (TestPeDetection() != 0) return 1;
-    if (TestControllerAndProjection() != 0) return 1;
-    if (TestMenuFiles() != 0) return 1;
-    if (TestSkinAndConfigV5() != 0) return 1;
-    if (TestGameFont() != 0) return 1;
-    if (TestKeyHold() != 0) return 1;
-    if (TestMenuV17() != 0) return 1;
-    if (TestAdventureV171() != 0) return 1;
-    if (TestLockOn() != 0) return 1;
-    if (TestCameraV192() != 0) return 1;
-    if (TestTeam() != 0) return 1;
-    if (TestExperimental() != 0) return 1;
-    if (TestMoveClips() != 0) return 1;
-    if (TestStylesV7() != 0) return 1;
-    if (TestModesV8() != 0) return 1;
-    if (TestCreatures() != 0) return 1;
-    if (TestRandomV9() != 0) return 1;
-    if (TestHardThemesV12() != 0) return 1;
-    if (TestScoreGuard() != 0) return 1;
-    if (TestRide() != 0) return 1;
-    if (TestMusic() != 0) return 1;
-    if (TestInstaller() != 0) return 1;
+// Without arguments: everything, in this order. With names: those groups only, so ctest can run independent parts side by side
+// (CMakeLists.txt; "--rest a b c" = all but those, so a new group can't be forgotten).
+int main(int argc, char** argv) {
+    struct Group { const char* name; int (*run)(); };
+#define GROUP(f) { #f, &f }
+    static const Group groups[] = {
+        GROUP(TestAobAndAslr),
+        GROUP(TestConfigAndLeaderboard),
+        GROUP(TestFramePacing),
+        GROUP(TestHookManagerAndDisasm),
+        GROUP(TestPeDetection),
+        GROUP(TestControllerAndProjection),
+        GROUP(TestMenuFiles),
+        GROUP(TestSkinAndConfigV5),
+        GROUP(TestGameFont),
+        GROUP(TestKeyHold),
+        GROUP(TestMenuV17),
+        GROUP(TestAdventureV171),
+        GROUP(TestLockOn),
+        GROUP(TestCameraV192),
+        GROUP(TestTeam),
+        GROUP(TestExperimental),
+        GROUP(TestMoveClips),
+        GROUP(TestStylesV7),
+        GROUP(TestModesV8),
+        GROUP(TestCreatures),
+        GROUP(TestRandomV9),
+        GROUP(TestPlans1),
+        GROUP(TestPlans2),
+        GROUP(TestPlans3),
+        GROUP(TestPlans4),
+        GROUP(TestHardThemesV12),
+        GROUP(TestScoreGuard),
+        GROUP(TestRide),
+        GROUP(TestMusic),
+        GROUP(TestInstaller),
+    };
+#undef GROUP
+    const bool rest = argc > 1 && std::strcmp(argv[1], "--rest") == 0;
+    for (int a = rest ? 2 : 1; a < argc; ++a) {
+        bool known = false;
+        for (const Group& g : groups) known = known || std::strcmp(g.name, argv[a]) == 0;
+        if (!known) { std::printf("No such test group: %s\n", argv[a]); return 1; }
+    }
+    for (const Group& g : groups) {
+        bool named = false;
+        for (int a = rest ? 2 : 1; a < argc; ++a) named = named || std::strcmp(g.name, argv[a]) == 0;
+        if (argc > 1 && named == rest) continue;
+        const ULONGLONG from = GetTickCount64();
+        if (g.run() != 0) return 1;
+        std::printf("[%s: %.1f s]\n", g.name, double(GetTickCount64() - from) / 1000.0);
+    }
     std::printf("All %d native checks passed.\n", g_test_count);
     return 0;
 }

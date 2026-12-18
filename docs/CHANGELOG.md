@@ -2,6 +2,13 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **High ground is a breather, not a safe place** (v49), wherever creatures fight:
+  - On ledges of 0.7 to 1.5 m a creature stood below Santa, warned, couldn't step up and rested, over and over. Now it only warns when its
+    strike has a way to him, and leaps up otherwise. Next to an edge it shortens its lunge instead of giving it up.
+  - They look for a landing place to the sides too, and leap higher with the difficulty: 2.5 m on Normal, 3.5 on Hard, 4.5 on Brutal.
+  - Where there is no place to land they step out of the sack's reach and throw snowballs, also after a hit from above.
+  - In Adventure on Normal, a snowball pushes Santa off after 6 s up there. On Hard and Brutal every hit could already do that.
+  - The second jump on the same head without landing in between counts one hit instead of two. A jump no longer counts as high ground.
 - **Mod Options reworked** (v48). *Play style* is a list to choose from, like the levels: Original, Original + new look, Original + 3D,
   Recommended, Adventure, Time Attack, Nightmare and *My settings*. One press sets everything about how the game plays: goal, creatures, moves,
   helpers and camera. A summary shows what is on. Sound, screen and controls stay as they are.

@@ -131,6 +131,7 @@ double g_scanWait = 0.0;
 bool g_wasDead = false;
 V g_santa, g_santaVel;
 brain::Rules g_rules;
+brain::Perch g_perch;             // v49
 
 Slot* Find(const uint8_t* elem) {
     for (Slot& s : g_slots) if (s.elem == elem) return &s;
@@ -181,6 +182,7 @@ void Write(Slot& s, const brain::Out& o) {
         break;
     }
     case brain::Cue::Crouch:   // v26
+        ++g_perch.leaps;
         game::SpawnPresentSparkle(head, 1);
         audio::music::ArmPitch(1.25f);
         game::PlaySound("Goblin_Idle", &head, 1.0f);
@@ -205,6 +207,7 @@ void Write(Slot& s, const brain::Out& o) {
     case brain::Cue::Home: Log("%u back on its path", s.id); break;
     default: break;
     }
+    if (o.toss) ++g_perch.throws;
     if (o.toss) {   // v26: the game's own snowball, aimed at where he is now, in Nightmare at where he will be
         const V dir = brain::HDir(s.b.pos, g_santa);
         const game::Vec3 from{ s.b.pos.x + dir.x * 0.5f, s.b.pos.y + 1.1f, s.b.pos.z + dir.z * 0.5f }, to = [&] {
@@ -224,7 +227,7 @@ void Drop(size_t i) {
     g_slots[i] = g_slots.back();
     g_slots.pop_back();
 }
-void Clear() { g_slots.clear(); g_active = 0; g_scanWait = 0.0; }
+void Clear() { g_perch = {}; g_slots.clear(); g_active = 0; g_scanWait = 0.0; }
 SafeStart g_safe;   // v40
 bool FrontView(const game::Vec3& me) {
     auto* w = static_cast<uint8_t*>(game::World());
@@ -303,13 +306,14 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_rules.toss = (set.reach & 2) != 0 && game::CanThrowSnowball();
     g_rules.attackers = set.attackers;
     g_rules.pace = brain::PaceOf(set.quick);
+    brain::Climb(g_rules, set.quick);   // v49
     if (set.nightmare) brain::Hunt(g_rules, game::MoveSpeed());
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
     game::Vec3 me{};
     float death = -1.f;
     if (!pl || !game::GetPos(me)) return;
-    {   // v39: which way he runs (the snowballs lead), and in the hunt a jump is not high ground
+    {   // v39: which way he runs (the snowballs lead), and a jump is not high ground (v49: nowhere, it was in the hunt only)
         static V was{};
         static float groundY = 0.f;
         float air = 0.f;
@@ -321,10 +325,10 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             else g_santaVel = {};
         }
         was = { me.x, me.y, me.z };
-        g_santa = { me.x, set.nightmare ? groundY : me.y, me.z };
+        g_santa = { me.x, groundY, me.z };
     }
     const bool dead = game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f;
-    if (dead && !g_wasDead) AllHome();
+    if (dead && !g_wasDead) { AllHome(); g_perch = {}; }
     if (!dead && g_wasDead) Shelter();   // v40: back at the checkpoint
     g_wasDead = dead;
     if (dead || paused || dtReal <= 0.0) return;
@@ -340,6 +344,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     }
     g_scanWait -= dt;
     if (g_rules.on && g_scanWait <= 0.0) { g_scanWait = 0.4; Scan(); }
+    bool outOfReach = false, struckAt = false;   // v49
     for (size_t i = 0; i < g_slots.size();) {
         Slot& s = g_slots[i];
         game::Element e{};
@@ -355,10 +360,17 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         brain::Out o = brain::Tick(s.b, g_rules, g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
         if (!follows) { o = brain::Home(s.b, g_active); s.b.noFloor = true; }
         Write(s, o);
+        outOfReach = outOfReach || brain::OutOfReach(s.b, g_santa);
+        struckAt = struckAt || s.b.st == brain::St::Lunge || s.b.st == brain::St::Charge;
         if (!s.b.engaged && (!g_rules.on || brain::HDist(pos, g_santa) > 30.f)) { Drop(i); continue; }
         ++i;
     }
+    const brain::Perch was = g_perch;
+    g_perch.Tick(outOfReach, struckAt, dt);
+    if (was.t >= 2.f && g_perch.t == 0.f) Log("he stood out of reach for %.1f s at y %.1f: %d throws, %d leaps", double(was.t), double(g_santa.y), was.throws, was.leaps);
 }
+
+bool Perched() { return g_rules.on && g_perch.On(); }
 
 void Shelter() {
     game::Vec3 me{};

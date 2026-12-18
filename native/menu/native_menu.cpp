@@ -592,7 +592,7 @@ std::vector<Page> BuildPages() {
                                L"How fast creatures are, in every mode. Not in online co-op."));
         Row quick = HelpEach(Choice(L"Reactions", { L"Normal", L"Quick", L"Very quick" }, [&c] { return c.creature_quick; }, [&c](int i) { c.creature_quick = i; }),
                              [&c] { return c.creature_quick; },
-                             { L"They warn before every strike and rest after it.", L"Shorter warnings and shorter rests.", L"Hardly a warning, hardly a rest." });
+                             { L"They warn before every strike, rest after it and leap up to 2.5 m high.", L"Shorter warnings and rests, and they leap up to 3.5 m high.", L"Hardly a warning, hardly a rest, and they leap up to 4.5 m high." });
         pg.rows.push_back(Needs(quick, fights, why));
         static const std::vector<int> count = { 1, 2, 0 };
         Row many = Help(Choice(L"Attackers at once", { L"One", L"Two", L"All" }, [&c] { return IndexOf(count, c.creature_attackers); },

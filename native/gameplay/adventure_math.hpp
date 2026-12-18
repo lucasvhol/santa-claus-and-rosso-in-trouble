@@ -94,6 +94,9 @@ inline Knock KnockOf(int setting, bool charge) {
     return k;
 }
 
+// v49: what jumping on a creature counts. again = the same one, without landing in between.
+inline int HeadDamage(bool pound, bool again, bool nightmare) { return (pound ? 3 : 2) - (again || nightmare ? 1 : 0); }
+
 struct Hearts {
     int now = kStartHearts, max = kStartHearts, pieces = 0;
     // A hit: true = survived (a heart less). On the last heart false: the game's own death happens.

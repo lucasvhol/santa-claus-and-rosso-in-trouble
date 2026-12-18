@@ -196,7 +196,12 @@ add_executable(scit_native_tests
     tests/native_tests/test_main.cpp
 )
 target_link_libraries(scit_native_tests PRIVATE scit_core scit_setup_core)
-add_test(NAME scit_native_tests COMMAND scit_native_tests)
+# v49: in parts, so `ctest -j 6` runs them side by side; the program without arguments runs everything.
+set(SCIT_SLOW_TESTS TestPlans1 TestPlans2 TestPlans3 TestPlans4 TestRandomV9)
+add_test(NAME scit_native_tests COMMAND scit_native_tests --rest ${SCIT_SLOW_TESTS})
+foreach(part ${SCIT_SLOW_TESTS})
+    add_test(NAME scit_native_${part} COMMAND scit_native_tests ${part})
+endforeach()
 # v13: the co-op rules and the two-player network simulator, run as 32-bit like the proxy.
 add_test(NAME rust_coop COMMAND ${CARGO} test -p scit-coop -p scit-coop-sim --target ${SCIT_RUST_TARGET}
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
