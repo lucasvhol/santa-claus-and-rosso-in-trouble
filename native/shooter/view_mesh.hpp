@@ -47,6 +47,11 @@ struct Model {
     float clip[3] = { 0.f, -0.060f, 0.080f };         // v64: where his left hand works when it is loaded
     float left[3] = { 0.f, 0.f, 0.f };                // ... and where that hand is otherwise (set with his arm)
     bool hasLeft = false;
+    // v65: his arms are built every frame from his shoulders to the gloves on the weapon (view_mesh_arms.inc). For each
+    // hand (0 right, 1 left): the piece its glove rides on (-1: no such hand), where the glove ends and the sleeve
+    // begins, the way the hand points back along its arm, and how thick it is there.
+    int armPart[2] = { -1, -1 };
+    float wrist[2][3] = {}, armBack[2][3] = {}, wristR[2] = {};
     float fist[3] = { -0.041f, -0.056f, -0.010f };    // v64: his right fist on it, and the way his forearm goes from there
     float fore[3] = { 0.4495f, -0.4196f, -0.7892f };
     float slim[2] = { 0.74f, 1.10f };                 // v64: across and up, and along: what it is scaled by once built (v63's slimming)
@@ -91,6 +96,7 @@ float InspectTime(math::Gun g);   // v64: s
 struct Look {
     bool centre = false;      // the weapon in the middle of the picture instead of the right
     float bobScale = 1.f;
+    int noArms = 0;           // v65, for the picture tool: 1 the weapon alone, 2 with the gloves but no sleeves
 };
 // Where the weapon as a whole is, and where each moving part is within it.
 M34 Rig(math::Gun g, const Anim& a, const Look& look);

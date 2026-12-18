@@ -52,7 +52,9 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
             if (x == 0 || y == 0) { o[0] = o[1] = o[2] = 40; }
         }
     vm::Drawn d;
-    vm::Build(gun, a, look, d);
+    vm::Look lk = look;
+    if (const char* e = std::getenv("SCIT_NOARMS")) lk.noArms = std::atoi(e) == 2 ? 2 : 1;
+    vm::Build(gun, a, lk, d);
     if (g_orbit) {   // for looking at a weapon from elsewhere: turned about its own middle and set in front of the eye
         float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
         for (const auto& b : d.batches)
@@ -99,7 +101,7 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     static const bool noArms = std::getenv("SCIT_NOARMS") != nullptr;   // v64: the weapon alone, for a sheet of them
     for (size_t t = 0; t + 2 < d.ix.size(); t += 3) {
         const bool glow = t >= d.glowFrom;
-        if (noArms && !glow && (matOf[t / 3] == scit::shooter::paint::kSanta || matOf[t / 3] == scit::shooter::paint::kGlove)) continue;
+        (void)noArms;
         const uint16_t ia = d.ix[t], ib = d.ix[t + 1], ic = d.ix[t + 2];
         if (sz[ia] < vm::kNear || sz[ib] < vm::kNear || sz[ic] < vm::kNear) continue;
         const float area = (sx[ib] - sx[ia]) * (sy[ic] - sy[ia]) - (sy[ib] - sy[ia]) * (sx[ic] - sx[ia]);
@@ -280,6 +282,20 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 6; ++i) a[i] = vm::Anim{};
         a[0].hurt = 1.f; a[1].hurt = 0.5f; a[2].dry = 0.03f;
         for (int i = 3; i < 6; ++i) { a[i].shot = 0.20f; a[i].shots = unsigned(i - 3); a[i].struck = true; }
+    }
+    if (argc > 4 && !strcmp(argv[3], "strip")) {          // v65: one action in six steps: slash, back, stab, inspect, draw, reload, shot
+        const char* w = argv[4];
+        for (int i = 0; i < 6; ++i) {
+            a[i] = vm::Anim{};
+            const float k = (float(i) + 0.5f) / 6.f;
+            if (!strcmp(w, "slash")) a[i].shot = 0.42f * k;
+            else if (!strcmp(w, "back")) { a[i].shot = 0.42f * k; a[i].shots = 1; }
+            else if (!strcmp(w, "stab")) { a[i].shot = 0.78f * k; a[i].stab = true; }
+            else if (!strcmp(w, "inspect")) a[i].inspect = k;
+            else if (!strcmp(w, "draw")) a[i].raise = k;
+            else if (!strcmp(w, "reload")) a[i].reload = k;
+            else a[i].shot = 0.30f * k;
+        }
     }
     if (argc > 3 && !strcmp(argv[3], "reload")) {         // v62: the clip being changed, in six steps
         const float r[6] = { 0.10f, 0.25f, 0.36f, 0.55f, 0.66f, 0.86f };
