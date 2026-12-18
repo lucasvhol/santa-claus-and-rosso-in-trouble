@@ -54,13 +54,14 @@ struct MenuFilesResult {
 };
 
 // Pure data transform (unit-tested): original ctx + cui in, edited copies out.
-MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out);
+// edition (v64, core::ModConfig): 1 has no Blizzard button in the main menu.
+MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out, int edition = 0);
 
 // Reads one file out of a PKBE archive without loading the whole archive.
 bool PakReadFile(const std::wstring& pak, const std::string& name, std::string& out);
 
 // Startup: (re)writes bin_win32\ui\interface.cui + main.ctx under game_dir when they differ from what
 // the current pak + this mod version would produce. Returns true if the loose files are in place.
-MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir);
+MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir, int edition = 0);
 
 } // namespace scit::menu

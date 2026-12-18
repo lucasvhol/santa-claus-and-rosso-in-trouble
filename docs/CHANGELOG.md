@@ -24,6 +24,28 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v64: Blizzard: fair creatures, white gloves, a knife, smooth handling, its own install choice
+
+- **Fair hits.** A creature that is after you but has had no line of sight for a moment can't hurt you by touch: nothing reaches through
+  a wall or a house any more. Ravens check the way before they dive and climb back up when something comes between.
+- **No "ahead" messages.** The weapon lying on the route with its beam and its turn is the sign; the text and the gold marker are gone.
+- **Santa's gloves** are white knit with ribs and a cuff, cut from his own model; the left hand holds the fore-end of every long weapon and
+  the shotgun's hand no longer bends the wrong way.
+- **Smooth handling.** Weapons come up in one eased move with a slight overshoot and are made ready as they come (slide, bolt, pump, drum).
+  The sway is a spring instead of a step. In a reload the left hand goes to the clip, takes it out and brings the new one.
+- **Inspect**: F or Y on the pad turns the weapon in the hand to look at it. Shooting, reloading, switching or aiming ends it.
+- **The Candy Knife** takes the Sack's place: a clip-point blade with a saw back and a candy-striped grip. It spins into the hand when
+  drawn, slashes with the left button and stabs with the right button or the left trigger (slower, two and a half times the damage).
+- **A second look for the weapons** (not in the game yet, pictures only): pistol, SMG, rifle, shotgun and sniper on slim real outlines in
+  the game's own colours, the launcher and the star cannon stouter, in arena style.
+- **Install choice.** The installer asks what to install: the platform mod and Blizzard, the platform mod alone, or Blizzard alone.
+  Blizzard alone is the original game with the fixes plus the *Blizzard* button: no new moves, levels, modes or co-op, *New Game* opens the
+  game's own chapters, and *Mod Options* has only Blizzard, Screen and Sound. The platform mod alone has no Blizzard button or page.
+  It is one setting (`edition` in `scit-enhanced.toml`: 0, 1, 2), so running the installer again changes it; the platform mod's settings
+  wait in `scit-enhanced.platform.toml` while Blizzard is alone and come back with it. Quiet: `--edition both|platform|blizzard`.
+- Developer: `scit_shooter_view <out.bmp> <weapon> inspect|knife|big <pose> [yaw pitch dist]`; `SCIT_LOOK=1` draws the second look,
+  `SCIT_NOARMS=1` leaves the arms out.
+
 ### v63: Blizzard: weapons you can find, arms, slimmer weapons, a cleaner HUD
 
 - **Fixed: nothing after the first level.** The mode only noticed a new level when the game's level object changed, and the game keeps

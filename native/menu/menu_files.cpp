@@ -396,7 +396,7 @@ bool PatchLevelSelect(std::string& cui) {
 
 } // namespace
 
-MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out) {
+MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out, int edition) {
     MenuFilesResult r;
     if (cui_in.find(std::string("\x0A\0\0\0ModOptions", 14)) != std::string::npos) {
         r.note = "interface.cui already has a ModOptions entry (patched pak?)";
@@ -420,7 +420,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     const uint16_t pauseY = uint16_t(y(help) + 2 * 62);
     std::string mainBtn = CloneButton(cui, credits, "ModOptions", uint16_t(y(credits) + 64), r.string_id, kCmdModOptionsMain);
     uint32_t mainAdded = 1;
-    {   // v54: one more row, for the shooter mode, right under New Game. Eight buttons 56 apart take the place of seven 64 apart.
+    if (edition != 1) {   // v54: one more row, for the shooter mode, right under New Game. Eight buttons 56 apart take the place of seven 64 apart.
         Button start, boards, options, mainHelp, mainQuit;
         const bool all = FindButton(cui, mainW, "NewGame", start) && FindButton(cui, mainW, "Leaderboards", boards) &&
                          FindButton(cui, mainW, "Options", options) && FindButton(cui, mainW, "Help", mainHelp) &&
@@ -468,7 +468,8 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     snprintf(buf, sizeof buf, "menu entry + native window added (string id %u)", r.string_id);
     r.note = buf;
     r.note += r.chapters ? "; chapter and level windows ready" : "; new chapters off: " + chapterNote;
-    r.note += r.mode_button ? "; Blizzard in the main menu" : "; no Blizzard button: the main menu's layout differs";
+    r.note += r.mode_button ? "; Blizzard in the main menu" : edition == 1 ? "; no Blizzard button: the platform mod alone is installed"
+                                                                           : "; no Blizzard button: the main menu's layout differs";
     return r;
 }
 
@@ -526,7 +527,7 @@ bool PakReadFile(const std::wstring& pak, const std::string& name, std::string& 
     return ok;
 }
 
-MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir) {
+MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir, int edition) {
     auto& log = diagnostics::Logger::Instance();
     MenuFilesResult r;
     const std::wstring pak = game_dir + L"\\data_win32.pak";
@@ -539,7 +540,7 @@ MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir) {
         return r;
     }
     std::string ctxOut, cuiOut;
-    r = BuildMenuFiles(ctxIn, cuiIn, ctxOut, cuiOut);
+    r = BuildMenuFiles(ctxIn, cuiIn, ctxOut, cuiOut, edition);
     if (!r.ok) {
         // Don't leave stale copies from an older pak behind: the game would show outdated menus.
         DeleteFileW(cuiPath.c_str());

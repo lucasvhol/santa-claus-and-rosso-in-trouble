@@ -433,6 +433,14 @@ int TestMenuFiles() {
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
+    {   // v64: the platform mod alone has no Blizzard button; Blizzard alone has the same main menu as both.
+        const std::string button = std::string("\x08\0\0\0Blizzard", 12);
+        std::string c1, u1, c3, u3;
+        const auto alone = scit::menu::BuildMenuFiles(ctx, cui, c1, u1, 1);
+        CHECK(alone.ok && alone.native_window && !alone.mode_button && u1.find(button) == std::string::npos && r.mode_button && cuiOut.find(button) != std::string::npos);
+        CHECK(u1.find(std::string("\x0A\0\0\0ModOptions", 14)) != std::string::npos);
+        CHECK(scit::menu::BuildMenuFiles(ctx, cui, c3, u3, 2).mode_button && u3 == cuiOut && c3 == ctxOut);
+    }
     return 0;
 }
 
@@ -3195,6 +3203,39 @@ static int TestInstaller() {
         CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 21 && l.chaptersReady == 0);
         CHECK(FolderNow(dir).size() == vanilla.size() + 4);   // two programs, the settings, the list
         CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
+    }
+
+    {   // v64: what to install is a setting. Blizzard alone plays the original game; the platform mod's settings wait beside and come back.
+        const auto load = [&] { return scit::core::LoadConfigFile((dir / L"scit-enhanced.toml").wstring()).config; };
+        st::InstallOptions o;
+        o.edition = 2;
+        o.preset = "Recommended";   // not asked for with Blizzard alone
+        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 2 && load().preset == "Classic" && !load().gameplay_enabled);
+        CHECK(st::Inspect(dir).edition == 2 && !st::PlatformSettingsKept(dir));
+        o.edition = 1;
+        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 1 && load().preset == "Recommended" && load().gameplay_enabled);
+        auto mine = load();
+        mine.santa_speed = 1.5f;
+        mine.blizzard_level = 2;
+        CHECK(scit::core::SaveConfigFileAtomic((dir / L"scit-enhanced.toml").wstring(), mine));
+        o.edition = 2;
+        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 2 && load().preset == "Classic" && load().santa_speed == 1.f && load().blizzard_level == 2);
+        CHECK(st::PlatformSettingsKept(dir) && FolderNow(dir).size() == vanilla.size() + 5);
+        CHECK(st::Install(dir, files(dll2), o, err) && load().edition == 2 && st::PlatformSettingsKept(dir));   // again: nothing changes
+        o.edition = 0;
+        o.preset = "Classic";       // not used: their own settings are there
+        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 0 && load().santa_speed == 1.5f);
+        CHECK(!st::PlatformSettingsKept(dir) && FolderNow(dir).size() == vanilla.size() + 4);
+        o.edition = 2;
+        CHECK(st::Install(dir, files(dll), o, err) && st::PlatformSettingsKept(dir));
+        CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
+        // The settings file itself: the choice is kept.
+        scit::core::ModConfig c;
+        c.edition = 2;
+        CHECK(scit::core::BlizzardOnly(c) && scit::core::HasBlizzard(c));
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.edition == 2);
+        c.edition = 1;
+        CHECK(!scit::core::BlizzardOnly(c) && !scit::core::HasBlizzard(c) && scit::core::HasBlizzard(scit::core::ModConfig{}));
     }
 
     // What the mod writes while playing goes too; settings, records, ghosts and own music stay unless asked.

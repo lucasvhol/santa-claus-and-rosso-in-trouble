@@ -20,6 +20,7 @@ constexpr wchar_t kExe[] = L"SantaClausInTrouble.exe";
 constexpr wchar_t kProxy[] = L"d3d9.dll";
 constexpr wchar_t kAside[] = L"d3d9.dll.before-scit";   // another mod's, put back when uninstalling
 constexpr wchar_t kSettings[] = L"scit-enhanced.toml";
+constexpr wchar_t kPlatformSettings[] = L"scit-enhanced.platform.toml";   // v64: the platform mod's, while Blizzard alone is installed
 constexpr wchar_t kManifest[] = L"scit-enhanced-manifest.txt";
 constexpr wchar_t kNew[] = L".scit-new", kOld[] = L".scit-old";
 
@@ -119,7 +120,7 @@ std::vector<fs::path> OwnFiles(const fs::path& dir, bool mine) {
     for (fs::directory_iterator it(dir / bin / L"textures", ec), end; !ec && it != end; it.increment(ec))
         if (Matches(it->path().filename().wstring(), L"lmaps_60", { L".dds" })) out.push_back(it->path());
     if (mine)
-        for (const wchar_t* n : { kSettings, L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-blizzard.ini", L"scit-ghosts" }) add(n);
+        for (const wchar_t* n : { kSettings, kPlatformSettings, L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-blizzard.ini", L"scit-ghosts" }) add(n);
     ec.clear();
     if (mine)   // the second player's own save and options, when co-op was played with two copies on one PC
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
@@ -205,6 +206,7 @@ std::string FileProductVersion(const fs::path& file) {
     return s;
 }
 
+bool PlatformSettingsKept(const fs::path& dir) { return Exists(dir / kPlatformSettings); }
 Look Inspect(const fs::path& dir) {
     Look l;
     l.game = Exists(dir / kExe);
@@ -215,6 +217,7 @@ Look Inspect(const fs::path& dir) {
     if (l.proxy == Proxy::Ours) l.version = FileProductVersion(dir / kProxy);
     l.leftovers = l.proxy != Proxy::Ours && !OwnFiles(dir, false).empty();
     l.settings = Exists(dir / kSettings);
+    if (l.settings) l.edition = core::LoadConfigFile((dir / kSettings).wstring()).config.edition;
     l.running = !RunningFrom(dir, kExe).empty();
     const fs::path probe = dir / L"scit-setup-test.tmp";
     HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
@@ -268,20 +271,46 @@ bool Install(const fs::path& dir, const std::vector<File>& files, const InstallO
     }
     // 3. Settings, only if there are none, and the list of what is installed.
     const bool fresh = !Exists(dir / kSettings);
+    const int edition = std::clamp(o.edition, 0, 2);
+    std::error_code ec;
+    bool kept = false, tookBack = false;   // what was done to the settings, to undo it if the last step fails
     if (fresh) {
         core::ModConfig c;
-        core::presets::Apply(c, std::max(0, core::presets::Find(o.preset)));
+        core::presets::Apply(c, edition == 2 ? 0 : std::max(0, core::presets::Find(o.preset)));
         core::presets::NormalizeMasters(c);   // else the moves stay off until Mod Options was opened once
+        c.edition = edition;
         if (!core::SaveConfigFileAtomic((dir / kSettings).wstring(), c)) { error = L"Couldn't write the settings file."; back(); return false; }
+    } else if (core::ModConfig c = core::LoadConfigFile((dir / kSettings).wstring()).config; c.edition != edition) {
+        // v64: another choice than last time. The player's settings stay theirs: the platform mod's wait beside while Blizzard is alone.
+        fs::copy_file(dir / kSettings, dir / (std::wstring(kSettings) + kOld), fs::copy_options::overwrite_existing, ec);
+        kept = !ec;
+        if (edition == 2) {
+            if (c.edition != 2) fs::copy_file(dir / kSettings, dir / kPlatformSettings, fs::copy_options::overwrite_existing, ec);
+            core::presets::Apply(c, 0);
+            core::presets::NormalizeMasters(c);
+        } else if (c.edition == 2) {
+            if (Exists(dir / kPlatformSettings)) { c = core::LoadConfigFile((dir / kPlatformSettings).wstring()).config; tookBack = true; }
+            else { core::presets::Apply(c, std::max(0, core::presets::Find(o.preset))); core::presets::NormalizeMasters(c); }
+        }
+        c.edition = edition;
+        if (!kept || !core::SaveConfigFileAtomic((dir / kSettings).wstring(), c)) {
+            if (kept) fs::rename(dir / (std::wstring(kSettings) + kOld), dir / kSettings, ec);
+            error = L"Couldn't write the settings file.";
+            back();
+            return false;
+        }
     }
     std::string list = "SCIT HD Enhanced " SCIT_ENHANCED_VERSION "\r\n";
     for (const File& f : files) for (wchar_t ch : f.name + L"\r\n") list += char(ch);
     if (!WriteFileWhole(dir / kManifest, list.data(), list.size(), error)) {
         if (fresh) DeleteFileW((dir / kSettings).c_str());
+        if (kept) fs::rename(dir / (std::wstring(kSettings) + kOld), dir / kSettings, ec);
         back();
         return false;
     }
     for (const File& f : files) DeleteFileW((dir / (f.name + kOld)).c_str());
+    DeleteFileW((dir / (std::wstring(kSettings) + kOld)).c_str());
+    if (tookBack) DeleteFileW((dir / kPlatformSettings).c_str());
     DeleteFileW((dir / L"scit-random.exe").c_str());   // the builder's name in v9
     return true;
 }

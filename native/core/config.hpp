@@ -131,6 +131,9 @@ struct ModConfig {
     // Game mode (Quick setup): 0 Original Game, 1 Creature Hunt, 2 Full Hunt, 3 Time Attack,
     // 4 Adventure (v17.1).
     int game_mode = 0;
+    // v64: what was chosen in the installer. 0 the platform mod and Blizzard, 1 the platform mod alone, 2 Blizzard alone: the
+    // original game with the fixes, and none of the platform mod's changes or menus.
+    int edition = 0;
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
@@ -208,6 +211,8 @@ inline ActiveMoves ResolveMoves(const ModConfig& c) {
 // v17.1 Adventure and v38 Nightmare: hearts, lock-on, pieces, creatures that fight.
 inline bool AdventureLike(int mode) { return mode == 4 || mode == 5; }
 inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
+inline bool BlizzardOnly(const ModConfig& c) { return c.edition == 2; }
+inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
 // v38: what holds for the creatures right now: the settings, or Nightmare's own, or (playing together) the original game's.
 struct CreatureSet {
     bool fights = false, fierce = false, nightmare = false;

@@ -485,7 +485,7 @@ std::vector<Page> BuildPages() {
 
     // -- v57 Blizzard, the first-person mode: its own few settings; no play style touches them --
     {
-        Page pg{ L"Blizzard", {} };
+        Page pg{ L"Blizzard", {} };   // (v64: its rows are also the first page of a Blizzard-only install, see below)
         pg.rows.push_back(HelpEach(Choice(L"Creatures", { L"Easy", L"Normal", L"Hard" }, [&c] { return c.blizzard_level; }, [&c](int i) { c.blizzard_level = i; }),
                                    [&c] { return c.blizzard_level; },
                                    { L"Blizzard only. Two attack at a time, they warn longer and their hits cost less.", L"Blizzard only. All of them come at once, charge, leap and throw.",
@@ -933,6 +933,33 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
+    // v64: what was installed decides what is here (core::ModConfig::edition).
+    const auto page = [&p](const wchar_t* name) -> Page* { for (Page& g : p) if (wcscmp(g.name, name) == 0) return &g; return nullptr; };
+    const auto hide = [](Row& r) { r.visible = [] { return false; }; };
+    if (!core::HasBlizzard(c)) { if (Page* b = page(L"Blizzard")) for (Row& r : b->rows) hide(r); }
+    if (core::BlizzardOnly(c)) {
+        // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
+        Page* first = page(L"Mod Options");
+        Page* bliz = page(L"Blizzard");
+        if (first && bliz && bliz->rows.size() >= 2) {
+            first->rows.clear();
+            first->rows.push_back(bliz->rows.front());   // Creatures
+            first->rows.push_back(bliz->rows.back());    // View
+            const auto press = [first](const wchar_t* label, int group, const wchar_t* text) {
+                Row r{ label, [] { return std::wstring(); }, [](int) {} };
+                r.open = [group] { OpenGroup(group); };
+                r.button = true;
+                first->rows.push_back(Help(std::move(r), text));
+            };
+            press(L"Blizzard", 0, L"Everything about the first-person mode: creatures, the weapon in the picture, hops, reloads and the view.");
+            press(L"Screen", 5, L"Window, frame rate and the FPS counter.");
+            press(L"Sound", 6, L"The soundtrack and the volumes.");
+        }
+        if (Page* g = page(L"Game mode")) for (Row& r : g->rows) hide(r);
+        if (Page* o = page(L"On-screen info"))
+            for (Row& r : o->rows)
+                if (r.label != L"Mod info position" && r.label != L"FPS counter" && r.label != L"Frame time graph") hide(r);
+    }
     return p;
 }
 std::vector<Page>& Pages() { static std::vector<Page> p = BuildPages(); return p; }
@@ -944,7 +971,8 @@ std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now()
 std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
-            { L"Game mode", L"What to do in a level. The play styles bring their own.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)); }, {} },
+            core::BlizzardOnly(Cfg()) ? Category{ L"Blizzard", L"The first-person mode's own settings.", {}, {} } :
+            Category{ L"Game mode", L"What to do in a level. The play styles bring their own.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)); }, {} },
             { L"Santa", L"His look and his moves, in every game mode.", [] { return SantaNow(Cfg()); }, {} },
             { L"Creatures", L"How they act and how strong they are, one by one.", [] { return CreaturesNow(Cfg()); }, {} },
             { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
@@ -1809,6 +1837,7 @@ void GoBack() {
         else ShowFirst(L"Make it my own");
     } else if (g_cat == kCoopGroup) ShowFirst(L"Co-op");
     else if (g_cat == kSummaryGroup) ShowFirst(L"Play style");
+    else if (core::BlizzardOnly(Cfg())) ShowFirst(Categories()[size_t(g_cat)].name);   // v64: it has no list, its first page has the buttons
     else ShowHub(g_cat);
     PlayMenuSound(0);
 }
@@ -1851,7 +1880,7 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
     // v41: Start Game asks which levels first, and the chapters' Cancel comes back to that.
     if (cmd == kCmdNewGame) {
         g_fromSets = false;
-        if (g_available && g_realNewGameCmd && ChapterWindow() && gameplay::random_chapter::HaveChapters() && Open(false, true)) return true;
+        if (!core::BlizzardOnly(Cfg()) && g_available && g_realNewGameCmd && ChapterWindow() && gameplay::random_chapter::HaveChapters() && Open(false, true)) return true;
         Cfg().chapter_levels = 0;   // nothing to choose from: the original levels, as ever
         DressChapters(true, true);
     }
@@ -1868,13 +1897,14 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
 // index the game uses.
 void AddButtonToFocusOrder() {
     struct Site { uint32_t pushNames, pushCount, names; uint8_t count; const char* what; std::vector<const char*> own; };
-    static const std::vector<Site> sites = {
+    static std::vector<Site> sites = {
         { 0x4255F, 0x42564, 0x38C6D0, 7, "main", { "ModOptions", "Blizzard" } },             // window ctor of template 1 (MainMenu)
         { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause", { "ModOptions" } },            // template 2 (IngameMenu)
         { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", { "FrameClassic" } },       // template 4 (NewGame), v41
         { 0x2ADDA, 0x2ADDF, 0x38C3D4, 11, "level", { "LevelInfo0", "LevelInfo1", "LevelInfo2", "LevelInfo3" } },   // template 20, v31
     };
     static const char* lists[4][16];
+    if (!core::HasBlizzard(Cfg()) && sites[0].own.size() == 2) sites[0].own.pop_back();   // v64: no such button
     for (size_t i = 0; i < sites.size(); ++i) {
         const Site& s = sites[i];
         uint8_t* pn = game::Rva<uint8_t>(s.pushNames);

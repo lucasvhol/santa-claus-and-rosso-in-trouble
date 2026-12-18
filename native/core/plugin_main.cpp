@@ -58,6 +58,17 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     const auto logLevel = diagnostics::ParseLogLevel(config_.log_level);
     diagnostics::Logger::Instance().Init(base_dir_ + (instance::Index() ? L"\\scit-enhanced.2.log" : L"\\scit-enhanced.log"), logLevel,
                                          config_.max_log_bytes);
+    if (BlizzardOnly(config_)) {   // v64: the platform game is the original one here, with the fixes and nothing else
+        const auto music = config_.music_source;
+        presets::Apply(config_, 0);
+        config_.music_source = music;
+        config_.game_mode = 0;
+        config_.chapter_levels = 0;
+        config_.chapter_tone = false;
+        config_.practice_mode = config_.present_tracker = config_.quick_restart_enabled = config_.ranks = false;
+        presets::NormalizeMasters(config_);
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "core", "Blizzard only: the platform game plays as the original");
+    }
     auto& log = diagnostics::Logger::Instance();
 
     log.Log(diagnostics::LogLevel::Info, "core", "SCIT HD Enhanced %s initializing", SCIT_ENHANCED_VERSION);
@@ -111,7 +122,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
                 if (slash != std::wstring::npos) gameDir = e.substr(0, slash);
             }
         }
-        const auto menuFiles = menu::EnsureMenuFiles(gameDir);
+        const auto menuFiles = menu::EnsureMenuFiles(gameDir, config_.edition);
         menu::Install(menuFiles.ok && menuFiles.native_window);
         gameplay::GameplayQol::Instance().InstallHooks();
         gameplay::CameraControl::Instance().InstallHook();

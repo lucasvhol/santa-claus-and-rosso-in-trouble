@@ -225,6 +225,7 @@ void LaunchHard(double now) {
 }
 
 void Launch(double now) {
+    if (core::BlizzardOnly(core::PluginMain::Instance().GetConfig())) return;   // v64: it has no extra chapters
     if (!Exists(Builder())) {
         if (!g_noBuilder) Log("scit-levels.exe is missing next to the game: Hard chapters can't be built");
         g_noBuilder = true;

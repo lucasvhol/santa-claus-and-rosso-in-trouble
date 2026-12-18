@@ -18,7 +18,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr wchar_t kTitle[] = L"SCIT HD Enhanced Setup";
-enum Id { kDir = 100, kBrowse, kState, kClassic, kLooks, kRecommended, kKeep, kChapters, kInstall, kUninstall, kMusic, kClose, kBar, kNote };
+enum Id { kDir = 100, kBrowse, kState, kClassic, kLooks, kRecommended, kKeep, kChapters, kInstall, kUninstall, kMusic, kClose, kBar, kNote,
+          kBoth, kPlatform, kBlizzard };   // v64: what to install
 constexpr UINT kMsgProgress = WM_APP + 1, kMsgDone = WM_APP + 2;
 
 HWND g_wnd = nullptr;
@@ -34,6 +35,8 @@ std::wstring g_buildError;
 
 int D(int v) { return MulDiv(v, g_dpi, 96); }
 HWND Item(int id) { return GetDlgItem(g_wnd, id); }
+int Edition() { return IsDlgButtonChecked(g_wnd, kBlizzard) ? 2 : IsDlgButtonChecked(g_wnd, kPlatform) ? 1 : 0; }
+bool g_editionShown = false;   // the choice was set from what is installed, once per folder
 void Text(int id, const std::wstring& s) {   // only a changed text is drawn again
     wchar_t now[1024] = {};
     GetWindowTextW(Item(id), now, 1024);
@@ -88,10 +91,17 @@ void Refresh() {
     EnableWindow(Item(kInstall), can);
     EnableWindow(Item(kUninstall), g_look.game && !g_busy && (ours || g_look.leftovers));
     EnableWindow(Item(kMusic), g_look.game && !g_busy && ours);
-    for (int id : { kClassic, kLooks, kRecommended }) EnableWindow(Item(id), can && !g_look.settings);
-    ShowWindow(Item(kKeep), g_look.settings ? SW_SHOW : SW_HIDE);
+    if (!g_editionShown && g_look.settings) { g_editionShown = true; CheckRadioButton(g_wnd, kBoth, kBlizzard, kBoth + std::clamp(g_look.edition, 0, 2)); }
+    const bool blizzard = Edition() == 2;
+    // A style is asked for where there are no settings yet, and where Blizzard alone was installed and nothing of the platform mod was kept.
+    const bool ask = !g_look.settings || (g_look.edition == 2 && !blizzard && !setup::PlatformSettingsKept(g_dir));
+    for (int id : { kBoth, kPlatform, kBlizzard }) EnableWindow(Item(id), can);
+    for (int id : { kClassic, kLooks, kRecommended }) EnableWindow(Item(id), can && ask && !blizzard);
+    Text(kKeep, blizzard ? L"The original game with the fixes, and Blizzard in its main menu."
+                         : L"Your settings are kept. Change them in the game under Mod Options.");
+    ShowWindow(Item(kKeep), blizzard || !ask ? SW_SHOW : SW_HIDE);
     const int missing = g_look.chapters - g_look.chaptersReady;
-    EnableWindow(Item(kChapters), can && missing > 0);
+    EnableWindow(Item(kChapters), can && missing > 0 && !blizzard);
     Text(kChapters, missing > 0 ? L"Build the extra chapters now (" + std::to_wstring((setup::kChapterBytes * missing) >> 20) + L" MB, takes a few minutes)"
                                 : std::wstring(L"The extra chapters are built"));
     for (int id : { kDir, kBrowse }) EnableWindow(Item(id), !g_busy);
@@ -121,6 +131,7 @@ void Browse() {
     const fs::path p = PickFolder(L"The folder with SantaClausInTrouble.exe");
     if (p.empty()) return;
     g_dir = p;
+    g_editionShown = false;
     Text(kDir, g_dir.wstring());
     Text(kNote, L"");
     Refresh();
@@ -158,6 +169,7 @@ void DoInstall() {
     if (!IsWindowEnabled(Item(kInstall)) || !GameClosed() || !Writable()) return;
     setup::InstallOptions o;
     o.preset = IsDlgButtonChecked(g_wnd, kClassic) ? "Classic" : IsDlgButtonChecked(g_wnd, kLooks) ? "Classic + looks" : "Recommended";
+    o.edition = Edition();
     if (g_look.proxy == setup::Proxy::Other) {
         if (Ask(L"Another mod is here", L"This folder has a d3d9.dll of another mod (for example ReShade or DXVK). Both can't be active at once.\n\n"
                                         L"Setup can set it aside as d3d9.dll.before-scit. Uninstalling this mod puts it back.", TD_WARNING_ICON, { { 100, L"Set it aside and install" } }) != 100) return;
@@ -232,7 +244,7 @@ HWND Make(const wchar_t* cls, const wchar_t* text, DWORD style, int id, int x, i
     SendMessageW(c, WM_SETFONT, WPARAM(font ? font : g_font), TRUE);
     return c;
 }
-constexpr int kW = 560, kH = 470;
+constexpr int kW = 560, kH = 580;
 
 void Fill() {
     const std::wstring head = L"SCIT HD Enhanced " + Wide(core::VersionText());
@@ -242,20 +254,27 @@ void Fill() {
     Make(L"EDIT", g_dir.c_str(), ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP, kDir, 20, 100, 420, 25);
     Make(L"BUTTON", L"B&rowse...", WS_TABSTOP, kBrowse, 448, 99, 92, 27);
     Make(L"STATIC", L"", SS_NOPREFIX, kState, 20, 134, 520, 40);
-    Make(L"BUTTON", L"How should the game play at first?", BS_GROUPBOX, 0, 20, 180, 520, 118);
-    Make(L"BUTTON", L"&Classic: the original game, exactly as it was", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, kClassic, 34, 202, 490, 20);
-    Make(L"BUTTON", L"Classic + &looks: the original game with the new animations", BS_AUTORADIOBUTTON, kLooks, 34, 226, 490, 20);
-    Make(L"BUTTON", L"R&ecommended: new moves, easier jumps and a present finder", BS_AUTORADIOBUTTON, kRecommended, 34, 250, 490, 20);
-    Make(L"STATIC", L"Your settings are kept. Change them in the game under Mod Options.", 0, kKeep, 34, 273, 490, 18);
-    Make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, kChapters, 20, 310, 520, 20);
-    Make(L"STATIC", L"Without this, the game builds them in the background while you play.", 0, 0, 38, 332, 500, 18);
-    Make(PROGRESS_CLASSW, L"", 0, kBar, 20, 362, 520, 14);
+    // v64: what to install comes first; the rest follows from it.
+    Make(L"BUTTON", L"What do you want to install?", BS_GROUPBOX, 0, 20, 180, 520, 100);
+    Make(L"BUTTON", L"The platform mod &and Blizzard, the first-person mode", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, kBoth, 34, 202, 490, 20);
+    Make(L"BUTTON", L"The &platform mod alone: new moves, levels, modes and co-op", BS_AUTORADIOBUTTON, kPlatform, 34, 226, 490, 20);
+    Make(L"BUTTON", L"Bli&zzard alone: the original game with the fixes, plus the first-person mode", BS_AUTORADIOBUTTON, kBlizzard, 34, 250, 490, 20);
+    const int d = 110;
+    Make(L"BUTTON", L"How should the game play at first?", BS_GROUPBOX, 0, 20, 180 + d, 520, 118);
+    Make(L"BUTTON", L"&Classic: the original game, exactly as it was", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, kClassic, 34, 202 + d, 490, 20);
+    Make(L"BUTTON", L"Classic + &looks: the original game with the new animations", BS_AUTORADIOBUTTON, kLooks, 34, 226 + d, 490, 20);
+    Make(L"BUTTON", L"R&ecommended: new moves, easier jumps and a present finder", BS_AUTORADIOBUTTON, kRecommended, 34, 250 + d, 490, 20);
+    Make(L"STATIC", L"Your settings are kept. Change them in the game under Mod Options.", 0, kKeep, 34, 273 + d, 490, 18);
+    Make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, kChapters, 20, 310 + d, 520, 20);
+    Make(L"STATIC", L"Without this, the game builds them in the background while you play.", 0, 0, 38, 332 + d, 500, 18);
+    Make(PROGRESS_CLASSW, L"", 0, kBar, 20, 362 + d, 520, 14);
     SendMessageW(Item(kBar), PBM_SETRANGE32, 0, 1000);
-    Make(L"STATIC", L"", SS_NOPREFIX, kNote, 20, 382, 520, 20);
-    Make(L"BUTTON", L"&Uninstall...", WS_GROUP | WS_TABSTOP, kUninstall, 20, 420, 110, 30);
-    Make(L"BUTTON", L"Add my &music...", WS_TABSTOP, kMusic, 138, 420, 130, 30);
-    Make(L"BUTTON", L"&Install", BS_DEFPUSHBUTTON | WS_TABSTOP, kInstall, 312, 420, 110, 30);
-    Make(L"BUTTON", L"Close", WS_TABSTOP, kClose, 430, 420, 110, 30);
+    Make(L"STATIC", L"", SS_NOPREFIX, kNote, 20, 382 + d, 520, 20);
+    Make(L"BUTTON", L"&Uninstall...", WS_GROUP | WS_TABSTOP, kUninstall, 20, 420 + d, 110, 30);
+    Make(L"BUTTON", L"Add my &music...", WS_TABSTOP, kMusic, 138, 420 + d, 130, 30);
+    Make(L"BUTTON", L"&Install", BS_DEFPUSHBUTTON | WS_TABSTOP, kInstall, 312, 420 + d, 110, 30);
+    Make(L"BUTTON", L"Close", WS_TABSTOP, kClose, 430, 420 + d, 110, 30);
+    CheckRadioButton(g_wnd, kBoth, kBlizzard, kBoth);
     CheckRadioButton(g_wnd, kClassic, kRecommended, kRecommended);
     CheckDlgButton(g_wnd, kChapters, BST_CHECKED);
 }
@@ -269,6 +288,7 @@ LRESULT CALLBACK Proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         case kUninstall: DoUninstall(); break;
         case kMusic: DoMusic(); break;
         case kClose: case IDCANCEL: Cancel(); break;
+        case kBoth: case kPlatform: case kBlizzard: if (!g_busy) Refresh(); break;   // v64: the rest follows from this choice
         }
         return 0;
     case WM_ACTIVATE:   // back from the game or Explorer
@@ -316,7 +336,7 @@ int Quiet(const std::wstring& what, const setup::InstallOptions& o, bool chapter
         for (const fs::path& p : setup::FindGame()) Say(L"found: " + p.wstring());
         const setup::Look l = setup::Inspect(g_dir);
         Say(L"game=" + std::to_wstring(l.game) + L" known=" + std::to_wstring(l.knownVersion) + L" proxy=" + std::to_wstring(int(l.proxy)) + L" version=" + Wide(l.version) + L" settings=" +
-            std::to_wstring(l.settings) + L" running=" + std::to_wstring(l.running) + L" writable=" + std::to_wstring(l.writable) + L" chapters=" + std::to_wstring(l.chaptersReady) + L"/" + std::to_wstring(l.chapters));
+            std::to_wstring(l.settings) + L" edition=" + std::to_wstring(l.edition) + L" running=" + std::to_wstring(l.running) + L" writable=" + std::to_wstring(l.writable) + L" chapters=" + std::to_wstring(l.chaptersReady) + L"/" + std::to_wstring(l.chapters));
         return l.game ? 0 : 1;
     }
     if (what == L"--uninstall") {
@@ -345,6 +365,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (s == L"--dir" && i + 1 < n) g_dir = a[++i];
         else if (s == L"--preset" && i + 1 < n) { o.preset.clear(); for (const wchar_t* p = a[++i]; *p; ++p) o.preset += char(*p); }
         else if (s == L"--set-aside") o.setAside = true;
+        else if (s == L"--edition" && i + 1 < n) { const std::wstring e = a[++i]; o.edition = e == L"blizzard" ? 2 : e == L"platform" ? 1 : 0; }   // v64, else both
         else if (s == L"--chapters") chapters = true;
         else if (s == L"--delete-mine") mine = true;
     }

@@ -1867,7 +1867,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         // Side views in a box 100 wide and 30 high (x, y, w, h), the mouth to the left.
         struct R4 { float x, y, w, h; };
         static constexpr R4 kShape[int(shooter::math::Gun::Count)][5] = {
-            { { 38, 2, 26, 22 }, { 46, 22, 10, 8 }, {}, {}, {} },                                             // the sack
+            { { 12, 12, 46, 6 }, { 20, 10, 34, 2 }, { 58, 8, 3, 14 }, { 61, 11, 24, 8 }, { 85, 10, 4, 10 } },   // the knife (v64): blade, its back, guard, grip, pommel
             { { 30, 8, 44, 7 }, { 60, 14, 11, 15 }, { 50, 15, 9, 3 }, {}, {} },                               // the pistol
             { { 10, 9, 22, 4 }, { 30, 6, 40, 9 }, { 44, 15, 7, 15 }, { 64, 14, 8, 12 }, {} },                 // the SMG
             { { 0, 9, 34, 3 }, { 32, 6, 40, 8 }, { 46, 14, 8, 13 }, { 70, 8, 30, 8 }, { 64, 13, 7, 10 } },    // the rifle
