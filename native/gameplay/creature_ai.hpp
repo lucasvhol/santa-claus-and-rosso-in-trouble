@@ -20,6 +20,11 @@ bool Danger(uint8_t* elem);                          // about to strike, or stri
 bool Rushing(uint8_t* elem, float* dx = nullptr, float* dz = nullptr);   // v38: and which way
 bool Charging(uint8_t* elem);                        // v37: running at him
 bool Hit(uint8_t* elem);                             // survived a hit: staggers. False = not a walker
+// v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is
+// floor. Also in the middle of its own attack. False = not a walker.
+bool Shove(uint8_t* elem, float seconds, float metres);
+// v61: it is going down and someone else moves it until it is marked defeated: nothing here touches it meanwhile.
+void Hold(uint8_t* elem);
 bool Parry(uint8_t* elem);                           // guarded against its strike
 // v24 Fierce
 bool Fierce(uint8_t* elem);                          // a walker in the Fierce style: no harmless moment after every hit

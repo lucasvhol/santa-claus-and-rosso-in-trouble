@@ -926,6 +926,39 @@ namespace {
 float Interval(math::Gun g, const Anim& a) { return a.interval > 0.f ? a.interval : math::Def(g).interval; }
 }
 
+// v61: every weapon comes up its own way. Where it is and how it is turned while put away (added to its place at rest),
+// how far it swings past its place on the way up, and how long the way takes.
+namespace {
+struct DrawStyle { float x, y, z, pitch, yaw, roll, over, overRoll, time; };
+constexpr DrawStyle kDraw[int(math::Gun::Count)] = {
+    { 0.12f, -0.36f, -0.06f, -20.f, 14.f, -46.f, 10.f, 14.f, 0.24f },   // the sack: swung up from beside his knee
+    { 0.03f, -0.30f, 0.00f, -52.f, 10.f, -8.f, 13.f, 0.f, 0.20f },      // the pistol: flicked up, a little too far, and back
+    { 0.20f, -0.26f, -0.05f, -18.f, 46.f, -34.f, 5.f, -9.f, 0.26f },    // the SMG: from the hip at his side, muzzle swinging in
+    { 0.02f, -0.38f, -0.07f, -56.f, 16.f, -18.f, 6.f, 0.f, 0.32f },     // the rifle: muzzle first out of the low ready
+    { 0.06f, -0.38f, -0.05f, -42.f, 24.f, -30.f, 9.f, 4.f, 0.40f },     // the shotgun: heavy, then the pump is worked
+    { 0.00f, -0.44f, -0.10f, -66.f, 6.f, -12.f, 4.f, 0.f, 0.42f },      // the icicle rifle: long, straight up from below
+    { 0.10f, -0.42f, -0.04f, -30.f, 28.f, -40.f, 11.f, 7.f, 0.46f },    // the launcher: heaved up and rolled level
+    { -0.03f, -0.44f, 0.00f, -26.f, 8.f, 0.f, 8.f, 0.f, 0.55f },        // the star cannon: lifted with both arms, slowly
+};
+// The shotgun's pump on the way up: back and home in the last part of it.
+float DrawWork(math::Gun g, const Anim& a) {
+    if (g != math::Gun::Shotgun) return 0.f;
+    const float t = (Clamp01(a.raise) - 0.50f) / 0.46f;
+    if (t <= 0.f || t >= 1.f) return 0.f;
+    const float way = t < 0.45f ? t / 0.45f : 1.f - (t - 0.45f) / 0.55f;
+    return way * way * (3.f - 2.f * way);
+}
+// Now and then, when nothing happens, he looks his weapon over: 0 .. 1 .. 0 over a second and a half, every nine.
+float Look_(const Anim& a) {
+    if (a.idle < 6.f || a.raise < 1.f) return 0.f;
+    const float t = std::fmod(a.idle - 6.f, 9.f) / 1.6f;
+    if (t >= 1.f) return 0.f;
+    const float s = std::sin(t * kPi);
+    return s * s;
+}
+}
+float DrawTime(math::Gun g) { return kDraw[std::clamp(int(g), 0, int(math::Gun::Count) - 1)].time; }
+
 M34 Rig(math::Gun g, const Anim& a, const Look& look) {
     const Model& mo = Weapon(g);
     const float shotLen = Interval(g, a);
@@ -940,29 +973,47 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
     // hand, and after it the weapon shakes itself still. A heavy weapon does all of it more.
     const float side = Chance(a.shots, 1) * 2.f - 1.f, twist = Chance(a.shots, 2) < 0.5f ? -1.f : 1.f;
     const float shake = a.shot >= 0.f && a.shot < 0.7f ? std::sin(a.shot * 36.f) * std::exp(-a.shot * 8.5f) : 0.f;
-    const float work = Work(g, a);                       // the pump or the bolt being worked
+    const float work = std::max(Work(g, a), DrawWork(g, a));   // the pump or the bolt being worked
     const float coming = std::sin(Clamp01(a.raise) * kPi);   // on its way up
-    float x = (look.centre ? 0.f : 0.170f + mo.hold[0] * kSize) + bobX - a.swayX * 0.014f + drift * 0.0012f + side * kick * 0.004f + lowered * 0.06f;
-    float y = -0.135f + mo.hold[1] * kSize + bobY + breathe - a.swayY * 0.010f + fall * 0.012f - a.land * 0.030f - lowered * 0.34f + kick * mo.back * 0.30f
-              - work * 0.012f;
-    float z = 0.44f + mo.hold[2] * kSize - kick * mo.back - work * 0.015f;
-    float pitch = kick * mo.lift + shake * mo.lift * 0.30f + a.swayY * 2.f + lowered * -38.f - a.land * 4.f + coming * 7.f - work * 5.f
-                  + std::sin(a.bob * 2.f) * 0.5f * amount + std::sin(a.time * 1.7f + 1.f) * 0.25f;
-    float yaw = (look.centre ? 0.f : -2.5f - mo.turn) - a.swayX * 2.5f + side * kick * mo.lift * 0.35f + lowered * 22.f + std::cos(a.bob) * 0.6f * amount;
-    float roll = a.swayX * 3.f + std::sin(a.bob) * 1.2f * amount + twist * kick * (1.5f + mo.lift * 0.30f) + shake * 1.2f + lowered * -24.f
-                 + work * (g == math::Gun::Icicle ? 9.f : 5.f) + drift * 0.35f;
+    const DrawStyle& ds = kDraw[std::clamp(int(g), 0, int(math::Gun::Count) - 1)];
+    // v61: looked over while nothing happens. A long barrel is turned less, or it would cross the whole picture.
+    const float inspect = Look_(a) * std::min(1.f, 1.5f * Weapon(math::Gun::Pistol).muzzle[2] / std::max(0.05f, mo.muzzle[2]));
+    const float hurt = Clamp01(a.hurt), hurtK = hurt * hurt;
+    const float dry = a.dry >= 0.f && a.dry < 0.25f ? std::sin(a.dry * 60.f) * (1.f - a.dry / 0.25f) : 0.f;
+    float x = (look.centre ? 0.f : 0.170f + mo.hold[0] * kSize) + bobX - a.swayX * 0.014f + drift * 0.0012f + side * kick * 0.004f + lowered * ds.x
+              - inspect * 0.030f + hurtK * 0.020f;
+    float y = -0.135f + mo.hold[1] * kSize + bobY + breathe - a.swayY * 0.010f + fall * 0.012f - a.land * 0.030f + lowered * ds.y + kick * mo.back * 0.30f
+              - work * 0.012f + inspect * 0.020f - hurtK * 0.050f;
+    float z = 0.44f + mo.hold[2] * kSize - kick * mo.back - work * 0.015f + lowered * ds.z - hurtK * 0.03f;
+    float pitch = kick * mo.lift + shake * mo.lift * 0.30f + a.swayY * 2.f + lowered * ds.pitch - a.land * 4.f + coming * ds.over - work * 5.f
+                  + std::sin(a.bob * 2.f) * 0.5f * amount + std::sin(a.time * 1.7f + 1.f) * 0.25f + inspect * 9.f - hurtK * 9.f;
+    float yaw = (look.centre ? 0.f : -2.5f - mo.turn) - a.swayX * 2.5f + side * kick * mo.lift * 0.35f + lowered * ds.yaw + std::cos(a.bob) * 0.6f * amount
+                - inspect * 16.f + hurtK * 6.f;
+    float roll = a.swayX * 3.f + std::sin(a.bob) * 1.2f * amount + twist * kick * (1.5f + mo.lift * 0.30f) + shake * 1.2f + lowered * ds.roll + coming * ds.overRoll
+                 + work * (g == math::Gun::Icicle ? 9.f : 5.f) + drift * 0.35f + inspect * 38.f + hurtK * 14.f + dry * 3.f;
     if (g == math::Gun::Sack) {
-        // The swing: back over the shoulder, then down and across in front of him, and back to rest.
-        const float t = a.shot >= 0.f && a.shot < 0.42f ? a.shot / 0.42f : 1.f;
-        const float wind = t < 0.18f ? t / 0.18f : 0.f, strike = t >= 0.18f && t < 0.5f ? (t - 0.18f) / 0.32f : t >= 0.5f ? 1.f : 0.f;
-        const float rest = t >= 0.5f ? (t - 0.5f) / 0.5f : 0.f, home = 1.f - rest * rest * (3.f - 2.f * rest);
-        const float s = t < 0.18f ? -0.35f * wind : (-0.35f + 1.35f * strike * strike) * home;   // -0.35 wound up .. 1 struck
-        pitch += -62.f * s;
-        yaw += -24.f * std::max(0.f, s);
-        x += -0.13f * std::max(0.f, s);
-        y += 0.05f * std::max(0.f, -s) - 0.04f * std::max(0.f, s);
-        z += 0.10f * std::max(0.f, s);
-        roll += 18.f * std::max(0.f, s);
+        // The swing: wound up, then across in front of him, and back to rest. v61: three swings in turn (down from the
+        // right shoulder, flat from right to left, up from below), and one that meets something stops there for a moment
+        // before it goes on: the weight of the hit.
+        constexpr float kLen = 0.46f, kWind = 0.18f, kStrike = 0.50f, kStop = 0.07f, kMeet = 0.40f;
+        float since = a.shot;
+        if (a.struck && since > kMeet * kLen) since = std::max(kMeet * kLen, since - kStop);   // held where it met
+        const float t = since >= 0.f && since < kLen ? since / kLen : 1.f;
+        const float wind = t < kWind ? t / kWind : 0.f, strike = t >= kWind && t < kStrike ? (t - kWind) / (kStrike - kWind) : t >= kStrike ? 1.f : 0.f;
+        const float rest = t >= kStrike ? (t - kStrike) / (1.f - kStrike) : 0.f, home = 1.f - rest * rest * (3.f - 2.f * rest);
+        const float s = t < kWind ? -0.35f * wind : (-0.35f + 1.35f * strike * strike) * home;   // -0.35 wound up .. 1 struck
+        const float up = std::max(0.f, -s), on = std::max(0.f, s);
+        switch (a.shots % 3) {
+        default:   // down from the shoulder
+            pitch += -62.f * s; yaw += -24.f * on; x += -0.13f * on; y += 0.05f * up - 0.04f * on; z += 0.10f * on; roll += 18.f * on;
+            break;
+        case 1:    // flat, from the right across to the left
+            yaw += 30.f * up * 2.f - 58.f * on; roll += 50.f * (up * 2.f + on); x += 0.05f * up - 0.24f * on; y += 0.03f * on; z += 0.12f * on; pitch += -14.f * on;
+            break;
+        case 2:    // up from below
+            pitch += 30.f * up * 2.f + 34.f * on - 30.f * on * on; y += -0.06f * up * 2.f + 0.10f * on; x += -0.08f * on; z += 0.12f * on; roll += -16.f * on; yaw += -12.f * on;
+            break;
+        }
     }
     M34 m = Move(x, y, z);
     m = Mul(m, RotY(yaw));
@@ -978,7 +1029,8 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
         return Mul(Move(0.f, -0.022f, 0.150f), RotZ(-60.f * (1.f - t * t * (3.f - 2.f * t))));
     }
     if (g == math::Gun::Star && part == kHammer) {     // the star: always turning slowly, fast right after a shot
-        const float spin = a.time * 70.f + 900.f * std::max(0.f, 1.f - a.shot / 1.2f) * std::max(0.f, 1.f - a.shot / 1.2f);
+        const float spin = a.time * 70.f + 900.f * std::max(0.f, 1.f - a.shot / 1.2f) * std::max(0.f, 1.f - a.shot / 1.2f)
+                           + 540.f * Clamp01(a.raise) * Clamp01(a.raise);                        // v61: it runs up as the cannon is lifted
         return Mul(Move(0.f, 0.042f, 0.452f), RotZ(spin));
     }
     if (g == math::Gun::Icicle && part == kSlide) {    // the bolt: lifted, pulled back and pushed home after the shot
@@ -989,7 +1041,7 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
         const float len = Interval(g, a);
         if (g == math::Gun::Shotgun) {
             // The pump: back and forward again once the kick is over.
-            return Move(0.f, 0.f, 0.330f - 0.085f * Work(g, a));
+            return Move(0.f, 0.f, 0.330f - 0.085f * std::max(Work(g, a), DrawWork(g, a)));
         }
         // A bolt: thrown back by the shot, forward again before the next.
         const float t = a.shot >= 0.f && a.shot < len ? a.shot / len : 1.f;

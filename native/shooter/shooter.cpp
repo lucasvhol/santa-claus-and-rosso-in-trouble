@@ -109,6 +109,22 @@ bool g_padPrev = false, g_padNext = false;
 uint32_t g_keysPrev = 0;
 math::Rng g_rng;
 int g_shotsQueued = 0;
+// v61: a creature shot goes down before it is gone: thrown back from him and sinking into the snow.
+struct Falling { uint8_t* elem; V3 from, ball; V2 dir; float t, back, sink, speed; };
+std::vector<Falling> g_fall;
+constexpr float kFallTime = 0.5f;
+// What one shot did to those that survived it, so that a whole load of the shotgun counts as one hard hit.
+struct ShotHit { uint8_t* elem; enemy::Role role; int damage; };
+std::vector<ShotHit> g_shotHits;
+float g_knock = 0.7f;                            // m the one that goes down now is thrown back
+// Those about to strike, for the marks around the crosshair (gathered a few times a second).
+struct Threat { V3 at; bool striking; };
+Threat g_threats[4];
+int g_threatCount = 0;
+float g_threatWait = 0.f;
+float g_hurtYaw = 0.f;                           // where the last hit came from (a yaw, degrees)
+double g_dryAt = -10.0, g_activeAt = 0.0, g_deadAt = -10.0;
+bool g_struck = false;                           // the sack's last swing met something
 void* g_level = nullptr;
 bool g_dying = false;
 std::unordered_map<uint8_t*, int> g_hp;
@@ -181,6 +197,16 @@ void Note(bool big, const char* fmt, ...) {
 }
 
 void Select(math::Gun g) {
+    if (g != g_wantGun && g_kit.have[int(g)] && !math::Ready(g_kit, g)) {   // v61: his, and empty: a click, and he is told
+        Note(false, "%s: empty", math::Def(g).name);
+        g_dryAt = Now();
+        game::Vec3 at{};
+        game::GetPos(at);
+        audio::music::ArmPitch(3.2f);
+        game::PlaySound("Shoot_01", &at, 0.22f);
+        audio::music::DisarmPitch();
+        return;
+    }
     if (g == g_wantGun || !math::Ready(g_kit, g)) return;
     g_wantGun = g;
     g_barAt = Now();
@@ -208,6 +234,9 @@ void ResetForLevel() {
     g_presentsSeen = -1;
     g_hp.clear();
     g_downed.clear();
+    g_fall.clear();
+    g_shotHits.clear();
+    g_threatCount = 0;
     g_lvl = {};
     g_lvl.shots = g_shots; g_lvl.hits = g_hits; g_lvl.kills = g_kills;   // where the mode's counts stood
     g_summary = {};
@@ -248,6 +277,12 @@ V3 Eye() {
 }
 
 // ---- creatures as targets ----
+bool ReadPos(const uint8_t* at, V3& out) { return game::ReadF(at, out.x) && game::ReadF(at + 4, out.y) && game::ReadF(at + 8, out.z); }
+void WritePos(uint8_t* at, V3 v) { game::WriteF(at, v.x); game::WriteF(at + 4, v.y); game::WriteF(at + 8, v.z); }
+bool IsFalling(const uint8_t* elem) {
+    for (const Falling& f : g_fall) if (f.elem == elem) return true;
+    return false;
+}
 struct Target { uint8_t* elem; uint32_t flags; V3 ball[2]; float radius[2]; enemy::Role role; };
 void Targets(std::vector<Target>& out) {
     out.clear();
@@ -255,6 +290,7 @@ void Targets(std::vector<Target>& out) {
         uint32_t tf = 0;
         if ((e.flags & 3u) || !(game::IsCreatureBehaviour(e.behaviour) || e.behaviour == 12)) return true;
         if (!game::ReadU32(e.type + game::kTypeFlags, tf) || !(tf & (1u << 28))) return true;
+        if (IsFalling(e.elem)) return true;
         Target t{ e.elem, e.flags, {}, {}, enemy::Role::Rusher };
         float r0 = 0.f, r1 = 0.f, y0 = 0.f, y1 = 0.f;
         game::ReadF(e.type + 0xF4, r0); game::ReadF(e.type + 0xF8, r1);
@@ -293,25 +329,76 @@ bool Damage(Target& t, int damage, V3 at, float dist) {
     g_lastHitKilled = it->second <= 0;
     const game::Vec3 gat{ at.x, at.y, at.z };
     if (it->second <= 0) {
-        game::WriteU32(t.elem + game::kElemFlags, t.flags | 1u);
         g_hp.erase(it);
-        g_downed.push_back({ t.elem, t.ball[0], Now() });
+        // v61: it goes down where it stands, thrown back from him, and sinks into the snow; then it is gone.
+        Falling f{};
+        f.elem = t.elem;
+        f.ball = t.ball[0];
+        game::Vec3 feet{};
+        float sp = 0.f;
+        if (!ReadPos(t.elem + game::kElemPos, f.from)) f.from = t.ball[0];
+        game::GetPos(feet);
+        V2 away{ f.from.x - feet.x, f.from.z - feet.z };
+        const float l = math::Len(away);
+        f.dir = l > 0.05f ? V2{ away.x / l, away.z / l } : V2{ std::sin(g_view.yaw * math::kDeg), std::cos(g_view.yaw * math::kDeg) };
+        f.back = g_knock;
+        f.sink = std::clamp((t.radius[0] - 0.12f) * 2.f + 0.5f, 1.0f, 4.f);
+        game::ReadF(t.elem + game::kElemSpeed, sp);
+        f.speed = sp;
+        game::WriteF(t.elem + game::kElemSpeed, 0.f);
+        gameplay::creature_ai::Hold(t.elem);
+        g_fall.push_back(f);
         ++g_kills;
         g_health = std::max(g_health, std::min(math::kHealth, g_health + math::kHealthPerKill));
         Burst(at, 4);
         audio::music::ArmPitch(0.8f);
         game::PlaySound("Jumper_Action", &gat, 1.0f);
         audio::music::DisarmPitch();
-        if (g_kills <= 30) Log("%s down at %.1f m (%u so far)", enemy::kRoleName[int(t.role)], double(dist), g_kills);
+        if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back));
         return true;
     }
-    Burst(at, 1);
+    Burst(at, damage >= 60 ? 3 : 1);
     audio::music::ArmPitch(1.5f);
     game::PlaySound("Jumper_Action", &gat, 0.5f);
     audio::music::DisarmPitch();
-    // It hurts: now and then it stops what it was doing and staggers.
-    if (enemy::Pain(t.role, damage, g_rng) && gameplay::creature_ai::Hit(t.elem)) ++g_flinches;
+    // What it does to one that lives is decided once the whole shot is known (React).
+    for (ShotHit& h : g_shotHits) if (h.elem == t.elem) { h.damage += damage; return false; }
+    g_shotHits.push_back({ t.elem, t.role, damage });
     return false;
+}
+
+// v61: after a shot, for every creature that took some of it and lives. A hard hit (most of a shotgun's load, an
+// icicle, a burst, the sack) staggers it and throws it back, also out of its own attack; a lighter one makes it flinch
+// now and then, as before.
+void React(float hardFrom, float seconds, float metres) {
+    for (const ShotHit& h : g_shotHits) {
+        if (float(h.damage) >= hardFrom) { if (gameplay::creature_ai::Shove(h.elem, seconds, metres)) ++g_flinches; }
+        else if (enemy::Pain(h.role, h.damage, g_rng) && gameplay::creature_ai::Hit(h.elem)) ++g_flinches;
+    }
+    g_shotHits.clear();
+}
+
+// The ones going down, once a picture.
+void StepFalling(float dt) {
+    for (size_t i = 0; i < g_fall.size();) {
+        Falling& f = g_fall[i];
+        uint32_t flags = 0;
+        if (!game::ReadU32(f.elem + game::kElemFlags, flags)) { g_fall.erase(g_fall.begin() + i); continue; }
+        f.t += dt / kFallTime;
+        const float k = std::min(1.f, f.t), out = 1.f - (1.f - k) * (1.f - k);
+        if (k < 1.f) {
+            WritePos(f.elem + game::kElemPos, { f.from.x + f.dir.x * f.back * out, f.from.y - f.sink * k * k, f.from.z + f.dir.z * f.back * out });
+            ++i;
+            continue;
+        }
+        // Gone: back where it stood (for the day it returns), marked defeated, and the snow closes over it.
+        WritePos(f.elem + game::kElemPos, f.from);
+        game::WriteF(f.elem + game::kElemSpeed, f.speed);
+        game::WriteU32(f.elem + game::kElemFlags, flags | 1u);
+        Burst({ f.from.x + f.dir.x * f.back, f.from.y + 0.2f, f.from.z + f.dir.z * f.back }, 5);
+        g_downed.push_back({ f.elem, f.ball, Now() });
+        g_fall.erase(g_fall.begin() + i);
+    }
 }
 
 // One line of a shot. True: it hit a creature.
@@ -353,6 +440,7 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
         const float d = std::max(0.f, math::Len(math::Sub(t.ball[0], at)) - (t.radius[0] - 0.12f));
         if (const int dmg = enemy::BlastDamage(def.damage, d, def.blast)) Damage(t, dmg, t.ball[0], d);
     }
+    React(1.f, 0.8f, 2.5f);   // whatever lives through a burst is thrown
     game::Vec3 feet{};
     if (game::GetPos(feet) && Alive()) {
         const V3 body{ feet.x, feet.y + 0.7f, feet.z };
@@ -384,6 +472,7 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
 
 void StepFlying(void* controller, float dt) {
     if (g_flying.empty()) return;
+    g_knock = 2.6f;
     std::vector<Target> targets;
     Targets(targets);
     for (size_t i = 0; i < g_flying.size();) {
@@ -415,6 +504,7 @@ void StepFlying(void* controller, float dt) {
         s.pos = math::Add(s.pos, math::Mul(s.vel, dt));
         ++i;
     }
+    React(1.f, 0.8f, 2.0f);   // the star went through one that lives
 }
 
 void FireQueued(void* controller) {
@@ -441,6 +531,7 @@ void FireQueued(void* controller) {
         return;
     }
     const bool melee = g_gun == math::Gun::Sack;
+    g_knock = melee || g_gun == math::Gun::Shotgun ? 1.8f : g_gun == math::Gun::Icicle ? 1.4f : 0.7f;
     if (melee)   // a swing takes whatever is in front of him, not only what the middle of the picture is on
         for (Target& t : targets) { t.radius[0] += 0.6f; if (t.radius[1] > 0.f) t.radius[1] += 0.6f; }
     bool any = false;
@@ -449,6 +540,12 @@ void FireQueued(void* controller) {
         any = FireLine(controller, def, eye, math::Line(g_view, def.spread, g_rng), left, muzzle) || any;
     }
     ++g_shots;
+    // v61: the sack and the icicle always hit hard; the shotgun when half its load or more went into one of them.
+    if (melee) React(1.f, 0.6f, 1.6f);
+    else if (g_gun == math::Gun::Icicle) React(1.f, 0.7f, 1.2f);
+    else if (g_gun == math::Gun::Shotgun) React(float(def.damage * def.pellets) * 0.5f, 0.6f, 1.5f);
+    else React(1e9f, 0.f, 0.f);
+    if (melee) g_struck = any;
     const game::Vec3 at{ eye.x, eye.y, eye.z };
     // One sound of the game's for all of them, each at its own pitch: the big ones low, the quick ones high.
     static constexpr float kPitch[int(math::Gun::Count)] = { 0.6f, 1.7f, 2.3f, 1.35f, 0.75f, 2.8f, 0.55f, 0.45f };
@@ -527,6 +624,7 @@ void Frame(double dtIn) {
     if (g_settings) game::WriteF(g_settings + kSetJumpRepeat, 0.05f);   // hops follow each other at once
 
     const bool alive = Alive();
+    if (!alive && !g_dying) g_deadAt = Now();
     if (!alive) g_dying = true;
     else if (g_dying) {   // back after a lost life
         g_dying = false;
@@ -582,7 +680,8 @@ void Frame(double dtIn) {
     // Another weapon: this one down, that one up.
     if (!math::Ready(g_kit, g_wantGun)) g_wantGun = math::BestGun(g_kit);
     const bool up = playing && g_wantGun == g_gun;
-    g_raise = std::clamp(g_raise + (up ? dt / 0.20f : -dt / 0.13f), 0.f, 1.f);
+    const float drawTime = vm::DrawTime(g_gun);   // v61: each its own
+    g_raise = std::clamp(g_raise + (up ? dt / drawTime : -dt / (drawTime * 0.6f)), 0.f, 1.f);
     if (g_raise <= 0.f && g_wantGun != g_gun) {
         g_gun = g_wantGun;
         g_shotAt = -10.0;
@@ -598,6 +697,22 @@ void Frame(double dtIn) {
     g_turnX = g_turnY = 0.f;
     for (auto& t : g_tracers) t.age += dt;
     for (auto& b : g_blasts) b.age += dt;
+    StepFalling(dt);
+    // v61: nothing done for a while, and he looks his weapon over.
+    if (!playing || speed > 0.5f || std::fabs(g_swayX) > 0.05f || std::fabs(g_swayY) > 0.05f || Now() - g_shotAt < 1.0 || g_raise < 1.f) g_activeAt = Now();
+    // Those about to strike, wherever they are: marked around the crosshair, since in first person half of them are behind him.
+    g_threatWait -= dt;
+    if (playing && g_threatWait <= 0.f) {
+        g_threatWait = 0.08f;
+        g_threatCount = 0;
+        std::vector<Target> all;
+        Targets(all);
+        for (const Target& t : all) {
+            if (g_threatCount >= 4) break;
+            if (!gameplay::creature_ai::Danger(t.elem)) continue;
+            g_threats[g_threatCount++] = { t.ball[0], gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem) };
+        }
+    } else if (!playing) g_threatCount = 0;
     // v58: the level doesn't stay empty behind him. A creature shot is back on its path after a while, when he is far.
     if (const float after = enemy::BackAfter(core::PluginMain::Instance().GetConfig().blizzard_level); after > 0.f && playing && !g_downed.empty()) {
         const V3 eye = Eye();
@@ -815,7 +930,25 @@ void Camera(uint8_t* cam) {
     if (!g_grounded) eye.y += g_vy * ahead;
     const float sinceLand = float(now - g_landAt);
     if (sinceLand >= 0.f && sinceLand < 0.25f) eye.y -= 0.06f * std::sin(sinceLand / 0.25f * 3.14159f);   // the knees give
-    const V3 at = math::Add(eye, math::Mul(math::Ahead(g_view), 10.f));
+    // v61: a hit taken throws the view (down, and away from where it came from); the sack meeting something jolts it; and
+    // without health he goes down on his back: the eye sinks to the snow and the view tips up to the sky.
+    math::View look = g_view;
+    if (const float since = float(now - g_hurtAt); since >= 0.f && since < 0.32f) {
+        const float k = std::sin(since / 0.32f * 3.14159f) * (1.f - since / 0.32f);
+        const float side = math::WrapDeg(g_hurtYaw - g_view.yaw) >= 0.f ? -1.f : 1.f;
+        look.pitch -= 7.f * k;
+        look.yaw += side * 5.f * k;
+    }
+    if (const float since = float(now - g_shotAt); g_gun == math::Gun::Sack && g_struck && since > 0.16f && since < 0.30f)
+        look.pitch -= 1.6f * std::sin((since - 0.16f) / 0.14f * 3.14159f);
+    if (!Alive()) {
+        const float k = std::clamp(float(now - g_deadAt) / 0.7f, 0.f, 1.f), ease = k * k * (3.f - 2.f * k);
+        eye.y -= (math::kEyeHeight - 0.25f) * ease;
+        look.pitch += (55.f - look.pitch) * ease;
+        look.yaw += 12.f * ease;
+    }
+    look.pitch = std::clamp(look.pitch, -math::kPitchLimit, math::kPitchLimit);
+    const V3 at = math::Add(eye, math::Mul(math::Ahead(look), 10.f));
     const float e[3] = { eye.x, eye.y, eye.z }, t[3] = { at.x, at.y, at.z };
     CallLookAt(cam + 0x20, e, t);
 }
@@ -829,6 +962,7 @@ int Touch(uint8_t* type, const float* pos) {
     game::ReadU32(type + game::kTypeBehaviour, how);
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(pos)) - game::kElemPos;
     const bool creature = (tf & (1u << 28)) != 0;
+    if (creature && IsFalling(elem)) return 1;   // v61: going down
     // The creature brain's own rules first: nothing of theirs right after a start, and a staggered one is harmless.
     if ((creature || how == game::kBehaviourBullet) && gameplay::creature_ai::Sheltered()) return 1;
     if (creature && gameplay::creature_ai::Harmless(elem)) return 1;
@@ -846,6 +980,7 @@ int Touch(uint8_t* type, const float* pos) {
     g_hurtAt = now;
     game::Vec3 feet{};
     game::GetPos(feet);
+    g_hurtYaw = std::atan2(pos[0] - feet.x, pos[2] - feet.z) / math::kDeg;
     if (g_health <= 0) {
         Log("out of health (%s)", (tf & (1u << 28)) ? "a creature" : how == game::kBehaviourBullet ? "a snowball" : "a trap");
         return 0;   // the game takes the life and brings him back
@@ -886,6 +1021,10 @@ Hud GetHud() {
         h.bar = 0.2f;
         std::snprintf(h.note, sizeof h.note, "%s", math::Def(h.gun).name);
         h.noteAge = 0.6f; h.noteBig = true;
+        h.threats = 2;
+        h.threat[0] = { 70.f, 3.f, false };
+        h.threat[1] = { -150.f, 6.f, true };
+        h.weaponIn = 7;
         return h;
     }
     h.show = Active() && !menu::IsOpen() && !Finished();
@@ -913,6 +1052,17 @@ Hud GetHud() {
         if (h.flying < 12) h.fly[h.flying++] = { s.pos, s.gun, s.age };
     for (const Blast& b : g_blasts)
         if (b.age < 0.35f) h.blast[h.blasts++] = b;
+    // v61: where the danger is, as angles from the way he looks (0 ahead, 90 to his right).
+    if (Alive()) {
+        const V3 eye = Eye();
+        for (int i = 0; i < g_threatCount; ++i) {
+            const V3 to = math::Sub(g_threats[i].at, eye);
+            h.threat[h.threats++] = { math::WrapDeg(std::atan2(to.x, to.z) / math::kDeg - g_view.yaw), std::sqrt(to.x * to.x + to.z * to.z), g_threats[i].striking };
+        }
+        h.hurtFrom = math::WrapDeg(g_hurtYaw - g_view.yaw);
+    }
+    const math::Gun hidden = math::Hidden(g_kit, kLastGun);
+    h.weaponIn = hidden != math::Gun::Count ? std::max(0, math::kUnlockAt - g_kit.inLevel) : 0;
     return h;
 }
 
@@ -937,6 +1087,10 @@ vm::Anim WeaponAnim() {
     a.fall = g_grounded ? 0.f : std::clamp(g_vy / 9.f, -1.f, 1.f);
     const float sinceLand = float(Now() - g_landAt);
     a.land = sinceLand >= 0.f && sinceLand < 0.3f ? std::sin(sinceLand / 0.3f * 3.14159f) : 0.f;
+    a.idle = float(std::min(1000.0, Now() - g_activeAt));
+    a.hurt = std::clamp(1.f - float(Now() - g_hurtAt) / 0.35f, 0.f, 1.f);
+    a.dry = float(std::min(10.0, Now() - g_dryAt));
+    a.struck = g_struck;
     return a;
 }
 vm::Look WeaponLook() {

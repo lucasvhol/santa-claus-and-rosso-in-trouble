@@ -122,6 +122,7 @@ struct Slot {
     float reach;                  // touching distance on the ground
     brain::Body b;
     V last;
+    bool held = false;                    // v61: going down, moved by the mode that shot it
     bool checked = false, sent = false;   // does it go where it is sent? (Follows)
     V sentDir;
     float checkT = 0.f, along = 0.f;
@@ -360,6 +361,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             !ReadV(s.elem + game::kElemTarget, target) || !game::ReadF(s.elem + game::kElemSpeed, speed)) { Drop(i); continue; }
         if (e.flags & 3) { Write(s, brain::Home(s.b, g_active)); Drop(i); continue; }   // defeated: its own path again for when it comes back
         if (s.b.engaged && brain::HDist(pos, s.last) > 3.f) { Drop(i); continue; }      // the game put it back itself
+        if (s.held) { ++i; continue; }                                                  // v61: until it is marked defeated
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
         brain::Out o = brain::Tick(s.b, g_rules, g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
@@ -411,7 +413,7 @@ void Probe(void* controller) {
 }
 
 bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem)); }
-bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Harmless(s->b); }
+bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && (s->held || brain::Harmless(s->b)); }
 bool Rushing(uint8_t* elem, float* dx, float* dz) {
     const Slot* s = Find(elem);
     if (!s || s->b.st != brain::St::Charge || !s->b.rushing) return false;
@@ -457,6 +459,18 @@ bool Hit(uint8_t* elem) {
         !brain::Engage(s->b, prev, target, speed)) return false;
     brain::TakeHit(s->b, g_rules.fierce, g_santa, g_active);
     return true;
+}
+bool Shove(uint8_t* elem, float seconds, float metres) {
+    Slot* s = Find(elem);
+    V prev, target;
+    float speed = 0.f;
+    if (!s || s->held || !g_rules.on || !ReadV(elem + game::kElemPrev, prev) || !ReadV(elem + game::kElemTarget, target) || !game::ReadF(elem + game::kElemSpeed, speed) ||
+        !brain::Engage(s->b, prev, target, speed)) return false;
+    brain::Stagger(s->b, g_santa, seconds, metres, g_active);
+    return true;
+}
+void Hold(uint8_t* elem) {
+    if (Slot* s = Find(elem)) s->held = true;
 }
 bool Parry(uint8_t* elem) {
     Slot* s = Find(elem);

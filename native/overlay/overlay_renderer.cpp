@@ -1747,6 +1747,31 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             }
         }
     }
+    // v61: danger around the crosshair. A creature about to strike is a red wedge on a ring, where it is (the top is
+    // ahead, the bottom behind him); one already running at him is larger and blinks. A hit taken leaves a broad dark
+    // red wedge on the side it came from while the red of the edges fades.
+    {
+        const auto wedge = [&](float angle, float radius, float len, float half, D3DCOLOR c) {
+            const float a = angle * 0.0174533f, sx = std::sin(a), sy = -std::cos(a);
+            const float bx = cx + sx * radius, by = cy + sy * radius, px = -sy * half, py = sx * half;
+            Tri(bx + px, by + py, bx - px, by - py, cx + sx * (radius + len), cy + sy * (radius + len), c);
+        };
+        const float ring = H * 0.17f;
+        for (int i = 0; i < h.threats; ++i) {
+            const shooter::Hud::Threat& t = h.threat[i];
+            const float blink = t.striking ? 0.6f + 0.4f * std::sin(float(Now()) * 26.f) : 1.f;
+            const float close = std::clamp(1.3f - t.dist / 12.f, 0.55f, 1.f);
+            const float len = (t.striking ? 30.f : 20.f) * hk * close, half = (t.striking ? 17.f : 12.f) * hk * close;
+            wedge(t.angle, ring - 2.f * hk, len + 4.f * hk, half + 3.f * hk, Argb(int(200.f * blink), 60, 8, 4));
+            wedge(t.angle, ring, len, half, Argb(int(240.f * blink), 240, 52, 36));
+        }
+        if (h.hurt > 0.f) wedge(h.hurtFrom, ring + 34.f * hk, 26.f * hk, 44.f * hk, Argb(int(220.f * h.hurt), 170, 16, 12));
+    }
+    // v61: the weapon this level hides, as a small count over the health until it is found.
+    if (h.weaponIn > 0) {
+        const std::string n = Fmt("Weapon in %d", h.weaponIn);
+        GameTextOutlined(22.f * hk, 30.f * hk, H - 112.f * hk, n, kGoldC, kLine);
+    }
     // Health, with a heart; armour beside it when there is some.
     {
         const float y = H - 74.f * hk, size = 62.f * hk;

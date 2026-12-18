@@ -248,7 +248,7 @@ int ArmSheet(int argc, char** argv) {
 int main(int argc, char** argv) {
     if (argc > 2 && !strcmp(argv[1], "bones")) return Bones(argv[2]);
     if (argc > 2 && !strcmp(argv[1], "arm")) return ArmSheet(argc, argv);
-    if (argc < 2) { std::printf("usage: scit_shooter_view <out.bmp> [gun 0..7] [centre]\n"); return 2; }
+    if (argc < 2) { std::printf("usage: scit_shooter_view <out.bmp> [gun 0..7] [centre|draw|acts]\n"); return 2; }
     std::printf("Santa's own arms: %s\n", scit::shooter::view::LoadArms() ? "yes" : "no (the plain ones)");
     const math::Gun gun = math::Gun(argc > 2 ? std::clamp(atoi(argv[2]), 0, int(math::Gun::Count) - 1) : 1);
     vm::Look look;
@@ -259,6 +259,15 @@ int main(int argc, char** argv) {
     a[3].bob = 1.2f; a[3].bobAmount = 1.f; a[3].swayX = 0.8f;   // running, turning right
     a[4].raise = 0.5f;                                    // coming up
     a[5].shot = 0.45f; a[5].shots = 5;                    // after a shot: smoke, the pump or the bolt being worked
+    if (argc > 3 && !strcmp(argv[3], "draw")) {           // v61: coming up, in five steps, and looked over
+        const float r[6] = { 0.15f, 0.35f, 0.55f, 0.75f, 0.92f, 1.f };
+        for (int i = 0; i < 6; ++i) { a[i] = vm::Anim{}; a[i].raise = r[i]; }
+        a[5].idle = 6.8f;
+    } else if (argc > 3 && !strcmp(argv[3], "acts")) {    // v61: a hit taken, an empty click, the sack's three swings (met)
+        for (int i = 0; i < 6; ++i) a[i] = vm::Anim{};
+        a[0].hurt = 1.f; a[1].hurt = 0.5f; a[2].dry = 0.03f;
+        for (int i = 3; i < 6; ++i) { a[i].shot = 0.20f; a[i].shots = unsigned(i - 3); a[i].struck = true; }
+    }
     if (argc > 6) { g_orbit = true; g_yaw = float(atof(argv[5])); g_pitch = float(atof(argv[6])); if (argc > 7) g_far = float(atof(argv[7])); }
     if (argc > 4 && !strcmp(argv[3], "big")) {            // one pose alone, at 1280 x 720; then: yaw pitch [distance]
         Image one{ 1280, 720, std::vector<uint8_t>(size_t(1280) * 720 * 3), std::vector<float>(size_t(1280) * 720, 1e9f) };

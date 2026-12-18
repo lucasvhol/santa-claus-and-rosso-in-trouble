@@ -11,8 +11,8 @@
     nutcracker; endless), the Tinsel SMG, the Candy Cane Rifle, the Chimney Shotgun, the Icicle Rifle (through everything in line), the
     Bauble Launcher (bursts; a bauble at your feet throws you high) and the Star Cannon. Keys 1 to 8, the mouse wheel or the shoulder buttons.
     Left mouse button or the right trigger shoots.
-  - **Presents are the pickups**: the 2nd, 5th, 9th, 14th, 20th and 28th one found brings the next weapon, the others ammunition for what
-    you own, every third one armour. A creature shot gives a little health back.
+  - **Presents are the pickups**: ammunition for what you own and now and then armour; the weapons come with the levels (v61 below). A
+    creature shot gives a little health back.
   - **Health and armour** instead of lives: 100 of each at most; a touch, a snowball or a trap takes some, and at nothing you are back at
     the checkpoint.
   - **Creatures** fight with the mod's creature brain at its hardest: they hear shots and see far, all come at once, charge, leap up to you
@@ -23,6 +23,26 @@
   - Not in it yet: levels of its own (it uses the game's), creatures fighting each other, co-op.
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
+
+### v61: Blizzard: weapons in their time, balance, animations
+
+- **Weapons come with the levels**, not with a count of presents (the first play had five of the eight within a minute; a level holds a
+  hundred presents). One is hidden in levels 2, 4, 7, 10, 13 and 17 of the twenty (SMG, shotgun, rifle, icicle rifle, launcher, star
+  cannon) and comes with the twelfth present found there; the HUD counts down to it. Whoever leaves it behind has it in the next level.
+- **Balance**: creatures take enough to reach you (rusher 180, thrower 130, leaper 100, brute 600; 15 % more with every chapter; Easy 0.8,
+  Hard 1.2 times). Each weapon has its job: the pistol exact and slow, the SMG for close work (22 m), the rifle for the middle distance at
+  two pellets a shot, the shotgun strongest at arm's length and nothing beyond 14 m, the icicle one shot for anything but a brute. Presents
+  hold less: 2 pellets each, a shell every 5th, an icicle every 10th, a bauble every 12th, a star every 33rd, 10 armour every 10th.
+- **No more freeze on a new weapon**: all eight models and their surfaces are made in a level's first picture.
+- **Weapon animations**: each comes up its own way and in its own time (0.20 s the pistol to 0.55 s the star cannon; the shotgun is pumped
+  as it comes up); three sack swings in turn, and a swing that meets something stops on it for a moment; a weapon is looked over when
+  nothing happens for a while; an empty weapon clicks and says so; a hit taken knocks weapon and view aside; without health Santa goes down
+  on his back.
+- **Creatures**: one that is shot down is thrown back and sinks into the snow instead of vanishing; a hard hit (half a shotgun load, an
+  icicle, a burst, the sack) staggers a survivor and throws it back, also out of its own attack; one about to strike is a red wedge around
+  the crosshair on the side where it is, larger and blinking when it charges; a hit taken shows where it came from.
+- Developer: `scit_shooter_view <out.bmp> <weapon> draw|acts` draws the new motions; the per-level numbers behind the balance come from
+  `scit_level_tool parts <game> <chapter>` (100 presents a level; 5 creatures in level 1-1, up to 60 later).
 
 ### v60: Long Night, a loot mode seen from above (first playable)
 

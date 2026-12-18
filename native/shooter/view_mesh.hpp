@@ -58,7 +58,14 @@ struct Anim {
     float land = 0.f;         // 1 right after a landing .. 0
     float interval = 0.f;     // s between this weapon's shots as it is played (0: the table's)
     unsigned shots = 0;       // how many shots so far: each kicks a little differently
+    // v61
+    float idle = 0.f;         // s since he last did anything (shot, turned, walked): after a while he looks his weapon over
+    float hurt = 0.f;         // 1 right after a hit taken .. 0: it is knocked down and aside
+    float dry = 10.f;         // s since he asked for a weapon that has nothing left: a small shake of the one in his hand
+    bool struck = false;      // the sack's swing met something: it stops there for a moment
 };
+// v61: how long each takes to come up (s); put away in a little over half of that. The heavy ones are slow to change to.
+float DrawTime(math::Gun g);
 struct Look {
     bool centre = false;      // the weapon in the middle of the picture instead of the right
     float bobScale = 1.f;

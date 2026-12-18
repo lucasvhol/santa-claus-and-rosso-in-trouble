@@ -63,6 +63,12 @@ struct Hud {
     uint32_t have = 0;        // bit per weapon he owns
     uint32_t ready = 0;       // ... and can shoot right now
     float bar = 10.f;         // s since the weapon was changed (the row of weapons shows for a moment)
+    // v61
+    struct Threat { float angle, dist; bool striking; };   // a creature about to strike: degrees from ahead (right is +), m
+    int threats = 0;
+    Threat threat[4];
+    float hurtFrom = 0.f;     // where the last hit came from, the same way
+    int weaponIn = 0;         // presents still to find for the weapon this level hides (0: none, or found)
     char note[48] = {};       // what was just found
     float noteAge = 10.f;
     bool noteBig = false;     // a new weapon

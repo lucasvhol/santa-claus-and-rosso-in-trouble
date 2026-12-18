@@ -3661,6 +3661,47 @@ static int TestShooter() {
         sm::Kit early;
         CHECK(sm::EnterLevel(early, sm::kLevels, int(sm::Gun::Shotgun)) == 3 && early.have[int(sm::Gun::Shotgun)] && early.have[int(sm::Gun::Rifle)] && !early.have[int(sm::Gun::Icicle)]);
     }
+    // v61: the new motions. Every weapon takes its own time to come up, the heavy ones longest; all the way up, looked
+    // over, knocked by a hit, shaken by an empty click or (the sack) stopped on what it met, it is still in the picture.
+    {
+        CHECK(vm::DrawTime(sm::Gun::Pistol) < vm::DrawTime(sm::Gun::Smg) && vm::DrawTime(sm::Gun::Smg) < vm::DrawTime(sm::Gun::Shotgun));
+        CHECK(vm::DrawTime(sm::Gun::Shotgun) < vm::DrawTime(sm::Gun::Star) && vm::DrawTime(sm::Gun::Star) < 0.7f && vm::DrawTime(sm::Gun::Pistol) >= 0.15f);
+        for (int g = 0; g < int(sm::Gun::Count); ++g) {
+            float rest[3], mz[3], last = -10.f;
+            vm::Muzzle(sm::Gun(g), {}, {}, rest);
+            for (int i = 0; i <= 20; ++i) {                 // on the way up: it rises, and ends where it rests
+                vm::Anim a;
+                a.raise = float(i) / 20.f;
+                vm::Muzzle(sm::Gun(g), a, {}, mz);
+                CHECK(std::isfinite(mz[0]) && std::isfinite(mz[1]) && std::isfinite(mz[2]));
+                if (i == 0) last = mz[1];
+                CHECK(mz[1] >= last - 0.06f);
+                last = std::max(last, mz[1]);
+            }
+            CHECK(std::fabs(mz[0] - rest[0]) < 1e-4f && std::fabs(mz[1] - rest[1]) < 1e-4f && std::fabs(mz[2] - rest[2]) < 1e-4f);
+            vm::Anim acts[5];
+            acts[0].idle = 6.8f; acts[1].hurt = 1.f; acts[2].dry = 0.03f; acts[3].shot = 0.2f; acts[3].struck = true; acts[4].idle = 8.f;
+            for (int k = 0; k < 5; ++k) {
+                vm::Muzzle(sm::Gun(g), acts[k], {}, mz);
+                if (k != 3 || g != int(sm::Gun::Sack)) {  // the sack's swing goes right across the picture: checked below
+                    if (!(mz[2] > 0.3f && mz[2] < 1.8f && mz[0] > -0.25f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f)) std::printf("  weapon %d, act %d: muzzle %.3f %.3f %.3f\n", g, k, mz[0], mz[1], mz[2]);
+                    CHECK(mz[2] > 0.3f && mz[2] < 1.8f && mz[0] > -0.25f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f);
+                }
+                if (k == 4) CHECK(std::fabs(mz[0] - rest[0]) < 1e-4f && std::fabs(mz[1] - rest[1]) < 1e-4f);   // the look is over: as at rest
+                else if (k < 3) CHECK(std::fabs(mz[0] - rest[0]) + std::fabs(mz[1] - rest[1]) > 1e-3f);          // ... and each of the others shows
+            }
+        }
+        // The sack's three swings differ, and one that met something is behind one that didn't, by the stop.
+        float s0[3], s1[3], s2[3], met[3];
+        vm::Anim sw;
+        sw.shot = 0.2f;
+        sw.shots = 0; vm::Muzzle(sm::Gun::Sack, sw, {}, s0);
+        sw.shots = 1; vm::Muzzle(sm::Gun::Sack, sw, {}, s1);
+        sw.shots = 2; vm::Muzzle(sm::Gun::Sack, sw, {}, s2);
+        sw.shots = 0; sw.struck = true; vm::Muzzle(sm::Gun::Sack, sw, {}, met);
+        CHECK(std::fabs(s0[0] - s1[0]) + std::fabs(s0[1] - s1[1]) > 0.02f && std::fabs(s0[0] - s2[0]) + std::fabs(s0[1] - s2[1]) > 0.02f);
+        CHECK(std::fabs(s0[0] - met[0]) + std::fabs(s0[1] - met[1]) + std::fabs(s0[2] - met[2]) > 1e-3f);
+    }
     // The weapon in the hand: in front of the eye, on its own side of the picture, inside the lens' near and far ends,
     // and still there in every moment of its motion; the flash only right after a shot.
     for (int g = 0; g < int(sm::Gun::Count); ++g) {
