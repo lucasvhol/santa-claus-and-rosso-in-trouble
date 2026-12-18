@@ -21,7 +21,7 @@ struct Model {
 // From the bytes of the .crf. False: not the file this was made for.
 bool Read(const std::string& crf, Model& out, std::string& err);
 
-struct ArmVert { float p[3], n[3], u, v; };       // u, v: 0 .. 1 in Santa's own picture
+struct ArmVert { float p[3], n[3], u, v; uint8_t glove = 0; };   // u, v: 0 .. 1 in Santa's own picture; v64 glove: 1 the mitten, 2 its edge at the wrist
 struct Arm {
     std::vector<ArmVert> v;
     std::vector<uint16_t> ix;

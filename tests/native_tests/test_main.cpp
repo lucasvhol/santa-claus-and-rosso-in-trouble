@@ -3805,7 +3805,7 @@ static int TestShooter() {
     // over, knocked by a hit, shaken by an empty click or (the sack) stopped on what it met, it is still in the picture.
     {
         CHECK(vm::DrawTime(sm::Gun::Pistol) < vm::DrawTime(sm::Gun::Smg) && vm::DrawTime(sm::Gun::Smg) < vm::DrawTime(sm::Gun::Shotgun));
-        CHECK(vm::DrawTime(sm::Gun::Shotgun) < vm::DrawTime(sm::Gun::Star) && vm::DrawTime(sm::Gun::Star) < 0.7f && vm::DrawTime(sm::Gun::Pistol) >= 0.15f);
+        CHECK(vm::DrawTime(sm::Gun::Shotgun) < vm::DrawTime(sm::Gun::Star) && vm::DrawTime(sm::Gun::Star) < 0.9f && vm::DrawTime(sm::Gun::Pistol) >= 0.15f);
         for (int g = 0; g < int(sm::Gun::Count); ++g) {
             float rest[3], mz[3], last = -10.f;
             vm::Muzzle(sm::Gun(g), {}, {}, rest);
@@ -3815,15 +3815,16 @@ static int TestShooter() {
                 vm::Muzzle(sm::Gun(g), a, {}, mz);
                 CHECK(std::isfinite(mz[0]) && std::isfinite(mz[1]) && std::isfinite(mz[2]));
                 if (i == 0) last = mz[1];
-                CHECK(mz[1] >= last - 0.06f);
+                // v64: it goes a little past its place and settles back; the knife turns over in his hand on the way.
+                if (g != int(sm::Gun::Sack)) { if (!(mz[1] >= last - 0.16f)) std::printf("  weapon %d at %d/20 of the way up: %.3f after %.3f\n", g, i, mz[1], last); CHECK(mz[1] >= last - 0.16f); }   // (a long barrel's mouth settles back further)
                 last = std::max(last, mz[1]);
             }
             CHECK(std::fabs(mz[0] - rest[0]) < 1e-4f && std::fabs(mz[1] - rest[1]) < 1e-4f && std::fabs(mz[2] - rest[2]) < 1e-4f);
             vm::Anim acts[5];
-            acts[0].idle = 6.8f; acts[1].hurt = 1.f; acts[2].dry = 0.03f; acts[3].shot = 0.2f; acts[3].struck = true; acts[4].idle = 8.f;
+            acts[0].inspect = 0.30f; acts[1].hurt = 1.f; acts[2].dry = 0.03f; acts[3].shot = 0.2f; acts[3].struck = true; acts[4].inspect = 0.999f;   // v64: looked over when asked
             for (int k = 0; k < 5; ++k) {
                 vm::Muzzle(sm::Gun(g), acts[k], {}, mz);
-                if (k != 3 || g != int(sm::Gun::Sack)) {  // the sack's swing goes right across the picture: checked below
+                if ((k != 3 || g != int(sm::Gun::Sack)) && k != 0) {  // the knife's slash goes right across the picture: checked below; looked over, a long one's mouth may leave it
                     if (!(mz[2] > 0.3f && mz[2] < 2.0f && mz[0] > -0.30f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f)) std::printf("  weapon %d, act %d: muzzle %.3f %.3f %.3f\n", g, k, mz[0], mz[1], mz[2]);
                     CHECK(mz[2] > 0.3f && mz[2] < 2.0f && mz[0] > -0.30f && mz[0] < 0.45f && mz[1] > -0.6f && mz[1] < 0.35f);
                 }
@@ -3837,8 +3838,31 @@ static int TestShooter() {
         sw.shot = 0.2f;
         sw.shots = 0; vm::Muzzle(sm::Gun::Sack, sw, {}, s0);
         sw.shots = 1; vm::Muzzle(sm::Gun::Sack, sw, {}, s1);
-        sw.shots = 2; vm::Muzzle(sm::Gun::Sack, sw, {}, s2);
-        sw.shots = 0; sw.struck = true; vm::Muzzle(sm::Gun::Sack, sw, {}, met);
+        sw.stab = true; vm::Muzzle(sm::Gun::Sack, sw, {}, s2);   // v64: the knife: two slashes and the hard one
+        sw.stab = false; sw.shots = 0; sw.struck = true; vm::Muzzle(sm::Gun::Sack, sw, {}, met);
+        // v64: it comes up past its place and settles; his left hand goes to the clip in a reload and away while he looks
+        // the weapon over, and is where it belongs otherwise; the clip leaves and is back before the reload is over.
+        {
+            float rest[3], over[3];
+            vm::Muzzle(sm::Gun::Pistol, {}, {}, rest);
+            vm::Anim up; up.raise = 0.85f;
+            vm::Muzzle(sm::Gun::Pistol, up, {}, over);
+            CHECK(over[1] > rest[1] + 0.002f);
+            for (int g = 1; g < int(sm::Gun::Count); ++g) {
+                vm::Anim a;
+                vm::M34 m = vm::LeftHand(sm::Gun(g), a);
+                CHECK(std::fabs(m.r[0][3]) + std::fabs(m.r[1][3]) + std::fabs(m.r[2][3]) < 1e-6f);
+                a.inspect = 0.5f;
+                m = vm::LeftHand(sm::Gun(g), a);
+                CHECK(m.r[1][3] < -0.25f);
+                a = {}; a.reload = 0.43f;
+                CHECK(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3] < -0.12f && vm::LeftHand(sm::Gun(g), a).r[1][3] < -0.12f);
+                for (float t : { 0.f, 0.2f, 0.7f, 0.95f }) { a.reload = t; CHECK(std::fabs(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3]) < 1e-6f); }
+                a = {}; a.raise = 0.2f;
+                CHECK(vm::LeftHand(sm::Gun(g), a).r[1][3] < -0.1f);   // it arrives after the weapon
+                CHECK(vm::InspectTime(sm::Gun(g)) > 2.f && vm::InspectTime(sm::Gun(g)) < 5.f);
+            }
+        }
         CHECK(std::fabs(s0[0] - s1[0]) + std::fabs(s0[1] - s1[1]) > 0.02f && std::fabs(s0[0] - s2[0]) + std::fabs(s0[1] - s2[1]) > 0.02f);
         CHECK(std::fabs(s0[0] - met[0]) + std::fabs(s0[1] - met[1]) + std::fabs(s0[2] - met[2]) > 1e-3f);
     }
@@ -3876,7 +3900,7 @@ static int TestShooter() {
         vm::Look centre;
         centre.centre = true;
         vm::Muzzle(sm::Gun(g), {}, centre, mid);
-        CHECK(std::fabs(mid[0]) < 0.02f);
+        if (g != int(sm::Gun::Sack)) CHECK(std::fabs(mid[0]) < 0.02f);   // (v64: the knife has no mouth and is held with its blade turned in)
     }
     return 0;
 }

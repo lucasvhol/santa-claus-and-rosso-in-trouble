@@ -194,6 +194,35 @@ struct Maker {
         }
     }
     // A flat star facing -z (toward the eye), for the flash.
+    // v64: a flat piece cut from sheet metal, standing in the frame's y-z plane. `pts`: its outline's corners as (z, y,
+    // half its thickness there: next to nothing at a cutting edge); (mz, my) is where it is thickest, `mh` half of that.
+    // Every face is flat and has its own corners, so the grind lines are sharp.
+    void Sheet(const float (*pts)[3], int n, float mz, float my, float mh, uint32_t c, uint32_t dark) {
+        const auto face = [&](const float* a, const float* b, const float* d, const float want[3], uint32_t ca, uint32_t cb, uint32_t cd) {
+            const float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { d[0] - a[0], d[1] - a[1], d[2] - a[2] };
+            float nn[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+            const float l = std::sqrt(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+            if (l < 1e-12f) return;
+            const bool with = nn[0] * want[0] + nn[1] * want[1] + nn[2] * want[2] > 0.f;
+            for (int k = 0; k < 3; ++k) nn[k] = (with ? nn[k] : -nn[k]) / l;
+            const uint16_t ia = Add(a, nn, ca), ib = Add(b, nn, cb), id = Add(d, nn, cd);
+            if (with) Tri(ia, id, ib); else Tri(ia, ib, id);   // (as the other solids here wind theirs)
+        };
+        for (int i = 0; i < n; ++i) {
+            const float* a = pts[i];
+            const float* b = pts[(i + 1) % n];
+            for (int side = -1; side <= 1; side += 2) {
+                const float f = float(side), p0[3] = { f * mh, my, mz }, p1[3] = { f * a[2], a[1], a[0] }, p2[3] = { f * b[2], b[1], b[0] }, want[3] = { f, 0.f, 0.f };
+                face(p0, p1, p2, want, c, a[2] < 0.0006f ? dark : c, b[2] < 0.0006f ? dark : c);
+            }
+            if (a[2] > 0.0006f || b[2] > 0.0006f) {   // its rim, where it has a thickness
+                const float q0[3] = { a[2], a[1], a[0] }, q1[3] = { b[2], b[1], b[0] }, q2[3] = { -b[2], b[1], b[0] }, q3[3] = { -a[2], a[1], a[0] };
+                const float want[3] = { 0.f, (a[1] + b[1]) * 0.5f - my, (a[0] + b[0]) * 0.5f - mz };
+                face(q0, q1, q2, want, dark, dark, dark);
+                face(q0, q2, q3, want, dark, dark, dark);
+            }
+        }
+    }
     void Star(float cx, float cy, float cz, float outer, float inner, int points, uint32_t mid, uint32_t tip, float turn = 0.f) {
         const float n[3] = { 0, 0, -1 }, pc[3] = { cx, cy, cz };
         const uint16_t m = Add(pc, n, mid);
@@ -210,30 +239,54 @@ struct Maker {
 // the grip, the fur cuff, and the sleeve going down and back out of the picture.
 // v58: Santa's own arms (santa_arms.hpp), when the game's model could be read. A weapon asks for one while it is built;
 // it becomes a part of its own, in his own picture, once the weapon is done.
-const arms::Arm* g_arm[2] = {};
+const arms::Arm* g_arm[3] = {};   // right; left under a fore-end; v64: left under the pistol
 // For the picture tool, to try a framing without building again: added to where the weapon is held (x, y, z, yaw, pitch),
 // and the arms' directions (right x y z, left x y z) when [5] is not 0; the hand's pose; the hand's place on the grip.
-float g_try[20] = {};
+float g_try[32] = {};
 struct ArmAsk { int id; int side; M34 at; };
 std::vector<ArmAsk> g_asks;
 void AddArms(Model& mo) {
     for (const ArmAsk& ask : g_asks) {
         const arms::Arm* a = g_arm[ask.side];
         if (!a) continue;
-        Part part;
-        part.id = ask.id;
-        part.mat = paint::kSanta;
-        for (const arms::ArmVert& v : a->v) {
-            Vtx o{};
-            Apply(ask.at, v.p, o.p);
-            Turn(ask.at, v.n, o.n);
-            o.c = 0xFF808080u;   // drawn "times two": his picture as it is
-            o.u = v.u;
-            o.v = v.v;
-            part.v.push_back(o);
+        // v64: the sleeve and its fur are his own picture; the mitten is a white knitted glove, a shade darker where it
+        // goes under the cuff (the green one was a flat lump: on white the ribs, the folds and the shadows show).
+        Part part, glove;
+        part.id = glove.id = ask.id;
+        part.arm = glove.arm = true;
+        part.hand = glove.hand = ask.side != 0 ? 1 : 0;
+        if (ask.side != 0) { for (int k = 0; k < 3; ++k) mo.left[k] = ask.at.r[k][3]; mo.hasLeft = true; }
+        else {   // v64: where his fist is and which way his forearm goes from it: what the weapon is turned about in his hand
+            const arms::Pose pose = RightPose();
+            float e[3];
+            Turn(ask.at, pose.elbow, e);
+            const float l = std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+            for (int k = 0; k < 3; ++k) { mo.fore[k] = l > 1e-6f ? e[k] / l : mo.fore[k]; mo.fist[k] = ask.at.r[k][3]; }
         }
-        part.ix = a->ix;
+        part.mat = paint::kSanta;
+        glove.mat = paint::kGlove;
+        std::vector<int> inSleeve(a->v.size(), -1), inGlove(a->v.size(), -1);
+        const auto put = [&](size_t i, bool g) {
+            std::vector<int>& map = g ? inGlove : inSleeve;
+            Part& to = g ? glove : part;
+            if (map[i] < 0) {
+                const arms::ArmVert& v = a->v[i];
+                Vtx o{};
+                Apply(ask.at, v.p, o.p);
+                Turn(ask.at, v.n, o.n);
+                if (g) { o.c = v.glove == 2 ? 0xFFB9B2A4u : 0xFFE6E1D6u; o.u = v.u * 30.f; o.v = v.v * 30.f; }
+                else { o.c = 0xFF808080u; o.u = v.u; o.v = v.v; }   // drawn "times two": his picture as it is
+                map[i] = int(to.v.size());
+                to.v.push_back(o);
+            }
+            to.ix.push_back(uint16_t(map[i]));
+        };
+        for (size_t t = 0; t + 2 < a->ix.size(); t += 3) {
+            const bool g = a->v[a->ix[t]].glove && a->v[a->ix[t + 1]].glove && a->v[a->ix[t + 2]].glove;
+            for (int k = 0; k < 3; ++k) put(a->ix[t + size_t(k)], g);
+        }
         mo.parts.push_back(std::move(part));
+        if (!glove.ix.empty()) mo.parts.push_back(std::move(glove));
     }
     g_asks.clear();
 }
@@ -274,7 +327,7 @@ void Shade(Model& mo) {
     struct P { float p[3]; };
     std::vector<P> all;
     for (const Part& part : mo.parts) {
-        if (part.glow || part.mat == paint::kSanta) continue;
+        if (part.glow || part.arm) continue;
         for (size_t i = 0; i + 2 < part.ix.size(); i += 3) {   // the middles of the triangles stand for the surface
             P m{};
             for (int k = 0; k < 3; ++k) m.p[k] = (part.v[part.ix[i]].p[k] + part.v[part.ix[i + 1]].p[k] + part.v[part.ix[i + 2]].p[k]) / 3.f;
@@ -283,7 +336,7 @@ void Shade(Model& mo) {
     }
     constexpr float kReach = 0.022f;
     for (Part& part : mo.parts) {
-        if (part.glow || part.mat == paint::kSanta) continue;
+        if (part.glow || part.arm) continue;
         for (Vtx& v : part.v) {
             // Eight directions around the corner's own; how many of them have something close.
             float open = 0.f, total = 0.f;
@@ -313,9 +366,10 @@ void Shade(Model& mo) {
     }
 }
 
-void LeftArm(Part& part, float y, float z) {
+void LeftArm(Part& part, float y, float z, int which = 1) {
     if (g_arm[1]) {   // his palm under the fore-end, the fingers up its far side
-        g_asks.push_back({ part.id, 1, Move(-0.010f, y - 0.022f, z) });
+        const int side = which == 2 && g_arm[2] ? 2 : 1;
+        g_asks.push_back({ part.id, side, Move(-0.010f + g_try[20], y - 0.022f + (side == 1 ? 0.030f : 0.f) + g_try[21], z + g_try[22]) });   // v64: around it, not under it
         return;
     }
     Maker m{ part, Move(0.f, y, z) };
@@ -403,7 +457,7 @@ Model MakePistol() {
         st2.Star(0.f, 0.f, 0.f, 0.0085f, 0.0036f, 5, kGold, kBrass, kPi * 0.5f);
     }
     RightArm(fixed, lean);
-    LeftArm(fixed, -0.072f, 0.004f);                                                           // the other hand under and around his fist
+    LeftArm(fixed, -0.072f, 0.004f, 2);                                                         // the other hand under and around his fist
     // The slide: it runs back with every shot.
     Maker sl = k(paint::kMetal, kSlide), slp = k(paint::kPlain, kSlide), sll = k(paint::kLacquer, kSlide);
     sl.RBox(0.f, 0.0340f, 0.f, 0.0158f, 0.0150f, 0.1150f, 0.0048f, kGun);
@@ -759,33 +813,36 @@ Model MakeStar() {
 
 // ---- the Sack: his own, of coarse cloth gone dark with use, held by the neck in one fist and swung at whatever is close ----
 Model MakeSack() {
+    // v64: the Candy Knife (it has the sack's place among the weapons). A fighting knife of our own in the long line of
+    // bayonet knives: a clip point, a saw on its back, a guard with a ring on the back's side, a round grip; the grip in
+    // a candy cane's stripes, a red line down the polished blade.
     Model mo;
     mo.parts.reserve(48);
     mo.parts.resize(1);
     Part& fixed = mo.parts[0];
-    constexpr uint32_t kSackC = 0xFF86683F, kSackDark = 0xFF5E482C, kRope = 0xFFB0A483;
+    constexpr uint32_t kBlade = 0xFFB6BEC6, kBladeDark = 0xFF6C747C, kCandy = 0xFFA3201C, kCream = 0xFFD6D0C2;
     const Kit k{ mo };
-    // Held like a cudgel: the neck twisted tight and bound with rope is the handle, the full part leans away from him.
-    const M34 at = RotX(-28.f);
-    Maker m = k(paint::kSack, kFixed, at), lac = k(paint::kLacquer, kFixed, at), met = k(paint::kMetal, kFixed, at);
-    m.Ball(0.f, 0.150f, 0.f, 0.066f, 0.070f, 0.062f, kSackC, 16, 12);                          // the full part
-    m.Ball(0.026f, 0.188f, 0.010f, 0.040f, 0.036f, 0.040f, kSackC, 12, 8);                     // a lump: something square inside
-    m.Ball(-0.032f, 0.128f, 0.022f, 0.038f, 0.040f, 0.036f, kSackDark, 12, 8);
-    m.Ball(0.010f, 0.118f, -0.030f, 0.036f, 0.034f, 0.030f, kSackDark, 12, 8);
-    lac.RBox(0.004f, 0.158f, -0.0600f, 0.0170f, 0.0170f, 0.0030f, 0.0015f, kRed, 0.03f);       // a patch, sewn on where he sees it
-    for (int i = 0; i < 4; ++i) met.RBox(-0.009f + 0.0087f * float(i), 0.177f, -0.0625f, 0.0012f, 0.0040f, 0.0010f, 0.0008f, kSteel, 0.03f);   // its stitches
-    {
-        const M34 neck = Mul(at, RotX(90.f));                                               // the neck, up out of the fist
-        Maker n = k(paint::kSack, kFixed, neck), r = k(paint::kWool, kFixed, neck);
-        n.Bar(0.f, 0.f, -0.030f, 0.100f, 0.016f, 0.034f, kSackC, 14, true, false);
-        r.Ring(0.f, 0.f, 0.050f, 0.024f, 0.005f, kRope, 14, 6);
-        r.Ring(0.f, 0.f, 0.058f, 0.0255f, 0.005f, kRope, 14, 6);
-        r.Ring(0.f, 0.f, 0.066f, 0.027f, 0.005f, kRope, 14, 6);
-        n.Bar(0.f, 0.f, -0.062f, -0.030f, 0.026f, 0.016f, kSackDark, 14, true, false);         // the frayed end below the fist
-    }
+    const M34 up = RotX(90.f);   // along the grip: this frame's z is up out of his fist, its -y is forward (the edge's side)
+    Maker met = k(paint::kMetal, kFixed, up), lac = k(paint::kLacquer, kFixed, up);
+    Maker bl = k(paint::kMetal, kFixed, Mul(up, Move(0.f, 0.f, 0.020f))), line = k(paint::kLacquer, kFixed, Mul(up, Move(0.f, 0.f, 0.020f)));
+    lac.Bar(0.f, 0.f, -0.104f, 0.016f, 0.0120f, 0.0126f, kCandy, 16, true, true, kCream, 11, 2.7f);    // the grip: seen above and below his fist
+    for (float z : { -0.082f, -0.056f, -0.030f }) met.Ring(0.f, 0.f, z, 0.0124f, 0.0011f, kGunDark, 16, 6);
+    met.Bar(0.f, 0.f, -0.116f, -0.104f, 0.0138f, 0.0132f, kGun, 14);                                    // the pommel
+    met.Bar(0.f, 0.f, -0.121f, -0.116f, 0.0095f, 0.0138f, kGunDark, 14, true, false);
+    met.RBox(0.f, 0.003f, 0.022f, 0.0072f, 0.0265f, 0.0048f, 0.0024f, kGun, 0.03f);                     // the guard
+    met.Ring(0.f, 0.0310f, 0.022f, 0.0086f, 0.0030f, kGun, 16, 8);                                      // ... and its ring
+    met.RBox(0.f, -0.0245f, 0.025f, 0.0058f, 0.0048f, 0.0070f, 0.0024f, kGunDark, 0.03f);
+    static constexpr float kOutline[][3] = {
+        { 0.007f, 0.0140f, 0.0022f }, { 0.122f, 0.0140f, 0.0022f }, { 0.150f, 0.0090f, 0.0010f }, { 0.186f, -0.0030f, 0.0002f },
+        { 0.170f, -0.0115f, 0.0002f }, { 0.142f, -0.0170f, 0.0002f }, { 0.032f, -0.0180f, 0.0002f }, { 0.023f, -0.0140f, 0.0020f },
+        { 0.007f, -0.0140f, 0.0022f },
+    };
+    bl.Sheet(kOutline, int(sizeof(kOutline) / sizeof(kOutline[0])), 0.088f, 0.0030f, 0.0027f, kBlade, kBladeDark);
+    for (int i = 0; i < 7; ++i) bl.RBox(0.f, 0.0152f, 0.036f + 0.011f * float(i), 0.0015f, 0.0022f, 0.0030f, 0.0007f, kBladeDark, 0.03f);   // the saw
+    for (float side : { -1.f, 1.f }) line.RBox(side * 0.0025f, 0.0060f, 0.072f, 0.0004f, 0.0016f, 0.046f, 0.0003f, kCandy, 0.03f);         // the red line
     RightArm(fixed, 0.f);
     mo.muzzle[1] = 0.13f; mo.muzzle[2] = 0.12f;
-    mo.hold[0] = 0.030f; mo.hold[1] = -0.050f; mo.hold[2] = 0.050f;
+    mo.hold[0] = 0.020f; mo.hold[1] = -0.040f; mo.hold[2] = 0.030f;
     mo.lift = 0.f; mo.back = 0.f;
     return mo;
 }
@@ -794,6 +851,7 @@ constexpr float kSize = 1.5f;   // toys are bigger than the real thing, and it r
 constexpr float kSlim = 0.74f, kLong = 1.10f;   // v63: across and up, and along (see Weapon)
 
 float Clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
+float Sm(float from, float to, float t) { const float u = Clamp01((t - from) / (to - from)); return u * u * (3.f - 2.f * u); }   // v64: an eased step
 // The kick of a shot: quickly there, slower back. 1 at its top.
 float Kick(float since, float length) {
     if (since < 0.f || since >= length) return 0.f;
@@ -873,7 +931,7 @@ const Model& Weapon(math::Gun g) {
                     l = std::sqrt(std::max(l, 1e-12f));
                     for (int k = 0; k < 3; ++k) v.n[k] /= l;
                 }
-            for (int k = 0; k < 3; ++k) { mo.muzzle[k] *= s[k]; mo.port[k] *= s[k]; }
+            for (int k = 0; k < 3; ++k) { mo.muzzle[k] *= s[k]; mo.port[k] *= s[k]; mo.clip[k] *= s[k]; }
             for (ArmAsk& ask : g_asks)
                 for (int k = 0; k < 3; ++k) ask.at.r[k][3] *= s[k];
         }
@@ -881,17 +939,27 @@ const Model& Weapon(math::Gun g) {
     }
     return g_models[i];
 }
-void UseArms(const arms::Arm* right, const arms::Arm* left) {
+void UseArms(const arms::Arm* right, const arms::Arm* left, const arms::Arm* under) {
     g_arm[0] = right;
     g_arm[1] = left;
+    g_arm[2] = under;
     for (bool& b : g_built) b = false;
 }
 bool RealArms() { return g_arm[0] != nullptr; }
 // The right hand closes around a grip and the arm goes back, down and out to the right, to where his shoulder would be.
+// v64: a turn about any line through the origin (degrees; the direction of unit length).
+M34 RotAbout(const float d[3], float deg) {
+    const float a = deg * kPi / 180.f, c = std::cos(a), sn = std::sin(a), t = 1.f - c;
+    M34 m;
+    m.r[0][0] = t * d[0] * d[0] + c;        m.r[0][1] = t * d[0] * d[1] - sn * d[2]; m.r[0][2] = t * d[0] * d[2] + sn * d[1];
+    m.r[1][0] = t * d[0] * d[1] + sn * d[2]; m.r[1][1] = t * d[1] * d[1] + c;        m.r[1][2] = t * d[1] * d[2] - sn * d[0];
+    m.r[2][0] = t * d[0] * d[2] - sn * d[1]; m.r[2][1] = t * d[1] * d[2] + sn * d[0]; m.r[2][2] = t * d[2] * d[2] + c;
+    return m;
+}
 arms::Pose RightPose() {
     // v63: the fist closed further, the cuff right behind the hand, and the arm going back to his shoulder rather than
     // down out of the picture: the sleeve is seen.
-    arms::Pose p{ 88.f, 95.f, 1.35f, 0.44f, 45.f, { 0.45f, -0.42f, -0.79f }, 0.03f, 0.56f, 2.6f };
+    arms::Pose p{ 88.f, 95.f, 1.35f, 0.44f, 45.f, { 0.45f, -0.42f, -0.79f }, 0.03f, 0.52f, 4.6f };   // v64: the fist a little smaller
     if (g_try[5] != 0.f) for (int k = 0; k < 3; ++k) p.elbow[k] = g_try[6 + k];
     if (g_try[12] != 0.f) p.back = g_try[12];
     if (g_try[13] != 0.f) p.curl = g_try[13];
@@ -901,13 +969,24 @@ arms::Pose RightPose() {
     if (g_try[17] != 0.f) p.thumb = g_try[17];
     return p;
 }
-void Try(int i, float v) { if (i >= 0 && i < 20) g_try[i] = v; }
+void Try(int i, float v) { if (i >= 0 && i < 32) g_try[i] = v; }
+// v64: the left hand under the pistol: cupped under his other fist, the arm in from the lower left.
+arms::Pose UnderPose() {
+    arms::Pose p{ 80.f, 60.f, 1.2f, 0.50f, 30.f, { -0.62f, -0.34f, -0.71f }, 0.03f, 0.50f, 2.6f };
+    return p;
+}
 // The left lies under the fore-end, the arm going back, down and to the left.
 arms::Pose LeftPose() {
-    arms::Pose p{ 70.f, 40.f, 1.2f, 0.44f, 20.f, { -0.55f, -0.40f, -0.73f }, 0.03f, 0.56f, 2.6f };
+    // v64: closed around the pump or the fore-end from below instead of lying open beside it; the forearm thicker and
+    // in from the lower left corner, like the right one, not straight up out of the bottom edge.
+    arms::Pose p{ 95.f, 80.f, 1.3f, 0.55f, 20.f, { -0.72f, -0.20f, -0.66f }, 0.03f, 0.52f, 2.6f };
     if (g_try[5] != 0.f) for (int k = 0; k < 3; ++k) p.elbow[k] = g_try[9 + k];
     if (g_try[12] != 0.f) p.back = g_try[12];
     if (g_try[16] != 0.f) p.size = g_try[16];
+    if (g_try[23] != 0.f) p.curl = g_try[23];
+    if (g_try[24] != 0.f) p.curl2 = g_try[24];
+    if (g_try[25] != 0.f) p.slim = g_try[25];
+    if (g_try[26] != 0.f) p.longer = g_try[26];
     return p;
 }
 
@@ -920,39 +999,60 @@ float Interval(math::Gun g, const Anim& a) { return a.interval > 0.f ? a.interva
 namespace {
 struct DrawStyle { float x, y, z, pitch, yaw, roll, over, overRoll, time; };
 constexpr DrawStyle kDraw[int(math::Gun::Count)] = {
-    { 0.12f, -0.36f, -0.06f, -20.f, 14.f, -46.f, 10.f, 14.f, 0.19f },   // the sack: swung up from beside his knee
-    { 0.03f, -0.30f, 0.00f, -52.f, 10.f, -8.f, 13.f, 0.f, 0.16f },      // the pistol: flicked up, a little too far, and back
-    { 0.20f, -0.26f, -0.05f, -18.f, 46.f, -34.f, 5.f, -9.f, 0.21f },    // the SMG: from the hip at his side, muzzle swinging in
-    { 0.02f, -0.38f, -0.07f, -56.f, 16.f, -18.f, 6.f, 0.f, 0.26f },     // the rifle: muzzle first out of the low ready
-    { 0.06f, -0.38f, -0.05f, -42.f, 24.f, -30.f, 9.f, 4.f, 0.32f },     // the shotgun: heavy, then the pump is worked
-    { 0.00f, -0.44f, -0.10f, -66.f, 6.f, -12.f, 4.f, 0.f, 0.34f },      // the icicle rifle: long, straight up from below
-    { 0.10f, -0.42f, -0.04f, -30.f, 28.f, -40.f, 11.f, 7.f, 0.37f },    // the launcher: heaved up and rolled level
-    { -0.03f, -0.44f, 0.00f, -26.f, 8.f, 0.f, 8.f, 0.f, 0.44f },        // the star cannon: lifted with both arms, slowly
+    // v64: longer and eased (Rig): each comes up past its place and settles, and something on it is worked on the way.
+    { 0.10f, -0.34f, -0.05f, -10.f, 12.f, -16.f, 0.f, 0.f, 0.42f },     // the knife: up from his belt, turning over in his hand (Rig)
+    { 0.03f, -0.30f, 0.00f, -52.f, 10.f, -8.f, 4.f, 0.f, 0.40f },       // the pistol: flicked up, the slide racked
+    { 0.20f, -0.26f, -0.05f, -18.f, 46.f, -34.f, 2.f, -4.f, 0.46f },    // the SMG: from the hip at his side, muzzle swinging in
+    { 0.02f, -0.38f, -0.07f, -56.f, 16.f, -18.f, 2.f, 0.f, 0.52f },     // the rifle: muzzle first out of the low ready
+    { 0.06f, -0.38f, -0.05f, -42.f, 24.f, -30.f, 3.f, 2.f, 0.60f },     // the shotgun: heavy, then the pump is worked
+    { 0.00f, -0.44f, -0.10f, -66.f, 6.f, -12.f, 2.f, 0.f, 0.66f },      // the icicle rifle: long, straight up from below
+    { 0.10f, -0.42f, -0.04f, -30.f, 28.f, -40.f, 4.f, 3.f, 0.66f },     // the launcher: heaved up and rolled level
+    { -0.03f, -0.44f, 0.00f, -26.f, 8.f, 0.f, 3.f, 0.f, 0.74f },        // the star cannon: lifted with both arms, slowly
 };
-// The shotgun's pump on the way up: back and home in the last part of it.
+// What is worked by hand on the way up (the slide, the bolt, the pump), back and home in the last part of it; and after
+// a new clip in the two that are worked by hand.
 float DrawWork(math::Gun g, const Anim& a) {
     if (a.reload >= 0.f && a.reload < 1.f && (g == math::Gun::Shotgun || g == math::Gun::Icicle)) {   // v62: and after a new clip
-        const float t = (a.reload - 0.76f) / 0.22f;
+        const float t = (a.reload - 0.80f) / 0.18f;
         if (t <= 0.f || t >= 1.f) return 0.f;
         const float way = t < 0.45f ? t / 0.45f : 1.f - (t - 0.45f) / 0.55f;
         return way * way * (3.f - 2.f * way);
     }
-    if (g != math::Gun::Shotgun) return 0.f;
-    const float t = (Clamp01(a.raise) - 0.50f) / 0.46f;
+    if (g == math::Gun::Sack || g == math::Gun::Bauble || g == math::Gun::Star) return 0.f;
+    const float t = (Clamp01(a.raise) - 0.52f) / 0.42f;
     if (t <= 0.f || t >= 1.f) return 0.f;
     const float way = t < 0.45f ? t / 0.45f : 1.f - (t - 0.45f) / 0.55f;
     return way * way * (3.f - 2.f * way);
 }
-// Now and then, when nothing happens, he looks his weapon over: 0 .. 1 .. 0 over a second and a half, every nine.
-float Look_(const Anim& a) {
-    if (a.idle < 6.f || a.raise < 1.f) return 0.f;
-    const float t = std::fmod(a.idle - 6.f, 9.f) / 1.6f;
-    if (t >= 1.f) return 0.f;
-    const float s = std::sin(t * kPi);
-    return s * s;
+// v64: the clip leaves downward with his hand and a new one comes back up: 0 in the weapon .. 1 out of the picture.
+float ClipOut(const Anim& a) {
+    if (a.reload < 0.f || a.reload >= 1.f) return 0.f;
+    return Sm(0.30f, 0.40f, a.reload) - Sm(0.47f, 0.61f, a.reload);
 }
+}
+// v64: his left hand, beyond what it holds: to the clip and back in a reload, away from the weapon while he looks it
+// over, and a moment later than the weapon when that comes up.
+M34 LeftHand(math::Gun g, const Anim& a) {
+    const Model& mo = Weapon(g);
+    float x = 0.f, y = 0.f, z = 0.f;
+    if (a.reload >= 0.f && a.reload < 1.f) {
+        const float there = Sm(0.12f, 0.28f, a.reload) - Sm(0.66f, 0.80f, a.reload), out = ClipOut(a);
+        x += there * (mo.clip[0] - mo.left[0]);
+        y += there * (mo.clip[1] - mo.left[1]) - 0.18f * out;
+        z += there * (mo.clip[2] - mo.left[2]) - 0.03f * out;
+    }
+    if (a.inspect >= 0.f && a.inspect < 1.f) {
+        const float away = Sm(0.f, 0.12f, a.inspect) - Sm(0.86f, 1.f, a.inspect);
+        x += -0.07f * away; y += -0.32f * away; z += -0.06f * away;
+    }
+    const float late = 1.f - Sm(0.35f, 0.90f, Clamp01(a.raise));
+    x += -0.05f * late; y += -0.16f * late;
+    return Move(x, y, z);
+}
+namespace {
 }
 float DrawTime(math::Gun g) { return kDraw[std::clamp(int(g), 0, int(math::Gun::Count) - 1)].time; }
+float InspectTime(math::Gun g) { return g == math::Gun::Sack ? 2.8f : 3.4f; }
 
 M34 Rig(math::Gun g, const Anim& a, const Look& look) {
     const Model& mo = Weapon(g);
@@ -961,31 +1061,31 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
     const float amount = Clamp01(a.bobAmount) * look.bobScale;
     const float bobX = std::sin(a.bob) * 0.011f * amount, bobY = -std::fabs(std::cos(a.bob)) * 0.009f * amount;
     const float breathe = std::sin(a.time * 1.7f) * 0.0018f, drift = std::sin(a.time * 0.85f);
-    const float down = 1.f - Clamp01(a.raise);
-    const float lowered = down * down * (3.f - 2.f * down);
+    // v64: on its way up it goes a little (a twentieth) past its place and settles there, the way a thing with weight
+    // arrives, instead of gliding in at an even pace.
+    const float up1 = Clamp01(a.raise) - 1.f, lowered = -(2.2f * up1 * up1 * up1 + 1.2f * up1 * up1);
     const float fall = std::clamp(a.fall, -1.f, 1.f);
     // v58: a kick is never twice the same: it throws the front a little to one side and twists the weapon in the
     // hand, and after it the weapon shakes itself still. A heavy weapon does all of it more.
     const float side = Chance(a.shots, 1) * 2.f - 1.f, twist = Chance(a.shots, 2) < 0.5f ? -1.f : 1.f;
     const float shake = a.shot >= 0.f && a.shot < 0.7f ? std::sin(a.shot * 36.f) * std::exp(-a.shot * 8.5f) : 0.f;
-    const float work = std::max(Work(g, a), DrawWork(g, a));   // the pump or the bolt being worked
+    // The pump or the bolt being worked: the weapon dips and rolls with it. v64: a slide or a bolt handle checked on the
+    // way up is a small thing, and moves it far less.
+    const float work = std::max(Work(g, a), DrawWork(g, a) * (g == math::Gun::Shotgun ? 1.f : g == math::Gun::Icicle && a.reload < 0.f ? 0.45f : g == math::Gun::Icicle ? 1.f : 0.3f));
     const float coming = std::sin(Clamp01(a.raise) * kPi);   // on its way up
     const DrawStyle& ds = kDraw[std::clamp(int(g), 0, int(math::Gun::Count) - 1)];
-    // v61: looked over while nothing happens. A long barrel is turned less, or it would cross the whole picture.
-    const float inspect = Look_(a) * std::min(1.f, 1.5f * Weapon(math::Gun::Pistol).muzzle[2] / std::max(0.05f, mo.muzzle[2]));
     const float hurt = Clamp01(a.hurt), hurtK = hurt * hurt;
+    float inHand = 0.f;   // v64: degrees it is turned in his hand, about his forearm
     const float dry = a.dry >= 0.f && a.dry < 0.25f ? std::sin(a.dry * 60.f) * (1.f - a.dry / 0.25f) : 0.f;
-    float x = (look.centre ? 0.f : 0.150f + mo.hold[0] * kSize) + bobX - a.swayX * 0.014f + drift * 0.0012f + side * kick * 0.004f + lowered * ds.x
-              - inspect * 0.030f + hurtK * 0.020f;
+    float x = (look.centre ? 0.f : 0.150f + mo.hold[0] * kSize) + bobX - a.swayX * 0.014f + drift * 0.0012f + side * kick * 0.004f + lowered * ds.x + hurtK * 0.020f;
     float y = -0.125f + mo.hold[1] * kSize + bobY + breathe - a.swayY * 0.010f + fall * 0.012f - a.land * 0.030f + lowered * ds.y + kick * mo.back * 0.30f
-              - work * 0.012f + inspect * 0.020f - hurtK * 0.050f;
+              - work * 0.012f - hurtK * 0.050f;
     float z = 0.54f + mo.hold[2] * kSize - kick * mo.back - work * 0.015f + lowered * ds.z - hurtK * 0.03f;
     float pitch = kick * mo.lift + shake * mo.lift * 0.30f + a.swayY * 2.f + lowered * ds.pitch - a.land * 4.f + coming * ds.over - work * 5.f
-                  + std::sin(a.bob * 2.f) * 0.5f * amount + std::sin(a.time * 1.7f + 1.f) * 0.25f + inspect * 9.f - hurtK * 9.f;
-    float yaw = (look.centre ? 0.f : -2.5f - mo.turn) - a.swayX * 2.5f + side * kick * mo.lift * 0.35f + lowered * ds.yaw + std::cos(a.bob) * 0.6f * amount
-                - inspect * 16.f + hurtK * 6.f;
+                  + std::sin(a.bob * 2.f) * 0.5f * amount + std::sin(a.time * 1.7f + 1.f) * 0.25f - hurtK * 9.f;
+    float yaw = (look.centre ? 0.f : -2.5f - mo.turn) - a.swayX * 2.5f + side * kick * mo.lift * 0.35f + lowered * ds.yaw + std::cos(a.bob) * 0.6f * amount + hurtK * 6.f;
     float roll = a.swayX * 3.f + std::sin(a.bob) * 1.2f * amount + twist * kick * (1.5f + mo.lift * 0.30f) + shake * 1.2f + lowered * ds.roll + coming * ds.overRoll
-                 + work * (g == math::Gun::Icicle ? 9.f : 5.f) + drift * 0.35f + inspect * 38.f + hurtK * 14.f + dry * 3.f;
+                 + work * (g == math::Gun::Icicle ? 9.f : 5.f) + drift * 0.35f + hurtK * 14.f + dry * 3.f;
     if (a.reload >= 0.f && a.reload < 1.f && g != math::Gun::Sack) {
         // v62: the clip is changed. The weapon comes down and is turned on its side, the left hand works at it (a jerk as
         // the old one leaves and a push as the new one goes home), and it comes back up. The long ones tip their mouths
@@ -1003,49 +1103,74 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         roll += (heavy ? -22.f : 42.f) * down + 6.f * jerk - 5.f * push;
         yaw += (longOne ? -16.f : -8.f) * down;
     }
+    if (a.inspect >= 0.f && a.inspect < 1.f) {
+        // v64: he looks it over because he was asked to. His left hand lets go; the weapon is brought up before him and
+        // turned in his hand so that its left side is seen, held, turned the other way round so that its right side is
+        // seen (its mouth to the left), held, and brought back. A long one is swung less, or it would leave the picture.
+        const float i = a.inspect, wa = Sm(0.06f, 0.20f, i) - Sm(0.42f, 0.56f, i), wb = Sm(0.42f, 0.56f, i) - Sm(0.84f, 0.98f, i);
+        const float live = std::sin(i * 21.f) * (wa + wb);
+        if (g == math::Gun::Sack) {   // the knife: laid flat to show the blade, then turned right over to show the grip
+            x += -0.10f * wa - 0.07f * wb; y += 0.03f * wa + 0.05f * wb; z += 0.02f * wa;
+            yaw += -14.f * wa + 16.f * wb + live * 0.5f;
+            inHand += -62.f * wa - 128.f * wb + live * 1.5f;
+        } else {
+            const float k = std::clamp(0.30f / std::max(0.1f, mo.muzzle[2]), 0.50f, 1.f);
+            x += -0.080f * wa - 0.060f * wb; y += (0.040f * wa + 0.045f * wb) * k; z += -0.02f * (wa + wb);
+            yaw += (30.f * wa - 70.f * wb) * k + live * 0.5f;
+            pitch += (10.f * wa + 12.f * wb) * k + live * 0.4f;
+            inHand += -50.f * wa - 16.f * wb + live;
+        }
+    }
     if (g == math::Gun::Sack) {
-        // The swing: wound up, then across in front of him, and back to rest. v61: three swings in turn (down from the
-        // right shoulder, flat from right to left, up from below), and one that meets something stops there for a moment
-        // before it goes on: the weight of the hit.
-        constexpr float kLen = 0.46f, kWind = 0.18f, kStrike = 0.50f, kStop = 0.07f, kMeet = 0.40f;
+        // v64: the knife. Held with the blade up out of his fist, tipped forward and in toward the middle. Everything it
+        // does is a turn in his hand and a move of his arm, so that his forearm stays where a forearm can be. The quick
+        // attack is a slash from the right across, and the next one back from the left; the hard one (the other button)
+        // is drawn back to his side and driven forward. One that meets something stops there for a moment.
+        pitch += -42.f; yaw += -12.f; roll += 22.f;
+        inHand += -210.f * std::max(0.f, lowered);   // it turns over in his hand on its way up
+        const float len = a.stab ? 0.78f : 0.42f, meet = a.stab ? 0.33f : 0.36f;
+        constexpr float kStop = 0.07f;
         float since = a.shot;
-        if (a.struck && since > kMeet * kLen) since = std::max(kMeet * kLen, since - kStop);   // held where it met
-        const float t = since >= 0.f && since < kLen ? since / kLen : 1.f;
-        const float wind = t < kWind ? t / kWind : 0.f, strike = t >= kWind && t < kStrike ? (t - kWind) / (kStrike - kWind) : t >= kStrike ? 1.f : 0.f;
-        const float rest = t >= kStrike ? (t - kStrike) / (1.f - kStrike) : 0.f, home = 1.f - rest * rest * (3.f - 2.f * rest);
-        const float s = t < kWind ? -0.35f * wind : (-0.35f + 1.35f * strike * strike) * home;   // -0.35 wound up .. 1 struck
-        const float up = std::max(0.f, -s), on = std::max(0.f, s);
-        switch (a.shots % 3) {
-        default:   // down from the shoulder
-            pitch += -62.f * s; yaw += -24.f * on; x += -0.13f * on; y += 0.05f * up - 0.04f * on; z += 0.10f * on; roll += 18.f * on;
-            break;
-        case 1:    // flat, from the right across to the left
-            yaw += 30.f * up * 2.f - 58.f * on; roll += 50.f * (up * 2.f + on); x += 0.05f * up - 0.24f * on; y += 0.03f * on; z += 0.12f * on; pitch += -14.f * on;
-            break;
-        case 2:    // up from below
-            pitch += 30.f * up * 2.f + 34.f * on - 30.f * on * on; y += -0.06f * up * 2.f + 0.10f * on; x += -0.08f * on; z += 0.12f * on; roll += -16.f * on; yaw += -12.f * on;
-            break;
+        if (a.struck && since > meet * len) since = std::max(meet * len, since - kStop);   // held where it met
+        const float t = since >= 0.f && since < len ? since / len : 1.f;
+        if (a.stab) {
+            const float go = Sm(0.24f, 0.36f, t), w = Sm(0.f, 0.22f, t) * (1.f - go), on = go * (1.f - Sm(0.50f, 1.f, t));
+            x += 0.03f * w - 0.11f * on; y += -0.03f * w + 0.055f * on; z += -0.10f * w + 0.26f * on;
+            yaw += 6.f * w - 8.f * on; inHand += 24.f * w - 30.f * on;
+        } else if (a.shots % 2 == 0) {   // from the right, across to the left
+            const float go = Sm(0.16f, 0.40f, t), w = Sm(0.f, 0.16f, t) * (1.f - go), on = go * (1.f - Sm(0.50f, 1.f, t));
+            x += 0.04f * w - 0.20f * on; z += 0.12f * on;
+            yaw += 20.f * w - 38.f * on; inHand += 25.f * w - 75.f * on;
+        } else {                         // and back from the left: his hand goes over first
+            const float go = Sm(0.26f, 0.48f, t), w = Sm(0.f, 0.24f, t) * (1.f - go), on = go * (1.f - Sm(0.56f, 1.f, t));
+            x += -0.20f * w + 0.05f * on; y += -0.02f * w; z += 0.05f * w + 0.12f * on;
+            yaw += -40.f * w + 26.f * on; inHand += -80.f * w + 14.f * on;
         }
     }
     x += g_try[0]; y += g_try[1]; z += g_try[2]; yaw += g_try[3]; pitch += g_try[4];
+    inHand += g_try[28];
     M34 m = Move(x, y, z);
     m = Mul(m, RotY(yaw));
     m = Mul(m, RotX(pitch));
     m = Mul(m, RotZ(roll));
+    if (inHand != 0.f) {   // v64: turned in his hand: about his forearm, through his fist, so that his arm stays where it is
+        const M34 about = Mul(Move(mo.fist[0], mo.fist[1], mo.fist[2]), Mul(RotAbout(mo.fore, inHand), Move(-mo.fist[0], -mo.fist[1], -mo.fist[2])));
+        m = Mul(m, about);
+    }
     m = Mul(m, Scale(kSize, kSize, kSize));
     return m;
 }
 
 // v63: the pieces are slimmer (Weapon), and so is the way each moving one is set into its weapon.
 M34 Slimmed(math::Gun g, int part, M34 m) {
-    if (g == math::Gun::Sack || part == kFlash) return m;   // (the flash is set at the mouth, which is already where it is)
+    if (g == math::Gun::Sack || part == kFlash || part == kClip) return m;   // (the flash is set at the mouth, which is already where it is)
     m.r[0][3] *= kSlim; m.r[1][3] *= kSlim; m.r[2][3] *= kLong;
     return m;
 }
 M34 PartMove(math::Gun g, int part, const Anim& a) {
     if (g == math::Gun::Bauble && part == kHammer) {   // the drum: a sixth of a turn with every shot
         const float t = std::clamp(a.shot / 0.35f, 0.f, 1.f);
-        return Mul(Move(0.f, -0.022f, 0.150f), RotZ(-60.f * (1.f - t * t * (3.f - 2.f * t))));
+        return Mul(Move(0.f, -0.022f, 0.150f), RotZ(-60.f * (1.f - t * t * (3.f - 2.f * t)) + 360.f * Sm(0.30f, 0.95f, Clamp01(a.raise))));   // v64: spun as it comes up
     }
     if (g == math::Gun::Star && part == kHammer) {     // the star: always turning slowly, fast right after a shot
         const float spin = a.time * 70.f + 900.f * std::max(0.f, 1.f - a.shot / 1.2f) * std::max(0.f, 1.f - a.shot / 1.2f)
@@ -1056,9 +1181,10 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
         const float way = std::max(Work(g, a), DrawWork(g, a));
         return Mul(Move(0.f, 0.f, 0.030f - 0.060f * way), RotZ(-35.f * std::min(1.f, way * 4.f)));
     }
+    if (part == kClip) { const float out = ClipOut(a); return Move(0.f, -0.18f * out, -0.03f * out); }   // v64
     if (g == math::Gun::Pistol && part == kSlide) {    // v63: the slide: thrown back by the shot and home again at once
         const float t = a.shot >= 0.f && a.shot < 0.13f ? a.shot / 0.13f : 1.f;
-        const float way = t < 0.28f ? t / 0.28f : t < 1.f ? 1.f - (t - 0.28f) / 0.72f : 0.f;
+        const float way = std::max(t < 0.28f ? t / 0.28f : t < 1.f ? 1.f - (t - 0.28f) / 0.72f : 0.f, DrawWork(g, a));   // v64: racked as it comes up
         return Move(0.f, 0.f, 0.072f - 0.040f * way);
     }
     if (part == kSlide) {
@@ -1069,7 +1195,7 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
         }
         // A bolt: thrown back by the shot, forward again before the next.
         const float t = a.shot >= 0.f && a.shot < len ? a.shot / len : 1.f;
-        const float way = t < 0.3f ? t / 0.3f : t < 1.f ? 1.f - (t - 0.3f) / 0.7f : 0.f;
+        const float way = std::max(t < 0.3f ? t / 0.3f : t < 1.f ? 1.f - (t - 0.3f) / 0.7f : 0.f, DrawWork(g, a));   // v64: and checked on the way up
         return Move(0.f, 0.f, (g == math::Gun::Rifle ? 0.060f : 0.110f) - 0.045f * way);
     }
     if (g == math::Gun::Pistol && part == kHammer) {
@@ -1204,7 +1330,10 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
         for (const Part& p : mo.parts) {
             if (p.glow != glow || (!glow && p.mat != run)) continue;
             if (p.id == kFlash && !FlashOn(g, a)) continue;
-            const M34 m = Mul(rig, Slimmed(g, p.id, PartMove(g, p.id, a)));
+            if (p.hand == 1 && a.inspect > 0.11f && a.inspect < 0.87f) continue;   // v64: his left hand is away
+            M34 m = Slimmed(g, p.id, PartMove(g, p.id, a));
+            if (p.hand == 1) m = Mul(LeftHand(g, a), m);   // v64
+            m = Mul(rig, m);
             const uint16_t base = uint16_t(out.v.size());
             for (const Vtx& v : p.v) {
                 Vtx o = v;
@@ -1269,7 +1398,7 @@ void BuildLoose(math::Gun g, const M34& at, Drawn& out) {
     // Around its own middle (between the grip and the mouth), so it turns in place.
     const M34 m = Mul(at, Move(-mo.muzzle[0] * 0.5f, -0.03f, -mo.muzzle[2] * 0.45f));
     for (const Part& p : mo.parts) {
-        if (p.mat == paint::kSanta || p.glow || p.id == kFlash) continue;   // not his arms, and no flash
+        if (p.arm || p.glow || p.id == kFlash) continue;   // not his arms, and no flash
         AddPart(p, Mul(m, Slimmed(g, p.id, PartMove(g, p.id, rest))), out);
     }
 }

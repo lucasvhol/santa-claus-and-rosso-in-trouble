@@ -151,7 +151,7 @@ struct GunDef {
 // rifle is the one for the middle distance and eats two pellets a shot; the shotgun is the strongest thing there is at
 // arm's length and nothing beyond a room; the icicle is one line through everything in a row; the last two burst.
 constexpr GunDef kGuns[int(Gun::Count)] = {
-    { "Sack",            Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
+    { "Candy Knife",     Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
     { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f },
     { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.6f, 13, 22.f,  0.5f, false, false, 0.f },
     { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 30, 70.f, 0.9f, false, false, 0.f },

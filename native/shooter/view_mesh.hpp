@@ -25,11 +25,13 @@ M34 RotY(float deg);
 M34 RotZ(float deg);
 M34 Scale(float x, float y, float z);
 
-enum PartId : int { kFixed = 0, kHammer = 1, kSlide = 2, kFlash = 3, kParts = 4 };
+enum PartId : int { kFixed = 0, kHammer = 1, kSlide = 2, kFlash = 3, kClip = 4, kParts = 5 };   // v64 kClip: what is changed in a reload
 struct Part {
     int id = kFixed;
     bool glow = false;                                // drawn at its own colour, without light (the flash)
     int mat = 0;                                      // paint::Mat: the surface
+    bool arm = false;                                 // v64: his arm or his glove, not the weapon
+    int hand = 0;                                     // v64: 1: his left, which also moves on its own (LeftHand)
     std::vector<Vtx> v;
     std::vector<uint16_t> ix;
 };
@@ -42,6 +44,11 @@ struct Model {
     float lift = 6.f;                                 // degrees the front rises at the top of a kick
     float back = 0.035f;                              // m it comes back
     float port[3] = { 0.f, 0.f, 0.f };                // where the empty cases leave it (all 0: none do)
+    float clip[3] = { 0.f, -0.060f, 0.080f };         // v64: where his left hand works when it is loaded
+    float left[3] = { 0.f, 0.f, 0.f };                // ... and where that hand is otherwise (set with his arm)
+    bool hasLeft = false;
+    float fist[3] = { -0.041f, -0.056f, -0.010f };    // v64: his right fist on it, and the way his forearm goes from there
+    float fore[3] = { 0.4495f, -0.4196f, -0.7892f };
 };
 const Model& Weapon(math::Gun g);                     // built once
 
@@ -65,9 +72,13 @@ struct Anim {
     bool struck = false;      // the sack's swing met something: it stops there for a moment
     // v62
     float reload = -1.f;      // 0 .. 1 through a change of the clip; -1: none
+    // v64
+    float inspect = -1.f;     // 0 .. 1 through a look at the weapon he asked for; -1: none
+    bool stab = false;        // the knife: the last attack was the hard one
 };
 // v61: how long each takes to come up (s); put away in a little over half of that. The heavy ones are slow to change to.
 float DrawTime(math::Gun g);
+float InspectTime(math::Gun g);   // v64: s
 struct Look {
     bool centre = false;      // the weapon in the middle of the picture instead of the right
     float bobScale = 1.f;
@@ -75,6 +86,7 @@ struct Look {
 // Where the weapon as a whole is, and where each moving part is within it.
 M34 Rig(math::Gun g, const Anim& a, const Look& look);
 M34 PartMove(math::Gun g, int part, const Anim& a);
+M34 LeftHand(math::Gun g, const Anim& a);   // v64: his left hand's own way, on top of the part it holds
 bool FlashOn(math::Gun g, const Anim& a);
 
 // Everything in view space, ready to draw: lit triangles first, then `glowFrom` .. end without light.
@@ -87,12 +99,13 @@ struct Drawn {
 };
 // v58: Santa's own arms, cut from the game's model (santa_arms.hpp). Until they are given, and where the game's files
 // can't be read, the arms are the plain ones built in code. Game thread; the weapons are built again.
-void UseArms(const arms::Arm* right, const arms::Arm* left);
+void UseArms(const arms::Arm* right, const arms::Arm* left, const arms::Arm* under = nullptr);
 bool RealArms();
 // How each arm is held when it is cut from his model.
 arms::Pose RightPose();
 void Try(int i, float v);   // v63, for the picture tool: see view_mesh.cpp
 arms::Pose LeftPose();
+arms::Pose UnderPose();   // v64
 void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
 // v62: things lying in the world, in view space like everything here. A weapon without his arms, or a box of ammo, with
 // its middle at `at` (which also turns and sizes it); added to `out` (cleared by the caller), with a soft glow behind it.

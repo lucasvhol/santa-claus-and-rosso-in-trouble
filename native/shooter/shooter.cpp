@@ -130,6 +130,11 @@ int g_spray = 0;                                 // shots in the spray that is g
 float g_punchUp = 0.f, g_punchSide = 0.f;        // degrees the view is off by the shots; comes back by itself
 float g_shotSpread = 0.f;                        // the cone of the shot that is queued
 double g_reloadAt = -1.0;                        // when the change of the clip began; < 0: none
+// v64
+double g_inspectAt = -1.0;                       // when he began to look his weapon over (F / Y); < 0: he is not
+double g_meleeDue = -1.0;                        // when the knife's attack arrives; < 0: none on its way
+bool g_stab = false;                             // ... and that it is the hard one
+float g_swayVX = 0.f, g_swayVY = 0.f;            // the weapon's lag behind his turning is a spring: how fast it moves
 int g_zoomWant = 0;                              // the scope: 0 down, 1 near, 2 far
 float g_zoomK = 1.f;                             // the share of the view's angle right now (1: no scope)
 double g_scopeAt = 0.0, g_scopeDownUntil = 0.0;  // since when it is up; down while the bolt is worked
@@ -234,6 +239,7 @@ void Select(math::Gun g) {
     if (g == g_wantGun || !math::Ready(g_kit, g)) return;
     g_wantGun = g;
     g_reloadAt = -1.0;   // v62: a change of weapon breaks off a change of clip, and the scope comes down
+    g_inspectAt = g_meleeDue = -1.0;
     g_zoomWant = 0;
     g_barAt = Now();
 }
@@ -337,6 +343,7 @@ math::View Aim() {
 void StartReload() {
     if (g_reloadAt >= 0.0 || !math::CanReload(g_kit, g_gun) || g_wantGun != g_gun || g_raise < 0.9f) return;
     g_reloadAt = Now();
+    g_inspectAt = -1.0;
     g_zoomWant = 0;
     game::Vec3 at{};
     game::GetPos(at);
@@ -706,7 +713,8 @@ void StepFlying(void* controller, float dt) {
 void FireQueued(void* controller) {
     if (g_shotsQueued <= 0) return;
     g_shotsQueued = 0;
-    const math::GunDef& def = math::Def(g_gun);
+    math::GunDef def = math::Def(g_gun);
+    if (g_gun == math::Gun::Sack && g_stab) def.damage = def.damage * 5 / 2;   // v64: the knife's hard attack
     std::vector<Target> targets;
     Targets(targets);
     const V3 eye = Eye();
@@ -894,9 +902,16 @@ void Frame(double dtIn) {
     const float want = g_grounded ? std::min(1.f, speed / run) : 0.f;
     g_bobAmount += (want - g_bobAmount) * std::min(1.f, dt * 10.f);
     if (g_grounded && playing) g_bob += speed * dt * 1.35f;
-    const float k = std::min(1.f, dt * 12.f);
-    g_swayX += (std::clamp(g_turnX / std::max(dt, 1e-3f) / 220.f, -1.f, 1.f) - g_swayX) * k;
-    g_swayY += (std::clamp(g_turnY / std::max(dt, 1e-3f) / 220.f, -1.f, 1.f) - g_swayY) * k;
+    // v64: a spring instead of a plain catching up: the weapon lags behind a fast turn, and when he stops it swings a
+    // little past its place and settles.
+    {
+        const float sdt = std::min(dt, 1.f / 30.f);
+        const float wx = std::clamp(g_turnX / std::max(dt, 1e-3f) / 220.f, -1.f, 1.f), wy = std::clamp(g_turnY / std::max(dt, 1e-3f) / 220.f, -1.f, 1.f);
+        g_swayVX += ((wx - g_swayX) * 150.f - g_swayVX * 13.5f) * sdt;
+        g_swayVY += ((wy - g_swayY) * 150.f - g_swayVY * 13.5f) * sdt;
+        g_swayX = std::clamp(g_swayX + g_swayVX * sdt, -1.3f, 1.3f);
+        g_swayY = std::clamp(g_swayY + g_swayVY * sdt, -1.3f, 1.3f);
+    }
     g_turnX = g_turnY = 0.f;
     for (auto& t : g_tracers) t.age += dt;
     for (auto& b : g_blasts) b.age += dt;
@@ -1111,8 +1126,30 @@ void Input(uint32_t* out) {
                 g_zoomWant = (g_zoomWant + 1) % math::kZooms;
                 if (was == 0) g_scopeAt = now;
             }
+            // v64: the knife's hard attack is on the same button: drawn back and driven forward, slower, two and a half
+            // times the damage.
+            if (aimNow && !g_aimPrev && g_gun == math::Gun::Sack && g_wantGun == g_gun && now >= g_nextShot && g_raise > 0.9f) {
+                g_stab = true;
+                g_nextShot = now + 0.85;
+                g_shotAt = now;
+                ++g_kicks;
+                g_meleeDue = now + 0.27;
+                g_inspectAt = -1.0;
+            }
             g_aimPrev = aimNow;
             if (g_gun != math::Gun::Icicle) g_zoomWant = 0;
+        }
+        // v64: F or Y: he looks his weapon over. Anything else he does ends it.
+        {
+            static bool prev = false;
+            const bool ask = (focused && Key('F')) || (pad.wButtons & XINPUT_GAMEPAD_Y) != 0;
+            if (ask && !prev && g_inspectAt < 0.0 && g_wantGun == g_gun && g_raise >= 1.f && g_reloadAt < 0.0 && g_zoomWant == 0 && now >= g_nextShot) g_inspectAt = now;
+            prev = ask;
+            if (g_inspectAt >= 0.0 && (now - g_inspectAt >= double(vm::InspectTime(g_gun)) || g_zoomWant != 0 || g_wantGun != g_gun)) g_inspectAt = -1.0;
+        }
+        if (g_meleeDue >= 0.0 && now >= g_meleeDue) {   // the knife arrives
+            g_meleeDue = -1.0;
+            if (g_gun == math::Gun::Sack) ++g_shotsQueued;
         }
         // The clip: R or X changes it; the change is done when its time is up.
         {
@@ -1142,7 +1179,9 @@ void Input(uint32_t* out) {
                 g_nextShot = now + def.interval;
                 g_shotAt = now;
                 ++g_kicks;
-                ++g_shotsQueued;
+                g_inspectAt = -1.0;
+                if (g_gun == math::Gun::Sack) { g_stab = false; g_meleeDue = now + 0.14; }   // v64: the slash arrives when it is across
+                else ++g_shotsQueued;
                 if (scoped) g_scopeDownUntil = now + 0.95;   // the bolt is worked: the scope comes down for it
                 if (!math::CanFire(g_kit, g_gun)) {
                     if (math::CanReload(g_kit, g_gun)) { if (!scoped) StartReload(); }   // empty: changed by itself
@@ -1160,7 +1199,7 @@ void Input(uint32_t* out) {
 }
 
 uint16_t HiddenPadButtons() {
-    return Playing() ? uint16_t(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER) : uint16_t(0);
+    return Playing() ? uint16_t(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER) : uint16_t(0);
 }
 bool HidesTriggers() { return Playing(); }
 int Noise() {
@@ -1458,6 +1497,8 @@ vm::Anim WeaponAnim() {
     a.hurt = std::clamp(1.f - float(Now() - g_hurtAt) / 0.35f, 0.f, 1.f);
     a.dry = float(std::min(10.0, Now() - g_dryAt));
     a.struck = g_struck;
+    a.stab = g_stab;
+    a.inspect = g_inspectAt >= 0.0 ? std::clamp(float((Now() - g_inspectAt) / double(vm::InspectTime(g_gun))), 0.f, 0.999f) : -1.f;
     a.reload = g_reloadAt >= 0.0 ? std::clamp(float((Now() - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 0.999f) : -1.f;
     return a;
 }

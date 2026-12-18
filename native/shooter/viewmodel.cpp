@@ -35,7 +35,7 @@ IDirect3DTexture9* g_tex[paint::kMats] = {};
 bool g_texTried[paint::kMats] = {};
 bool g_prepared = false;
 // Santa's model and picture, read once from the game's own files.
-arms::Arm g_right, g_left;
+arms::Arm g_right, g_left, g_under;
 std::vector<uint8_t> g_santa;      // RGBA
 uint32_t g_santaW = 0, g_santaH = 0;
 int g_armsState = 0;               // 0 not tried, 1 there, -1 not to be had
@@ -71,7 +71,9 @@ void LoadArmsOnce() {
         Log(("Santa's arms can't be cut from his model: " + noteR + " " + noteL).c_str());
         return;
     }
-    vm::UseArms(&g_right, &g_left);
+    std::string noteU;
+    const bool under = arms::Cut(model, 1, vm::UnderPose(), g_santa, g_santaW, g_santaH, g_under, noteU);
+    vm::UseArms(&g_right, &g_left, under ? &g_under : nullptr);
     g_armsState = 1;
     Log(noteR.c_str());
     Log(noteL.c_str());

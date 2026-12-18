@@ -97,6 +97,12 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 px = Grey(0.42f + 0.16f * veil + 0.22f * crack + bubble, 0.96f, 1.f, 1.04f);
                 break;
             }
+            case kGlove: {  // v64: a white knitted glove: fine ribs, soft, the stitches only just seen
+                const float n = 6.f, cu = u * n, fu = cu - std::floor(cu), rib = std::sin(fu * 3.14159f);
+                const float st = std::sin((v * 12.f + 0.5f * std::floor(cu)) * 6.28318f) * 0.5f + 0.5f;
+                px = Grey(0.40f + 0.13f * rib + 0.035f * st * rib + 0.07f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
+                break;
+            }
             case kSack: {   // coarse cloth: threads over and under
                 const float n = 20.f, cu = u * n, cv = v * n, fu = cu - std::floor(cu), fv = cv - std::floor(cv);
                 const bool over = (int(std::floor(cu)) + int(std::floor(cv))) & 1;

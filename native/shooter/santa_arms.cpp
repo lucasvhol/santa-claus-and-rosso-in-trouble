@@ -208,7 +208,7 @@ bool Cut(const Model& m, int side, const Pose& pose, const std::vector<uint8_t>&
         if (out.v.size() >= 65000) break;
         map[i] = int(out.v.size());
         po = po * pose.size;
-        out.v.push_back({ { po.x, po.y, po.z }, { no.x, no.y, no.z }, v.u / 65534.f + 0.5f, v.v / 65534.f + 0.5f });
+        out.v.push_back({ { po.x, po.y, po.z }, { no.x, no.y, no.z }, v.u / 65534.f + 0.5f, v.v / 65534.f + 0.5f, uint8_t(cuff ? 0 : ahead < 0.012f ? 2 : 1) });
     }
     for (size_t t = 0; t + 2 < m.ix.size(); t += 3) {
         const int a = map[m.ix[t]], b = map[m.ix[t + 1]], c = map[m.ix[t + 2]];
