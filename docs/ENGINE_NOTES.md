@@ -407,7 +407,9 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
   desk+0x2F0: +0x6C in all, +0x70 shown so far, +0x74 still to wait; it hides itself (flags +4 bit 0). Its update is 0x43C0F0.
 - Camera state `[cam+0]`: 0 is the normal camera, 3 the demo camera. There is no state for the opening view: cam+4 (its yaw) eases to Santa's.
   So `SafeStart` compares the eye (cam+0x28, +0x30) with Santa's facing, and waits for him to land: he starts up to 18 m up.
-- Mod Options: `Categories()` holds the list under Advanced, then the first page and Co-op (`kMainGroup`, `kCoopGroup`). `Row::open` opens a page.
+- Mod Options: `Categories()` holds the list under All settings, then the first page, Co-op and the summary (`kMainGroup`, `kCoopGroup`, `kSummaryGroup`).
+  `Row::open` opens a page. v48: the styles, the questions and "keep your changes?" are lists (`ListView`) on the hub's buttons; what they set is in
+  `core/play_styles.cpp`. A page's button box has two places (`kButtonAfter`): below 2 or below 5 settings.
 
 ## Sidestep and shaders (v45)
 - Santa's movement (0x427CB0) is "forward" (bit 2, or bit 4 x the slower speed at settings +0x2C) turned by RotY(-yaw), made by 0x4885C0

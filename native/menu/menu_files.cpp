@@ -239,7 +239,7 @@ std::string FrameElement(const std::string& name, uint16_t x, uint16_t y, uint16
 
 // "ModOptions" (v12): the hub, the pages and the Hard list in one window, built from the game's own widgets so
 // the mod knows every element's index by name: FrameHub1..8, FramePage1..8, FrameSets, FrameBtn<set><n>, Title, TitleSets,
-// Label0..7, Value0..7, Hub0..7, Set0..3, Btn0..5, Help, Note, Back, Pages (see native_menu.cpp). Layout in the game's
+// Label0..7, Value0..7, Hub0..7, Set0..3, Btn0..6, Help, Note, Back, Pages (see native_menu.cpp). Layout in the game's
 // 1024 x 700 menu space, inside the parchment of FrameTemplateDefault (64..960 x 66..638).
 // v17: one help line at a fixed place above OK. v41: the choice of levels stands exactly where New Game's chapters do.
 std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
@@ -255,8 +255,8 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     add(FrameElement("FrameSets", 184, 168, 656, uint16_t(8 + 52 * kSetRows)));
     // v41: the buttons' box, 16 below the settings' box.
     for (int s = 0; s < kButtonSets; ++s)
-        for (int n = 1; n <= kButtonRows; ++n)
-            add(FrameElement("FrameBtn" + std::to_string(s) + std::to_string(n), 84, uint16_t(168 + 44 * (kButtonAfter + s)), 856, uint16_t(16 + 44 * n)));
+        for (int n = 1; n <= kButtonMost[s]; ++n)
+            add(FrameElement("FrameBtn" + std::to_string(s) + std::to_string(n), 84, uint16_t(168 + 44 * kButtonAfter[s]), 856, uint16_t(16 + 44 * n)));
     add(Element(2, 0x00, 5, 1, 3, "Title", 192, 88, 640, 44, textId, 0, 0xFFFFFFFF, 0));
     // v36: the page arrows: a selector without a text around the title, its arrows just outside the title's box.
     add(Element(2, 0x10, 9, 3, 3, "Pages", 148, 88, 728, 44, textId, uint32_t(kCmdPage), 1, 0));
@@ -272,9 +272,11 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
     for (int i = 0; i < kSetRows; ++i)
         add(Element(2, 0x10, 9, 3, 3, "Set" + std::to_string(i), 192, uint16_t(176 + 52 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
-    for (int i = 0; i < kButtonSets * kButtonRows; ++i)
-        add(Element(2, 0x10, 9, 3, 3, "Btn" + std::to_string(i), 192, uint16_t(176 + 44 * (kButtonAfter + i / kButtonRows + i % kButtonRows)), 640, 44, textId,
-                    uint32_t(kCmdButton + i), 1, uint32_t(i)));
+    for (int s = 0; s < kButtonSets; ++s)
+        for (int k = 0; k < kButtonMost[s]; ++k) {
+            const int i = kButtonFirst[s] + k;
+            add(Element(2, 0x10, 9, 3, 3, "Btn" + std::to_string(i), 192, uint16_t(176 + 44 * (kButtonAfter[s] + k)), 640, 44, textId, uint32_t(kCmdButton + i), 1, uint32_t(i)));
+        }
     // The Help screen's text, centred between the tallest frame (ends at 504) and OK.
     add(Element(2, 0x01, 10, 1, 3, "Help", 104, kHelpY, kHelpW, 52, textId, 0, 0xFFFFFFFF, 0));
     // Button hints in the row labels' font, small, left of OK.

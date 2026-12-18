@@ -197,7 +197,7 @@ std::wstring Files(int n) { return std::to_wstring(n) + (n == 1 ? L" file" : L" 
 std::wstring MusicResult(const setup::MusicFound& m, const setup::MusicAdded& r, bool classic) {
     std::wstring t = Files(r.added) + L" added.";
     if (r.there) t += L" " + Files(r.there) + (r.there == 1 ? L" with the same name was" : L" with the same names were") + L" there already and stayed as before.";
-    t += std::wstring(L"\n\nIn the game: Mod Options > Advanced > Sound > Soundtrack > ") + (classic ? L"Classic." : L"Custom folder.");
+    t += std::wstring(L"\n\nIn the game: Mod Options > All settings > Sound > Soundtrack > ") + (classic ? L"Classic." : L"Custom folder.");
     if (classic && !m.menu) t += L"\n\nNo file has \"menu\" in its name, so the same music plays in the menus and in the levels. A file named like \"Menu.mp3\" plays only in the menus.";
     return t;
 }

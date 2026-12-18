@@ -26,15 +26,17 @@ constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
 constexpr int kSetRows        = 4;   // v41: "Choose your levels", before New Game, in New Game's geometry
-// v41: the first page's buttons stand in a box of their own below the settings. That box follows the settings' box,
-// so there is one set of buttons for each height it can have: 3 or 4 settings.
-constexpr int kButtonRows     = 3;
-constexpr int kButtonSets     = 1;
-constexpr int kButtonAfter    = 4;   // settings above the first set
+// v41: a page's buttons stand in a box of their own below the settings. v48: two places for it: up to 5 buttons below 2 settings
+// (the first page), up to 2 below 5 (the summary of a play style). Buttons are numbered through: 0-4, 5-6.
+constexpr int kButtonSets     = 2;
+constexpr int kButtonAfter[kButtonSets] = { 2, 5 };   // settings above it
+constexpr int kButtonMost[kButtonSets]  = { 5, 2 };
+constexpr int kButtonFirst[kButtonSets] = { 0, 5 };
+constexpr int kButtons        = 7;
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next
-constexpr int kCmdButton      = 0x88;   // v41: + kButtonRows * set + button
+constexpr int kCmdButton      = 0x88;   // v41: + button
 // Text boxes (the tests check that every text fits them).
 constexpr uint16_t kLabelW = 378, kValueW = 430, kHelpW = 816, kHelpY = 512, kNoteW = 290, kListW = 640;
 constexpr uint16_t kLevelInfoW = 302;   // v31: the small line under a level button

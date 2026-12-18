@@ -2,6 +2,7 @@
 #include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
 #include "menu/menu_files.hpp"
+#include "core/play_styles.hpp"
 #include "menu/focus_grid.hpp"
 #include "input/key_hold.hpp"
 #include "gameplay/adventure_math.hpp"
@@ -313,7 +314,7 @@ int TestMenuFiles() {
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
     // v12: hub + pages in one window: frames, hub buttons, the help text.
-    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn2", "FrameBtn03", "Value7", "Help", "Note", "Pages" }) {
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn6", "FrameBtn05", "FrameBtn12", "Value7", "Help", "Note", "Pages" }) {
         const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
         CHECK(cuiOut.find(want) != std::string::npos);
     }
@@ -392,10 +393,13 @@ int TestMenuFiles() {
         CHECK(view("list", { "FrameHub" + std::to_string(n) }, many({}, "Hub", 0, n), { "Title", "Help", "Note", "Back" }));
         CHECK(view("page", { "FramePage" + std::to_string(n) }, many(many({}, "Label", 0, n), "Value", 0, n), { "Pages", "Help", "Note", "Back" }));
     }
-    for (int b = 1; b <= 3; ++b)   // 4 settings, the buttons below them
-        CHECK(view("first page", { "FramePage4", "FrameBtn0" + std::to_string(b) }, many(many(many({}, "Label", 0, 4), "Value", 0, 4), "Btn", 0, b),
-                   { "Title", "Help", "Note", "Back" }));
-    for (int k = 0; k < 3; ++k) CHECK(own["Btn" + std::to_string(k)].cmd == uint32_t(scit::menu::kCmdButton + k));
+    for (int set = 0; set < scit::menu::kButtonSets; ++set)   // the settings, the buttons below them
+        for (int b = 1; b <= scit::menu::kButtonMost[set]; ++b) {
+            const int above = scit::menu::kButtonAfter[set];
+            CHECK(view("buttons", { "FramePage" + std::to_string(above), "FrameBtn" + std::to_string(set) + std::to_string(b) },
+                       many(many(many({}, "Label", 0, above), "Value", 0, above), "Btn", scit::menu::kButtonFirst[set], b), { "Title", "Help", "Note", "Back" }));
+        }
+    for (int k = 0; k < scit::menu::kButtons; ++k) CHECK(own["Btn" + std::to_string(k)].cmd == uint32_t(scit::menu::kCmdButton + k));
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -1452,10 +1456,12 @@ int TestStylesV7() {
             back.preset = c.preset;
             CHECK(text(back) == text(c));   // every setting as it was
         }
-        for (int i = 0; i < ps::Count(); ++i) {
+        // v48: the play styles. From any mix, each sets all of it (but sound, screen and controls), and the mix comes back.
+        namespace st = scit::core::styles;
+        for (int i = 0; i < st::Count(); ++i) {
             ModConfig c;
-            ps::Apply(c, i);
-            c.game_mode = 4; c.santa_dash = 2; c.santa_dash_style = 1; c.creature_where = 1; c.creature_speed = 1.5f; c.creature_attackers = 2; c.creature_tough = 1;
+            ps::Apply(c, st::At(i).preset);
+            c.game_mode = 4; c.santa_dash = 2; c.santa_dash_style = 1; c.creature_where = 1; c.creature_speed = 1.75f; c.creature_attackers = 2; c.creature_tough = 1;
             c.creature_knock = 2; c.creature_quick = 1; c.creature_rush = 1; c.creature_damage = 2; c.ranks = !c.ranks;
             c.creature_sight = 2; c.creature_reach = 1; c.suit_colour = 3; c.present_combo = true; c.music_source = 2; c.coop_style = 1; c.jump_buffering = true;
             c.jump_buffer_ms = 80; c.coyote_time_override = true; c.coyote_time_ms = 300; c.air_control_scale = 0.75f; c.infinite_lives = true; c.fov_degrees = 90.f;
@@ -1463,37 +1469,65 @@ int TestStylesV7() {
             c.exp_bunny_hop = 1; c.exp_wall_jump = c.exp_super_bounce = c.exp_glide = c.exp_slide = c.exp_wall_run = true; c.exp_low_gravity = 2; c.exp_ground_pound = !c.exp_ground_pound;
             c.stomp_kills = !c.stomp_kills; c.gift_finder = true; c.gift_finder_mode = 1; c.checkpoint_travel = !c.checkpoint_travel; c.pit_rescue = !c.pit_rescue;
             c.free_move = !c.free_move; c.key_strafe = true; c.santa_speed = 1.5f; c.chapter_tone = i % 2 == 0;
+            c.window_mode = scit::core::WindowMode::Windowed; c.mouse_sensitivity = 2.f;
             const std::string was = text(c);
-            for (int dir : { 1, -1 }) {   // once around, either way
-                ps::Chooser row;
-                row.Begin(c, nullptr);
-                CHECK(row.has);
-                for (int k = 0; k < ps::Count(); ++k) {
-                    row.Step(c, dir);
-                    CHECK(ps::Detect(c) == (dir > 0 ? k : ps::Count() - 1 - k) && (ps::Detect(c) == 0 || c.game_mode == 4));
-                }
-                row.Step(c, dir);
-                CHECK(text(c) == was);
+            CHECK(st::Now(c) == -1 && st::NameNow(c) == L"My settings");
+            st::Chooser list;
+            list.Begin(c, nullptr);
+            CHECK(list.has);
+            for (int k = 0; k < st::Count(); ++k) {
+                const int to = (i + k) % st::Count();
+                list.Pick(c, to);
+                CHECK(st::Now(c) == to && c.game_mode == st::At(to).mode && ps::Detect(c) == st::At(to).preset);
+                CHECK(c.music_source == 2 && c.window_mode == scit::core::WindowMode::Windowed && c.mouse_sensitivity == 2.f);
+                CHECK(ps::Difficulty(c) == (st::At(to).mode == 4 ? 1 : 0));
+                CHECK((c.suit_colour == 3) == (st::At(to).preset > ps::kClassicPlus));
+                CHECK(st::Now(scit::core::ParseConfigToml(text(c)).config) == to);
+                auto h = c;                              // the first page's two rows don't make a mix of it, but for the two Originals
+                h.santa_anims = h.santa_anims == 2 ? 1 : 2;
+                CHECK((st::Now(h) == to) == (to > 1));
+                if (c.game_mode != 5) for (int d : { 1, 2, 3 }) { h = c; ps::SetDifficulty(h, d); CHECK((st::Now(h) == to) == (to > 1)); }
+                h = c; h.santa_speed = 1.5f; CHECK(st::Now(h) == -1);
+                h = c; h.game_mode = 1; CHECK(st::Now(h) == -1);
             }
-            ps::Chooser later;   // another day: a preset is on, the mix comes from its file
+            list.Pick(c, st::Count());
+            CHECK(text(c) == was);
+            st::Chooser later;   // another day: a style is on, the mix comes from its file
             const ModConfig file = scit::core::ParseConfigToml(was).config;
             ModConfig d;
-            ps::Apply(d, 3);
-            d.window_mode = scit::core::WindowMode::Windowed; d.fx_volume = 0.4f; d.mouse_sensitivity = 2.f;
+            st::Chooser{}.Pick(d, 3);
             later.Begin(d, &file);
-            later.Pick(d, ps::Count());
-            CHECK(d.window_mode == scit::core::WindowMode::Windowed && d.fx_volume == 0.4f && d.mouse_sensitivity == 2.f);
-            d.window_mode = c.window_mode; d.fx_volume = c.fx_volume; d.mouse_sensitivity = c.mouse_sensitivity;
+            later.Pick(d, st::Count());
+            d.music_source = c.music_source; d.window_mode = c.window_mode; d.mouse_sensitivity = c.mouse_sensitivity;
             CHECK(text(d) == was);
-            later.Pick(d, ps::kAdventure);   // "Matching preset"
-            CHECK(ps::Detect(d) == ps::kAdventure && d.game_mode == 4);
         }
-        ps::Chooser none;   // nothing of one's own yet, or a file with nothing in it: the six presets only
-        ModConfig c;
-        const ModConfig empty = scit::core::ParseConfigToml("").config;
-        none.Begin(c, &empty);
-        for (int k = 0; k < ps::Count(); ++k) none.Step(c, 1);
-        CHECK(!none.has && ps::Detect(c) == 0);
+        {
+            st::Chooser none;   // nothing of one's own yet
+            ModConfig c;
+            const ModConfig empty = scit::core::ParseConfigToml("").config;
+            none.Begin(c, &empty);
+            for (int k = 0; k < st::Count(); ++k) none.Pick(c, k);
+            CHECK(!none.has);
+        }
+        // The questions: every answer is found again, also after saving, and giving the answer that stands changes nothing.
+        for (int i = 0; i < st::Count(); ++i) for (int q = 0; q < st::kQuestions; ++q) {
+            ModConfig c;
+            st::Chooser{}.Pick(c, i);
+            CHECK(q == 2 || q == 4 || st::Answered(st::Ask(q, c), c) >= 0);      // only Time Attack has moves and help of its own
+            CHECK(i == 5 || st::Answered(st::Ask(q, c), c) >= 0);
+            const int n = int(st::Ask(q, c).answers.size());
+            CHECK(n >= 3 && n <= 4);
+            for (int a = 0; a < 2 * n; ++a) {
+                const auto ask = st::Ask(q, c);
+                if (size_t(a % n) >= ask.answers.size()) break;
+                ask.answers[size_t(a % n)].set(c);
+                const std::string now = text(c);
+                CHECK(st::Answered(st::Ask(q, c), c) == a % n);
+                CHECK(st::Answered(st::Ask(q, c), scit::core::ParseConfigToml(now).config) == a % n);
+                ask.answers[size_t(a % n)].set(c);
+                CHECK(text(c) == now);
+            }
+        }
     }
     {   // v21: one value a move, the same in every mode
         using scit::core::ResolveMoves;
@@ -2102,18 +2136,19 @@ int TestCreatures() {
         size_t rows = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8);
-            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == 4 && m.shown >= 6);   // 4 settings: kButtonAfter
+            if (m.page == L"Mod Options") CHECK(m.buttons == 5 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
+            else if (m.page == L"Your style") CHECK(m.buttons == 2 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[1]);
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
-            for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op") {
+            for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op" && m.group != L"Your style") {
                 const std::wstring key = m.group + L"/" + row;
                 CHECK(std::find(seen.begin(), seen.end(), key) == seen.end());
                 seen.push_back(key);
                 ++rows;
             }
         }
-        for (const wchar_t* k : { L"Mod Options/Game mode", L"Mod Options/Difficulty", L"Mod Options/Santa's style", L"Mod Options/Animations", L"Helpers/Race your best run", L"Mod Options/Co-op",
-                                  L"Mod Options/Restart level", L"Mod Options/Advanced", L"Santa/Animations", L"Santa/Dash style", L"Santa/Bunny hop", L"Creatures/Bounce kills",
+        for (const wchar_t* k : { L"Game mode/Mode", L"Mod Options/Difficulty", L"Mod Options/Play style", L"Mod Options/Make it my own", L"Mod Options/Animations", L"Helpers/Race your best run", L"Mod Options/Co-op",
+                                  L"Mod Options/Restart level", L"Mod Options/All settings", L"Santa/Animations", L"Santa/Dash style", L"Santa/Bunny hop", L"Creatures/Bounce kills",
                                   L"Creatures/Where", L"Creatures/Rush", L"Creatures/Toughness", L"Helpers/Pit rescue", L"Camera & controls/Vibration", L"Screen/Window", L"Screen/Ranks",
                                   L"Screen/Chapter colours", L"Screen/Lock-on cues", L"Sound/Soundtrack" })
             CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());

@@ -21,6 +21,7 @@
 #include "menu/focus_grid.hpp"
 #include "menu/menu_tour.hpp"
 #include "core/plugin_main.hpp"
+#include "core/play_styles.hpp"
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
 #include "game/game_api.hpp"
@@ -102,7 +103,7 @@ constexpr int kCmdPlayLevel = 0xE;  // level select: param = episode << 8 | leve
 // Element indexes = positions in our name table (unique names, so the game's lookup is exact).
 // v12.1: a frame per row count (FrameHub<n>, FramePage<n>), so the frame fits its rows.
 constexpr int kTitle = 0, kTitleSets = 1, kLabel0 = 2, kValue0 = kLabel0 + kNativeRows, kHub0 = kValue0 + kNativeRows,
-              kSet0 = kHub0 + kHubRows, kBtn0 = kSet0 + kSetRows, kButtons = kButtonSets * kButtonRows, kFrameHub1 = kBtn0 + kButtons,
+              kSet0 = kHub0 + kHubRows, kBtn0 = kSet0 + kSetRows, kFrameHub1 = kBtn0 + kButtons,
               kFramePage1 = kFrameHub1 + kHubRows, kFrameBtn0 = kFramePage1 + kNativeRows, kFrameSets = kFrameBtn0 + kButtons,
               kHelp = kFrameSets + 1, kNote = kHelp + 1, kBack = kNote + 1, kPages = kBack + 1, kElems = kPages + 1;
 const char** ElemNames() {
@@ -122,10 +123,11 @@ const char** ElemNames() {
             s[size_t(kFrameHub1 + i)] = "FrameHub" + std::to_string(i + 1);
         }
         for (int i = 0; i < kSetRows; ++i) s[size_t(kSet0 + i)] = "Set" + std::to_string(i);
-        for (int i = 0; i < kButtons; ++i) {
-            s[size_t(kBtn0 + i)] = "Btn" + std::to_string(i);
-            s[size_t(kFrameBtn0 + i)] = "FrameBtn" + std::to_string(i / kButtonRows) + std::to_string(i % kButtonRows + 1);
-        }
+        for (int b = 0; b < kButtonSets; ++b)
+            for (int k = 0; k < kButtonMost[b]; ++k) {
+                s[size_t(kBtn0 + kButtonFirst[b] + k)] = "Btn" + std::to_string(kButtonFirst[b] + k);
+                s[size_t(kFrameBtn0 + kButtonFirst[b] + k)] = "FrameBtn" + std::to_string(b) + std::to_string(k + 1);
+            }
         s[kFrameSets] = "FrameSets";
         s[kHelp] = "Help";
         s[kNote] = "Note";
@@ -144,9 +146,11 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
-enum class View { Hub, Page, Sets };
-View     g_view = View::Hub;          // v12: the list under Advanced or one page; v41: "Choose your levels"
-constexpr int kAdvanced = 6, kMainGroup = 6, kCoopGroup = 7;   // v40: Categories(): the list under Advanced, then the first page and Co-op
+enum class View { Hub, Page, Sets, Styles, Ask, Leave };   // v48: the play styles, the five questions, "keep the changes?"
+View     g_view = View::Hub;          // v12: the list under All settings or one page; v41: "Choose your levels"
+constexpr int kAllGroups = 7, kMainGroup = 7, kCoopGroup = 8, kSummaryGroup = 9;   // Categories(): the list under All settings, then the first page, Co-op and the summary
+int      g_ask = 0;                   // v48: the question on screen
+core::ModConfig g_askBefore;          // what was set before the first one
 int      g_cat = kMainGroup;                   // v12: the category the page belongs to
 int      g_helpFor = -2;              // v12: the element the help text was last written for
 std::vector<int> g_order;             // v17: the buttons on screen, top to bottom = the focus grid's rows
@@ -195,6 +199,7 @@ struct Row {
 struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
 
+std::string Narrow(const std::wstring& w) { std::string s; for (wchar_t c : w) s += c < 128 ? char(c) : '?'; return s; }
 std::wstring OnOff(bool b) { return b ? L"On" : L"Off"; }
 int Wrap(int i, int n) { return ((i % n) + n) % n; }
 std::wstring Fmt(const wchar_t* fmt, double v) { wchar_t b[48]; swprintf_s(b, fmt, v); return b; }
@@ -223,7 +228,7 @@ template <class T> int IndexOf(const std::vector<T>& list, const T& v) {
 }
 
 // ---- presets and the player's own mix (core/presets.hpp) ---------------------------------------------------
-core::presets::Chooser g_presets;
+core::styles::Chooser g_presets;
 bool g_mineRead = false;
 std::wstring MinePath() { return core::PluginMain::Instance().GetBaseDirectory() + L"\\scit-my-settings.toml"; }
 void PresetsBegin() {
@@ -246,10 +251,6 @@ void PresetsEnd() {
     const std::string now = core::SerializeConfigToml(g_presets.mine);
     if (now != written && core::SaveConfigFileAtomic(MinePath(), g_presets.mine)) written = now;
 }
-std::wstring PresetNow(const core::ModConfig& c) { return core::presets::Changed(c) ? std::wstring(L"My settings") : std::wstring(core::presets::Name(core::presets::Base(c))); }
-// The preset made for a mode, or -1.
-int FitFor(int mode) { return mode == 3 ? core::presets::kSpeedrunner : core::AdventureLike(mode) ? core::presets::kAdventure : -1; }
-
 // The feature groups' master switches follow their settings, so the menu has no "enable" rows.
 using core::presets::NormalizeMasters;
 
@@ -345,18 +346,10 @@ std::wstring List(const std::vector<std::wstring>& parts, size_t most) {
     if (parts.size() > most) s += L" and " + std::to_wstring(parts.size() - most) + L" more";
     return s;
 }
-std::wstring PresetHelp(const core::ModConfig& c) {
-    const int i = core::presets::Base(c);
-    const auto d = core::presets::Differences(c, i);
-    const int fit = FitFor(c.game_mode);      // v40: was a row of its own
-    const std::wstring hint = fit >= 0 && fit != i ? std::wstring(L"  ") + core::presets::Name(fit) + L" is made for this mode." : std::wstring();
-    if (d.empty()) return std::wstring(core::presets::Blurb(i)) + (!hint.empty() ? L"." + hint : g_presets.has ? L".  My settings stays in this list until you change something." : L".  A style sets how Santa plays; the mode stays.");
-    return L"Your own mix: " + std::wstring(core::presets::Name(i)) + L", with other " + List({ d.begin(), d.end() }, hint.empty() ? 4 : 2) + L".  It is kept when you try a style." + hint;
-}
 std::wstring ModeHelp(const core::ModConfig& c) {
     if (gameplay::coop::Active() && c.game_mode) return L"Paused while you play together: it is the Original Game for both of you.";   // v38
     const std::wstring t = gameplay::modes::Goal(c.game_mode);
-    if (c.game_mode == 3) return t + L" Racing your best run is under Advanced > Helpers.";
+    if (c.game_mode == 3) return t + L" Racing your best run is under All settings > Helpers.";
     if (core::Nightmare(c)) return t + L" Brings the sack and the dash.";
     return t;
 }
@@ -379,6 +372,21 @@ std::wstring CreaturesNow(const core::ModConfig& c) {
     if (c.stomp_kills) v.push_back(L"bounce kills");
     return List(v, 9);
 }
+std::wstring MovesNow(const core::ModConfig& c) {   // v48
+    std::vector<std::wstring> v;
+    if (DashNow(c)) v.push_back(DashNow(c) == 1 ? L"short dash (RB / Shift)" : L"long dash (RB / Shift)");
+    if (c.santa_ledge) v.push_back(L"ledges");
+    if (SackNow(c)) v.push_back(L"sack (X / F)");
+    if (c.stomp_kills) v.push_back(L"bounce kills");
+    if (c.exp_ground_pound) v.push_back(L"ground pound");
+    if (c.exp_bunny_hop) v.push_back(L"bunny hop");
+    if (c.exp_wall_jump) v.push_back(L"wall jump");
+    if (c.exp_wall_run) v.push_back(L"wall run");
+    if (c.exp_slide) v.push_back(L"belly slide");
+    if (c.exp_glide) v.push_back(L"glide");
+    if (c.exp_super_bounce) v.push_back(L"super bounce");
+    return v.empty() ? std::wstring(L"Run and double jump, as in the original game.") : L"Besides running and jumping: " + List(v, 11) + L".";
+}
 std::wstring HelpersNow(const core::ModConfig& c) {
     std::vector<std::wstring> v;
     if (c.gift_finder) v.push_back(L"gift finder");
@@ -392,6 +400,8 @@ std::wstring HelpersNow(const core::ModConfig& c) {
 // v12 layout: the hub lists the categories; a category is one or two pages (LB / RB between pages).
 // Every setting is on exactly one page.
 void ShowHub(int focusRow);
+void ShowStyles();
+void StartAsking();
 void OpenGroup(int group);
 std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
@@ -405,13 +415,9 @@ std::vector<Page> BuildPages() {
                           L"Enhanced as it was in v20, before the new steps. Here to compare." });
     };
 
-    // -- The first page (v40): what matters; everything else is under Advanced --
+    // -- The first page (v40): what matters; v48: the two settings one changes most, and the ways on from here --
     {
         Page pg{ L"Mod Options", {} };
-        std::vector<std::wstring> modes;
-        for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
-        pg.rows.push_back(HelpFn(Choice(L"Game mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }),
-                                 [&c] { return ModeHelp(c); }));
         // Difficulty, or in Nightmare what a hit costs: one row in the same place.
         Row level = Choice(L"Difficulty", { L"Calm", L"Normal", L"Hard", L"Brutal" }, [&c] { return core::presets::Difficulty(c); }, [&c](int i) { core::presets::SetDifficulty(c, i); });
         Row cost = Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; });
@@ -429,11 +435,10 @@ std::vector<Page> BuildPages() {
             case 1: return hearts ? L"Creatures notice Santa, chase him and strike after a warning." : L"Creatures chase Santa and strike after a warning. Without hearts a touch costs a life.";
             case 2: return L"Fierce and faster creatures, two attack at once, they rush at Santa and can throw him off a ledge.";
             case 3: return L"They all attack at once, hardly warn, rush often and throw Santa far.";
-            default: return L"Your own mix, from Advanced > Creatures. Left or right picks one of the levels instead.";
+            default: return L"Your own mix, from All settings > Creatures. Left or right picks one of the levels instead.";
             }
         };
         pg.rows.push_back(both);
-        pg.rows.push_back(HelpFn(Row{ L"Santa's style", [&c] { return PresetNow(c); }, [&c](int dir) { g_presets.Step(c, dir); } }, [&c] { return PresetHelp(c); }));
         pg.rows.push_back(animations());   // v42: also under Santa > Look
         // v41: what is pressed stands below what is set.
         const auto press = [&pg](Row r, const wchar_t* text) { r.button = true; pg.rows.push_back(Help(std::move(r), text)); };
@@ -441,13 +446,64 @@ std::vector<Page> BuildPages() {
         Row coop{ L"Co-op", nothing, [](int) {} };
         coop.dynLabel = [] { return std::wstring(gameplay::coop::Active() ? L"Co-op (playing)" : L"Co-op"); };
         coop.open = [] { OpenGroup(kCoopGroup); };
+        Row styles{ L"Play style", nothing, [](int) {} };
+        styles.dynLabel = [&c] { return L"Style: " + core::styles::NameNow(c); };
+        styles.open = [] { ShowStyles(); };
+        styles.button = true;
+        pg.rows.push_back(HelpFn(styles, [&c] { return core::styles::About(c); }));
+        Row ask{ L"Make it my own", nothing, [](int) {} };
+        ask.open = [] { StartAsking(); };
+        press(ask, L"Five short questions, starting from how the game plays now.");
+        Row more{ L"All settings", nothing, [](int) {} };
+        more.open = [] { ShowHub(0); };
+        press(more, L"Every detail: game mode, Santa's look and moves, creatures, helpers, camera, controls, screen and sound.");
         press(coop, L"Beta: play together with a Steam friend who has the game and this mod.");
         Row restart{ L"Restart level", nothing, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
         press(restart, L"Starts this level again from the beginning.");
-        Row more{ L"Advanced", nothing, [](int) {} };
-        more.open = [] { ShowHub(0); };
-        press(more, L"Every detail: Santa's look and moves, creatures, helpers, camera, controls, screen and sound.");
+        p.push_back(std::move(pg));
+    }
+
+    // -- The game mode by itself (v48): the play styles bring their own --
+    {
+        Page pg{ L"Game mode", {} };
+        std::vector<std::wstring> modes;
+        for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
+        pg.rows.push_back(HelpFn(Choice(L"Mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }), [&c] { return ModeHelp(c); }));
+        pg.rows.push_back(Needs(HelpEach(Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; }),
+                                         [&c] { return c.nightmare_hit; },
+                                         { L"Creatures take one heart a hit.", L"Creatures take two hearts a hit.", L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart." }),
+                                [&c] { return core::Nightmare(c); }, L"Only counts in Nightmare."));
+        p.push_back(std::move(pg));
+    }
+
+    // -- What a play style set (v48): shown after picking one and after the questions --
+    {
+        Page pg{ L"Your style", {} };
+        const auto say = [&pg](const wchar_t* label, std::function<std::wstring()> value, std::function<std::wstring()> help) { pg.rows.push_back(HelpFn(Row{ label, std::move(value), [](int) {} }, std::move(help))); };
+        say(L"Goal", [&c] { return std::wstring(gameplay::modes::Name(c.game_mode)); }, [&c] { return ModeHelp(c); });
+        say(L"Creatures", [&c] {
+                static const wchar_t* n[] = { L"Calm", L"Normal", L"Hard", L"Brutal" };
+                const int d = core::presets::Difficulty(c);
+                return std::wstring(core::Nightmare(c) ? L"Nightmare" : d < 0 ? L"Your own mix" : n[d]);
+            }, [&c] { return L"Now: " + CreaturesNow(c) + L"."; });
+        say(L"Santa", [&c] { return std::wstring(c.free_move ? L"3D analog" : c.key_strafe ? L"A/D sidestep" : L"Original"); }, [&c] { return L"Now: " + SantaNow(c) + L"."; });
+        say(L"Moves", [&c] {
+                const int n = (DashNow(c) != 0) + (c.santa_ledge != 0) + (SackNow(c) != 0) + c.stomp_kills + (c.exp_bunny_hop != 0) + c.exp_wall_jump + c.exp_wall_run + c.exp_ground_pound + c.exp_slide +
+                              c.exp_glide + c.exp_super_bounce;
+                return n ? std::to_wstring(n) + (n == 1 ? L" new move" : L" new moves") : std::wstring(L"Original");
+            }, [&c] { return MovesNow(c); });
+        say(L"Helpers", [&c] {
+                const int n = c.gift_finder + c.checkpoint_travel + c.pit_rescue + (c.jump_buffering || c.coyote_time_override) + c.infinite_lives;
+                return n ? std::to_wstring(n) + L" on" : std::wstring(L"All off");
+            }, [&c] { return L"Now: " + HelpersNow(c) + L"."; });
+        Row done{ L"Done", [] { return std::wstring(); }, [](int) {} };
+        done.button = true;
+        pg.rows.push_back(HelpFn(done, [&c] { return core::styles::About(c); }));
+        Row ask{ L"Make it my own", [] { return std::wstring(); }, [](int) {} };
+        ask.button = true;
+        ask.open = [] { StartAsking(); };
+        pg.rows.push_back(Help(ask, L"Five short questions, starting from this style."));
         p.push_back(std::move(pg));
     }
 
@@ -850,6 +906,7 @@ std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now()
 std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
+            { L"Game mode", L"What to do in a level. The play styles bring their own.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)); }, {} },
             { L"Santa", L"His look and his moves, in every game mode.", [] { return SantaNow(Cfg()); }, {} },
             { L"Creatures", L"How they act and how strong they are, one by one.", [] { return CreaturesNow(Cfg()); }, {} },
             { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
@@ -858,10 +915,11 @@ std::vector<Category>& Categories() {
             { L"Sound", L"The soundtrack and the volumes.", {}, {} },
             { L"Mod Options", L"Every setting applies at once and is saved when you leave.", {}, {} },        // kMainGroup
             { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },   // kCoopGroup
+            { L"Your style", L"What is set now.", {}, {} },   // kSummaryGroup
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
-            { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" } };
+            { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
+            { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -872,7 +930,7 @@ std::vector<Category>& Categories() {
     }();
     return cats;
 }
-static_assert(kAdvanced <= kHubRows);
+static_assert(kAllGroups <= kHubRows);
 // v40: where a page is: "Creatures: Strength  2/2".
 std::wstring PageTitle(const Category& k, const Page& page, int mine, int count) {
     std::wstring t = wcscmp(k.name, page.name) ? std::wstring(k.name) + L": " + page.name : std::wstring(page.name);
@@ -952,6 +1010,39 @@ std::wstring HintText(bool pad, Hint h) {
     }
 }
 
+// v48: the views that are a list to press: a title, the choices, and which one is set now (-1 = none).
+struct ListView { std::wstring title; std::vector<std::wstring> names, helps; int now = -1; };
+std::wstring NowMark(const std::wstring& s) { return s + L"  (now)"; }
+ListView StylesList() {
+    ListView l{ L"Play style", {}, {}, core::styles::Now(Cfg()) };
+    for (int i = 0; i < core::styles::Count(); ++i) { l.names.push_back(core::styles::At(i).name); l.helps.push_back(core::styles::At(i).blurb); }
+    if (g_presets.has) {
+        if (l.now < 0) l.now = core::styles::Count();
+        l.names.push_back(L"My settings");
+        l.helps.push_back(core::styles::About(l.now == core::styles::Count() ? Cfg() : g_presets.mine));
+    }
+    return l;
+}
+ListView AskList() {
+    const core::styles::Question q = core::styles::Ask(g_ask, Cfg());
+    ListView l{ std::to_wstring(g_ask + 1) + L"/" + std::to_wstring(core::styles::kQuestions) + L"  " + q.title, {}, {}, core::styles::Answered(q, Cfg()) };
+    for (const auto& a : q.answers) { l.names.push_back(a.name); l.helps.push_back(a.help); }
+    if (l.now < 0) {                         // a mix none of the answers is: it can stay
+        l.now = int(l.names.size());
+        l.names.push_back(L"Keep it");
+        l.helps.push_back(L"Leaves this part as you have it.");
+    }
+    return l;
+}
+ListView LeaveList() { return { L"Keep your changes?", { L"Keep them", L"Undo them" }, { L"What you chose so far stays.", L"Everything is as it was before the first question." }, -1 }; }
+ListView HubList() {
+    ListView l{ L"All settings", {}, {}, -1 };
+    for (int i = 0; i < kAllGroups; ++i) { const Category& k = Categories()[size_t(i)]; l.names.push_back(k.name); l.helps.push_back(HubHelp(k)); }
+    return l;
+}
+bool IsList() { return g_view == View::Hub || g_view == View::Styles || g_view == View::Ask || g_view == View::Leave; }
+ListView g_list;   // the one on screen
+
 uint8_t* ElemPtr(int idx) {
     if (!g_win) return nullptr;
     __try { return static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(Names(), nullptr, idx)); }
@@ -1020,6 +1111,7 @@ int PagesHere() {   // of this group, with something to show
 Hint HintNow() {
     if (g_view == View::Sets) return Hint::Sets;
     if (g_view == View::Hub) return Hint::List;
+    if (IsList()) return Hint::Sets;
     return g_cat == kMainGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
 }
 
@@ -1029,7 +1121,7 @@ void SetNote() {
 }
 
 void Refresh() {
-    const bool hub = g_view == View::Hub, sets = g_view == View::Sets;
+    const bool hub = IsList(), sets = g_view == View::Sets;
     g_shown.clear();
     g_buttons.clear();
     int rows = 0;
@@ -1039,18 +1131,18 @@ void Refresh() {
         if (sets) { SetText(kSet0 + i, SetName(LevelSet(i))); order.push_back(kSet0 + i); }
     }
     if (hub || sets) {
-        rows = hub ? kAdvanced : 0;
+        if (hub) g_list = g_view == View::Styles ? StylesList() : g_view == View::Ask ? AskList() : g_view == View::Leave ? LeaveList() : HubList();
+        rows = hub ? std::min(int(g_list.names.size()), kHubRows) : 0;
         for (int i = 0; i < kHubRows; ++i) {
             ShowElem(kHub0 + i, i < rows);
-            if (i < rows) { SetText(kHub0 + i, Categories()[size_t(i)].name); order.push_back(kHub0 + i); }
+            if (i < rows) { SetText(kHub0 + i, i == g_list.now ? NowMark(g_list.names[size_t(i)]) : g_list.names[size_t(i)]); order.push_back(kHub0 + i); }
         }
         for (int r = 0; r < kNativeRows; ++r) { ShowElem(kLabel0 + r, false); ShowElem(kValue0 + r, false); }
-        SetText(sets ? kTitleSets : kTitle, sets ? L"Choose your levels" : L"Advanced");
+        SetText(sets ? kTitleSets : kTitle, sets ? std::wstring(L"Choose your levels") : g_list.title);
     } else {
         for (int i = 0; i < kHubRows; ++i) ShowElem(kHub0 + i, false);
         Page& page = Pages()[size_t(g_page)];
         for (Row& r : page.rows) if (!r.visible || r.visible()) (r.button ? g_buttons : g_shown).push_back(&r);
-        if (g_buttons.size() > size_t(kButtonRows)) g_buttons.resize(size_t(kButtonRows));
         rows = std::min(int(g_shown.size()), kNativeRows);
         // Pages of this category with something to show (LB / RB), and where this one is among them.
         int count = 0, mine = 0;
@@ -1059,7 +1151,7 @@ void Refresh() {
             ++count;
             if (pi == g_page) mine = count;
         }
-        SetText(kTitle, PageTitle(Categories()[size_t(g_cat)], page, mine, count));
+        SetText(kTitle, g_cat == kSummaryGroup ? core::styles::NameNow(Cfg()) : PageTitle(Categories()[size_t(g_cat)], page, mine, count));
         if (count > 1) order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
         for (int r = 0; r < kNativeRows; ++r) {
             const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
@@ -1071,14 +1163,17 @@ void Refresh() {
             order.push_back(kValue0 + r);
         }
     }
-    g_buttonSet = std::clamp(rows - kButtonAfter, 0, kButtonSets - 1);
-    for (int i = 0; i < kButtons; ++i) {
-        const int k = i % kButtonRows;
-        const bool here = i / kButtonRows == g_buttonSet, on = here && k < int(g_buttons.size());
-        ShowElem(kBtn0 + i, on);
-        ShowElem(kFrameBtn0 + i, here && k + 1 == int(g_buttons.size()));
-        if (on) { SetText(kBtn0 + i, LabelOf(*g_buttons[size_t(k)])); order.push_back(kBtn0 + i); }
-    }
+    g_buttonSet = 0;
+    for (int b = 0; b < kButtonSets; ++b) if (rows >= kButtonAfter[b]) g_buttonSet = b;
+    if (g_buttons.size() > size_t(kButtonMost[g_buttonSet])) g_buttons.resize(size_t(kButtonMost[g_buttonSet]));
+    for (int b = 0; b < kButtonSets; ++b)
+        for (int k = 0; k < kButtonMost[b]; ++k) {
+            const int i = kButtonFirst[b] + k;
+            const bool here = b == g_buttonSet, on = here && k < int(g_buttons.size());
+            ShowElem(kBtn0 + i, on);
+            ShowElem(kFrameBtn0 + i, here && k + 1 == int(g_buttons.size()));
+            if (on) { SetText(kBtn0 + i, LabelOf(*g_buttons[size_t(k)])); order.push_back(kBtn0 + i); }
+        }
     order.push_back(kBack);
     if (const std::wstring* s = GameString(sets ? kStrCancel : kStrConfirm)) SetText(kBack, *s);
     ShowElem(kTitle, !sets);
@@ -1096,12 +1191,12 @@ void Refresh() {
 
 std::wstring HelpText(int f) {
     if (g_view == View::Sets) return f >= kSet0 && f < kSet0 + kSetRows ? SetInfo(LevelSet(f - kSet0)) : L"";
-    if (g_view == View::Hub) {
+    if (IsList()) {
         const int i = f - kHub0;
-        return i >= 0 && i < kAdvanced ? HubHelp(Categories()[size_t(i)]) : std::wstring(L"Every setting applies at once and is saved when you leave.");
+        return i >= 0 && i < int(g_list.helps.size()) ? g_list.helps[size_t(i)] : std::wstring(L"Every setting applies at once and is saved when you leave.");
     }
     if (f >= kBtn0 && f < kBtn0 + kButtons) {
-        const size_t k = size_t((f - kBtn0) % kButtonRows);
+        const size_t k = size_t(f - kBtn0 - kButtonFirst[g_buttonSet]);
         return k < g_buttons.size() && g_buttons[k]->help ? g_buttons[k]->help() : std::wstring();
     }
     if (f >= kValue0 && f < kValue0 + kNativeRows && size_t(f - kValue0) < g_shown.size()) {
@@ -1122,8 +1217,20 @@ void UpdateHelp() {
 void ShowHub(int focusRow) {
     g_view = View::Hub;
     Refresh();
-    g_lastFocus = kHub0 + std::clamp(focusRow, 0, kAdvanced - 1);
+    g_lastFocus = kHub0 + std::clamp(focusRow, 0, kAllGroups - 1);
     FocusElem(g_lastFocus);
+}
+void ShowList(View v, int focusRow = -1) {   // v48: on the choice that is set now
+    g_view = v;
+    Refresh();
+    g_lastFocus = kHub0 + std::clamp(focusRow >= 0 ? focusRow : g_list.now, 0, int(g_list.names.size()) - 1);
+    FocusElem(g_lastFocus);
+}
+void ShowStyles() { ShowList(View::Styles); }
+void StartAsking() {
+    g_askBefore = Cfg();
+    g_ask = 0;
+    ShowList(View::Ask);
 }
 void ShowSets() {   // v41: on the levels played last
     g_view = View::Sets;
@@ -1147,11 +1254,17 @@ void OpenGroup(int group) {
     for (int pi : cat.pages) if (Shows(pi)) { first = pi; break; }
     ShowPage(first);
 }
+void FocusButton(int k) { g_lastFocus = kBtn0 + kButtonFirst[g_buttonSet] + k; FocusElem(g_lastFocus); }
 // The first page, on the row it was left from.
 void ShowFirst(const wchar_t* from = nullptr) {
     OpenGroup(kMainGroup);
     if (!from) return;
-    for (size_t i = 0; i < g_buttons.size(); ++i) if (g_buttons[i]->label == from) { g_lastFocus = kBtn0 + g_buttonSet * kButtonRows + int(i); FocusElem(g_lastFocus); }
+    for (size_t i = 0; i < g_buttons.size(); ++i) if (g_buttons[i]->label == from) FocusButton(int(i));
+}
+// v48: what is set now, on its Done.
+void ShowSummary() {
+    OpenGroup(kSummaryGroup);
+    FocusButton(0);
 }
 
 // LB / RB: the next page of this group with something to show, round and round.
@@ -1598,30 +1711,67 @@ bool RowCommand(int cmd) {
 }
 
 bool ButtonCommand(int i) {   // v41
-    if (g_view != View::Page || i / kButtonRows != g_buttonSet || size_t(i % kButtonRows) >= g_buttons.size()) return true;
-    Row* row = g_buttons[size_t(i % kButtonRows)];
+    const int k = i - kButtonFirst[g_buttonSet];
+    if (g_view != View::Page || k < 0 || size_t(k) >= g_buttons.size()) return true;
+    Row* row = g_buttons[size_t(k)];
     if (row->open) { row->open(); PlayMenuSound(0); return true; }
     Close(true);
     row->step(1);
     return true;
 }
 
-// Back / B / Esc, v40: always one step: a page to the list under Advanced, that list and Co-op to the first page.
-// The first page and the choice of levels close.
+// v48: a style, an answer.
+void Applied() { NormalizeMasters(Cfg()); audio::AudioMixer::Instance().Apply(Cfg()); }
+void PickStyle(int i) {
+    g_presets.Pick(Cfg(), i);
+    Applied();
+    Log("Play style: %s (%s)", i < core::styles::Count() ? Narrow(core::styles::At(i).name).c_str() : "My settings", Cfg().preset.c_str());
+    ShowSummary();
+}
+void PickAnswer(int i) {
+    const core::styles::Question q = core::styles::Ask(g_ask, Cfg());
+    if (size_t(i) < q.answers.size()) {
+        q.answers[size_t(i)].set(Cfg());
+        Applied();
+        Log("%s %s", Narrow(q.title).c_str(), Narrow(q.answers[size_t(i)].name).c_str());
+    }
+    if (++g_ask < core::styles::kQuestions) { ShowList(View::Ask); return; }
+    g_presets.Keep(Cfg());                   // a mix of one's own is My settings from here on
+    ShowSummary();
+}
+bool AskChanged() { return core::SerializeConfigToml(g_askBefore) != core::SerializeConfigToml(Cfg()); }
+
+// Back / B / Esc, v40: always one step: a page to the list under All settings, that list and Co-op to the first page; v48: a question to the one
+// before it. The first page and the choice of levels close.
 void GoBack() {
     if (g_view == View::Sets) { Close(false); return; }
     if (g_view == View::Page && g_cat == kMainGroup) { Close(true); return; }
-    if (g_view == View::Hub) ShowFirst(L"Advanced");
-    else if (g_cat == kCoopGroup) ShowFirst(L"Co-op");
+    if (g_view == View::Hub) ShowFirst(L"All settings");
+    else if (g_view == View::Styles) ShowFirst(L"Play style");
+    else if (g_view == View::Leave) ShowList(View::Ask);
+    else if (g_view == View::Ask) {
+        if (g_ask > 0) { --g_ask; ShowList(View::Ask); }
+        else if (AskChanged()) ShowList(View::Leave, 0);
+        else ShowFirst(L"Make it my own");
+    } else if (g_cat == kCoopGroup) ShowFirst(L"Co-op");
+    else if (g_cat == kSummaryGroup) ShowFirst(L"Play style");
     else ShowHub(g_cat);
     PlayMenuSound(0);
 }
 
 bool HubCommand(int i) {
     if (g_view == View::Sets) { if (i >= 0 && i < kSetRows) PickSet(i); return true; }
-    if (g_view != View::Hub) return true;
-    if (i < 0 || i >= kAdvanced) return true;
-    OpenGroup(i);
+    if (!IsList() || i < 0 || i >= int(g_list.names.size())) return true;
+    switch (g_view) {
+    case View::Styles: PickStyle(i); break;
+    case View::Ask: PickAnswer(i); break;
+    case View::Leave:
+        if (i == 1) { core::presets::CopyStyle(Cfg(), g_askBefore); Cfg().nightmare_hit = g_askBefore.nightmare_hit; Applied(); Log("The questions' changes undone"); }
+        else g_presets.Keep(Cfg());
+        ShowFirst(L"Make it my own");
+        break;
+    default: OpenGroup(i);
+    }
     PlayMenuSound(0);
     return true;
 }
@@ -1736,7 +1886,7 @@ void RunRestart() {
 }
 
 // ---- v16 menu tour: every screen of the window photographed once (menu_tour = true) ----
-struct TourStep { int cat = -1, page = -1, row = 0; std::wstring name; };
+struct TourStep { int cat = -1, page = -1, row = 0; std::wstring name; std::function<void()> show; };
 std::vector<TourStep> g_tour;
 int g_tourAt = -1, g_tourWait = 0;
 double g_tourMenuSince = 0;
@@ -1753,15 +1903,20 @@ std::wstring ShotName(int n, const std::wstring& what) {
 void BuildTour() {
     g_tour.clear();
     int n = 0;
-    for (size_t k = 0; k < size_t(kAdvanced); ++k)
-        g_tour.push_back({ int(k), -1, 0, ShotName(n++, std::wstring(L"hub-") + Categories()[k].name) });
+    for (size_t k = 0; k < size_t(kAllGroups); ++k)
+        g_tour.push_back({ int(k), -1, 0, ShotName(n++, std::wstring(L"hub-") + Categories()[k].name), {} });
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"first"), [] { ShowFirst(L"Play style"); } });   // v48
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"styles"), [] { ShowStyles(); } });
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"summary"), [] { ShowSummary(); } });
+    for (int q = 0; q < core::styles::kQuestions; ++q) g_tour.push_back({ -1, -1, 0, ShotName(n++, L"question" + std::to_wstring(q + 1)), [q] { g_ask = q; ShowList(View::Ask); } });
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"leave"), [] { ShowList(View::Leave, 0); } });
     for (size_t k = 0; k < Categories().size(); ++k)
         for (int pi : Categories()[k].pages) {
             int shown = 0;
             for (Row& r : Pages()[size_t(pi)].rows) shown += (!r.visible || r.visible()) ? 1 : 0;
             shown = std::min(shown, kNativeRows);
             for (int r = 0; r < shown; ++r)
-                g_tour.push_back({ int(k), pi, r, ShotName(n++, std::wstring(Pages()[size_t(pi)].name) + L"-row" + std::to_wstring(r + 1)) });
+                g_tour.push_back({ int(k), pi, r, ShotName(n++, std::wstring(Pages()[size_t(pi)].name) + L"-row" + std::to_wstring(r + 1)), {} });
         }
 }
 
@@ -1781,33 +1936,38 @@ void BuildPadTest() {
         g_pads.push_back({ b, what, std::move(before), std::move(ok), std::move(shot) });
     };
     auto at = [](int elem) { return [elem] { return FocusedElem() == elem; }; };
-    const int hub = kAdvanced;
+    const int hub = kAllGroups;
     add(XINPUT_GAMEPAD_DPAD_DOWN, "first page: down", at(kValue0 + 1), L"", [] { ShowFirst(); });
-    add(XINPUT_GAMEPAD_DPAD_DOWN, "first page: down from the settings to the buttons", [] { return FocusedElem() == kBtn0 + g_buttonSet * kButtonRows; }, L"pad-first",
+    add(XINPUT_GAMEPAD_DPAD_DOWN, "first page: down from the settings to the buttons", [] { return FocusedElem() == kBtn0 + kButtonFirst[g_buttonSet]; }, L"pad-first",
         [] { FocusElem(kValue0 + int(g_shown.size()) - 1); });
-    add(XINPUT_GAMEPAD_DPAD_UP, "first page: up from OK to the last button", [] { return FocusedElem() == kBtn0 + g_buttonSet * kButtonRows + int(g_buttons.size()) - 1; }, L"",
+    add(XINPUT_GAMEPAD_DPAD_UP, "first page: up from OK to the last button", [] { return FocusedElem() == kBtn0 + kButtonFirst[g_buttonSet] + int(g_buttons.size()) - 1; }, L"",
         [] { FocusElem(kBack); });
-    add(XINPUT_GAMEPAD_A, "first page: A on Advanced opens the list", [] { return g_view == View::Hub; }, L"", [] { ShowFirst(L"Advanced"); });
+    add(XINPUT_GAMEPAD_A, "first page: A on All settings opens the list", [] { return g_view == View::Hub; }, L"", [] { ShowFirst(L"All settings"); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + 1), L"", [] { ShowHub(0); });
     for (int i = 2; i < hub; ++i) add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + i));
     add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down to OK", at(kBack), L"pad-ok");
     add(XINPUT_GAMEPAD_DPAD_UP, "list: up from OK", at(kHub0 + hub - 1));
-    add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == 1 && FocusedElem() == kValue0; },
-        L"pad-page", [] { FocusElem(kHub0 + 1); });
+    add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == 2 && FocusedElem() == kValue0; },
+        L"pad-page", [] { FocusElem(kHub0 + 2); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "page: down", at(kValue0 + 1));
     static int fight = 0;   // the creatures' Behaviour page: row 2 is Fighting
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "page: right changes the value", [] { return Cfg().creature_fight != fight; }, L"",
         [] { fight = Cfg().creature_fight; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().creature_fight == fight; });
-    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == 1 && g_page == Categories()[1].pages[1]; });
-    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, round to its first page", [] { return g_view == View::Page && g_cat == 1 && g_page == Categories()[1].pages[0]; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == 2 && g_page == Categories()[2].pages[1]; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, round to its first page", [] { return g_view == View::Page && g_cat == 2 && g_page == Categories()[2].pages[0]; });
     add(XINPUT_GAMEPAD_DPAD_UP, "page: up to the page arrows", at(kPages), L"pad-arrows");
     static int turned = 0;
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "arrows: right turns the page", [] { return g_page != turned && FocusedElem() == kPages; }, L"", [] { turned = g_page; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "arrows: left turns it back", [] { return g_page == turned && FocusedElem() == kPages; });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "arrows: down to the first row", at(kValue0));
     add(XINPUT_GAMEPAD_B, "page: B, back to the list", [] { return g_view == View::Hub && g_open; });
-    add(XINPUT_GAMEPAD_B, "list: B, back to the first page on Advanced", [] { return g_open && g_view == View::Page && g_cat == kMainGroup && FocusedElem() >= kBtn0; });
+    add(XINPUT_GAMEPAD_B, "list: B, back to the first page on All settings", [] { return g_open && g_view == View::Page && g_cat == kMainGroup && FocusedElem() >= kBtn0; });
+    // v48: the questions, without an answer: nothing may change.
+    add(XINPUT_GAMEPAD_A, "first page: A on Make it my own asks", [] { return g_view == View::Ask && g_ask == 0; }, L"pad-ask", [] { ShowFirst(L"Make it my own"); });
+    add(XINPUT_GAMEPAD_B, "question: B, back to the first page", [] { return g_view == View::Page && g_cat == kMainGroup; });
+    add(XINPUT_GAMEPAD_A, "first page: A on Play style opens the styles", [] { return g_view == View::Styles; }, L"pad-styles", [] { ShowFirst(L"Play style"); });
+    add(XINPUT_GAMEPAD_B, "styles: B, back to the first page", [] { return g_view == View::Page && g_cat == kMainGroup; });
     add(XINPUT_GAMEPAD_A, "first page: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
     // v41: Start Game, the choice of levels, the chapters, and back out.
     static int levels = 0;
@@ -1895,7 +2055,8 @@ void RunTour() {
             return;
         }
         const TourStep& s = g_tour[size_t(g_tourAt)];
-        if (s.page < 0) {
+        if (s.show) s.show();
+        else if (s.page < 0) {
             ShowHub(s.cat);
         } else {
             g_cat = s.cat;
@@ -2037,7 +2198,26 @@ std::vector<MenuText> AllTexts() {
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });
     out.push_back({ MenuText::Title, L"Choose your levels" });
-    out.push_back({ MenuText::Title, L"Advanced" });
+    const auto list = [&out](const ListView& l) {
+        out.push_back({ MenuText::Title, l.title });
+        for (const auto& n : l.names) { out.push_back({ MenuText::List, NowMark(n) }); out.push_back({ MenuText::Title, n }); }
+        for (const auto& h : l.helps) out.push_back({ MenuText::Help, h });
+    };
+    for (int i = 0; i < core::styles::Count(); ++i) {   // v48
+        core::styles::Chooser ch;
+        ch.Pick(Cfg(), i);
+        list(StylesList());
+        for (int own = 0; own < 2; ++own) {
+            out.push_back({ MenuText::List, L"Style: " + core::styles::NameNow(Cfg()) });
+            out.push_back({ MenuText::Help, core::styles::About(Cfg()) });
+            for (g_ask = 0; g_ask < core::styles::kQuestions; ++g_ask) list(AskList());
+            Cfg().santa_speed = 1.5f; Cfg().santa_dash = 1; Cfg().santa_dash_style = 1; Cfg().exp_low_gravity = 1; Cfg().gift_finder = true; Cfg().checkpoint_travel = false; Cfg().camera_distance = 1.5f;
+        }
+    }
+    g_ask = 0;
+    list(LeaveList());
+    list(HubList());
+    Cfg() = saved;
     for (int i = 0; i < kSetRows; ++i) { out.push_back({ MenuText::List, SetName(i) }); out.push_back({ MenuText::Title, SetName(i) }); out.push_back({ MenuText::Help, SetInfo(i) }); }
     out.push_back({ MenuText::List, ChapterRow(0) });
     for (int id : { 1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25 }) {
@@ -2054,7 +2234,7 @@ std::vector<MenuText> AllTexts() {
         out.push_back({ MenuText::Help, c.blurb });
         for (int i = 0; i < core::presets::Count(); ++i) {   // v21: the line with how it is set
             core::presets::Apply(Cfg(), i);
-            for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); out.push_back({ MenuText::Help, PresetHelp(Cfg()) }); }
+            for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); }
             Cfg().santa_anims = 2 - Cfg().santa_anims;
             Cfg().creature_speed = 1.75f;
             Cfg().creature_fight = 2;
@@ -2066,8 +2246,6 @@ std::vector<MenuText> AllTexts() {
             Cfg().santa_sack = 2;
             Cfg().exp_wall_jump = Cfg().pit_rescue = Cfg().checkpoint_travel = true;
             out.push_back({ MenuText::Help, HubHelp(c) });
-            for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, PresetHelp(Cfg()) }); }
-            out.push_back({ MenuText::Value, PresetNow(Cfg()) });
         }
         Cfg() = saved;
         for (int pi : c.pages)

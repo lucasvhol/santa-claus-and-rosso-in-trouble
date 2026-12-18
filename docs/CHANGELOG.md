@@ -2,6 +2,12 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Mod Options reworked** (v48). *Play style* is a list to choose from, like the levels: Original, Original + new look, Original + 3D,
+  Recommended, Adventure, Time Attack, Nightmare and *My settings*. One press sets everything about how the game plays: goal, creatures, moves,
+  helpers and camera. A summary shows what is on. Sound, screen and controls stay as they are.
+- **Make it my own** (v48): five questions (goal, movement, moves, creatures, help), starting from how the game plays now. Each answer applies
+  at once, Back goes one question back, and leaving at the first one can undo it all. The result is kept as My settings.
+- *Advanced* is now *All settings*, with a page for the game mode alone; Creature Hunt and Full Hunt are there.
 - **Long stutters during play** (v46): the mod locked the mouse to the window and asked Steam for co-op messages again for every picture, and either
   can wait for other programs. Now the mouse is locked only when something
   changed, and Steam is asked only while you play together, or once a friend's game asks to connect. The stutter record names the part that waited.

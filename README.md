@@ -9,8 +9,8 @@ An unofficial, open-source mod for **Santa Claus in Trouble (HD)** on Steam. Not
 - **New ways to play**: Adventure (hearts, lock-on, creatures that fight back), Creature Hunt, Full Hunt, Time Attack against your own ghost,
   and the experimental Nightmare, for those who dodge and parry well.
 - **Online co-op for two** (beta) with a Steam friend.
-- All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu. Its first page has what matters
-  (game mode, difficulty, Santa's style, animations, co-op); every detail is under *Advanced*.
+- All of it is set in the game's own menu: **Mod Options**, in the main menu and the pause menu. Pick a *Play style*
+  and everything is set, or answer five questions under *Make it my own*; every detail is under *All settings*.
 
 ## Install
 
@@ -33,9 +33,10 @@ Windows blocks the mod and it can't be used.
 
 ## Good to know
 
-- **Santa's style**, on the first page of *Mod Options*: *Classic* is the original game, *Classic + looks* adds only the new animations,
-  *Classic + 3D* adds 3D movement, *Recommended* adds new moves and helpers. Your own mix is kept as *My settings*.
-- **Mouse and keyboard**: *Mod Options > Advanced > Santa > Moves > Movement > A/D sidestep* lets A and D step sideways; the mouse or the left
+- **Play style**, on the first page of *Mod Options*: *Original* is the original game, *Original + new look* adds only the new animations,
+  *Original + 3D* adds 3D movement, *Recommended* adds new moves and helpers. *Adventure*, *Time Attack* and *Nightmare* bring their own goal.
+  Your own mix is kept as *My settings*. (The installer calls the first two *Classic* and *Classic + looks*.)
+- **Mouse and keyboard**: *Mod Options > All settings > Santa > Moves > Movement > A/D sidestep* lets A and D step sideways; the mouse or the left
   and right arrow keys turn Santa.
 - **Co-op is a beta.** It is well tested on one PC and in simulations, but hardly between two. Both players need the mod in
   the same version. Invite a friend under *Mod Options > Co-op*, or let them pick *Join Game* on you in Steam.
@@ -47,9 +48,9 @@ Windows blocks the mod and it can't be used.
   | The original levels, and Towers, Journeys and Remix chapters ready on both PCs | Ranks, bests and ghosts (the Team style has a rank of its own) |
   | Team style: bubbles, twin presents, a shared exit | Levels of the Random chapter |
 
-- **Leaderboards**: *Classic* and *Classic + looks* send scores as the game does. Once you play with anything that changes
+- **Leaderboards**: *Original* and *Original + new look* send scores as the game does. Once you play with anything that changes
   the gameplay, or in the mod's own chapters, no scores are sent until you start the game again.
-- **Music**: *Mod Options > Advanced > Sound* plays the game's music, ten Christmas carols that come with the mod (*Christmas
+- **Music**: *Mod Options > All settings > Sound* plays the game's music, ten Christmas carols that come with the mod (*Christmas
   MIDI*), or your own files: *Add my music* in the installer copies them to `scit-music` in the game's folder. Own files in
   `scit-music\midi` replace the carols.
 - **The soundtrack of the 2002 game isn't included.** It belongs to its makers, who still sell the game. If you have it, *Add my

@@ -239,44 +239,6 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
 
 bool Changed(const ModConfig& c) { return !Differences(c, Base(c)).empty(); }
 
-// Presets are resets: every gameplay and camera setting is set, so Classic is exactly the original game.
-// HUD items, the restart key, display, controls and audio are left alone.
-// Stepping through the list passes Classic, which also resets the mode, the suit, the soundtrack and the co-op style:
-// those come back on the next step (until the menu is closed, and unless they were changed meanwhile).
-void Chooser::Begin(const ModConfig& c, const ModConfig* file) {
-    before_ = c;
-    if (file && Changed(*file)) { mine = *file; has = true; }
-    Keep(c);
-}
-void Chooser::Keep(const ModConfig& c) { if (Changed(c)) { mine = c; has = true; } }
-void Chooser::Pick(ModConfig& c, int i) {
-    Keep(c);
-    const int was = Base(c);
-    if (was > kClassicPlus) before_ = c;
-    else {
-        if (c.game_mode) before_.game_mode = c.game_mode;
-        if (c.suit_colour) before_.suit_colour = c.suit_colour;
-        if (was != 0 || c.chapter_tone) before_.chapter_tone = c.chapter_tone;   // Classic turns it off by itself
-        if (c.present_combo) before_.present_combo = true;
-        if (c.music_source) before_.music_source = c.music_source;
-        if (c.coop_style) before_.coop_style = c.coop_style;
-    }
-    if (i >= kCount) { if (has) CopyStyle(c, mine); return; }
-    Apply(c, i);
-    if (i > 0) { c.game_mode = before_.game_mode; c.chapter_tone = before_.chapter_tone; }
-    if (i > kClassicPlus) {
-        c.suit_colour = before_.suit_colour;
-        c.present_combo = before_.present_combo;
-        c.music_source = before_.music_source;
-        c.coop_style = before_.coop_style;
-    }
-}
-void Chooser::Step(ModConfig& c, int dir) {
-    Keep(c);
-    const int n = kCount + (has ? 1 : 0), at = Changed(c) ? kCount : Base(c);
-    Pick(c, ((at + dir) % n + n) % n);
-}
-
 void NormalizeMasters(ModConfig& c) {
     c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
                          std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||
