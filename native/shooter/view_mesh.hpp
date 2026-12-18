@@ -98,6 +98,7 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
 void BuildLoose(math::Gun g, const M34& at, Drawn& out);
 void BuildBox(math::Ammo kind, const M34& at, Drawn& out);
 void BuildGlow(const float centre[3], float radius, uint32_t colour, Drawn& out);
+void BuildBeam(const float foot[3], const float up[3], float height, float width, uint32_t colour, Drawn& out);   // v63
 // Closes `out` after several of the above: the batches by surface, what glows last.
 void Finish(Drawn& out);
 // The muzzle in view space (for the tracer's start).

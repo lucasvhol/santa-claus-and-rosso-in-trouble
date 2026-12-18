@@ -234,12 +234,12 @@ inline V2 Sway(float sinceUp, float move, float time) {
 // v61: the weapons come with the levels, not with a count of presents (the first play had five of the eight within a
 // minute: a level holds a hundred presents). The game has twenty levels, four a chapter; a weapon is hidden in the level
 // named here and comes with the twelfth present found there. Whoever starts later has what the levels before held.
-constexpr int kLevels = 20, kUnlockAt = 12;
+constexpr int kLevels = 20;
 inline int LevelIndex(int episode, int level) {      // 1 .. 20; anything else (a chapter of the mod's) counts as the last
     return episode >= 1 && episode <= 5 ? (episode - 1) * 4 + std::clamp(level, 1, 4) : kLevels;
 }
 struct Unlock { int level; Gun gun; };
-constexpr Unlock kUnlocks[] = { { 2, Gun::Smg }, { 4, Gun::Shotgun }, { 7, Gun::Rifle }, { 10, Gun::Icicle }, { 13, Gun::Bauble }, { 17, Gun::Star } };
+constexpr Unlock kUnlocks[] = { { 2, Gun::Smg }, { 3, Gun::Shotgun }, { 4, Gun::Rifle }, { 7, Gun::Icicle }, { 11, Gun::Bauble }, { 15, Gun::Star } };   // v63: one in each of the first levels
 struct Kit {
     bool have[int(Gun::Count)] = { true, true };
     int ammo[int(Ammo::Count)] = {};
@@ -314,20 +314,41 @@ inline Dropped Drop(const Kit& k, float roll, float pick, bool big) {
     if (best == Ammo::None || k.ammo[int(best)] >= kAmmoMost[int(best)]) return {};
     return { best, kAmmoDrop[int(best)] * (big ? 2 : 1) };
 }
-// v62: where a level's weapon lies. Of its checkpoints, not the one nearest the start (while there is another): the one
-// with most creatures around it (it is guarded), and of equals the one further on. -1: the level has none.
-struct Spot { V3 at; int guards; };
-inline int PickSpot(const Spot* spots, int n, V3 start) {
-    if (n <= 0) return -1;
-    int first = 0;
-    for (int i = 1; i < n; ++i) if (Len(Sub(spots[i].at, start)) < Len(Sub(spots[first].at, start))) first = i;
-    int best = -1;
-    for (int i = 0; i < n; ++i) {
-        if (n > 1 && i == first) continue;
-        if (best < 0 || spots[i].guards > spots[best].guards ||
-            (spots[i].guards == spots[best].guards && Len(Sub(spots[i].at, start)) > Len(Sub(spots[best].at, start)))) best = i;
+// v63: where a level's weapon lies: on the way to the level's first checkpoint, between two of the presents that line
+// the route there (so on ground he walks over), a few metres before it. Without such presents at the checkpoint itself;
+// without a checkpoint among the presents some 35 m from the start. `ok` false: nowhere, it is handed to him.
+struct Placed { bool ok = false; V3 at; int how = 0; };   // how: 1 between presents, 2 at the checkpoint, 3 no checkpoint
+inline Placed PlaceWeapon(V3 start, const V3* cps, int nc, const V3* presents, int np) {
+    Placed r;
+    const auto flat = [](V3 a, V3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    const auto between = [&](int i) {             // the middle between a present and its nearest neighbour on the same floor
+        int q = -1;
+        for (int j = 0; j < np; ++j)
+            if (j != i && std::fabs(presents[j].y - presents[i].y) < 1.f && flat(presents[j], presents[i]) < 5.f &&
+                (q < 0 || flat(presents[j], presents[i]) < flat(presents[q], presents[i]))) q = j;
+        return q < 0 ? presents[i] : Mul(Add(presents[i], presents[q]), 0.5f);
+    };
+    if (nc > 0) {
+        int first = 0;
+        for (int i = 1; i < nc; ++i) if (Len(Sub(cps[i], start)) < Len(Sub(cps[first], start))) first = i;
+        const V3 cp = cps[first];
+        int best = -1;
+        for (int i = 0; i < np; ++i) {
+            const float d = flat(presents[i], cp);
+            if (d < 3.f || d > 12.f || std::fabs(presents[i].y - cp.y) > 2.f) continue;
+            if (Len(Sub(presents[i], start)) >= Len(Sub(cp, start))) continue;       // before it, not behind it
+            if (best < 0 || d < flat(presents[best], cp)) best = i;
+        }
+        r.ok = true;
+        if (best >= 0) { r.at = between(best); r.how = 1; }
+        else { r.at = cp; r.how = 2; }
+        return r;
     }
-    return best;
+    int best = -1;
+    for (int i = 0; i < np; ++i)
+        if (best < 0 || std::fabs(Len(Sub(presents[i], start)) - 35.f) < std::fabs(Len(Sub(presents[best], start)) - 35.f)) best = i;
+    if (best >= 0) { r.ok = true; r.at = between(best); r.how = 3; }
+    return r;
 }
 // The weapon hidden in the level he is in, while he hasn't got it; Count: none.
 inline Gun Hidden(const Kit& k, int lastGun = int(Gun::Count) - 1) {
@@ -346,15 +367,12 @@ inline int EnterLevel(Kit& k, int index, int lastGun = int(Gun::Count) - 1) {
     return given;
 }
 struct Found { Gun gun = Gun::Count; int armour = 0; bool ammo = false; };   // gun == Count: no new weapon
-// `byPresents`: this level has no place for its weapon to lie (v62: it lies in the world), so it comes with a present.
-inline Found FindPresent(Kit& k, int& armour, int lastGun = int(Gun::Count) - 1, bool byPresents = true) {
+// v63: a present never holds a weapon: that lies in the world (or is handed over where there is no place for it).
+inline Found FindPresent(Kit& k, int& armour) {
     Found f;
     ++k.presents;
     ++k.inLevel;
-    if (const Gun g = Hidden(k, lastGun); byPresents && g != Gun::Count && k.inLevel >= kUnlockAt) {
-        Give(k, g);
-        f.gun = g;
-    } else {
+    {
         bool kinds[int(Ammo::Count)] = {};
         for (int g2 = 0; g2 < int(Gun::Count); ++g2) if (k.have[g2]) kinds[int(Def(Gun(g2)).ammo)] = true;
         for (int a = 1; a < int(Ammo::Count); ++a)

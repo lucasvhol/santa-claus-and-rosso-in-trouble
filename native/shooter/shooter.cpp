@@ -145,7 +145,7 @@ constexpr float kMarkLife = 8.f;
 struct Box { V3 at; math::Ammo kind; int count; float age; bool seen; };
 std::vector<Box> g_boxes;
 size_t g_boxLook = 0;
-constexpr float kBoxLife = 45.f, kTakeFrom = 1.9f;
+constexpr float kBoxLife = 45.f, kTakeFrom = 2.3f;
 // The eye and the view the last picture was drawn with (the camera's), for what lies in the world.
 V3 g_camEye;
 math::View g_camView;
@@ -240,18 +240,8 @@ void Select(math::Gun g) {
 
 // A present was found: the mode's pickup.
 void Found() {
-    const math::Found f = math::FindPresent(g_kit, g_armour, kLastGun, g_pick.tried && !g_pick.on);
-    if (f.gun != math::Gun::Count) {
-        Note(true, "%s", math::Def(f.gun).name);
-        Select(f.gun);
-        game::Vec3 at{};
-        game::GetPos(at);
-        game::PlaySound("Player_Extralife", &at, 1.0f);
-        Log("present %d of level %d: %s", g_kit.inLevel, g_kit.level, math::Def(f.gun).name);
-    } else if (const math::Gun hidden = math::Hidden(g_kit, kLastGun); hidden != math::Gun::Count && g_pick.tried && !g_pick.on && g_kit.inLevel < math::kUnlockAt) {
-        const int left = math::kUnlockAt - g_kit.inLevel;   // the way to the weapon this level holds
-        Note(false, left == 1 ? "A weapon: 1 more present" : "A weapon: %d more presents", left);
-    } else if (f.armour) Note(false, "Armour %d", f.armour);
+    const math::Found f = math::FindPresent(g_kit, g_armour);
+    if (f.armour) Note(false, "Armour %d", f.armour);
 }
 
 void ResetForLevel() {
@@ -680,11 +670,15 @@ void Frame(double dtIn) {
     core::PluginMain::Instance().SetShooterMode(g_armed && !menu::IsOpen());
     if (!Active()) return;
 
-    if (void* lvl = game::Level(); lvl != g_level) {
+    // v63: a new level is another number, not only another level object: the game keeps the object from level to
+    // level (v61 and v62 never saw the second level begin, so nothing was ever handed over or laid out after the first).
+    // The same level begun again: its presents are all back.
+    int e = 0, l = 0, presentsAll = 0, presentsGot = 0;
+    game::SessionLevel(e, l);
+    const bool again = game::CountPresents(presentsAll, presentsGot) && g_presentsSeen > 0 && presentsGot == 0;
+    if (void* lvl = game::Level(); lvl != g_level || e != g_episode || l != g_levelNo || again) {
         g_level = lvl;
         ResetForLevel();
-        int e = 0, l = 0;
-        game::SessionLevel(e, l);
         g_episode = e;
         g_levelNo = l;
         // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
@@ -796,28 +790,31 @@ void Frame(double dtIn) {
     if (!g_pick.tried && g_lvl.time > 0.3f) {
         g_pick.tried = true;
         if (const math::Gun hidden = math::Hidden(g_kit, kLastGun); hidden != math::Gun::Count) {
-            std::vector<math::Spot> spots;
-            std::vector<Target> all;
-            Targets(all);
-            game::ForEachElement([&](const game::Element& e) {
-                if (e.behaviour == game::kBehaviourSavepoint && !(e.flags & 2u) && spots.size() < 32) spots.push_back({ { e.pos.x, e.pos.y, e.pos.z }, 0 });
+            // v63: on the way to the first checkpoint, between the presents that lead there.
+            std::vector<V3> cps, presents;
+            game::ForEachElement([&](const game::Element& el) {
+                if (el.flags & 2u) return true;
+                if (el.behaviour == game::kBehaviourSavepoint && cps.size() < 32) cps.push_back({ el.pos.x, el.pos.y, el.pos.z });
+                else if (el.behaviour == game::kBehaviourPresent && presents.size() < 400) presents.push_back({ el.pos.x, el.pos.y, el.pos.z });
                 return true;
             });
-            for (math::Spot& sp : spots)
-                for (const Target& t : all) sp.guards += math::Len(math::Sub(t.ball[0], sp.at)) < 16.f;
             game::Vec3 feet{};
             game::GetPos(feet);
-            const int at = math::PickSpot(spots.data(), int(spots.size()), { feet.x, feet.y, feet.z });
-            if (at >= 0) {
+            const math::Placed place = math::PlaceWeapon({ feet.x, feet.y, feet.z }, cps.data(), int(cps.size()), presents.data(), int(presents.size()));
+            if (place.ok) {
                 g_pick.on = true;
                 g_pick.gun = hidden;
-                g_pick.at = { spots[size_t(at)].at.x, spots[size_t(at)].at.y + 1.5f, spots[size_t(at)].at.z };   // over the checkpoint: no ground to look for
-                Note(false, "A weapon lies somewhere here");
-                Log("the %s lies at (%.0f %.0f %.0f), %.0f m from the start, %d creatures around it (%d checkpoints)", math::Def(hidden).name, double(g_pick.at.x),
-                    double(g_pick.at.y), double(g_pick.at.z), double(math::Len(math::Sub(g_pick.at, { feet.x, feet.y, feet.z }))), spots[size_t(at)].guards, int(spots.size()));
-            } else {
-                Note(false, "A weapon is hidden here: find %d presents", math::kUnlockAt);
-                Log("no checkpoint for the %s: it comes with present %d", math::Def(hidden).name, math::kUnlockAt);
+                g_pick.at = { place.at.x, place.at.y + 0.25f, place.at.z };
+                Note(true, "%s ahead", math::Def(hidden).name);
+                Log("the %s lies at (%.0f %.0f %.0f), %.0f m from the start (%s; %d checkpoints, %d presents)", math::Def(hidden).name, double(g_pick.at.x),
+                    double(g_pick.at.y), double(g_pick.at.z), double(math::Len(math::Sub(g_pick.at, { feet.x, feet.y, feet.z }))),
+                    place.how == 1 ? "between presents before the first checkpoint" : place.how == 2 ? "at the first checkpoint" : "among the presents",
+                    int(cps.size()), int(presents.size()));
+            } else {   // nowhere to lay it: it is his
+                math::Give(g_kit, hidden);
+                Note(true, "%s", math::Def(hidden).name);
+                Select(hidden);
+                Log("no place for the %s in this level: handed over", math::Def(hidden).name);
             }
         }
     }
@@ -1266,7 +1263,16 @@ Hud GetHud() {
         h.hurtFrom = math::WrapDeg(g_hurtYaw - g_view.yaw);
     }
     const math::Gun hidden = math::Hidden(g_kit, kLastGun);
-    h.weaponIn = hidden != math::Gun::Count && g_pick.tried && !g_pick.on ? std::max(0, math::kUnlockAt - g_kit.inLevel) : 0;
+    (void)hidden;
+    if (g_pick.on && !g_pick.taken) {   // v63: where the level's weapon lies, for the mark on the picture
+        h.pick = true;
+        h.pickAt = g_pick.at;
+        h.pickGun = g_pick.gun;
+        h.pickSeen = g_pick.seen;
+        game::Vec3 feet{};
+        game::GetPos(feet);
+        h.pickDist = math::Len(math::Sub(g_pick.at, { feet.x, feet.y + 0.9f, feet.z }));
+    }
     // v62
     for (const Hud::Mark& m : g_marks)
         if (m.age < kMarkLife && math::Len(math::Sub(m.at, g_camEye)) < 45.f) h.mark[h.marks++] = m;
@@ -1322,6 +1328,12 @@ float Fov(float base) {
 }
 int Items(Item* out, int most) {
     int n = 0;
+    if (Preview() && std::getenv("SCIT_ITEMS") && most >= 3) {   // for the pictures: a weapon and two boxes lying ahead
+        out[0] = { { -1.6f, -0.9f, 9.f }, math::Gun::Smg, math::Ammo::None, 1.3f, 0.f, 0.f, {} };
+        out[1] = { { 0.9f, -1.0f, 5.f }, math::Gun::Count, math::Ammo::Pellets, 0.4f, 0.f, 0.f, {} };
+        out[2] = { { 4.f, -1.2f, 22.f }, math::Gun::Rifle, math::Ammo::None, 2.2f, 0.f, 0.f, {} };
+        return 3;
+    }
     if (!Active() || Finished()) return 0;
     const V3 r = math::Right(g_camView), u = math::Up(g_camView), a = math::Ahead(g_camView);
     const auto put = [&](V3 at, math::Gun gun, math::Ammo kind, float age) {
@@ -1329,7 +1341,7 @@ int Items(Item* out, int most) {
         const V3 d = math::Sub(at, g_camEye);
         const float z = math::Dot(d, a);
         if (z < 0.3f || z > 90.f) return;
-        out[n++] = { { math::Dot(d, r), math::Dot(d, u), z }, gun, kind, age, g_camView.yaw, g_camView.pitch };
+        out[n++] = { { math::Dot(d, r), math::Dot(d, u), z }, gun, kind, age, g_camView.yaw, g_camView.pitch, at };
     };
     if (g_pick.on && !g_pick.taken && g_pick.seen) put(g_pick.at, g_pick.gun, math::Ammo::None, g_time);
     for (const Box& b : g_boxes)

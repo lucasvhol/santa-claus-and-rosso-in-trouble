@@ -68,7 +68,12 @@ struct Hud {
     int threats = 0;
     Threat threat[4];
     float hurtFrom = 0.f;     // where the last hit came from, the same way
-    int weaponIn = 0;         // presents still to find for the weapon this level hides (0: none, or found)
+    int weaponIn = 0;         // (v61; unused since v63)
+    // v63: the weapon lying in this level, until it is taken
+    bool pick = false, pickSeen = false;
+    math::V3 pickAt{};
+    math::Gun pickGun = math::Gun::Count;
+    float pickDist = 0.f;
     // v62
     struct Mark { math::V3 at; float age; };   // where a shot met snow or a wall
     int marks = 0;
@@ -100,7 +105,7 @@ int Preview();
 // v62: the view's angle with the scope up (`base` and the result as the game counts it).
 float Fov(float base);
 // v62: what lies in the world and can be seen: the level's weapon and boxes of ammo, in view space (x right, y up, z ahead).
-struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; };   // gun == Count: a box of `kind`
+struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; math::V3 world; };   // gun == Count: a box of `kind`
 int Items(Item* out, int most);
 vm::Anim WeaponAnim();
 vm::Look WeaponLook();

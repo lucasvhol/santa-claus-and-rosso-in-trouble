@@ -3615,35 +3615,41 @@ static int TestShooter() {
         for (int i = 0; i < 100; ++i) CHECK(sm::FindPresent(k, armour).gun == sm::Gun::Count);
         for (int g = 2; g < int(sm::Gun::Count); ++g) CHECK(!k.have[g]);
         CHECK(armour == 100 && k.ammo[int(sm::Ammo::Pellets)] == 0);                // nothing for what he hasn't got
-        // The second: the SMG with the twelfth present, not before, and with its first ammo.
+        // The second holds the SMG: it lies in the world (v63: no present ever holds a weapon), and comes with its first ammo.
         CHECK(sm::EnterLevel(k, 2) == 0 && sm::Hidden(k) == sm::Gun::Smg);
-        for (int i = 1; i < sm::kUnlockAt; ++i) CHECK(sm::FindPresent(k, armour).gun == sm::Gun::Count);
-        sm::Found f = sm::FindPresent(k, armour);
-        CHECK(f.gun == sm::Gun::Smg && sm::Ready(k, sm::Gun::Smg) && k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)]);
+        for (int i = 0; i < 20; ++i) CHECK(sm::FindPresent(k, armour).gun == sm::Gun::Count);
+        CHECK(!k.have[int(sm::Gun::Smg)]);
+        sm::Give(k, sm::Gun::Smg);
+        k.presents = 0;
+        CHECK(sm::Ready(k, sm::Gun::Smg) && k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)]);
         CHECK(sm::Hidden(k) == sm::Gun::Count);
-        f = sm::FindPresent(k, armour);
+        sm::Found f = sm::FindPresent(k, armour);
         CHECK(f.gun == sm::Gun::Count && f.ammo && k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)] + sm::kAmmoFound[int(sm::Ammo::Pellets)]);
         CHECK(k.ammo[int(sm::Ammo::Shells)] == 0);
         CHECK(sm::BestGun(k) == sm::Gun::Smg && sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Smg);
         k.ammo[int(sm::Ammo::Pellets)] = 0;
         CHECK(!sm::Ready(k, sm::Gun::Smg) && sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Sack && sm::BestGun(k) == sm::Gun::Pistol);
-        // A weapon left behind (he took the exit with fewer than twelve presents) is his when the next level begins.
-        CHECK(sm::EnterLevel(k, 4) == 0 && sm::Hidden(k) == sm::Gun::Shotgun);
-        CHECK(sm::EnterLevel(k, 5) == 1 && k.have[int(sm::Gun::Shotgun)] && k.ammo[int(sm::Ammo::Shells)] == sm::kAmmoWith[int(sm::Ammo::Shells)]);
+        // A weapon left behind (he took the exit without it) is his when the next level begins. v63: one in each of the
+        // first levels.
+        CHECK(sm::EnterLevel(k, 3) == 0 && sm::Hidden(k) == sm::Gun::Shotgun);
+        CHECK(sm::EnterLevel(k, 4) == 1 && sm::Hidden(k) == sm::Gun::Rifle && k.have[int(sm::Gun::Shotgun)] && k.ammo[int(sm::Ammo::Shells)] == sm::kAmmoWith[int(sm::Ammo::Shells)]);
         // A start further on has what the levels before held, and nothing of what comes later.
         sm::Kit late;
-        CHECK(sm::EnterLevel(late, 13) == 4 && late.have[int(sm::Gun::Icicle)] && !late.have[int(sm::Gun::Bauble)] && sm::Hidden(late) == sm::Gun::Bauble);
+        CHECK(sm::EnterLevel(late, 11) == 4 && late.have[int(sm::Gun::Icicle)] && !late.have[int(sm::Gun::Bauble)] && sm::Hidden(late) == sm::Gun::Bauble);
         // The whole game: every weapon in its turn, never two in one level, the last before the last chapter is over.
         sm::Kit all;
         int owned = 2, a2 = 0;
         for (int l = 1; l <= sm::kLevels; ++l) {
             sm::EnterLevel(all, l);
+            if (l == 1 || l == 5) CHECK(sm::Hidden(all) == sm::Gun::Count);
+            if (const sm::Gun h = sm::Hidden(all); h != sm::Gun::Count) sm::Give(all, h);   // he picks it up
             for (int i = 0; i < 100; ++i) sm::FindPresent(all, a2);
             int now = 0;
             for (int g = 0; g < int(sm::Gun::Count); ++g) now += all.have[g];
             CHECK(now - owned <= 1);
             if (l == 1) CHECK(now == 2);
-            if (l == 8) CHECK(now == 5);
+            if (l == 4) CHECK(now == 5);          // the whole first chapter: SMG, shotgun, rifle
+            if (l == 8) CHECK(now == 6);
             owned = now;
         }
         CHECK(owned == int(sm::Gun::Count) && sm::kUnlocks[5].level <= 17);
@@ -3740,14 +3746,23 @@ static int TestShooter() {
         sm::Kit none;
         CHECK(sm::Drop(none, 0.f, 0.f, true).kind == sm::Ammo::None);                // only the sack and the pistol: nothing to fill
         for (float pick = 0.f; pick <= 1.f; pick += 0.1f) { const sm::Ammo a = sm::Drop(d, 0.f, pick, true).kind; CHECK(a == sm::Ammo::None); }
-        // Where the weapon lies: not at the first checkpoint, at the best guarded one, of equals the further.
-        const sm::Spot spots[4] = { { { 5, 0, 0 }, 9 }, { { 40, 0, 0 }, 2 }, { { 80, 0, 0 }, 4 }, { { 120, 0, 0 }, 4 } };
-        CHECK(sm::PickSpot(spots, 4, { 0, 0, 0 }) == 3 && sm::PickSpot(spots, 3, { 0, 0, 0 }) == 2 && sm::PickSpot(spots, 1, { 0, 0, 0 }) == 0 && sm::PickSpot(spots, 0, { 0, 0, 0 }) == -1);
+        // v63: where the weapon lies: on the way to the first checkpoint, between two presents of the row that leads there.
+        {
+            const sm::V3 cps[2] = { { 200, 0, 0 }, { 60, 1, 0 } };
+            const sm::V3 row[6] = { { 10, 1, 0 }, { 48, 1, 0 }, { 51, 1, 0 }, { 54, 1, 0 }, { 66, 1, 0 }, { 55, 9, 0 } };   // one behind it, one on a roof
+            sm::Placed p = sm::PlaceWeapon({ 0, 0, 0 }, cps, 2, row, 6);
+            CHECK(p.ok && p.how == 1 && std::fabs(p.at.x - 52.5f) < 1e-3f && p.at.y == 1.f);
+            p = sm::PlaceWeapon({ 0, 0, 0 }, cps, 2, row, 1);                       // no presents near: at the checkpoint itself
+            CHECK(p.ok && p.how == 2 && p.at.x == 60.f);
+            p = sm::PlaceWeapon({ 0, 0, 0 }, cps, 0, row, 6);                       // no checkpoint: some 35 m in
+            CHECK(p.ok && p.how == 3 && p.at.x > 40.f && p.at.x < 56.f);
+            CHECK(!sm::PlaceWeapon({ 0, 0, 0 }, cps, 0, row, 0).ok);               // nothing at all: handed over
+        }
         // The weapon no longer comes with a present where it lies in the world.
         sm::Kit w;
         int arm = 0;
         sm::EnterLevel(w, 2);
-        for (int i = 0; i < 100; ++i) CHECK(sm::FindPresent(w, arm, int(sm::Gun::Count) - 1, false).gun == sm::Gun::Count);
+        for (int i = 0; i < 100; ++i) CHECK(sm::FindPresent(w, arm).gun == sm::Gun::Count);
         CHECK(!w.have[int(sm::Gun::Smg)] && sm::Hidden(w) == sm::Gun::Smg);
         sm::Give(w, sm::Gun::Smg);
         CHECK(w.have[int(sm::Gun::Smg)] && sm::Hidden(w) == sm::Gun::Count);

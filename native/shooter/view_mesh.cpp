@@ -1308,6 +1308,34 @@ void BuildGlow(const float c[3], float radius, uint32_t colour, Drawn& out) {
     for (int i = 0; i < seg; ++i) { p.ix.push_back(0); p.ix.push_back(uint16_t(1 + i)); p.ix.push_back(uint16_t(1 + (i + 1) % seg)); }
     AddPart(p, M34{}, out);
 }
+// v63: a beam of light standing on a place: two crossed sheets from `foot` along `up`, bright below and gone above.
+void BuildBeam(const float foot[3], const float up[3], float height, float width, uint32_t colour, Drawn& out) {
+    Part p;
+    p.glow = true;
+    // Across: square to `up` and to the line of sight (the place itself, seen from the eye at the origin).
+    float side[3] = { up[1] * foot[2] - up[2] * foot[1], up[2] * foot[0] - up[0] * foot[2], up[0] * foot[1] - up[1] * foot[0] };
+    const float l = std::sqrt(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+    if (l < 1e-4f) return;
+    for (float& s : side) s *= width * 0.5f / l;
+    Vtx v{};
+    v.n[2] = -1.f;
+    constexpr int rows = 6;
+    for (int i = 0; i <= rows; ++i) {
+        const float t = float(i) / float(rows), k = (1.f - t) * (1.f - t);
+        const uint32_t r = uint32_t(float((colour >> 16) & 255u) * k), g = uint32_t(float((colour >> 8) & 255u) * k), b = uint32_t(float(colour & 255u) * k);
+        for (int e = -1; e <= 1; ++e) {             // dark edge, bright middle, dark edge
+            for (int c = 0; c < 3; ++c) v.p[c] = foot[c] + up[c] * height * t + side[c] * float(e);
+            v.c = e == 0 ? 0xFF000000u | r << 16 | g << 8 | b : 0xFF000000u;
+            p.v.push_back(v);
+        }
+    }
+    for (int i = 0; i < rows; ++i)
+        for (int e = 0; e < 2; ++e) {
+            const uint16_t a = uint16_t(i * 3 + e), b = uint16_t(a + 1), c = uint16_t(a + 3), d = uint16_t(a + 4);
+            for (uint16_t ix : { a, b, c, b, d, c }) p.ix.push_back(ix);
+        }
+    AddPart(p, M34{}, out);
+}
 void Finish(Drawn& out) {
     out.ix.clear();
     out.batches.clear();

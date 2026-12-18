@@ -8,6 +8,7 @@
 #include "overlay/game_skin.hpp"
 #include "shooter/paint.hpp"
 #include "shooter/santa_arms.hpp"
+#include "rendering/world_camera.hpp"
 #include "shooter/shooter.hpp"
 
 #include <cmath>
@@ -208,18 +209,38 @@ void Draw(IDirect3DDevice9* dev) {
     shooter::Item items[26];
     const int count = shooter::Items(items, 26);
     g_world.v.clear();
+    const float worldFov = std::clamp(hud.fov, 5.f, 120.f), tanHalf = std::tan(worldFov * 0.5f * math::kDeg);
+    D3DVIEWPORT9 seenVp{};
+    dev->GetViewport(&seenVp);
+    const float pw = float(seenVp.Width ? seenVp.Width : 1), ph = float(seenVp.Height ? seenVp.Height : 1);
     for (int i = 0; i < count; ++i) {
-        const shooter::Item& it = items[i];
+        shooter::Item it = items[i];
         const bool gun = it.gun != math::Gun::Count;
-        const float bob = 0.10f * std::sin(it.age * 2.2f), size = gun ? 2.0f : 3.0f;
+        const float bob = 0.10f * std::sin(it.age * 2.2f);
+        float size = gun ? 2.4f : 3.0f;
+        // v63: where the game's own camera puts this place on the picture, and how large a metre is there: the item is
+        // drawn exactly there, whatever the game's lens is. (Without the camera: by the mode's own count of the view.)
+        float sx = 0.f, sy = 0.f, tx = 0.f, ty = 0.f;
+        if (rendering::world_camera::Project({ it.world.x, it.world.y, it.world.z }, pw, ph, sx, sy) &&
+            rendering::world_camera::Project({ it.world.x, it.world.y + 1.f, it.world.z }, pw, ph, tx, ty)) {
+            it.at.x = (sx - pw * 0.5f) / (ph * 0.5f) * it.at.z * tanHalf;
+            it.at.y = -(sy - ph * 0.5f) / (ph * 0.5f) * it.at.z * tanHalf;
+            const float mine = ph * 0.5f / (it.at.z * tanHalf), theirs = std::hypot(tx - sx, ty - sy);
+            if (theirs > 0.5f) size *= std::clamp(theirs / mine, 0.3f, 3.f);
+        }
         const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
         const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
         const float pulse = 0.75f + 0.25f * std::sin(it.age * 3.f);
-        const int g8 = int(70.f * pulse);
+        const int g8 = int((gun ? 110.f : 70.f) * pulse);
         const float centre[3] = { it.at.x, it.at.y + bob * 0.5f, it.at.z + 0.3f };
-        vm::BuildGlow(centre, gun ? 1.1f : 0.45f, 0xFF000000u | uint32_t(g8) << 16 | uint32_t(g8 * 4 / 5) << 8 | uint32_t(g8 / 3), g_world);
-        if (gun) vm::BuildLoose(it.gun, at, g_world);
-        else vm::BuildBox(it.kind, at, g_world);
+        const uint32_t warm = 0xFF000000u | uint32_t(g8) << 16 | uint32_t(g8 * 4 / 5) << 8 | uint32_t(g8 / 3);
+        vm::BuildGlow(centre, gun ? 1.3f : 0.45f, warm, g_world);
+        if (gun) {   // a beam of light over it, seen from far
+            const float up[3] = { upright.r[0][1], upright.r[1][1], upright.r[2][1] };
+            const float foot[3] = { it.at.x - up[0] * 0.6f, it.at.y - up[1] * 0.6f, it.at.z - up[2] * 0.6f };
+            vm::BuildBeam(foot, up, 16.f, 0.9f + 0.012f * it.at.z, warm, g_world);
+            vm::BuildLoose(it.gun, at, g_world);
+        } else vm::BuildBox(it.kind, at, g_world);
     }
     vm::Finish(g_world);
     const bool weapon = shooter::WeaponShown() && anim.raise > 0.001f;
