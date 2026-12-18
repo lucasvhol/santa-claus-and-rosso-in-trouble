@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.0.0-beta.6 (v54): Blizzard, a first-person mode
+
+- **Blizzard** (v54 to v57, working name): a mode of its own, in the style of the arena shooters of the 1990s, started with its own button in
+  the main menu under *New Game*. It plays the game's levels in first person. Nothing of it runs outside the mode, and while it runs the
+  platform game's play styles and extras are off; its bests are its own and nothing of it goes to the public leaderboards.
+  - **View and movement**: mouse or right stick to look, W A S D or the left stick to run and sidestep, at 1.35 times Santa's run. Hold jump
+    to hop without a pause; a side key and a steady turn in the air build speed, as in those games. *Bunny hop* off gives plain jumps.
+  - **Eight weapons, built as Christmas toys**, with Santa's arms and mittens in the picture: the Sack (to swing), the Cracker Pistol (a
+    nutcracker; endless), the Tinsel SMG, the Candy Cane Rifle, the Chimney Shotgun, the Icicle Rifle (through everything in line), the
+    Bauble Launcher (bursts; a bauble at your feet throws you high) and the Star Cannon. Keys 1 to 8, the mouse wheel or the shoulder buttons.
+    Left mouse button or the right trigger shoots.
+  - **Presents are the pickups**: the 2nd, 5th, 9th, 14th, 20th and 28th one found brings the next weapon, the others ammunition for what
+    you own, every third one armour. A creature shot gives a little health back.
+  - **Health and armour** instead of lives: 100 of each at most; a touch, a snowball or a trap takes some, and at nothing you are back at
+    the checkpoint.
+  - **Creatures** fight with the mod's creature brain at its hardest: they hear shots and see far, all come at once, charge, leap up to you
+    and throw. The shooter gives each a role by its kind (rusher, thrower, leaper, brute) with its own health, hit and chance to flinch
+    when shot. *Mod Options > Game mode > Blizzard > Creatures* has Easy, Normal and Hard.
+  - **Its own settings** on that page: where the weapon is held (right, middle, not shown), its sway, bunny hop, and how wide the view is.
+  - **End of a level**: creatures shot, hits, time and the best time for that level and difficulty (kept in `scit-blizzard.ini`).
+  - Not in it yet: levels of its own (it uses the game's), creatures fighting each other, co-op.
+- Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
+  `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
+
+### v60: Long Night, a loot mode seen from above (first playable)
+
+- **Long Night** (working name): a mode of its own in the style of the loot-and-level action games, started from *Start Game > Choose your
+  levels > Long Night*. Santa is seen from high above in four wide levels made for it (rooms and passages on one height, 47 to 91
+  creatures each). Nothing of it runs outside the mode, and nothing of it goes to the public leaderboards.
+  - **Controls**: W A S D or the left stick to move; the mouse pointer or the right stick aims (with a controller he also turns to the
+    nearest creature ahead). Left mouse / X swings the sack, right mouse / right trigger throws a snowball, Q / Y is the Frost Ring,
+    Space / A dashes (nothing hurts him in it), F / LB drinks a cup of cocoa. Mouse wheel or D-pad left and right: nearer and further.
+    There is no jump.
+  - **Health and spirit** as two globes: spirit pays for the ring and the snowballs and comes back by itself; three cups of cocoa give
+    health back and fill again with creatures put down. At no health he is back at the last checkpoint; what he put down stays down.
+  - **Things to find**: creatures leave sacks, hats, coats, mittens, boots and charms in four kinds (plain, fine, rare, fabled) with up to
+    four bonuses (damage, health, armour, speed, hard hits, quicker, warmth, luck). Walk over one to take it; every twentieth present
+    holds one too. Tab / I / Back opens the bag: what he wears, what he carries (18 places), each thing line by line beside what he wears
+    in its place.
+  - **Levels**: every creature gives experience; a level brings health and damage. Later levels of the mode have stronger creatures and
+    better things.
+  - He is kept in `scit-night.ini` beside the game.
+  - Not in it yet: stronger kinds of creatures with traits of their own, a list of passive bonuses to choose from, levels made anew for
+    every run with a great creature at the end.
+- The log says after 30 seconds of each level how many pictures a second the game made with that crowd ("crowd check").
+- Developer: `python tools/make_night_plan.py` draws the four levels again; `SCIT_UI_PREVIEW=night|nightbag d3d9_harness --ui-shot <file.bmp>`
+  shows the mode's picture and the bag.
+
+### v58-v59: creatures that fight back, a darker look
+
+- Creatures see Santa in Blizzard (the mode skipped the check that lets them), their roles go by kind, and those shot
+  come back after a while on Normal and Hard.
+- Air steering, and a jump off a moving platform keeps the platform's speed.
+- The weapons are remade: worn iron, tarnished brass, stained wood, chipped paint, sooty brick and ice, painted in
+  code (`native/shooter/paint.*`), with highlights, a rim light and darker corners.
+- Santa's own mittens, cuffs and sleeves, cut from the game's model (`native/shooter/santa_arms.*`); the cuff stands
+  clear of the hand.
+- Every shot kicks a little differently; the weapon shakes itself still, tilts while the pump or bolt is worked,
+  swings in from the side when drawn; empty cases, sparks and smoke.
+
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
 - **After the first play** (v53): the carols are soft and slower now (harp, flute, music box, celesta, voices; no drums or trumpets), in the

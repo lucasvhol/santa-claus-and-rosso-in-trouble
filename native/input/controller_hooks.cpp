@@ -4,6 +4,8 @@
 #include "diagnostics/logger.hpp"
 #include "hooks/hook_manager.hpp"
 #include "input/input_manager.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/analog_move.hpp"
@@ -90,7 +92,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             if (menu::SwallowPad()) pState->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START);
             if (dwUserIndex == 0) pState->Gamepad.wButtons &= ~(gameplay::travel::HiddenPadButtons() | gameplay::moves::HiddenPadButtons());
             // v17.2 Adventure: LT is lock-on and RT guard; the game would walk back / run forward with them.
-            if (dwUserIndex == 0 && gameplay::adventure::On()) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
+            if (dwUserIndex == 0 && (gameplay::adventure::On() || shooter::HidesTriggers() || night::HidesTriggers())) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
         }
     }
     return res;

@@ -3,7 +3,7 @@ cmake_policy(SET CMP0141 NEW)
 project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
-set(SCIT_VERSION "1.0.0-beta.5")
+set(SCIT_VERSION "1.0.0-beta.6")
 set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
@@ -148,6 +148,12 @@ add_library(scit_core STATIC
     native/game/game_api.cpp
     native/menu/menu_files.cpp
     native/menu/native_menu.cpp
+    native/shooter/view_mesh.cpp
+    native/shooter/shooter.cpp
+    native/shooter/santa_arms.cpp
+    native/shooter/paint.cpp
+    native/shooter/viewmodel.cpp
+    native/night/night.cpp
 )
 
 target_include_directories(scit_core PUBLIC
@@ -223,6 +229,10 @@ target_link_libraries(scit_level_tool PRIVATE scit_core)
 # v18.1: Santa's generated clips, drawn on the real model.
 add_executable(scit_anim_view tools/anim_view.cpp)
 target_link_libraries(scit_anim_view PRIVATE scit_core)
+
+# v54: the Blizzard mode's weapons as the player sees them.
+add_executable(scit_shooter_view tools/shooter_view.cpp)
+target_link_libraries(scit_shooter_view PRIVATE scit_core)
 
 # v9: builds level sets (v10: Hard chapters; Random off) in its own process, installed next to d3d9.dll as scit-levels.exe.
 add_executable(scit_random_builder tools/random_builder.cpp)

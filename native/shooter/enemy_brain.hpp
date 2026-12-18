@@ -1,0 +1,92 @@
+#pragma once
+// v56 Blizzard: what the creatures are in this mode. How they move and attack is the mod's creature brain
+// (gameplay/creature_brain.hpp: they notice him by sight and by the noise he makes, chase, strike, charge, leap up to
+// him and throw), switched on for this mode in its hardest form. Here is what the shooter adds: a role for each by what
+// the game made it, and with the role how much it takes, how hard it hits and how easily a hit makes it flinch.
+// Pure rules, tested.
+#include "gameplay/creature_brain.hpp"
+#include "shooter/shooter_math.hpp"
+
+namespace scit::shooter::enemy {
+
+enum class Role : int { Rusher, Thrower, Leaper, Brute, Count };
+constexpr const char* kRoleName[int(Role::Count)] = { "rusher", "thrower", "leaper", "brute" };
+
+// By its number in the game's elements.txt (the same numbers the creature brain goes by), and by whether its kind
+// throws by itself (behaviour 12). v54 went by the size of its ball, and every troll of the first level was a brute.
+inline Role RoleOf(uint32_t id, bool throws) {
+    switch (id) {
+    case 367: case 13: case 14: case 15: case 400: return Role::Brute;    // the big troll, the polar bears
+    case 20: case 11: return Role::Leaper;                                // the little yeti and its like
+    case 1: case 2: case 366: case 397: case 399: return Role::Rusher;    // trolls
+    default: return throws ? Role::Thrower : Role::Rusher;
+    }
+}
+
+struct Stats {
+    int health;       // what it takes
+    int touch;        // what its touch costs him
+    float pain;       // the chance that a hit of 25 makes it flinch (more for a harder hit, less for a lighter)
+};
+// v58: three or four mistakes end a life on Normal.
+constexpr Stats kStats[int(Role::Count)] = {
+    { 100, 28, 0.40f },    // rusher: the common one
+    { 80, 20, 0.60f },     // thrower: weak up close, flinches easily
+    { 60, 24, 0.70f },     // leaper: small and quick
+    { 300, 45, 0.10f },    // brute: big, slow to stop
+};
+inline const Stats& Of(Role r) { return kStats[std::clamp(int(r), 0, int(Role::Count) - 1)]; }
+// The mode's own difficulty (0 easy, 1 normal, 2 hard): what a hit of theirs costs.
+inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : damage * 3 / 2; }
+
+// v58: how they hunt in this mode, on top of the creature brain's hunt (made for Nightmare). They see as far as a
+// shooter's fights are fought, hear a shot from nearly as far, leave their paths for good, run nearly as fast as he does,
+// throw while they come, and leap to wherever he stands.
+inline void Rules(gameplay::brain::Rules& r, float santaRun, int level) {
+    const int l = std::clamp(level, 0, 2);
+    static constexpr float kRun[3] = { 0.85f, 1.0f, 1.15f }, kSight[3] = { 20.f, 26.f, 32.f }, kNear[3] = { 12.f, 9.f, 7.f };
+    static constexpr float kFrom[3] = { 22.f, 28.f, 34.f }, kRest[3] = { 3.4f, 2.6f, 2.0f }, kBall[3] = { 13.f, 16.f, 19.f };
+    gameplay::brain::Hunt(r, santaRun * kRun[l]);
+    r.sight = kSight[l];
+    r.noticeUp = 15.f;
+    r.roam = 25.f;
+    r.patience = 3.f;
+    r.jump = true;
+    r.tossNear = kNear[l];
+    r.tossFrom = kFrom[l];
+    r.tossRest = kRest[l];
+    r.ball = kBall[l];
+}
+// A creature shot comes back after this long (s), once he is this far (m) from its place; 0: it stays down.
+inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : 30.f; }
+constexpr float kBackFrom = 18.f;
+
+// Does this hit make it flinch? A hit that would take a quarter of a full life always shows on the small ones.
+inline bool Pain(Role r, int damage, math::Rng& rng) {
+    const float chance = Of(r).pain * float(damage) / 25.f;
+    return rng.Next() < chance;
+}
+
+// A burst `dist` away from something: all of it within a third of its reach, then less, a quarter at the edge.
+inline int BlastDamage(int damage, float dist, float reach) {
+    if (!(dist < reach) || reach <= 0.f) return 0;
+    const float third = reach / 3.f;
+    const float k = dist <= third ? 1.f : 1.f - 0.75f * (dist - third) / (reach - third);
+    return std::max(1, int(float(damage) * k + 0.5f));
+}
+// What a burst does to him: thrown away from it (m/s along the ground and up), and a small part of the damage.
+struct Push { float along = 0.f, up = 0.f; int damage = 0; };
+inline Push BlastPush(int damage, float dist, float reach) {
+    const int d = BlastDamage(damage, dist, reach);
+    if (!d) return {};
+    const float k = float(d) / float(std::max(1, damage));
+    return { 9.f * k, 4.f + 9.f * k, std::min(30, d / 4) };
+}
+
+// A thing that flies: the bauble in an arc, the star straight.
+struct Flight { float speed, gravity, lift, life; };
+inline Flight FlightOf(math::Gun g) {
+    return g == math::Gun::Bauble ? Flight{ 24.f, 16.f, 0.10f, 4.f } : Flight{ 32.f, 0.f, 0.f, 3.f };
+}
+
+} // namespace scit::shooter::enemy

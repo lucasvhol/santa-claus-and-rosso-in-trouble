@@ -119,7 +119,7 @@ std::vector<fs::path> OwnFiles(const fs::path& dir, bool mine) {
     for (fs::directory_iterator it(dir / bin / L"textures", ec), end; !ec && it != end; it.increment(ec))
         if (Matches(it->path().filename().wstring(), L"lmaps_60", { L".dds" })) out.push_back(it->path());
     if (mine)
-        for (const wchar_t* n : { kSettings, L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-ghosts" }) add(n);
+        for (const wchar_t* n : { kSettings, L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-blizzard.ini", L"scit-ghosts" }) add(n);
     ec.clear();
     if (mine)   // the second player's own save and options, when co-op was played with two copies on one PC
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))

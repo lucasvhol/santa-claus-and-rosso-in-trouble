@@ -30,6 +30,10 @@
 #include "performance/frame_limiter.hpp"
 #include "rendering/render_manager.hpp"
 
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
+#include "shooter/viewmodel.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -1333,6 +1337,8 @@ bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open)
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
+    if (shooter::On() || shooter::Preview()) return true;   // v54
+    if (night::On() || night::Preview()) return true;       // v60
     {
         const auto mv = gameplay::modes::Get();   // v8 mode HUD and rank card (v9 fix: drew only alongside other items)
         if (mv.active || mv.results) return true;
@@ -1642,6 +1648,423 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         DrawRandomNotice(W, H);
     }
     if (!overlay_open && OnTitleScreen()) DrawVersion(W, H);
+    if (!overlay_open) DrawShooter(W, H);   // v54
+    if (!overlay_open) DrawNight(W, H);     // v60
+}
+
+// v54 Blizzard: the crosshair with its hit mark, the lines of the shots, health bottom left, weapon and ammo bottom right,
+// in the game's own digits and lettering.
+void OverlayRenderer::DrawShooter(float W, float H) {
+    const D3DCOLOR kLine = Argb(235, 74, 14, 6), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96);
+    const float hk = game::HudScale(H), cx = std::round(W * 0.5f), cy = std::round(H * 0.5f);
+    if (const shooter::Summary s = shooter::GetSummary(); s.show) {   // the level is over: its count, along the bottom
+        const auto clock = [](float t) { return Fmt("%d:%02d.%d", int(t) / 60, int(t) % 60, int(t * 10.f) % 10); };
+        const std::string a = Fmt("Creatures %d of %d     Hits %d in 100     Time %s", s.down, s.creatures, s.accuracy, clock(s.time).c_str());   // only letters, digits, : and . (every language's font has them)
+        const std::string b = s.record ? (s.best > 0.f ? "A new best. Before " + clock(s.best) : std::string("A first best time")) : "Best " + clock(s.best);
+        const float px = 28.f * hk;
+        GameTextOutlined(px, cx - GameMeasure(px, a) * 0.5f, H - 96.f * hk, a, kCream, kLine);
+        GameTextOutlined(px, cx - GameMeasure(px, b) * 0.5f, H - 58.f * hk, b, s.record ? kGoldC : kCream, kLine);
+        return;
+    }
+    const shooter::Hud h = shooter::GetHud();
+    if (!h.show) return;
+    // A hit taken: red from the edges.
+    if (h.hurt > 0.f) {
+        const int a = int(150.f * h.hurt);
+        const float e = H * 0.22f;
+        RectV(0, 0, W, e, Argb(a, 200, 20, 16), Argb(0, 200, 20, 16));
+        RectV(0, H - e, W, e, Argb(0, 200, 20, 16), Argb(a, 200, 20, 16));
+    }
+    // The lines of the last shots, from the muzzle to where they ended.
+    float mx = 0.f, my = 0.f;
+    if (h.tracers && shooter::view::MuzzleOnScreen(W, H, mx, my)) {
+        for (int i = 0; i < h.tracers; ++i) {
+            const shooter::Tracer& t = h.tracer[i];
+            float ex = 0.f, ey = 0.f;
+            if (!rendering::world_camera::Project({ t.to.x, t.to.y, t.to.z }, W, H, ex, ey)) continue;
+            const float dx = ex - mx, dy = ey - my, l = std::sqrt(dx * dx + dy * dy);
+            if (l < 4.f) continue;
+            const float k = 1.f - t.age / 0.07f, w = 2.2f * hk, nx = -dy / l * w, ny = dx / l * w;
+            const D3DCOLOR c = Argb(int(190.f * k), 255, 240, 190);
+            Tri(mx + nx, my + ny, mx - nx, my - ny, ex, ey, c);
+        }
+    }
+    // What flies, and where something just burst: drawn where they are in the world, as large as they would look there.
+    {
+        const auto size = [&](const shooter::math::V3& at, float metres, float& x, float& y, float& px) {
+            float tx = 0.f, ty = 0.f;
+            bool on = false;
+            if (!rendering::world_camera::Project({ at.x, at.y, at.z }, W, H, x, y, &on) || !on) return false;
+            if (!rendering::world_camera::Project({ at.x, at.y + metres, at.z }, W, H, tx, ty)) return false;
+            px = std::clamp(std::fabs(y - ty), 2.f, H * 0.6f);
+            return true;
+        };
+        for (int i = 0; i < h.flying; ++i) {
+            float x = 0.f, y = 0.f, px = 0.f;
+            if (!size(h.fly[i].at, h.fly[i].gun == shooter::math::Gun::Star ? 0.30f : 0.16f, x, y, px)) continue;
+            if (h.fly[i].gun == shooter::math::Gun::Star) {   // a gold star, turning
+                const float turn = h.fly[i].age * 9.f;
+                Circle(x, y, px * 0.9f, Argb(90, 255, 230, 140));
+                for (int k = 0; k < 5; ++k) {
+                    const float a = turn + float(k) * 1.2566f, b = a + 0.6283f, c = a - 0.6283f;
+                    Tri(x + std::cos(a) * px, y + std::sin(a) * px, x + std::cos(b) * px * 0.42f, y + std::sin(b) * px * 0.42f, x + std::cos(c) * px * 0.42f, y + std::sin(c) * px * 0.42f, kGoldC);
+                }
+                Circle(x, y, px * 0.44f, kGoldC);
+                Circle(x, y, px * 0.2f, Argb(255, 255, 250, 225));
+            } else {                                          // a red bauble with its gold cap and a shine
+                Circle(x, y, px + 1.5f, kLine);
+                Circle(x, y, px, Argb(255, 206, 34, 30));
+                Circle(x - px * 0.3f, y - px * 0.32f, px * 0.26f, Argb(255, 255, 210, 200));
+                Rect(x - px * 0.25f, y - px * 1.3f, px * 0.5f, px * 0.4f, kGoldC);
+            }
+        }
+        for (int i = 0; i < h.blasts; ++i) {
+            float x = 0.f, y = 0.f, px = 0.f;
+            if (!size(h.blast[i].at, h.blast[i].reach * 0.5f, x, y, px)) continue;
+            const float t = h.blast[i].age / 0.35f, grow = 0.25f + 0.75f * std::sqrt(t);
+            Circle(x, y, px * grow, Argb(int(150.f * (1.f - t)), 255, 226, 150));
+            Circle(x, y, px * grow * 0.55f, Argb(int(220.f * (1.f - t) * (1.f - t)), 255, 252, 235));
+        }
+    }
+    // The crosshair: four short bars and a point; a gold cross over it when a shot hits, red for the last one.
+    {
+        const float gap = 5.f * hk, len = 7.f * hk, th = std::max(1.f, std::round(1.5f * hk));
+        auto bar = [&](float x, float y, float w2, float h2) {
+            Rect(x - 1.f, y - 1.f, w2 + 2.f, h2 + 2.f, Argb(170, 30, 12, 8));
+            Rect(x, y, w2, h2, kCream);
+        };
+        bar(cx - gap - len, cy - th * 0.5f, len, th);
+        bar(cx + gap, cy - th * 0.5f, len, th);
+        bar(cx - th * 0.5f, cy - gap - len, th, len);
+        bar(cx - th * 0.5f, cy + gap, th, len);
+        bar(cx - th * 0.5f, cy - th * 0.5f, th, th);
+        if (h.hit > 0.f) {
+            const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : Argb(int(255.f * h.hit), 255, 214, 96);
+            const float a = (9.f + 5.f * (1.f - h.hit)) * hk, b = a + 8.f * hk, w = 1.6f * hk;
+            for (int q = 0; q < 4; ++q) {
+                const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+                Tri(cx + sx * a - sy * w, cy + sy * a + sx * w, cx + sx * a + sy * w, cy + sy * a - sx * w, cx + sx * b, cy + sy * b, c);
+            }
+        }
+    }
+    // Health, with a heart; armour beside it when there is some.
+    {
+        const float y = H - 74.f * hk, size = 62.f * hk;
+        const float beat = h.health <= 25 ? 1.f + 0.1f * std::sin(float(Now()) * 8.f) : 1.f;
+        HudIcon(h.health > 0 ? hudart::kHeart : hudart::kHeartLost, 52.f * hk, y + 24.f * hk, size * beat, size * beat);
+        const std::string n = Fmt("%d", h.health);
+        HudNumber(h.health <= 25 ? hudart::kRed : hudart::kGreen, n, 92.f * hk, y, hk);
+        if (h.armour > 0) GameTextOutlined(26.f * hk, 96.f * hk + hudart::Measure(n) * hk, y + 12.f * hk, Fmt("Armour %d", h.armour), kGoldC, kLine);
+    }
+    // What was just found, over the weapon; a new weapon in large letters under the crosshair.
+    if (h.noteAge < 2.5f && h.note[0]) {
+        alpha_mul_ = std::clamp((2.5f - h.noteAge) / 0.4f, 0.f, 1.f);
+        const float px = (h.noteBig ? 40.f : 24.f) * hk * (h.noteBig ? 1.f + 0.2f * std::max(0.f, 1.f - h.noteAge / 0.25f) : 1.f);
+        const float w = GameMeasure(px, h.note);
+        if (h.noteBig) GameTextOutlined(px, cx - w * 0.5f, H * 0.66f, h.note, kGoldC, kLine);
+        else GameTextOutlined(px, W - 40.f * hk - w, H - 142.f * hk, h.note, kGoldC, kLine);
+        alpha_mul_ = 1.f;
+    }
+    // The weapons he has, by their numbers, for a moment after a change.
+    if (h.bar < 1.6f) {
+        alpha_mul_ = std::clamp((1.6f - h.bar) / 0.3f, 0.f, 1.f);
+        const float box = 34.f * hk, gap = 6.f * hk;
+        int n = 0;
+        for (int g = 0; g < int(shooter::math::Gun::Count); ++g) n += (h.have >> g) & 1;
+        float x = cx - (float(n) * (box + gap) - gap) * 0.5f;
+        const float y = H - 128.f * hk;
+        for (int g = 0; g < int(shooter::math::Gun::Count); ++g) {
+            if (!((h.have >> g) & 1)) continue;
+            const bool cur = shooter::math::Gun(g) == h.gun, ok = ((h.ready >> g) & 1) != 0;
+            RoundRect(x - 2.f, y - 2.f, box + 4.f, box + 4.f, 6.f * hk, kLine);
+            RoundRect(x, y, box, box, 5.f * hk, cur ? kGoldC : ok ? kCream : Argb(255, 150, 132, 120));
+            const std::string d = Fmt("%d", g + 1);
+            GameText(22.f * hk, x + (box - GameMeasure(22.f * hk, d)) * 0.5f, y + 5.f * hk, d, Argb(255, 74, 14, 6));
+            x += box + gap;
+        }
+        alpha_mul_ = 1.f;
+    }
+    // The weapon and what is left for it.
+    {
+        const float y = H - 74.f * hk;
+        const std::string n = h.ammo < 0 ? std::string() : Fmt("%d", h.ammo);
+        const char* name = shooter::math::Def(h.gun).name;
+        const float nameW = GameMeasure(24.f * hk, name);
+        if (!n.empty()) HudNumber(h.ammo == 0 ? hudart::kRed : hudart::kGold, n, W - 40.f * hk - hudart::Measure(n) * hk, y, hk);
+        GameTextOutlined(24.f * hk, W - 40.f * hk - nameW, y - (n.empty() ? -8.f : 30.f) * hk, name, kCream, kLine);
+    }
+}
+
+// v60 Long Night: what is drawn at places in the world (the swing's sweep, the ring, snowballs, what lies about with its
+// name, the creatures' health, the numbers of the hits), the pointer, and along the bottom his health and spirit as two
+// globes with the five things he can do between them. The bag is a sheet of the game's parchment.
+struct NightHudRef { const night::Hud& h; };
+namespace {
+D3DCOLOR NightRarity(int rarity, int a = 255) {
+    switch (rarity) {
+    case 1: return D3DCOLOR_ARGB(a, 122, 184, 255);
+    case 2: return D3DCOLOR_ARGB(a, 255, 214, 96);
+    case 3: return D3DCOLOR_ARGB(a, 255, 138, 56);
+    default: return D3DCOLOR_ARGB(a, 255, 246, 230);
+    }
+}
+}
+
+void OverlayRenderer::DrawNight(float W, float H) {
+    night::SetScreen(W, H);
+    const night::Hud h = night::GetHud();
+    if (!h.show) return;
+    namespace wc = rendering::world_camera;
+    namespace nr = night::rules;
+    const D3DCOLOR kLine = Argb(235, 30, 14, 12), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96);
+    const float hk = game::HudScale(H), cx = std::round(W * 0.5f);
+    const bool preview = night::Preview() != 0;
+    auto at = [&](const nr::V3& p, float& x, float& y) {
+        if (preview) { x = W * 0.5f + (p.x - 0.f) * 40.f; y = H * 0.5f - p.z * 24.f - p.y * 30.f; return true; }
+        bool on = false;
+        return wc::Project({ p.x, p.y, p.z }, W, H, x, y, &on) && on;
+    };
+    auto band = [&](const nr::V3& c, float r0, float r1, float from, float to, int parts, D3DCOLOR col) {   // a piece of a ring lying on the floor
+        float px0 = 0, py0 = 0, qx0 = 0, qy0 = 0;
+        bool have = false;
+        for (int i = 0; i <= parts; ++i) {
+            const float a = (from + (to - from) * float(i) / float(parts)) * 0.017453292f;
+            float px = 0, py = 0, qx = 0, qy = 0;
+            const bool ok = at({ c.x + std::sin(a) * r0, c.y, c.z + std::cos(a) * r0 }, px, py) && at({ c.x + std::sin(a) * r1, c.y, c.z + std::cos(a) * r1 }, qx, qy);
+            if (ok && have) { Tri(px0, py0, qx0, qy0, px, py, col); Tri(qx0, qy0, qx, qy, px, py, col); }
+            have = ok;
+            px0 = px; py0 = py; qx0 = qx; qy0 = qy;
+        }
+    };
+    if (h.hurt > 0.f) {
+        const int a = int(140.f * h.hurt);
+        const float e = H * 0.2f;
+        RectV(0, 0, W, e, Argb(a, 200, 20, 16), Argb(0, 200, 20, 16));
+        RectV(0, H - e, W, e, Argb(0, 200, 20, 16), Argb(a, 200, 20, 16));
+    }
+    // The sweep of a swing and the ring, on the floor around him.
+    for (int i = 0; i < h.arcs; ++i) {
+        const night::Arc& a = h.arc[i];
+        const float t = std::clamp(a.age / 0.25f, 0.f, 1.f);
+        if (a.ring) {
+            const float r = a.reach * (0.25f + 0.75f * std::sqrt(t));
+            band(a.at, r * 0.82f, r, 0.f, 360.f, 40, Argb(int(200.f * (1.f - t)), 170, 220, 255));
+            band(a.at, r * 0.55f, r * 0.82f, 0.f, 360.f, 40, Argb(int(90.f * (1.f - t)), 200, 235, 255));
+        } else {
+            const float sweep = a.half * (2.f * std::min(1.f, t * 2.2f) - 1.f);   // it passes from one side to the other
+            band(a.at, a.reach * 0.45f, a.reach, a.yaw - a.half, a.yaw + sweep, 14, Argb(int(150.f * (1.f - t)), 255, 250, 235));
+            band(a.at, a.reach * 0.9f, a.reach, a.yaw - a.half, a.yaw + sweep, 14, Argb(int(230.f * (1.f - t)), 255, 255, 255));
+        }
+    }
+    // What lies about: a beam of its colour and its name.
+    for (int i = 0; i < h.drops; ++i) {
+        const night::Drop& d = h.drop[i];
+        float x, y, tx, ty;
+        if (!at(d.at, x, y) || !at({ d.at.x, d.at.y + 2.6f, d.at.z }, tx, ty)) continue;
+        const float grow = std::min(1.f, d.age / 0.25f), top = y + (ty - y) * grow, w = (3.f + 2.f * float(d.rarity)) * hk;
+        const float pulse = 0.75f + 0.25f * std::sin(float(Now()) * 4.f + float(i));
+        RectV(x - w, top, 2.f * w, y - top, NightRarity(d.rarity, 0), NightRarity(d.rarity, int(170.f * pulse)));
+        Circle(x, y, 7.f * hk, kLine);
+        Circle(x, y, 5.f * hk, NightRarity(d.rarity));
+        const float px = 20.f * hk, tw = GameMeasure(px, d.name);
+        GameTextOutlined(px, x - tw * 0.5f, top - 26.f * hk, d.name, NightRarity(d.rarity), kLine);
+    }
+    for (int i = 0; i < h.balls; ++i) {
+        float x, y, tx, ty;
+        if (!at(h.ball[i], x, y) || !at({ h.ball[i].x, h.ball[i].y + 0.3f, h.ball[i].z }, tx, ty)) continue;
+        const float r = std::clamp(std::fabs(y - ty), 3.f, 30.f);
+        Circle(x, y, r + 1.5f, Argb(200, 60, 80, 110));
+        Circle(x, y, r, Argb(255, 245, 250, 255));
+    }
+    // The creatures he has hit: what is left of them.
+    for (int i = 0; i < h.bars; ++i) {
+        const night::FoeBar& b = h.bar[i];
+        float x, y;
+        if (!at({ b.at.x, b.at.y + (b.big ? 1.9f : 1.3f), b.at.z }, x, y)) continue;
+        const float w = (b.big ? 84.f : 52.f) * hk, hh = (b.big ? 8.f : 6.f) * hk;
+        Rect(x - w * 0.5f - 2.f, y - 2.f, w + 4.f, hh + 4.f, kLine);
+        Rect(x - w * 0.5f, y, w, hh, Argb(255, 70, 20, 18));
+        Rect(x - w * 0.5f, y, w * std::clamp(b.left, 0.f, 1.f), hh, b.big ? Argb(255, 255, 150, 40) : Argb(255, 226, 52, 40));
+    }
+    for (int i = 0; i < h.numbers; ++i) {
+        const night::Number& n = h.number[i];
+        float x, y;
+        if (!at({ n.at.x, n.at.y + n.age * 1.4f, n.at.z }, x, y)) continue;
+        alpha_mul_ = std::clamp((0.9f - n.age) / 0.3f, 0.f, 1.f);
+        const float px = (n.hard ? 34.f : 24.f) * hk * (1.f + 0.4f * std::max(0.f, 1.f - n.age / 0.12f));
+        const std::string s = Fmt("%d", n.amount);
+        GameTextOutlined(px, x - GameMeasure(px, s) * 0.5f, y - px, s, n.his ? Argb(255, 255, 90, 70) : n.hard ? kGoldC : kCream, kLine);
+        alpha_mul_ = 1.f;
+    }
+    if (h.pointer && !h.bag) {   // the pointer: a ring with a point
+        const float r = 11.f * hk;
+        for (int k = 0; k < 16; ++k) {
+            const float a = float(k) * 0.3927f, b2 = a + 0.3927f;
+            Tri(h.px + std::cos(a) * (r + 2.f), h.py + std::sin(a) * (r + 2.f), h.px + std::cos(b2) * (r + 2.f), h.py + std::sin(b2) * (r + 2.f), h.px + std::cos(a) * (r - 3.f), h.py + std::sin(a) * (r - 3.f), kLine);
+            Tri(h.px + std::cos(a) * r, h.py + std::sin(a) * r, h.px + std::cos(b2) * r, h.py + std::sin(b2) * r, h.px + std::cos(a + 0.2f) * (r - 2.f), h.py + std::sin(a + 0.2f) * (r - 2.f), kCream);
+        }
+        Circle(h.px, h.py, 3.5f * hk, kLine);
+        Circle(h.px, h.py, 2.f * hk, kCream);
+    }
+    // The place and how many are left, small, at the top.
+    {
+        const std::string s = h.foesAll ? Fmt("%s   %d of %d left", h.place, h.foes, h.foesAll) : std::string(h.place);
+        const float px = 22.f * hk;
+        GameTextOutlined(px, cx - GameMeasure(px, s) * 0.5f, 14.f * hk, s, kCream, kLine);
+    }
+    // The two globes.
+    auto globe = [&](float gx, float gy, float r, float part, D3DCOLOR deep, D3DCOLOR bright, const std::string& text) {
+        Circle(gx, gy, r + 5.f * hk, kLine);
+        Circle(gx, gy, r + 2.f * hk, Argb(255, 96, 78, 60));
+        Circle(gx, gy, r, Argb(255, 26, 20, 24));
+        const int rows = 36;
+        const float top = gy + r - 2.f * r * std::clamp(part, 0.f, 1.f), rh = 2.f * r / float(rows);
+        for (int k = 0; k < rows; ++k) {
+            const float y0 = gy - r + rh * float(k), y1 = y0 + rh;
+            if (y1 <= top) continue;
+            const float ym = std::max(y0, top), mid = (ym + y1) * 0.5f - gy, half = std::sqrt(std::max(0.f, r * r - mid * mid));
+            const float f = float(k) / float(rows - 1);
+            const D3DCOLOR c = D3DCOLOR_ARGB(255, int(((bright >> 16) & 255) * (1.f - f) + ((deep >> 16) & 255) * f), int(((bright >> 8) & 255) * (1.f - f) + ((deep >> 8) & 255) * f),
+                                             int((bright & 255) * (1.f - f) + (deep & 255) * f));
+            Rect(gx - half, ym, 2.f * half, y1 - ym + 0.5f, c);
+        }
+        Circle(gx - r * 0.38f, gy - r * 0.42f, r * 0.16f, Argb(70, 255, 255, 255));
+        const float px = 24.f * hk;
+        GameTextOutlined(px, gx - GameMeasure(px, text) * 0.5f, gy - px * 0.55f, text, kCream, kLine);
+    };
+    const float gr = 56.f * hk, gy = H - 78.f * hk, box = 56.f * hk, gap = 8.f * hk, barW = 5.f * box + 4.f * gap, bx = cx - barW * 0.5f, by = H - 96.f * hk;
+    const float beat = h.health * 4 <= h.healthMost ? 1.f + 0.05f * std::sin(float(Now()) * 9.f) : 1.f;
+    globe(bx - gr - 34.f * hk, gy, gr * beat, float(h.health) / float(std::max(1, h.healthMost)), Argb(255, 120, 10, 14), Argb(255, 236, 54, 44), Fmt("%d", h.health));
+    globe(bx + barW + gr + 34.f * hk, gy, gr, float(h.spirit) / float(std::max(1, h.spiritMost)), Argb(255, 16, 44, 130), Argb(255, 84, 170, 255), Fmt("%d", h.spirit));
+    // What he can do: a box each, dark while it waits, its key under it.
+    static const char* const kPadKey[int(nr::Skill::Count)] = { "X", "B", "Y", "A", "LB" };
+    for (int s = 0; s < int(nr::Skill::Count); ++s) {
+        const float x = bx + float(s) * (box + gap), mx = x + box * 0.5f, my = by + box * 0.5f;
+        const bool ok = h.can[s];
+        RoundRect(x - 3.f, by - 3.f, box + 6.f, box + 6.f, 8.f * hk, kLine);
+        RoundRect(x, by, box, box, 6.f * hk, Argb(255, 58, 48, 62), Argb(255, 34, 28, 40));
+        const D3DCOLOR ink = ok ? kCream : Argb(255, 120, 110, 110);
+        switch (nr::Skill(s)) {
+        case nr::Skill::Swing:   // the sweep
+            for (int k = 0; k < 6; ++k) {
+                const float a = -2.3f + float(k) * 0.32f, b2 = a + 0.32f, r1 = box * 0.36f, r0 = box * (0.10f + 0.035f * float(k));
+                Tri(mx + std::cos(a) * r1, my + 6.f * hk + std::sin(a) * r1, mx + std::cos(b2) * r1, my + 6.f * hk + std::sin(b2) * r1, mx + std::cos(a) * r0, my + 6.f * hk + std::sin(a) * r0, ink);
+                Tri(mx + std::cos(b2) * r1, my + 6.f * hk + std::sin(b2) * r1, mx + std::cos(b2) * r0, my + 6.f * hk + std::sin(b2) * r0, mx + std::cos(a) * r0, my + 6.f * hk + std::sin(a) * r0, ink);
+            }
+            break;
+        case nr::Skill::Throw:
+            Circle(mx + 4.f * hk, my - 2.f * hk, box * 0.2f, ink);
+            Tri(mx - box * 0.34f, my + box * 0.22f, mx - box * 0.05f, my + box * 0.02f, mx - box * 0.12f, my + box * 0.16f, ink);
+            break;
+        case nr::Skill::Ring:
+            for (int k = 0; k < 16; ++k) {
+                const float a = float(k) * 0.3927f, b2 = a + 0.3927f, r1 = box * 0.34f, r0 = box * 0.24f;
+                Tri(mx + std::cos(a) * r1, my + std::sin(a) * r1, mx + std::cos(b2) * r1, my + std::sin(b2) * r1, mx + std::cos(a) * r0, my + std::sin(a) * r0, ok ? Argb(255, 150, 210, 255) : ink);
+                Tri(mx + std::cos(b2) * r1, my + std::sin(b2) * r1, mx + std::cos(b2) * r0, my + std::sin(b2) * r0, mx + std::cos(a) * r0, my + std::sin(a) * r0, ok ? Argb(255, 150, 210, 255) : ink);
+            }
+            Circle(mx, my, box * 0.07f, ink);
+            break;
+        case nr::Skill::Dash:
+            for (int k = 0; k < 2; ++k) {
+                const float ox = mx - box * 0.18f + float(k) * box * 0.24f;
+                Tri(ox - box * 0.1f, my - box * 0.22f, ox + box * 0.14f, my, ox - box * 0.1f, my + box * 0.22f, ink);
+            }
+            break;
+        default:   // the cup
+            Rect(mx - box * 0.2f, my - box * 0.12f, box * 0.34f, box * 0.34f, ok ? Argb(255, 214, 120, 70) : ink);
+            Rect(mx + box * 0.14f, my - box * 0.04f, box * 0.1f, box * 0.05f, ink);
+            Rect(mx + box * 0.2f, my - box * 0.04f, box * 0.05f, box * 0.2f, ink);
+            Rect(mx + box * 0.14f, my + box * 0.12f, box * 0.1f, box * 0.05f, ink);
+            Rect(mx - box * 0.2f, my - box * 0.12f, box * 0.34f, box * 0.07f, kCream);
+            { const std::string n = Fmt("%d", h.flasks); GameTextOutlined(20.f * hk, x + box - GameMeasure(20.f * hk, n) - 4.f * hk, by + 2.f * hk, n, kGoldC, kLine); }
+            break;
+        }
+        if (h.wait[s] > 0.f) Rect(x, by, box, box * h.wait[s], Argb(170, 8, 6, 12));
+        const char* key = h.pad ? kPadKey[s] : nr::kSkills[s].key;
+        const float px = 18.f * hk;
+        GameTextOutlined(px, mx - GameMeasure(px, key) * 0.5f, by + box + 5.f * hk, key, Argb(255, 214, 204, 190), kLine);
+    }
+    // The way to the next level, a thin gold line over the boxes, and the level beside it.
+    {
+        const float y = by - 14.f * hk;
+        Rect(bx - 2.f, y - 2.f, barW + 4.f, 6.f * hk + 4.f, kLine);
+        Rect(bx, y, barW, 6.f * hk, Argb(255, 60, 48, 30));
+        Rect(bx, y, barW * std::clamp(h.xp, 0.f, 1.f), 6.f * hk, kGoldC);
+        const std::string s = Fmt("Level %d", h.level);
+        GameTextOutlined(20.f * hk, cx - GameMeasure(20.f * hk, s) * 0.5f, y - 28.f * hk, s, kGoldC, kLine);
+    }
+    if (h.noteAge < 3.f && h.note[0] && !h.bag) {
+        alpha_mul_ = std::clamp((3.f - h.noteAge) / 0.5f, 0.f, 1.f);
+        const bool up = h.levelUp < 3.f && h.noteAge >= h.levelUp - 0.05f && h.noteAge <= h.levelUp + 0.05f;
+        const float px = (up ? 46.f : 28.f) * hk * (1.f + 0.2f * std::max(0.f, 1.f - h.noteAge / 0.2f));
+        GameTextOutlined(px, cx - GameMeasure(px, h.note) * 0.5f, up ? H * 0.3f : by - 96.f * hk, h.note, up ? kGoldC : NightRarity(h.noteRarity), kLine);
+        alpha_mul_ = 1.f;
+    }
+    if (h.bag) DrawNightBag(W, H, NightHudRef{ h });
+}
+
+void OverlayRenderer::DrawNightBag(float W, float H, const NightHudRef& ref) {
+    const night::Hud& h = ref.h;
+    namespace nr = night::rules;
+    const D3DCOLOR kInk = Argb(255, 74, 14, 6), kSoft = Argb(255, 120, 78, 52), kLine = Argb(235, 30, 14, 12), kPick = Argb(70, 120, 60, 20);
+    // As large as the game's own windows, smaller where the picture is.
+    const float full = game::HudScale(H), hk = full * std::min({ 1.f, W / (980.f * full), H / (700.f * full) });
+    const float pw = 940.f * hk, ph = 650.f * hk, x0 = std::round((W - pw) * 0.5f), y0 = std::round((H - ph) * 0.5f - 10.f * hk);
+    Rect(0, 0, W, H, Argb(120, 6, 4, 10));
+    Parchment(x0, y0, pw, ph, 28.f * hk);
+    const float pad = 40.f * hk, row = 30.f * hk, px = 22.f * hk, tiny = 18.f * hk;
+    const float colA = x0 + pad, colB = x0 + 330.f * hk, colC = x0 + 620.f * hk, top = y0 + 36.f * hk;
+    auto name = [&](const nr::Item& it, float x, float y, bool picked, float w) {
+        if (picked) RoundRect(x - 8.f * hk, y - 2.f * hk, w, row - 5.f * hk, 5.f * hk, kPick);
+        if (!it.Is()) { GameText(px, x, y, "-", kSoft); return; }
+        const std::string n = nr::NameOf(it);
+        float size = px;
+        while (size > 13.f * hk && GameMeasure(size, n) > w - 14.f * hk) size -= hk;
+        GameTextOutlined(size, x, y + (px - size) * 0.5f, n, NightRarity(it.rarity), kLine);
+    };
+    GameText(26.f * hk, colA, top, "Worn", kInk);
+    for (int i = 0; i < int(nr::Slot::Count); ++i) {
+        const float y = top + 40.f * hk + float(i) * (row + 22.f * hk);
+        GameText(tiny, colA, y, nr::kSlotName[i], kSoft);
+        name(h.hero.worn[i], colA, y + 20.f * hk, h.pick == i, 270.f * hk);
+    }
+    GameText(26.f * hk, colB, top, "Bag", kInk);
+    for (int i = 0; i < nr::kBag; ++i)
+        name(h.hero.bag[i], colB, top + 40.f * hk + float(i) * (row - 5.f * hk), h.pick == int(nr::Slot::Count) + i, 280.f * hk);
+    // The one picked, line by line, and under it what he wears in its place.
+    const int bag = h.pick - int(nr::Slot::Count);
+    const nr::Item& it = bag >= 0 ? h.hero.bag[bag] : h.hero.worn[h.pick];
+    float y = top;
+    auto card = [&](const nr::Item& t, const char* title) {
+        GameText(tiny, colC, y, title, kSoft);
+        y += 22.f * hk;
+        if (!t.Is()) { GameText(px, colC, y, "Nothing", kSoft); y += row; return; }
+        const std::string n = nr::NameOf(t);
+        float size = 24.f * hk;
+        while (size > 14.f * hk && GameMeasure(size, n) > 280.f * hk) size -= hk;
+        GameTextOutlined(size, colC, y, n, NightRarity(t.rarity), kLine);
+        y += row;
+        GameText(tiny, colC, y, Fmt("%s %s, level %d", nr::kRarityName[t.rarity], nr::kSlotName[t.slot], int(t.level)), kSoft);
+        y += 24.f * hk;
+        GameText(px, colC, y, Fmt(t.slot == 0 ? "%d damage" : "%d armour", int(t.power)), kInk);
+        y += row - 4.f * hk;
+        for (int k = 0; k < t.affixes; ++k) { GameText(tiny + 2.f * hk, colC, y, nr::LineOf(t.affix[k]), Argb(255, 40, 70, 150)); y += 24.f * hk; }
+        y += 10.f * hk;
+    };
+    card(it, bag >= 0 ? "In the bag" : "Worn");
+    if (bag >= 0 && it.Is()) card(h.hero.worn[it.slot], "Worn now");
+    // What it all adds up to.
+    {
+        const float sy = y0 + ph - 112.f * hk;
+        const std::string a = Fmt("Level %d     Health %d     Damage %d     Armour %d", h.hero.level, h.stats.health, int(h.stats.damage + 0.5f), h.stats.armour);
+        const std::string b = Fmt("Speed %d%%     Hard hits %d%%     Quicker %d%%     Finds %d%%", int(h.stats.speed * 100.f + 0.5f), int(h.stats.crit * 100.f + 0.5f),
+                                  int(h.stats.haste * 100.f - 99.5f), h.stats.luck);
+        GameText(tiny + 2.f * hk, colA, sy, a, kInk);
+        GameText(tiny + 2.f * hk, colA, sy + 24.f * hk, b, kInk);
+        const std::string keys = h.pad ? "Up and Down: choose     A: wear or take off     X: throw away     B: close"
+                                       : "W and S: choose     Enter: wear or take off     Delete: throw away     Tab: close";
+        GameText(tiny, x0 + (pw - GameMeasure(tiny, keys)) * 0.5f, sy + 58.f * hk, keys, kSoft);
+    }
 }
 
 // v17.1: a heart in the style of the game's counters (thick dark outline, a light spot); empty = dark.

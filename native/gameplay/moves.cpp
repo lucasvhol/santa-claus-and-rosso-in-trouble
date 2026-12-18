@@ -1,4 +1,6 @@
 #include "gameplay/moves.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -587,6 +589,41 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     if (!h) return ret;
     if (self != game::SantaController()) return h->orig(self, edx, ret, disp, minDist, elapsedTime, filters, obstacles);
     ++g_steps;
+    if (shooter::Active()) {   // v54 Blizzard: his speed over the ground is the mode's own, the rest is the game's
+        PxVec3 sd = *disp;
+        PxControllerState st{};
+        h->getState(self, nullptr, &st);
+        double p0[3] = {}, p1[3] = {};
+        const bool have = ControllerPos(self, p0);
+        const float sdt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
+        // v58: what he stands on moves (a lift, a swing, a turning trunk): PhysX carries him with it on its own.
+        uint32_t actorType = 0;
+        const bool onBoard = (st.collisionFlags & eCOLLISION_DOWN) && st.touchedActor && !st.standOnAnotherCCT &&
+                             game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, actorType) && uint16_t(actorType) == kPxRigidDynamic;
+        creature_ai::Probe(self);   // v58: the creatures' eyes and their ways; without it none ever leaves its path
+        shooter::StepBefore(self, &sd.x, sdt, (st.collisionFlags & eCOLLISION_DOWN) != 0);
+        if (onBoard && !(st.isMovingUp || sd.y > 0.f)) sd.y -= kRideSnap;   // keeps contact with a board that goes down
+        CollisionFlags* sr = h->orig(self, edx, ret, &sd, minDist, elapsedTime, filters, obstacles);
+        const bool blocked = sr && (sr->bits & eCOLLISION_SIDES) != 0;
+        if (have && ControllerPos(self, p1))
+            shooter::StepAfter(float(p1[0] - p0[0]), float(p1[1] - p0[1]), float(p1[2] - p0[2]), sdt, blocked, onBoard);
+        return sr;
+    }
+
+    if (night::Active()) {   // v60 Long Night: his speed over the ground is the mode's own
+        PxVec3 sd = *disp;
+        PxControllerState st{};
+        h->getState(self, nullptr, &st);
+        double p0[3] = {}, p1[3] = {};
+        const bool have = ControllerPos(self, p0);
+        const float sdt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
+        creature_ai::Probe(self);
+        night::StepBefore(self, &sd.x, sdt, (st.collisionFlags & eCOLLISION_DOWN) != 0);
+        CollisionFlags* sr = h->orig(self, edx, ret, &sd, minDist, elapsedTime, filters, obstacles);
+        const bool blocked = sr && (sr->bits & eCOLLISION_SIDES) != 0;
+        if (have && ControllerPos(self, p1)) night::StepAfter(float(p1[0] - p0[0]), float(p1[1] - p0[1]), float(p1[2] - p0[2]), sdt, blocked);
+        return sr;
+    }
 
     PxVec3 d = *disp;
     const float dt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
@@ -1489,6 +1526,8 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
 // After a real hit: 1 = nothing happened to Santa (a stomp, or v17.1 Adventure took a heart instead), 0 lets the
 // game hurt him. Creatures, traps and shots all come through here.
 extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+    if (shooter::Active()) return shooter::Touch(type, enemyPos);   // v54
+    if (night::Active()) return night::Touch(type, enemyPos);       // v60
     if (team::Down()) return 1;   // v18
     if (StompDecide(type, enemyPos)) return 1;
     if (team::Protected()) return 1;
@@ -1833,6 +1872,16 @@ bool CanStrafe() {
 
 void OnSchemeInput(uint32_t* out) {
     if (!out) return;
+    if (shooter::On()) {   // v54 Blizzard: none of these moves, its own input
+        ResetMoves();
+        shooter::Input(out);
+        return;
+    }
+    if (night::On()) {   // v60 Long Night: the same
+        ResetMoves();
+        night::Input(out);
+        return;
+    }
     const auto& c = Cfg();
     const bool focused = GameFocused();
     const WORD pad = g_pad.load();
@@ -2035,6 +2084,7 @@ bool OnJumpPress() {
 }
 
 AnimRequest GetAnimRequest() {
+    if (night::On()) return night::Anim();   // v60: its swings and its dash
     if (!Playing()) return {};
     const double now = Now();
     auto make = [](int clip, double since, float length, bool held) {
@@ -2145,12 +2195,15 @@ AnimRequest GetAnimRequest() {
 
 void BallFrom(uint8_t* ball, uint8_t* thrower) { if (g_balls.size() < 64) g_balls.push_back({ ball, thrower, false, Now() }); }
 int Noise() {
+    if (shooter::Active()) return shooter::Noise();   // v56: a shot is heard far
+    if (night::Active()) return night::Noise();
     const double now = Now();
     if (g_dash != DashState::None || g_atk != 0 || g_sprint.k > 1.2f || (g_landAt >= 0.0 && now - g_landAt < 0.3)) return 3;
     if (!g_prevGround) return 2;
     return g_groundSpeed < 0.3f ? 0 : g_groundSpeed < 0.42f * std::max(1.f, game::MoveSpeed()) ? 1 : 2;
 }
 Motion GetMotion() {
+    if (night::Active()) return night::Motion();   // v60
     return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
 }
 bool LedgeWall(float& x, float& z) {
@@ -2192,6 +2245,8 @@ void OffTrailPresents(std::vector<uint8_t*>& out) {
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
 
 WORD HiddenPadButtons() {
+    if (shooter::On()) return shooter::HiddenPadButtons();
+    if (night::On()) return night::HiddenPadButtons();
     if (!Playing()) return 0;
     const auto m = Active();
     return adv::HiddenJumpButtons(m.dash != 0, m.exp_ground_pound || m.exp_slide || OnLedge(), Cfg().gameplay_enabled && Cfg().gift_finder);

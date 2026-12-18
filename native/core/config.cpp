@@ -314,6 +314,11 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_damage") res.config.creature_damage = std::clamp(ParseInt(val, &ok), 1, 2);
             else if (key == "creature_rush") res.config.creature_rush = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "nightmare_hit") res.config.nightmare_hit = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "blizzard_level") res.config.blizzard_level = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "blizzard_weapon") res.config.blizzard_weapon = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "blizzard_bob") res.config.blizzard_bob = ParseBool(val, &ok);
+            else if (key == "blizzard_hop") res.config.blizzard_hop = ParseBool(val, &ok);
+            else if (key == "blizzard_fov") res.config.blizzard_fov = std::clamp(ParseFloat(val, &ok), 100.f, 160.f);
             else if (key == "ranks") { res.config.ranks = ParseBool(val, &ok); sawRanks = true; }
             else if (key == "key_strafe") res.config.key_strafe = ParseBool(val, &ok);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
@@ -504,6 +509,11 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "creature_damage = " << cfg.creature_damage << "\n";
     out << "creature_rush = " << cfg.creature_rush << "\n";
     out << "nightmare_hit = " << cfg.nightmare_hit << "\n";
+    out << "blizzard_level = " << cfg.blizzard_level << "\n";
+    out << "blizzard_weapon = " << cfg.blizzard_weapon << "\n";
+    out << "blizzard_bob = " << (cfg.blizzard_bob ? "true" : "false") << "\n";
+    out << "blizzard_hop = " << (cfg.blizzard_hop ? "true" : "false") << "\n";
+    out << "blizzard_fov = " << cfg.blizzard_fov << "\n";
     out << "ranks = " << (cfg.ranks ? "true" : "false") << "\n";
     out << "key_strafe = " << (cfg.key_strafe ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";

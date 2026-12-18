@@ -102,6 +102,13 @@ struct ModConfig {
     int creature_quick = 0;        // v37: shorter warnings and rests, 0 .. 2
     int creature_damage = 1;       // v37: hearts a hit costs in Adventure, 1 .. 2
     int creature_rush = 0;         // v38: runs at Santa that throw him: 0 off, 1 sometimes, 2 often
+    // v57 Blizzard, the first-person mode (native/shooter). Its own: no play style or preset of the platform game
+    // touches these, and they change nothing outside that mode.
+    int blizzard_level = 1;        // 0 easy, 1 normal, 2 hard: how the creatures fight and how hard they hit
+    int blizzard_weapon = 0;       // the weapon in the picture: 0 right, 1 middle, 2 not shown
+    bool blizzard_bob = true;      // it sways with his steps
+    bool blizzard_hop = true;      // jump held: the next hop at once, and speed gained in the air is kept
+    float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
     int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
     bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
     bool key_strafe = false;       // v45: A and D step sideways instead of turning (free_move goes first)

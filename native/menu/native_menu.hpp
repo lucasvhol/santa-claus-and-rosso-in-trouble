@@ -36,6 +36,7 @@ bool SwallowPad();
 bool RequestRestartLevel();
 // v11 co-op: start a level from the game's menus (desk command 0xE, param episode << 8 | level).
 bool StartLevel(int episode, int level);
+void MenuSound(int id);   // v60: the game's own menu sounds: 0 click, 3 focus, 4 error
 // v9: closes the game's pause menu (its own "Continue"), if it shows. False if it doesn't.
 bool ContinueGame();
 

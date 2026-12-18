@@ -14,6 +14,7 @@ namespace scit::menu {
 // do nothing without the mod.
 constexpr int kCmdModOptionsMain  = 0x40;
 constexpr int kCmdModOptionsPause = 0x41;
+constexpr int kCmdBlizzard        = 0x42;   // v54: the shooter mode's button in the main menu
 constexpr int kCmdBack            = 0x12;   // the game's own Options "Confirm" / back command
 // String id 11 is empty in every language of the game; it would name a sixth chapter, so it says "Hard".
 constexpr uint32_t kRandomNameId  = 11;
@@ -25,7 +26,7 @@ constexpr uint32_t kRandomNameId  = 11;
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
-constexpr int kSetRows        = 5;   // v41: "Choose your levels", before New Game, in New Game's geometry
+constexpr int kSetRows        = 6;   // v41: "Choose your levels", before New Game, in New Game's geometry
 // v41: a page's buttons stand in a box of their own below the settings. v48: two places for it: up to 5 buttons below 2 settings
 // (the first page), up to 2 below 5 (the summary of a play style). Buttons are numbered through: 0-4, 5-6.
 constexpr int kButtonSets     = 2;
@@ -47,6 +48,8 @@ struct MenuFilesResult {
     bool native_window = false;
     bool chapters = false;       // v41: the chapter select's Classic Mode box has a name, the level select its lines
     uint32_t string_id = 0;
+    uint32_t mode_string_id = 0; // v54: "Blizzard"
+    bool mode_button = false;    // ... and its button is in the main menu
     std::string note;
 };
 

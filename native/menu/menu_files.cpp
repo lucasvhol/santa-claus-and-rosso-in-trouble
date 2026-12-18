@@ -39,6 +39,8 @@ const struct { const char* code; const char16_t* text; } kLabels[] = {
     { "ukr", u"Налаштування мода" },
 };
 
+constexpr const char16_t* kModeName = u"Blizzard";
+
 // What the game itself calls chapter 6 (string id kRandomNameId, empty in the game).
 const struct { const char* code; const char16_t* text; } kRandomLabels[] = {
     { "eng", u"Hard" },        { "ger", u"Schwer" },      { "fre", u"Difficile" },
@@ -66,7 +68,7 @@ std::string RewriteBlock(const std::string& in, size_t begin, uint32_t per, uint
     return out;
 }
 
-bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std::string& note) {
+bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint32_t& modeId, std::string& note) {
     if (in.size() < 16 || U32(in, 0) != 0) { note = "main.ctx: unexpected header"; return false; }
     const uint32_t per = U32(in, 4), maxId = U32(in, 8), count = U32(in, 12);
     if (!per || per > 4096 || !maxId || maxId > 65535 || !count || count > 64) { note = "main.ctx: unexpected header values"; return false; }
@@ -107,12 +109,13 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std:
     for (auto& s : spans) { if (s.first != at) { note = "main.ctx: blocks don't tile"; return false; } at = s.second; }
     if (at != in.size()) { note = "main.ctx: data after the last block"; return false; }
 
-    newId = 0;
+    newId = modeId = 0;
     for (uint32_t id = maxId; id-- > 1;) if (!used.count(id)) { newId = id; break; }
-    if (!newId) { note = "main.ctx: no free string id"; return false; }
+    for (uint32_t id = newId; id-- > 1;) if (!used.count(id)) { modeId = id; break; }   // v54
+    if (!newId || !modeId) { note = "main.ctx: no free string id"; return false; }
 
     std::string header = in.substr(0, 16), table, data;
-    PutU32(header, 4, per + 1);
+    PutU32(header, 4, per + 2);
     for (auto& l : langs) {
         // The game's fonts are packed glyph atlases: only use characters the language already shows.
         std::u16string label;
@@ -132,6 +135,11 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, std:
         data += RewriteBlock(in, l.begin, per, kRandomNameId, rnd);
         data += Le32(newId) + Le32(uint32_t(label.size()));
         data.append(reinterpret_cast<const char*>(label.data()), label.size() * 2);
+        // v54: the shooter mode's name, the same word everywhere, less any letter this language's font lacks.
+        std::u16string mode;
+        for (char16_t c : std::u16string(kModeName)) if (c == u' ' || l.glyphs.count(c)) mode += c;
+        data += Le32(modeId) + Le32(uint32_t(mode.size()));
+        data.append(reinterpret_cast<const char*>(mode.data()), mode.size() * 2);
     }
     out = header + table + data;
     return true;
@@ -395,7 +403,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
         return r;
     }
     std::string ctx;
-    if (!PatchStrings(ctx_in, ctx, r.string_id, r.note)) return r;
+    if (!PatchStrings(ctx_in, ctx, r.string_id, r.mode_string_id, r.note)) return r;
 
     std::string cui = cui_in;
     const size_t mainW = FindWindow(cui, "MainMenu"), pauseW = FindWindow(cui, "IngameMenu");
@@ -410,14 +418,34 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     // 62 apart (Help 383), so ours goes to 507 and Quit moves from 540 to 569.
     auto y = [&](const Button& b) { return U16(cui, b.after + 4); };
     const uint16_t pauseY = uint16_t(y(help) + 2 * 62);
-    const std::string mainBtn = CloneButton(cui, credits, "ModOptions", uint16_t(y(credits) + 64), r.string_id, kCmdModOptionsMain);
+    std::string mainBtn = CloneButton(cui, credits, "ModOptions", uint16_t(y(credits) + 64), r.string_id, kCmdModOptionsMain);
+    uint32_t mainAdded = 1;
+    {   // v54: one more row, for the shooter mode, right under New Game. Eight buttons 56 apart take the place of seven 64 apart.
+        Button start, boards, options, mainHelp, mainQuit;
+        const bool all = FindButton(cui, mainW, "NewGame", start) && FindButton(cui, mainW, "Leaderboards", boards) &&
+                         FindButton(cui, mainW, "Options", options) && FindButton(cui, mainW, "Help", mainHelp) &&
+                         FindButton(cui, mainW, "QuitGame", mainQuit) && mainQuit.end <= pauseW && y(start) == 164 && y(boards) == 228 &&
+                         y(options) == 292 && y(mainHelp) == 356 && y(credits) == 420 && y(mainQuit) == 540;
+        if (all) {
+            const uint16_t top = 164, step = 56;
+            mainBtn = CloneButton(cui, credits, "ModOptions", uint16_t(top + 6 * step), r.string_id, kCmdModOptionsMain) +
+                      CloneButton(cui, credits, "Blizzard", uint16_t(top + step), r.mode_string_id, kCmdBlizzard);
+            PutU16(cui, boards.after + 4, uint16_t(top + 2 * step));
+            PutU16(cui, options.after + 4, uint16_t(top + 3 * step));
+            PutU16(cui, mainHelp.after + 4, uint16_t(top + 4 * step));
+            PutU16(cui, credits.after + 4, uint16_t(top + 5 * step));
+            PutU16(cui, mainQuit.after + 4, uint16_t(top + 7 * step));
+            mainAdded = 2;
+            r.mode_button = true;
+        }
+    }
     const std::string pauseBtn = CloneButton(cui, help, "ModOptions", pauseY, r.string_id, kCmdModOptionsPause);
     // Later offsets first, so earlier ones stay valid.
     if (y(quit) < pauseY + 62) PutU16(cui, quit.after + 4, uint16_t(pauseY + 62));
     cui.insert(help.end, pauseBtn);
     PutU32(cui, pauseW, U32(cui, pauseW) + 1);
     cui.insert(credits.end, mainBtn);
-    PutU32(cui, mainW, U32(cui, mainW) + 1);
+    PutU32(cui, mainW, U32(cui, mainW) + mainAdded);
     std::string chapterNote;
     r.chapters = PatchChapterSelect(cui, chapterNote);
     if (r.chapters && !PatchLevelSelect(cui)) { r.chapters = false; chapterNote = "level window differs"; }
@@ -440,6 +468,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     snprintf(buf, sizeof buf, "menu entry + native window added (string id %u)", r.string_id);
     r.note = buf;
     r.note += r.chapters ? "; chapter and level windows ready" : "; new chapters off: " + chapterNote;
+    r.note += r.mode_button ? "; Blizzard in the main menu" : "; no Blizzard button: the main menu's layout differs";
     return r;
 }
 

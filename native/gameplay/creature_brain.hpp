@@ -115,6 +115,7 @@ struct Rules {
     float lungeLen = kLungeLen, rushFrom = kRushFrom, rushTurn = kRushTurn, chargeSign = kChargeSign;
     float noticeUp = 5.f;                    // m above or below it, for those that leap or throw
     float roam = 0.f, patience = 1.f;        // m further from its path; x the time until it gives up
+    float tossNear = 0.f;                    // v58 Blizzard: from this far it throws on its way to him too; 0 = only when it can't get to him
     float Chase(float walk) const { return std::max(ChaseSpeed(walk), run * 1.1f); }      // he outruns it only by sprinting
     float Lunge(float walk) const { return std::max(LungeSpeed(walk), run * 1.4f); }
     float Charge(float walk) const { return std::max(ChargeSpeed(walk), run * 1.6f); }
@@ -428,7 +429,8 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
                 break;
             }
             if (r.jump && stuck && !b.leapAsk && b.cant > r.leapAfter && b.leapWait <= 0.f && b.nCrumbs + 2 <= Body::kCrumbs) { b.leapAsk = true; b.leapTry = 0; }
-            if (r.toss && stuck && b.los && b.cant > r.tossAfter && b.tossWait <= 0.f && !b.leapAsk && d > 1.f && d < r.tossFrom && (b.token || r.attackers <= 0 || active < r.attackers)) {
+            const bool onTheWay = r.tossNear > 0.f && d > r.tossNear;   // v58
+            if (r.toss && ((stuck && b.cant > r.tossAfter) || onTheWay) && b.los && b.tossWait <= 0.f && !b.leapAsk && d > 1.f && d < r.tossFrom && (b.token || r.attackers <= 0 || active < r.attackers)) {
                 if (!b.token) { b.token = true; ++active; }
                 Set(b, St::Throw, active);
                 b.tossWait = r.TossPause();

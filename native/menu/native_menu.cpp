@@ -17,6 +17,8 @@
 // frame; screen mode / vsync changes go through the game's own lost-device recovery), saved on close.
 #include "input/key_hold.hpp"
 #include "menu/native_menu.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "menu/menu_files.hpp"
 #include "menu/focus_grid.hpp"
 #include "menu/menu_tour.hpp"
@@ -481,6 +483,32 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
+    // -- v57 Blizzard, the first-person mode: its own few settings; no play style touches them --
+    {
+        Page pg{ L"Blizzard", {} };
+        pg.rows.push_back(HelpEach(Choice(L"Creatures", { L"Easy", L"Normal", L"Hard" }, [&c] { return c.blizzard_level; }, [&c](int i) { c.blizzard_level = i; }),
+                                   [&c] { return c.blizzard_level; },
+                                   { L"Blizzard only. Two attack at a time, they warn longer and their hits cost less.", L"Blizzard only. All of them come at once, charge, leap and throw.",
+                                     L"Blizzard only. Faster, hardly a warning, they rush from afar and their hits cost half as much again." }));
+        pg.rows.push_back(HelpEach(Choice(L"Weapon", { L"Right", L"Middle", L"Not shown" }, [&c] { return c.blizzard_weapon; }, [&c](int i) { c.blizzard_weapon = i; }),
+                                   [&c] { return c.blizzard_weapon; },
+                                   { L"The weapon is held at the right of the picture.", L"The weapon is held in the middle, as in the oldest shooters.", L"Only the crosshair. Shots are the same." }));
+        pg.rows.push_back(Help(Toggle(L"Weapon sway", c.blizzard_bob), L"The weapon moves with his steps. Off: it stays still while he runs."));
+        pg.rows.push_back(HelpFn(Toggle(L"Bunny hop", c.blizzard_hop), [&c]() -> std::wstring {
+            return c.blizzard_hop ? L"Hold jump to hop without a pause. Turning in the air with a side key builds speed, and hops keep it."
+                                  : L"Jumps as in the original game, and never faster than a run.";
+        }));
+        static const std::vector<float> fovs = { 110.f, 125.f, 140.f, 155.f };
+        pg.rows.push_back(Help(Choice(L"View", { L"Narrow", L"Normal", L"Wide", L"Very wide" },
+                                      [&c] {
+                                          for (size_t i = 0; i < fovs.size(); ++i) if (std::fabs(c.blizzard_fov - fovs[i]) < 1.f) return int(i);
+                                          return -1;
+                                      },
+                                      [&c](int i) { c.blizzard_fov = fovs[size_t(i)]; }),
+                               L"How much of the world the first-person view takes in. The weapon keeps its size."));
+        p.push_back(std::move(pg));
+    }
+
     // -- What a play style set (v48): shown after picking one and after the questions --
     {
         Page pg{ L"Your style", {} };
@@ -924,7 +952,7 @@ std::vector<Category>& Categories() {
             { L"Your style", L"What is set now.", {}, {} },   // kSummaryGroup
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
+            { L"Game mode", L"Blizzard" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
             { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
@@ -993,9 +1021,10 @@ const std::wstring* GameString(uint32_t id) {   // one of the game's own texts, 
 }
 
 // ---- v41: which levels the chapters are. Asked before New Game; chapter_levels 0 original, 1 Towers, 2 Remix, 3 Journeys, 4 Homeward (v50). ----
-const wchar_t* SetName(int which) { return which == 4 ? L"Homeward" : which == 1 ? L"Towers" : which == 3 ? L"Journeys" : which == 2 ? L"Remix" : L"Original"; }
+const wchar_t* SetName(int which) { return which == 5 ? L"Long Night" : which == 4 ? L"Homeward" : which == 1 ? L"Towers" : which == 3 ? L"Journeys" : which == 2 ? L"Remix" : L"Original"; }
 const wchar_t* SetInfo(int which) {
-    return which == 4 ? L"The last journey: Santa's way home, from sunset to morning."
+    return which == 5 ? L"A mode of its own, seen from above: packs of creatures, things to find and wear."
+         : which == 4 ? L"The last journey: Santa's way home, from sunset to morning."
          : which == 1 ? L"Open levels, built upwards." : which == 3 ? L"Narrow paths through forest, town and more."
          : which == 2 ? L"The original levels, longer and harder." : L"The game's own levels.";
 }
@@ -1689,6 +1718,13 @@ bool Open(bool fromPause, bool sets = false) {   // sets: "Choose your levels" i
 }
 // v41: a set was chosen: the game's own New Game window opens with its chapters.
 void PickSet(int row) {
+    if (LevelSet(row) == 5) {   // v60: the loot mode starts from here; the levels chosen before stay chosen
+        Log("Long Night chosen");
+        night::Begin();
+        if (night::On()) Close(false);
+        else PlayMenuSound(4);   // its levels are still being made: the notice under the menu says so
+        return;
+    }
     UseLevels(LevelSet(row));
     Close(false);
     core::PluginMain::Instance().SaveConfig();
@@ -1803,6 +1839,11 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         if (g_available) Open(cmd == kCmdModOptionsPause);
         return true;
     }
+    if (cmd == kCmdBlizzard) {   // v54: the shooter mode, from the main menu
+        Log("Blizzard chosen in the main menu");
+        shooter::Begin();
+        return true;
+    }
     // v41: Start Game asks which levels first, and the chapters' Cancel comes back to that.
     if (cmd == kCmdNewGame) {
         g_fromSets = false;
@@ -1824,7 +1865,7 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
 void AddButtonToFocusOrder() {
     struct Site { uint32_t pushNames, pushCount, names; uint8_t count; const char* what; std::vector<const char*> own; };
     static const std::vector<Site> sites = {
-        { 0x4255F, 0x42564, 0x38C6D0, 7, "main", { "ModOptions" } },             // window ctor of template 1 (MainMenu)
+        { 0x4255F, 0x42564, 0x38C6D0, 7, "main", { "ModOptions", "Blizzard" } },             // window ctor of template 1 (MainMenu)
         { 0x2C6EF, 0x2C6F4, 0x38C5BC, 9, "pause", { "ModOptions" } },            // template 2 (IngameMenu)
         { 0x48D3B, 0x48D40, 0x38C6F8, 13, "chapter", { "FrameClassic" } },       // template 4 (NewGame), v41
         { 0x2ADDA, 0x2ADDF, 0x38C3D4, 11, "level", { "LevelInfo0", "LevelInfo1", "LevelInfo2", "LevelInfo3" } },   // template 20, v31
@@ -2146,6 +2187,8 @@ bool RequestRestartLevel() {
     return true;
 }
 
+void MenuSound(int id) { PlayMenuSound(id); }
+
 bool StartLevel(int episode, int level) {
     if (!g_realCmd || !game::Desk() || episode < 1 || episode > 255 || level < 1 || level > 255) return false;
     g_fromSets = false;
@@ -2201,7 +2244,7 @@ void OnFrame() {
     RunTour();
 }
 
-int LevelSet(int row) { static constexpr int k[kSetRows] = { 0, 1, 3, 4, 2 }; return k[std::clamp(row, 0, kSetRows - 1)]; }   // Original, Towers, Journeys, Homeward, Remix
+int LevelSet(int row) { static constexpr int k[kSetRows] = { 0, 1, 3, 4, 2, 5 }; return k[std::clamp(row, 0, kSetRows - 1)]; }   // Original, Towers, Journeys, Homeward, Remix; v60: 5 = the Long Night mode, not a set of levels
 void UseLevels(int which) {
     Cfg().chapter_levels = which;
     if (which) Cfg().hard_new = which != 2;

@@ -1,0 +1,253 @@
+#pragma once
+// v54 Blizzard, the first-person shooter mode: its rules as plain functions (no game access, unit-tested).
+//
+// Directions as the game has them: y is up, a yaw in degrees with forward = (sin yaw, 0, cos yaw) and
+// right = (cos yaw, 0, -sin yaw); turning right raises the yaw. A positive pitch looks up.
+//
+// Movement is the arena shooters' own: on the ground friction and a quick acceleration to the run speed; in the air
+// only a small part of the wished speed counts, which is what lets a turning jump keep and build speed (strafe jumping).
+// Speeds are shares of Santa's own run, so the game's levels keep their proportions.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace scit::shooter::math {
+
+constexpr float kDeg = 0.017453292f;
+
+struct V2 { float x = 0.f, z = 0.f; };
+struct V3 { float x = 0.f, y = 0.f, z = 0.f; };
+inline float Len(V2 v) { return std::sqrt(v.x * v.x + v.z * v.z); }
+inline float Dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline V3 Sub(V3 a, V3 b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+inline V3 Add(V3 a, V3 b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
+inline V3 Mul(V3 a, float k) { return { a.x * k, a.y * k, a.z * k }; }
+inline V3 Cross(V3 a, V3 b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+inline float Len(V3 v) { return std::sqrt(Dot(v, v)); }
+inline V3 Unit(V3 v) { const float l = Len(v); return l > 1e-6f ? Mul(v, 1.f / l) : V3{ 0.f, 0.f, 1.f }; }
+
+// ---- the view -----------------------------------------------------------------------------------------
+constexpr float kPitchLimit = 85.f;          // degrees up and down
+constexpr float kMouseDegrees = 0.06f;       // per mouse count at sensitivity 1
+constexpr float kStickDegrees = 200.f;       // per second at full tilt
+constexpr float kEyeHeight = 1.42f;          // above his feet (he is about 1.65 m with the hat)
+constexpr float kViewFov = 140.f;            // the game's camera number: twice the vertical angle, so 70 degrees up to down
+
+struct View { float yaw = 0.f, pitch = 0.f; };
+inline float WrapDeg(float a) {
+    while (a > 180.f) a -= 360.f;
+    while (a < -180.f) a += 360.f;
+    return a;
+}
+// dx: to the right, dy: down (as the mouse reports it), in degrees already.
+inline void Turn(View& v, float dx, float dy) {
+    v.yaw = WrapDeg(v.yaw + dx);
+    v.pitch = std::clamp(v.pitch - dy, -kPitchLimit, kPitchLimit);
+}
+inline V3 Ahead(const View& v) {
+    const float cp = std::cos(v.pitch * kDeg);
+    return { std::sin(v.yaw * kDeg) * cp, std::sin(v.pitch * kDeg), std::cos(v.yaw * kDeg) * cp };
+}
+inline V3 Right(const View& v) { return { std::cos(v.yaw * kDeg), 0.f, -std::sin(v.yaw * kDeg) }; }
+inline V3 Up(const View& v) { return Cross(Ahead(v), Right(v)); }
+
+// ---- movement -----------------------------------------------------------------------------------------
+struct Tune {
+    float run = 1.35f;        // x Santa's run: the speed on the ground
+    float accel = 10.f;       // how fast it is reached (1 / s)
+    float friction = 6.f;
+    float stop = 0.31f;       // x run: below this the friction works as if he went this fast, so he stands at once
+    float airWish = 0.094f;   // x run: the part of the wished speed that counts in the air
+    float airAccel = 10.f;
+    float airSteer = 3.f;     // v58: steering in the air (1 / s): up to a run's speed, and never a gain beyond what he has
+    float most = 2.6f;        // x run: no faster than this, however long the hops
+};
+
+// The way he wants to go on the ground plane: fwd and side in -1 .. 1, at most 1 long.
+inline V2 Wish(float yaw, float fwd, float side) {
+    const float s = std::sin(yaw * kDeg), c = std::cos(yaw * kDeg);
+    V2 w{ s * fwd + c * side, c * fwd - s * side };
+    const float l = Len(w);
+    if (l > 1.f) { w.x /= l; w.z /= l; }
+    return w;
+}
+
+inline void Friction(V2& v, float run, const Tune& t, float dt) {
+    const float speed = Len(v);
+    if (speed < 0.02f) { v = {}; return; }
+    const float control = std::max(speed, t.stop * run);
+    const float left = std::max(0.f, speed - control * t.friction * dt);
+    v.x *= left / speed;
+    v.z *= left / speed;
+}
+
+// Adds speed along `wish` until `cap` is reached in that direction; what he has across it stays.
+inline void Accelerate(V2& v, V2 wish, float wishSpeed, float cap, float accel, float dt) {
+    const float wl = Len(wish);
+    if (wl < 1e-4f) return;
+    const float ux = wish.x / wl, uz = wish.z / wl;
+    const float add = std::min(cap, wishSpeed) - (v.x * ux + v.z * uz);
+    if (add <= 0.f) return;
+    const float by = std::min(add, accel * wishSpeed * dt);
+    v.x += ux * by;
+    v.z += uz * by;
+}
+
+// One physics step of his speed over the ground. `hop`: the jump is held, so a landing costs no speed.
+inline void Step(V2& v, V2 wish, bool grounded, bool hop, float run, const Tune& t, float dt) {
+    const float top = t.run * run, wl = std::min(1.f, Len(wish));
+    if (grounded && !hop) {
+        Friction(v, top, t, dt);
+        Accelerate(v, wish, top * wl, top * wl, t.accel, dt);
+    } else {
+        // Two things at once, as in the later arena shooters. The old rule: a small push that, with a turn, builds speed.
+        // And steering: the levels are platforms over nothing, so a jump must be aimed and corrected in the air. It takes
+        // him up to a run's speed from a standing jump, turns and brakes him, and never makes him faster than he is.
+        const float had = Len(v);
+        Accelerate(v, wish, top * wl, t.airWish * top, t.airAccel, dt);
+        const float gained = Len(v);
+        Accelerate(v, wish, top * wl, top * wl, t.airSteer, dt);
+        const float now = Len(v), cap = std::max({ had, gained, std::min(top * wl, std::max(now, had)) });
+        if (now > cap && now > 1e-5f) { v.x *= cap / now; v.z *= cap / now; }
+    }
+    const float speed = Len(v), most = t.most * run;
+    if (speed > most) { v.x *= most / speed; v.z *= most / speed; }
+}
+
+// After the move: a wall took part of the way, so the speed is what he really did. Only when something did stand in
+// the way (v58): a step, a slope or a platform that carries him also change the way made, and none of them is a wall.
+inline void Clip(V2& v, V2 meant, V2 done, float dt, bool blocked = true) {
+    const float m = Len(meant), d = Len(done);
+    if (!blocked || dt <= 0.f || m < 1e-5f || d >= m - 1e-4f) return;
+    v = { done.x / dt, done.z / dt };
+}
+// What a moving platform added to a step (m/s): the way made beyond the way meant. Nonsense (a respawn) is nothing.
+inline V2 Carry(V2 meant, V2 done, float dt) {
+    if (dt <= 0.f) return {};
+    const V2 c{ (done.x - meant.x) / dt, (done.z - meant.z) / dt };
+    return Len(c) > 30.f ? V2{} : c;
+}
+
+// ---- weapons ------------------------------------------------------------------------------------------
+enum class Gun : int { Sack, Pistol, Smg, Rifle, Shotgun, Icicle, Bauble, Star, Count };
+enum class Ammo : int { None, Pellets, Shells, Icicles, Baubles, Stars, Count };
+
+struct GunDef {
+    const char* name;
+    Ammo ammo;
+    int perShot;          // ammo a shot costs
+    float interval;       // s between shots
+    bool automatic;       // goes on while the button is held
+    int pellets;          // lines per shot
+    float spread;         // degrees, half the cone
+    int damage;           // per line
+    float range;          // m
+    float kick;           // degrees the view jumps up
+    bool flies;           // a thing that flies (a bauble, a star), not a line
+    bool through;         // goes on through creatures
+    float blast;          // m, where it bursts
+};
+constexpr GunDef kGuns[int(Gun::Count)] = {
+    { "Sack",            Ammo::None,    0, 0.55f, true,  1, 0.f,  45,  2.6f, 0.f,  false, true,  0.f },
+    { "Cracker Pistol",  Ammo::None,    0, 0.30f, false, 1, 0.5f, 34, 60.f,  1.2f, false, false, 0.f },
+    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 3.2f, 14, 40.f,  0.5f, false, false, 0.f },
+    { "Candy Cane Rifle", Ammo::Pellets, 1, 0.13f, true, 1, 1.1f, 24, 70.f,  0.8f, false, false, 0.f },
+    { "Chimney Shotgun", Ammo::Shells,  1, 0.85f, false, 8, 5.5f, 15, 25.f,  4.0f, false, false, 0.f },
+    { "Icicle Rifle",    Ammo::Icicles, 1, 1.30f, false, 1, 0.f, 150, 150.f, 3.0f, false, true,  0.f },
+    { "Bauble Launcher", Ammo::Baubles, 1, 0.90f, false, 1, 0.f, 110, 60.f,  2.5f, true,  false, 3.5f },
+    { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 260, 90.f,  3.5f, true,  true,  5.f },
+};
+inline const GunDef& Def(Gun g) { return kGuns[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
+constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 300, 40, 20, 15, 5 };
+
+constexpr int kHealth = 100, kArmourMost = 100;
+
+// ---- what he owns ----------------------------------------------------------------------------------------
+struct Kit {
+    bool have[int(Gun::Count)] = { true, true };
+    int ammo[int(Ammo::Count)] = {};
+    int presents = 0;                              // found in this mode so far
+};
+inline bool Ready(const Kit& k, Gun g) {            // owned, and something to shoot with it
+    const GunDef& d = Def(g);
+    return k.have[int(g)] && (d.ammo == Ammo::None || k.ammo[int(d.ammo)] >= d.perShot);
+}
+constexpr int kAmmoWith[int(Ammo::Count)] = { 0, 60, 10, 6, 4, 2 };   // what comes with a weapon
+constexpr int kAmmoFound[int(Ammo::Count)] = { 0, 25, 4, 2, 2, 1 };   // ... and with a present after that
+inline void AddAmmo(Kit& k, Ammo a, int n) { k.ammo[int(a)] = std::min(kAmmoMost[int(a)], k.ammo[int(a)] + n); }
+// The presents are the mode's pickups. The n-th one found (from 1) brings a weapon at these counts, in this order.
+struct Unlock { int at; Gun gun; };
+constexpr Unlock kUnlocks[] = { { 2, Gun::Smg }, { 5, Gun::Shotgun }, { 9, Gun::Rifle }, { 14, Gun::Icicle }, { 20, Gun::Bauble }, { 28, Gun::Star } };
+struct Found { Gun gun = Gun::Count; int armour = 0; bool ammo = false; };   // gun == Count: no new weapon
+inline Found FindPresent(Kit& k, int& armour, int lastGun = int(Gun::Count) - 1) {
+    Found f;
+    ++k.presents;
+    for (const Unlock& u : kUnlocks)
+        if (u.at == k.presents && int(u.gun) <= lastGun && !k.have[int(u.gun)]) {
+            k.have[int(u.gun)] = true;
+            AddAmmo(k, Def(u.gun).ammo, kAmmoWith[int(Def(u.gun).ammo)]);
+            f.gun = u.gun;
+        }
+    if (f.gun == Gun::Count) {
+        bool kinds[int(Ammo::Count)] = {};
+        for (int g = 0; g < int(Gun::Count); ++g) if (k.have[g]) kinds[int(Def(Gun(g)).ammo)] = true;
+        for (int a = 1; a < int(Ammo::Count); ++a)
+            if (kinds[a] && k.ammo[a] < kAmmoMost[a]) { AddAmmo(k, Ammo(a), kAmmoFound[a]); f.ammo = true; }
+    }
+    if (k.presents % 3 == 0 && armour < kArmourMost) { f.armour = std::min(15, kArmourMost - armour); armour += f.armour; }
+    return f;
+}
+// The next weapon he can use, `step` places on (+1 / -1), around the ends. The same one if there is no other.
+inline Gun NextGun(const Kit& k, Gun from, int step) {
+    for (int i = 1; i < int(Gun::Count); ++i) {
+        const Gun g = Gun(((int(from) + step * i) % int(Gun::Count) + int(Gun::Count)) % int(Gun::Count));
+        if (Ready(k, g)) return g;
+    }
+    return from;
+}
+// When the one in his hand runs dry: the strongest that still has something, the pistol at the least.
+inline Gun BestGun(const Kit& k) {
+    for (Gun g : { Gun::Rifle, Gun::Shotgun, Gun::Smg, Gun::Bauble, Gun::Icicle, Gun::Star })
+        if (Ready(k, g)) return g;
+    return Gun::Pistol;
+}
+
+// A small fixed-step generator, so a shot's lines can be worked out again (tests, and later co-op).
+struct Rng {
+    uint32_t s = 0x9E3779B9u;
+    float Next() {   // 0 .. 1
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        return float(s & 0xFFFFFF) / float(0x1000000);
+    }
+};
+// Line `i` of a shot: evenly inside a cone of `spread` degrees around the view.
+inline V3 Line(const View& v, float spread, Rng& rng) {
+    if (spread <= 0.f) return Ahead(v);
+    const float r = std::sqrt(rng.Next()) * std::tan(spread * kDeg), a = rng.Next() * 6.2831853f;
+    return Unit(Add(Ahead(v), Add(Mul(Right(v), std::cos(a) * r), Mul(Up(v), std::sin(a) * r))));
+}
+
+// Where a line from `from` along the unit `dir` enters a ball: the distance, or -1.
+inline float HitBall(V3 from, V3 dir, V3 centre, float radius) {
+    const V3 to = Sub(centre, from);
+    const float along = Dot(to, dir);
+    const float off2 = Dot(to, to) - along * along, r2 = radius * radius;
+    if (off2 > r2) return -1.f;
+    const float half = std::sqrt(r2 - off2);
+    if (along + half < 0.f) return -1.f;          // behind him
+    return std::max(0.f, along - half);
+}
+
+// ---- health -------------------------------------------------------------------------------------------
+constexpr int kHealthPerKill = 5;             // a creature down gives a little back, up to kHealth
+constexpr float kProtect = 0.7f;              // s after a hit in which nothing else hurts
+constexpr int kTrapDamage = 30, kBallDamage = 20;
+// What a hit takes: two thirds of it from the armour while there is some.
+inline void Hurt(int& health, int& armour, int damage) {
+    const int saved = std::min(armour, damage * 2 / 3);
+    armour -= saved;
+    health = std::max(0, health - (damage - saved));
+}
+
+
+} // namespace scit::shooter::math

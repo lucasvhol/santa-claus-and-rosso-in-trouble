@@ -8,6 +8,9 @@
 #include "game/scene_ray.hpp"
 #include "gameplay/adventure.hpp"
 #include "gameplay/coop.hpp"
+#include "shooter/enemy_brain.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "gameplay/creature_brain.hpp"
 #include "gameplay/safe_start.hpp"
 #include "gameplay/moves.hpp"
@@ -250,7 +253,7 @@ void Scan() {
         if ((e.flags & 3) || (e.behaviour != 9 && e.behaviour != 13)) return true;
         const uint32_t id = IdOf(e.type);
         const V p{ e.pos.x, e.pos.y, e.pos.z };
-        if (!brain::Walker(id) || !Animated(e.type) || brain::HDist(p, g_santa) > 24.f || Find(e.elem)) return true;
+        if (!brain::Walker(id) || !Animated(e.type) || brain::HDist(p, g_santa) > std::max(24.f, g_rules.sight + 6.f) || Find(e.elem)) return true;
         Slot s{};
         s.elem = e.elem;
         s.type = e.type;
@@ -308,6 +311,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_rules.pace = brain::PaceOf(set.quick);
     brain::Climb(g_rules, set.quick);   // v49
     if (set.nightmare) brain::Hunt(g_rules, game::MoveSpeed());
+    if (shooter::Active()) shooter::enemy::Rules(g_rules, game::MoveSpeed(), c.blizzard_level);   // v58: the first-person mode's own
+    if (night::Active()) shooter::enemy::Rules(g_rules, game::MoveSpeed(), 1);                    // v60: the loot mode hunts the same way
     if (!g_rules.on && g_slots.empty()) return;
     uint8_t* pl = game::Player();
     game::Vec3 me{};
@@ -362,7 +367,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         Write(s, o);
         outOfReach = outOfReach || brain::OutOfReach(s.b, g_santa);
         struckAt = struckAt || s.b.st == brain::St::Lunge || s.b.st == brain::St::Charge;
-        if (!s.b.engaged && (!g_rules.on || brain::HDist(pos, g_santa) > 30.f)) { Drop(i); continue; }
+        if (!s.b.engaged && (!g_rules.on || brain::HDist(pos, g_santa) > std::max(30.f, g_rules.sight + 12.f))) { Drop(i); continue; }
         ++i;
     }
     const brain::Perch was = g_perch;

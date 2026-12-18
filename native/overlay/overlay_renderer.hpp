@@ -111,6 +111,9 @@ private:
     void DrawGiftFinderSkin(float W);
     void DrawTravelSkin(float W, float H);
     void DrawModeHud(float W, float H);
+    void DrawShooter(float W, float H);   // v54 Blizzard
+    void DrawNight(float W, float H);     // v60 Long Night
+    void DrawNightBag(float W, float H, const struct NightHudRef& ref);
     float ModeHudBottom() const;       // v8 game modes: creatures left / Time Attack timer
     void DrawModeResults(float W, float H);   // v8: the rank card at the exit
     void DrawVersion(float W, float H);       // v34: the mod's version on the title screen

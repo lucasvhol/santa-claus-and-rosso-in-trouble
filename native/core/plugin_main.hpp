@@ -17,8 +17,13 @@ public:
     void EnsureInitialized(HMODULE self_module);
     void Shutdown();
 
-    ModConfig& GetConfig() { return config_; }
-    const ModConfig& GetConfig() const { return config_; }
+    // v54: while the Blizzard mode is played, everything but the mode itself sees a plain copy of the settings (the
+    // original game's rules, the player's own screen, sound and controls). The player's settings are never changed by it.
+    ModConfig& GetConfig() { return shooter_ ? shooter_config_ : config_; }
+    const ModConfig& GetConfig() const { return shooter_ ? shooter_config_ : config_; }
+    void SetShooterMode(bool on);
+    bool ShooterMode() const { return shooter_; }
+    void SetNightMode(bool on);   // v60 Long Night: the same for the loot mode (the two never run together)
     const BuildInfo& GetBuildInfo() const { return build_info_; }
     const std::vector<SignatureResult>& GetSignatureResults() const { return signatures_; }
 
@@ -36,6 +41,8 @@ private:
     std::wstring base_dir_;
     std::wstring config_path_;
     ModConfig config_;
+    ModConfig shooter_config_;
+    bool shooter_ = false;
     WindowMode file_window_mode_ = WindowMode::Vanilla;   // v15: as in the toml (coop_local forces Windowed)
     BuildInfo build_info_;
     std::vector<SignatureResult> signatures_;

@@ -1,4 +1,6 @@
 #include "gameplay/gameplay_qol.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/strafe.hpp"
 #include "gameplay/travel.hpp"
@@ -97,9 +99,14 @@ char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out);
 char __fastcall HookKbInput(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
     void* keys = nullptr;
     game::ReadPtr(static_cast<uint8_t*>(self) + game::kSchemeMgr, keys);
+    game::SetWorld(ctx);
+    shooter::BeforeKeyboard(static_cast<uint8_t*>(keys));   // v54: the mouse is the mode's
+    night::BeforeKeyboard(static_cast<uint8_t*>(keys));     // v60
     strafe::Before(static_cast<uint8_t*>(keys));   // v45
     const char r = KbInputInner(self, edx, ctx, dt, out);
     strafe::After(static_cast<uint8_t*>(keys));
+    night::AfterKeyboard(static_cast<uint8_t*>(keys));
+    shooter::AfterKeyboard(static_cast<uint8_t*>(keys));
     moves::OnSchemeInput(out);
     strafe::Finish(out, moves::CanStrafe());
     return r;

@@ -5,6 +5,8 @@
 #include "gameplay/analog_move.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/ride.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "menu/native_menu.hpp"
 
 #include <windows.h>
@@ -124,13 +126,24 @@ extern "C" void __cdecl ScitCameraBefore() {
 
 extern "C" void __cdecl ScitCameraAfter() {
     uint8_t* pl = g_swapPlayer;
-    if (!pl) return;
-    g_swapPlayer = nullptr;
-    game::WriteF(pl + game::kPlayerPos, g_real[0]);
-    game::WriteF(pl + game::kPlayerPos + 4, g_real[1]);
-    game::WriteF(pl + game::kPlayerPos + 8, g_real[2]);
-    game::WriteF(pl + game::kPlayerYaw, g_real[3]);
-    game::WriteF(pl + game::kPlayerAirTime, g_real[4]);
+    if (pl) {
+        g_swapPlayer = nullptr;
+        game::WriteF(pl + game::kPlayerPos, g_real[0]);
+        game::WriteF(pl + game::kPlayerPos + 4, g_real[1]);
+        game::WriteF(pl + game::kPlayerPos + 8, g_real[2]);
+        game::WriteF(pl + game::kPlayerYaw, g_real[3]);
+        game::WriteF(pl + game::kPlayerAirTime, g_real[4]);
+    }
+    if (shooter::Active()) {   // v54 Blizzard: the eye at his head
+        auto* world = static_cast<uint8_t*>(game::World());
+        void* cam = nullptr;
+        if (world && game::ReadPtr(world + game::kWorldCamera, cam) && cam) shooter::Camera(static_cast<uint8_t*>(cam));
+    }
+    if (night::Active()) {   // v60 Long Night: high above him
+        auto* world = static_cast<uint8_t*>(game::World());
+        void* cam = nullptr;
+        if (world && game::ReadPtr(world + game::kWorldCamera, cam) && cam) night::Camera(static_cast<uint8_t*>(cam));
+    }
 }
 
 extern "C" __declspec(naked) void ScitCameraThunk() {

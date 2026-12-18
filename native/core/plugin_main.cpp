@@ -3,6 +3,7 @@
 #include "audio/audio_config.hpp"
 #include "audio/music_player.hpp"
 #include "core/leaderboard_guard.hpp"
+#include "core/presets.hpp"
 #include "anim/anim_player.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/camera_control.hpp"
@@ -138,6 +139,63 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     log.Log(diagnostics::LogLevel::Info, "leaderboard", "Status: %s", lb.summary.c_str());
 }
 
+void PluginMain::SetShooterMode(bool on) {
+    if (on == shooter_) return;
+    if (on) {
+        shooter_config_ = config_;
+        presets::Apply(shooter_config_, 0);            // Classic: none of the platform game's extras
+        shooter_config_.music_source = config_.music_source;
+        shooter_config_.chapter_tone = config_.chapter_tone;
+        shooter_config_.game_mode = 0;
+        shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
+        shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint, nothing more
+        // v56: its creatures are the mod's fighting ones at their hardest: they hear and see far, all come at once,
+        // charge, leap up to him and throw (shooter/enemy_brain.hpp has what the shooter adds).
+        shooter_config_.creature_fight = 2;
+        shooter_config_.creature_where = 1;
+        shooter_config_.creature_reach = 3;
+        shooter_config_.creature_sight = 2;
+        const int level = std::clamp(config_.blizzard_level, 0, 2);
+        shooter_config_.creature_attackers = level == 0 ? 2 : 0;
+        shooter_config_.creature_quick = level;
+        shooter_config_.creature_rush = level;
+        shooter_config_.creature_speed = level == 2 ? 1.25f : level == 1 ? 1.15f : 1.f;
+        shooter_config_.creature_tough = 0;
+        shooter_config_.creature_knock = 0;
+        shooter_config_.fov_degrees = std::clamp(config_.blizzard_fov, 100.f, 160.f);           // shooter_math.hpp kViewFov: 70 degrees from top to bottom
+        presets::NormalizeMasters(shooter_config_);
+    }
+    shooter_ = on;
+}
+
+void PluginMain::SetNightMode(bool on) {
+    if (on == shooter_) return;
+    if (on) {
+        shooter_config_ = config_;
+        presets::Apply(shooter_config_, 0);            // Classic: none of the platform game's extras
+        shooter_config_.music_source = config_.music_source;
+        shooter_config_.chapter_tone = config_.chapter_tone;
+        shooter_config_.game_mode = 0;
+        shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
+        shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint
+        shooter_config_.santa_anims = 1;               // his own run and steps, and the sack swings
+        // Its creatures are the mod's fighting ones: they see and hear far, all come at once, charge, leap and throw.
+        shooter_config_.creature_fight = 2;
+        shooter_config_.creature_where = 1;
+        shooter_config_.creature_reach = 3;
+        shooter_config_.creature_sight = 2;
+        shooter_config_.creature_attackers = 0;
+        shooter_config_.creature_quick = 1;
+        shooter_config_.creature_rush = 1;
+        shooter_config_.creature_speed = 1.1f;
+        shooter_config_.creature_tough = 0;
+        shooter_config_.creature_knock = 0;
+        shooter_config_.fov_degrees = 100.f;           // night_math.hpp kCamFov: 50 degrees from top to bottom
+        presets::NormalizeMasters(shooter_config_);
+    }
+    shooter_ = on;
+}
+
 bool PluginMain::IsOverlayAllowed() const {
     if (!config_.enabled) return false;
     if (!pass_through_) return true;
@@ -148,7 +206,7 @@ bool PluginMain::IsOverlayAllowed() const {
 bool PluginMain::SaveConfig() const {
     if (config_path_.empty()) return false;
     if (instance::Index() != 0) return true;   // v15: the second copy never writes the toml
-    ModConfig saved = config_;
+    ModConfig saved = config_;   // (never the Blizzard mode's copy)
     if (saved.coop_local) saved.window_mode = file_window_mode_;   // the forced window isn't the user's choice
     return SaveConfigFileAtomic(config_path_, saved);
 }

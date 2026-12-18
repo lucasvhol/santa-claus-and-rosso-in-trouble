@@ -1,6 +1,10 @@
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
+#include "night/night_math.hpp"
+#include "shooter/enemy_brain.hpp"
+#include "shooter/shooter_math.hpp"
+#include "shooter/view_mesh.hpp"
 #include "menu/menu_files.hpp"
 #include "core/play_styles.hpp"
 #include "menu/focus_grid.hpp"
@@ -388,7 +392,7 @@ int TestMenuFiles() {
         return ok;
     };
     const auto many = [](std::vector<std::string> to, const std::string& n, int from, int count) { for (int i = 0; i < count; ++i) to.push_back(n + std::to_string(from + i)); return to; };
-    CHECK(view("levels", { "FrameSets" }, many({}, "Set", 0, 4), { "TitleSets", "Help", "Note", "Back" }));
+    CHECK(view("levels", { "FrameSets" }, many({}, "Set", 0, scit::menu::kSetRows), { "TitleSets", "Help", "Note", "Back" }));
     for (int n = 1; n <= 8; ++n) {
         CHECK(view("list", { "FrameHub" + std::to_string(n) }, many({}, "Hub", 0, n), { "Title", "Help", "Note", "Back" }));
         CHECK(view("page", { "FramePage" + std::to_string(n) }, many(many({}, "Label", 0, n), "Value", 0, n), { "Pages", "Help", "Note", "Back" }));
@@ -400,6 +404,32 @@ int TestMenuFiles() {
                        many(many(many({}, "Label", 0, above), "Value", 0, above), "Btn", scit::menu::kButtonFirst[set], b), { "Title", "Help", "Note", "Back" }));
         }
     for (int k = 0; k < scit::menu::kButtons; ++k) CHECK(own["Btn" + std::to_string(k)].cmd == uint32_t(scit::menu::kCmdButton + k));
+    // v54: the main menu has one more row, the shooter mode's, under New Game: eight buttons, none over another, and
+    // every one of the game's still there with its own command.
+    {
+        CHECK(r.mode_button && r.mode_string_id > 0 && r.mode_string_id != r.string_id);
+        std::map<std::string, El> before, after;
+        for (const El& e : was["MainMenu"]) before[e.name] = e;
+        for (const El& e : now["MainMenu"]) { CHECK(after.count(e.name) == 0); after[e.name] = e; }
+        CHECK(after.size() == before.size() + 2);
+        std::vector<El> buttons;
+        for (const auto& [name, e] : after) {
+            if (name == "TitleLogo") continue;
+            buttons.push_back(e);
+            if (before.count(name)) CHECK(before[name].cmd == e.cmd && before[name].x == e.x && before[name].w == e.w && before[name].h == e.h);
+        }
+        CHECK(buttons.size() == 8);
+        std::sort(buttons.begin(), buttons.end(), [](const El& a, const El& b) { return a.y < b.y; });
+        CHECK(buttons[0].name == "NewGame" && buttons[1].name == "Blizzard" && buttons[6].name == "ModOptions" && buttons[7].name == "QuitGame");
+        CHECK(buttons[1].cmd == uint32_t(scit::menu::kCmdBlizzard) && buttons[0].y == 164);
+        for (size_t k = 1; k < buttons.size(); ++k) CHECK(buttons[k].y >= buttons[k - 1].y + buttons[k - 1].h + 8);
+        CHECK(buttons[7].y + buttons[7].h <= 604);
+        // The name is in every language's table.
+        const std::string word("B\0l\0i\0z\0z\0a\0r\0d\0", 16);
+        size_t count = 0;
+        for (size_t p = ctxOut.find(word); p != std::string::npos; p = ctxOut.find(word, p + 1)) ++count;
+        CHECK(count >= 8);
+    }
     // Running it on its own output must refuse (no duplicate buttons).
     std::string c2, u2;
     CHECK(!scit::menu::BuildMenuFiles(ctxOut, cuiOut, c2, u2).ok);
@@ -3162,7 +3192,7 @@ static int TestInstaller() {
         CHECK(cfg.loaded_from_file && !cfg.had_parse_errors && cfg.config.preset == preset && scit::core::presets::Detect(cfg.config) == scit::core::presets::Find(preset));
         CHECK(cfg.config.gameplay_enabled == (std::string(preset) == "Recommended") && cfg.config.camera_enabled == cfg.config.gameplay_enabled);   // in force from the first start
         const st::Look l = st::Inspect(dir);
-        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 20 && l.chaptersReady == 0);
+        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 21 && l.chaptersReady == 0);
         CHECK(FolderNow(dir).size() == vanilla.size() + 4);   // two programs, the settings, the list
         CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
     }
@@ -3259,6 +3289,366 @@ static int TestInstaller() {
 
 // v42: the game's own order: the fixed steps (Santa, then the physics reaches the platform's last place), then the platform
 // moves on by the frame's time, then the picture.
+// v60 Long Night: the loot mode's rules, and its levels.
+static int TestNight() {
+    namespace nr = scit::night::rules;
+    namespace sm = scit::shooter::math;
+    // Directions: north is yaw 0, east 90; a turn takes the short way.
+    CHECK(std::fabs(nr::YawOf({ 0.f, 1.f })) < 0.01f && std::fabs(nr::YawOf({ 1.f, 0.f }) - 90.f) < 0.01f);
+    CHECK(std::fabs(nr::TurnTo(170.f, -170.f, 90.f) - (-170.f)) < 0.01f && std::fabs(nr::TurnTo(0.f, 90.f, 30.f) - 30.f) < 0.01f);
+    // The swing: what is ahead and near, not what is behind or far; the ring takes everything around.
+    CHECK(nr::InArc({ 0, 0 }, 0.f, { 0.f, 2.f }, 3.f, 75.f) && nr::InArc({ 0, 0 }, 0.f, { 1.8f, 1.8f }, 3.f, 75.f));
+    CHECK(!nr::InArc({ 0, 0 }, 0.f, { 0.f, -2.f }, 3.f, 75.f) && !nr::InArc({ 0, 0 }, 0.f, { 0.f, 4.f }, 3.f, 75.f));
+    CHECK(nr::InArc({ 0, 0 }, 0.f, { 0.f, 3.6f }, 3.f, 75.f, 0.8f) && nr::InArc({ 0, 0 }, 0.f, { 0.f, -2.f }, 6.f, 180.f));
+    // The eye is behind him to the south and above, at the distance asked for.
+    {
+        const sm::V3 e = nr::EyeOf({ 10.f, 6.f, 20.f }, 22.f);
+        CHECK(std::fabs(e.x - 10.f) < 1e-4f && e.z < 20.f && e.y > 6.f && std::fabs(sm::Len(sm::Sub(e, { 10.f, 7.f, 20.f })) - 22.f) < 0.01f);
+    }
+    // Movement: he reaches his speed within a quarter of a second and stands within a quarter of one.
+    {
+        const sm::Tune t = nr::MoveTune(1.f);
+        sm::V2 v;
+        for (int i = 0; i < 15; ++i) sm::Step(v, { 0.f, 1.f }, true, false, 6.f, t, 1.f / 60.f);
+        CHECK(sm::Len(v) > 0.9f * 1.2f * 6.f && sm::Len(v) <= 1.2f * 6.f + 0.01f);
+        for (int i = 0; i < 15; ++i) sm::Step(v, {}, true, false, 6.f, t, 1.f / 60.f);
+        CHECK(sm::Len(v) < 0.05f);
+    }
+    // Things: every one made is whole, says what it is, and comes back from its text as it was.
+    {
+        sm::Rng rng;
+        int byRarity[4] = {};
+        for (int i = 0; i < 4000; ++i) {
+            const int level = 1 + i % 12;
+            const nr::Item it = nr::MakeItem(rng, level, 0, i % 50 == 0);
+            ++byRarity[it.rarity];
+            bool ok = it.Is() && it.slot < int(nr::Slot::Count) && it.affixes == nr::kLinesOf[it.rarity] && !nr::NameOf(it).empty() && nr::NameOf(it).size() < 56;
+            for (int k = 0; k < it.affixes; ++k) {
+                ok = ok && it.affix[k].value >= 1 && it.affix[k].value <= nr::StatMost(nr::Stat(it.affix[k].stat), level);
+                for (int m = 0; m < k; ++m) ok = ok && it.affix[m].stat != it.affix[k].stat;
+            }
+            nr::Item back;
+            ok = ok && nr::Unpack(nr::Pack(it).c_str(), back) && nr::Pack(back) == nr::Pack(it) && nr::Worth(it) > 0;
+            if (!ok) { CHECK(ok); break; }
+        }
+        CHECK(byRarity[0] > byRarity[1] && byRarity[1] > byRarity[2] && byRarity[2] > byRarity[3] && byRarity[3] > 20);
+        nr::Item bad;
+        CHECK(!nr::Unpack("", bad) && !nr::Unpack("9 0 1 0 5 0", bad) && !nr::Unpack("0 0 1 0 5 2 1 4", bad) && !nr::Unpack("0 0 0 0 5 0", bad));
+        // Luck makes the better kinds likelier, a higher level makes a thing stronger.
+        CHECK(nr::RarityOf(0.03f, 0) == nr::Rarity::Rare && nr::RarityOf(0.03f, 100) == nr::Rarity::Fabled && nr::RarityOf(0.99f, 300) == nr::Rarity::Plain);
+        sm::Rng a, b;
+        CHECK(nr::MakeItem(a, 10, 0, false, 0).power > nr::MakeItem(b, 1, 0, false, 0).power);
+    }
+    // Santa: levels cost more and more, a level and a better sack make him stronger, the bag holds kBag things.
+    {
+        nr::Hero h;
+        const nr::Stats bare = nr::StatsOf(h);
+        CHECK(bare.health == 100 && std::fabs(bare.damage - 20.f) < 0.01f && bare.armour == 0);
+        CHECK(nr::XpToNext(2) > nr::XpToNext(1) && nr::Gain(h, nr::XpToNext(1) - 1) == 0 && nr::Gain(h, 1) == 1 && h.level == 2 && h.xp == 0);
+        CHECK(nr::Gain(h, 1000000) == nr::kLevelMost - 2 && h.level == nr::kLevelMost && h.xp < nr::XpToNext(h.level));
+        h = {};
+        nr::Item sack;
+        sack.slot = 0; sack.level = 3; sack.power = 40; sack.affixes = 2;
+        sack.affix[0] = { uint8_t(nr::Stat::Damage), 50 };
+        sack.affix[1] = { uint8_t(nr::Stat::Health), 30 };
+        nr::Item coat;
+        coat.slot = uint8_t(nr::Slot::Coat); coat.level = 3; coat.power = 12;
+        CHECK(nr::Stow(h, sack) == 0 && nr::Stow(h, coat) == 1 && nr::Wear(h, 0) && nr::Wear(h, 1) && !h.bag[0].Is() && !nr::Wear(h, 0));
+        const nr::Stats s = nr::StatsOf(h);
+        CHECK(std::fabs(s.damage - 60.f) < 0.01f && s.health == 130 && s.armour == 12);
+        for (int i = 0; i < nr::kBag; ++i) CHECK(nr::Stow(h, coat) == i);
+        CHECK(nr::Stow(h, coat) == -1);
+        // A second coat worn: the first comes back into its place.
+        nr::Item better = coat;
+        better.power = 20;
+        h.bag[3] = better;
+        CHECK(nr::Wear(h, 3) && h.worn[int(nr::Slot::Coat)].power == 20 && h.bag[3].power == 12);
+        // Armour takes a part of a hit, never more than three quarters; a hard hit counts double.
+        CHECK(nr::Taken(40, 0, 1) == 40 && nr::Taken(40, 52, 1) == 20 && nr::Taken(40, 100000, 1) == 10 && nr::Taken(1, 100000, 1) == 1);
+        sm::Rng rng;
+        nr::Stats sure = s;
+        sure.crit = 1.f;
+        nr::Stats never = s;
+        never.crit = 0.f;
+        const nr::Blow hard = nr::Strike(sure, nr::Skill::Swing, rng), soft = nr::Strike(never, nr::Skill::Swing, rng);
+        CHECK(hard.hard && !soft.hard && hard.damage >= 108 && hard.damage <= 132 && soft.damage >= 54 && soft.damage <= 66);
+    }
+    // The creatures grow with the place; a brute leaves something far more often.
+    CHECK(nr::FoeHealth(100, 1) == 80 && nr::FoeHealth(100, 10) > 3 * nr::FoeHealth(100, 1) && nr::FoeTouch(28, 1) < 28 && nr::FoeTouch(28, 10) > 28);
+    CHECK(nr::Drops(0.1f, 0, false) && !nr::Drops(0.2f, 0, false) && nr::Drops(0.6f, 0, true) && nr::FoeXp(100, 2) > nr::FoeXp(100, 1));
+    // Every skill has a name and a key, and only the ring and the snowball cost spirit.
+    for (int i = 0; i < int(nr::Skill::Count); ++i) CHECK(nr::kSkills[i].name[0] && nr::kSkills[i].key[0] && nr::kSkills[i].cooldown > 0.f);
+    CHECK(nr::Def(nr::Skill::Swing).cost == 0 && nr::Def(nr::Skill::Dash).cost == 0 && nr::Def(nr::Skill::Ring).cost > nr::Def(nr::Skill::Throw).cost);
+
+    // Its levels: a chapter of its own that no list shows, four levels, every one can be walked to its exit, crowded.
+    namespace sr = scit::random;
+    CHECK(sr::IsNight(41) && !sr::IsHome(41) && sr::IsNewHard(41) && sr::HardExists(41) && !sr::HardExists(42) && sr::HardChapterTitle(41) == "Long Night");
+    CHECK(sr::HardLevelNames(41) == "The Drift, Frozen Cellars, Howling Wood, The Long Night");
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    sr::GameData g;
+    std::string err;
+    if (!g.Open(dir, err)) { std::printf("  (night: game paks not found, levels skipped)\n"); return 0; }
+    levelgen::Chapter built;
+    std::vector<sr::BlueprintReport> reports;
+    CHECK(sr::BuildBlueprints([&g](const std::string& p, std::string& o) { return g.Read(p, o); }, sr::BlueprintOf(41), built, reports, err));
+    CHECK(reports.size() == 4 && built.levels.size() == 4);
+    for (size_t i = 0; i < reports.size() && i < built.levels.size(); ++i) {
+        const auto& r = reports[i];
+        // The only thing the design check may say here: a checkpoint in the middle of a wide room can be walked past.
+        for (auto& why : r.problems) if (why.find("can be passed by") == std::string::npos) { std::printf("  night plan %d: %s\n", r.number, why.c_str()); CHECK(false); }
+        CHECK(r.creatures >= 40 && r.saves >= 4 && r.length > 200.f && r.presents[0] + r.presents[1] + r.presents[2] == 100);
+    }
+    return 0;
+}
+
+// v54 Blizzard: the shooter mode's rules.
+static int TestShooter() {
+    namespace sm = scit::shooter::math;
+    namespace vm = scit::shooter::vm;
+    const sm::Tune t;
+    const float run = 6.f, top = t.run * run, dt = 1.f / 60.f;
+    // The view: right raises the yaw, the mouse's "down" lowers the pitch, and it stops short of straight up.
+    {
+        sm::View v;
+        sm::Turn(v, 90.f, 0.f);
+        CHECK(std::fabs(sm::Ahead(v).x - 1.f) < 1e-4f && std::fabs(sm::Ahead(v).z) < 1e-4f);
+        sm::Turn(v, 0.f, -1000.f);
+        CHECK(v.pitch == sm::kPitchLimit && sm::Ahead(v).y > 0.99f);
+        sm::Turn(v, 200.f, 2000.f);
+        CHECK(v.pitch == -sm::kPitchLimit && v.yaw > -180.f && v.yaw <= 180.f);
+        const sm::View w{ 30.f, 20.f };
+        const sm::V3 a = sm::Ahead(w), r = sm::Right(w), u = sm::Up(w);
+        CHECK(std::fabs(sm::Dot(a, r)) < 1e-4f && std::fabs(sm::Dot(a, u)) < 1e-4f && std::fabs(sm::Len(u) - 1.f) < 1e-4f && u.y > 0.f);
+        // "Forward" and "to the right" on the ground are his own forward and right.
+        const sm::V2 f = sm::Wish(30.f, 1.f, 0.f), s = sm::Wish(30.f, 0.f, 1.f);
+        CHECK(std::fabs(f.x - std::sin(30.f * sm::kDeg)) < 1e-4f && std::fabs(s.x - r.x) < 1e-4f && std::fabs(s.z - r.z) < 1e-4f);
+        CHECK(std::fabs(sm::Len(sm::Wish(0.f, 1.f, 1.f)) - 1.f) < 1e-4f);   // a diagonal is no faster
+    }
+    // On the ground: at full speed within a quarter of a second, never above it, and at rest soon after the key is let go.
+    {
+        sm::V2 v;
+        float at = 0.f;
+        for (int i = 0; i < 60 && sm::Len(v) < top * 0.99f; ++i) { sm::Step(v, { 0.f, 1.f }, true, false, run, t, dt); at += dt; }
+        CHECK(at < 0.25f && sm::Len(v) <= top + 1e-3f);
+        for (int i = 0; i < 120; ++i) sm::Step(v, { 0.f, 1.f }, true, false, run, t, dt);
+        CHECK(std::fabs(sm::Len(v) - top) < 0.05f);
+        float stop = 0.f;
+        for (int i = 0; i < 120 && sm::Len(v) > 0.f; ++i) { sm::Step(v, {}, true, false, run, t, dt); stop += dt; }
+        CHECK(sm::Len(v) == 0.f && stop < 0.6f);
+        // A turn on the ground takes the speed along at once: no sliding on.
+        v = { 0.f, top };
+        for (int i = 0; i < 30; ++i) sm::Step(v, { 1.f, 0.f }, true, false, run, t, dt);
+        CHECK(v.x > top * 0.95f && std::fabs(v.z) < top * 0.1f);
+    }
+    // In the air: holding forward adds nothing to a full run, a straight jump keeps its speed, and "back" brakes it (as in
+    // the old arena shooters) without ever sending him the other way faster than the air allows.
+    {
+        sm::V2 v{ 0.f, top };
+        for (int i = 0; i < 60; ++i) sm::Step(v, { 0.f, 1.f }, false, false, run, t, dt);
+        CHECK(std::fabs(sm::Len(v) - top) < 1e-3f);
+        for (int i = 0; i < 60; ++i) sm::Step(v, { 0.f, -1.f }, false, false, run, t, dt);
+        CHECK(v.z < 0.f && v.z >= -top - 1e-3f);
+        // v58: a jump is aimed in the air. From a standing jump he is at most of a run's speed before he lands (a jump
+        // lasts about 0.7 s), a half turn of the key turns his way, and none of it ever makes him faster than he was.
+        sm::V2 s;
+        for (int i = 0; i < 42; ++i) { sm::Step(s, { 1.f, 0.f }, false, false, run, t, dt); CHECK(sm::Len(s) <= top + 1e-3f); }
+        CHECK(s.x > 0.8f * top);
+        sm::V2 turn{ 0.f, top };
+        for (int i = 0; i < 30; ++i) { sm::Step(turn, { 1.f, 0.f }, false, false, run, t, dt); CHECK(sm::Len(turn) <= top + t.airWish * top + 1e-3f); }
+        CHECK(turn.x > 0.5f * top && turn.z < 0.8f * top);
+        // Faster than a run (strafe jumps): steering turns him and takes nothing away.
+        sm::V2 fast{ 0.f, 1.8f * top };
+        sm::Step(fast, { 0.f, 1.f }, false, true, run, t, dt);
+        CHECK(std::fabs(sm::Len(fast) - 1.8f * top) < 1e-3f);
+    }
+    // Strafe jumping: sideways key and a steady turn the same way build speed hop after hop, up to the limit and no further.
+    {
+        sm::V2 v{ 0.f, top };
+        float yaw = 0.f;
+        for (int i = 0; i < 60 * 6; ++i) {
+            const float speed = sm::Len(v), heading = std::atan2(v.x, v.z) / sm::kDeg;
+            // The best angle: the wish a little more than a right angle off the way he goes.
+            yaw = heading + std::acos(std::min(1.f, t.airWish * top / std::max(speed, 0.1f))) / sm::kDeg - 90.f + 1.f;
+            sm::Step(v, sm::Wish(yaw, 0.f, 1.f), false, true, run, t, dt);
+            CHECK(sm::Len(v) <= t.most * run + 1e-3f);
+        }
+        CHECK(sm::Len(v) > top * 1.5f);
+        // Held jump: the landing costs nothing. Let go: the ground takes the extra speed back.
+        const float fast = sm::Len(v);
+        sm::Step(v, {}, true, true, run, t, dt);
+        CHECK(std::fabs(sm::Len(v) - fast) < 1e-3f);
+        for (int i = 0; i < 90; ++i) sm::Step(v, sm::Wish(std::atan2(v.x, v.z) / sm::kDeg, 1.f, 0.f), true, false, run, t, dt);
+        CHECK(sm::Len(v) < top * 1.05f);
+    }
+    // A wall: what he really did is his speed afterwards; a free step changes nothing.
+    {
+        sm::V2 v{ 3.f, 4.f };
+        sm::Clip(v, { 3.f * dt, 4.f * dt }, { 3.f * dt, 4.f * dt }, dt);
+        CHECK(v.x == 3.f && v.z == 4.f);
+        sm::Clip(v, { 3.f * dt, 4.f * dt }, { 3.f * dt, 0.f }, dt);
+        CHECK(std::fabs(v.x - 3.f) < 1e-3f && v.z == 0.f);
+        // v58: a platform that carries him against his run is no wall: his own speed stays, and what it adds is known.
+        v = { 3.f, 4.f };
+        sm::Clip(v, { 3.f * dt, 4.f * dt }, { 1.f * dt, 4.f * dt }, dt, false);
+        CHECK(v.x == 3.f && v.z == 4.f);
+        const sm::V2 carry = sm::Carry({ 3.f * dt, 4.f * dt }, { 1.f * dt, 4.5f * dt }, dt);
+        CHECK(std::fabs(carry.x + 2.f) < 1e-3f && std::fabs(carry.z - 0.5f) < 1e-3f);
+        CHECK(sm::Len(sm::Carry({}, { 40.f, 0.f }, dt)) == 0.f);                    // a respawn is not a ride
+    }
+    // Lines and balls.
+    {
+        CHECK(std::fabs(sm::HitBall({ 0, 0, 0 }, { 0, 0, 1 }, { 0, 0, 10 }, 1.f) - 9.f) < 1e-4f);
+        CHECK(sm::HitBall({ 0, 0, 0 }, { 0, 0, 1 }, { 1.2f, 0, 10 }, 1.f) < 0.f);        // past it
+        CHECK(sm::HitBall({ 0, 0, 0 }, { 0, 0, 1 }, { 0, 0, -10 }, 1.f) < 0.f);          // behind him
+        CHECK(sm::HitBall({ 0, 0, 0 }, { 0, 0, 1 }, { 0, 0, 0.5f }, 1.f) == 0.f);        // inside it
+        // Every line of a shot stays in its cone, and a shot can be worked out again from the same start.
+        const sm::View v{ 40.f, -10.f };
+        sm::Rng a, b;
+        float widest = 0.f;
+        for (int i = 0; i < 500; ++i) {
+            const sm::V3 l = sm::Line(v, 5.5f, a), l2 = sm::Line(v, 5.5f, b);
+            CHECK(l.x == l2.x && l.y == l2.y && l.z == l2.z && std::fabs(sm::Len(l) - 1.f) < 1e-4f);
+            widest = std::max(widest, std::acos(std::min(1.f, sm::Dot(l, sm::Ahead(v)))) / sm::kDeg);
+        }
+        CHECK(widest <= 5.5f + 1e-2f && widest > 4.f);
+        sm::Rng c;
+        const sm::V3 exact = sm::Line(v, 0.f, c);
+        CHECK(sm::Dot(exact, sm::Ahead(v)) > 0.99999f);
+    }
+    // The weapons: each has its place, costs what its kind holds, and none is free and endless but the first two.
+    for (int g = 0; g < int(sm::Gun::Count); ++g) {
+        const sm::GunDef& d = sm::Def(sm::Gun(g));
+        CHECK(d.name && d.name[0] && d.interval > 0.03f && d.pellets >= 1 && d.damage > 0 && d.range > 1.f);
+        CHECK((d.ammo == sm::Ammo::None) == (g <= int(sm::Gun::Pistol)));
+        if (d.ammo != sm::Ammo::None) CHECK(d.perShot >= 1 && sm::kAmmoMost[int(d.ammo)] >= d.perShot * 5);
+        CHECK(d.flies == (d.blast > 0.f));
+    }
+    // Health: armour takes two thirds while it lasts, and neither goes below nothing.
+    {
+        int h = 100, a = 0;
+        sm::Hurt(h, a, 20);
+        CHECK(h == 80 && a == 0);
+        a = 50;
+        sm::Hurt(h, a, 30);
+        CHECK(h == 70 && a == 30);
+        a = 5;
+        sm::Hurt(h, a, 30);
+        CHECK(h == 45 && a == 0);
+        sm::Hurt(h, a, 500);
+        CHECK(h == 0);
+    }
+    // The creatures' roles: by size and by whether the kind throws; the big one takes most, hits hardest and rarely flinches.
+    {
+        namespace en = scit::shooter::enemy;
+        CHECK(en::RoleOf(20, false) == en::Role::Leaper && en::RoleOf(2, false) == en::Role::Rusher && en::RoleOf(999, false) == en::Role::Rusher);
+        CHECK(en::RoleOf(999, true) == en::Role::Thrower && en::RoleOf(367, true) == en::Role::Brute && en::RoleOf(13, false) == en::Role::Brute);
+        // v58: three or four touches of the common one end a life on Normal, and a ball or two more.
+        CHECK(en::Of(en::Role::Rusher).touch * 4 >= sm::kHealth && en::Of(en::Role::Rusher).touch * 3 < sm::kHealth && sm::kBallDamage * 5 >= sm::kHealth);
+        // How they hunt here: further sight and longer throws with every level, never slower than a walk, and on Normal a
+        // creature is slower than his run but its lunge is not.
+        {
+            namespace br = scit::gameplay::brain;
+            br::Rules easy, normal, hard;
+            en::Rules(easy, 6.f, 0); en::Rules(normal, 6.f, 1); en::Rules(hard, 6.f, 2);
+            CHECK(easy.sight < normal.sight && normal.sight < hard.sight && normal.sight >= 2.f * br::SightOf(2));
+            CHECK(easy.tossNear > normal.tossNear && normal.tossNear > hard.tossNear && hard.tossNear > 0.f && normal.tossFrom > normal.sight);
+            CHECK(normal.Chase(2.f) < t.run * 6.f && normal.Lunge(2.f) > t.run * 6.f && hard.Chase(2.f) > normal.Chase(2.f));
+            CHECK(normal.jump && normal.Leash() > 40.f);
+            CHECK(br::Rules().tossNear == 0.f);                                     // the platform game's creatures: as they were
+            CHECK(en::BackAfter(0) == 0.f && en::BackAfter(2) < en::BackAfter(1));
+        }
+        const en::Stats &brute = en::Of(en::Role::Brute), &little = en::Of(en::Role::Leaper);
+        CHECK(brute.health > 3 * little.health && brute.touch > little.touch && brute.pain < little.pain);
+        // The pistol takes a rusher in three shots, the shotgun's whole load takes one at once, the brute needs more than one.
+        CHECK(en::Of(en::Role::Rusher).health <= 3 * sm::Def(sm::Gun::Pistol).damage);
+        CHECK(en::Of(en::Role::Rusher).health <= sm::Def(sm::Gun::Shotgun).damage * sm::Def(sm::Gun::Shotgun).pellets);
+        CHECK(brute.health > sm::Def(sm::Gun::Star).damage);
+        sm::Rng rng;
+        int small_n = 0, brute_n = 0;
+        for (int i = 0; i < 2000; ++i) { small_n += en::Pain(en::Role::Leaper, 15, rng); brute_n += en::Pain(en::Role::Brute, 15, rng); }
+        CHECK(small_n > 800 && small_n < 1250 && brute_n > 60 && brute_n < 250);
+        CHECK(en::Pain(en::Role::Rusher, 150, rng));                                // a hit that hard always shows
+        // A burst: all of it close by, less further out, nothing beyond its reach.
+        CHECK(en::BlastDamage(110, 0.f, 3.5f) == 110 && en::BlastDamage(110, 1.f, 3.5f) == 110);
+        CHECK(en::BlastDamage(110, 2.5f, 3.5f) < 110 && en::BlastDamage(110, 3.4f, 3.5f) >= 27 && en::BlastDamage(110, 3.5f, 3.5f) == 0);
+        for (float d = 0.f; d < 3.4f; d += 0.1f) CHECK(en::BlastDamage(110, d + 0.1f, 3.5f) <= en::BlastDamage(110, d, 3.5f));
+        // The blast jump: a bauble at his feet throws him higher than any jump and costs a part of his health, never most of it.
+        const en::Push at_feet = en::BlastPush(110, 0.7f, 3.5f), distant = en::BlastPush(110, 3.f, 3.5f), none = en::BlastPush(110, 4.f, 3.5f);
+        CHECK(at_feet.up > 11.f && at_feet.damage > 10 && at_feet.damage <= 30);
+        CHECK(distant.up < at_feet.up && distant.up > 4.f && distant.along < at_feet.along && none.up == 0.f && none.damage == 0);
+        // What flies: the bauble falls, the star doesn't; both are quicker than he ever runs.
+        CHECK(en::FlightOf(sm::Gun::Bauble).gravity > 0.f && en::FlightOf(sm::Gun::Star).gravity == 0.f);
+        CHECK(en::FlightOf(sm::Gun::Bauble).speed > t.most * run && en::FlightOf(sm::Gun::Star).speed > en::FlightOf(sm::Gun::Bauble).speed);
+    }
+    // What he owns: the sack and the pistol from the start; presents bring the rest in order, then ammo for what he has.
+    {
+        sm::Kit k;
+        int armour = 0;
+        CHECK(sm::Ready(k, sm::Gun::Sack) && sm::Ready(k, sm::Gun::Pistol) && !sm::Ready(k, sm::Gun::Smg));
+        CHECK(sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Sack && sm::NextGun(k, sm::Gun::Sack, -1) == sm::Gun::Pistol);
+        CHECK(sm::BestGun(k) == sm::Gun::Pistol);
+        sm::Found f = sm::FindPresent(k, armour);
+        CHECK(f.gun == sm::Gun::Count && !f.ammo && !f.armour);                     // nothing to fill yet
+        f = sm::FindPresent(k, armour);
+        CHECK(f.gun == sm::Gun::Smg && sm::Ready(k, sm::Gun::Smg) && k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)]);
+        f = sm::FindPresent(k, armour);
+        CHECK(f.gun == sm::Gun::Count && f.ammo && f.armour == 15 && armour == 15);
+        CHECK(k.ammo[int(sm::Ammo::Pellets)] == sm::kAmmoWith[int(sm::Ammo::Pellets)] + sm::kAmmoFound[int(sm::Ammo::Pellets)]);
+        CHECK(k.ammo[int(sm::Ammo::Shells)] == 0);                                  // none for what he hasn't got
+        CHECK(sm::BestGun(k) == sm::Gun::Smg && sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Smg);
+        k.ammo[int(sm::Ammo::Pellets)] = 0;
+        CHECK(!sm::Ready(k, sm::Gun::Smg) && sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Sack && sm::BestGun(k) == sm::Gun::Pistol);
+        for (int i = 0; i < 400; ++i) sm::FindPresent(k, armour);
+        for (int g = 0; g < int(sm::Gun::Count); ++g) CHECK(k.have[g]);
+        for (int a = 1; a < int(sm::Ammo::Count); ++a) CHECK(k.ammo[a] == sm::kAmmoMost[a]);
+        CHECK(armour == sm::kArmourMost);
+        // A step of the mod that has only the first weapons built hands out no later one.
+        sm::Kit early;
+        for (int i = 0; i < 60; ++i) sm::FindPresent(early, armour, int(sm::Gun::Shotgun));
+        CHECK(early.have[int(sm::Gun::Shotgun)] && early.have[int(sm::Gun::Rifle)] && !early.have[int(sm::Gun::Icicle)] && !early.have[int(sm::Gun::Star)]);
+    }
+    // The weapon in the hand: in front of the eye, on its own side of the picture, inside the lens' near and far ends,
+    // and still there in every moment of its motion; the flash only right after a shot.
+    for (int g = 0; g < int(sm::Gun::Count); ++g) {
+        vm::Anim moments[6];
+        moments[1].shot = 0.02f;
+        moments[2].shot = 0.06f;
+        moments[3].bob = 2.f; moments[3].bobAmount = 1.f; moments[3].swayX = -1.f; moments[3].swayY = 1.f;
+        moments[4].fall = -1.f; moments[4].land = 1.f;
+        moments[5].raise = 0.f;
+        for (int m = 0; m < 6; ++m) {
+            vm::Drawn d;
+            vm::Build(sm::Gun(g), moments[m], {}, d);
+            CHECK(!d.v.empty() && d.ix.size() % 3 == 0 && d.glowFrom % 3 == 0 && d.glowFrom <= d.ix.size() && d.v.size() < 65000);
+            CHECK((d.glowFrom < d.ix.size()) == ((m == 1 || m == 2) && g != int(sm::Gun::Sack)));   // the flash, then sparks and smoke
+            for (uint16_t i : d.ix) CHECK(i < d.v.size());
+            float mz[3];
+            vm::Muzzle(sm::Gun(g), moments[m], {}, mz);
+            if (m == 5) { CHECK(mz[1] < -0.3f); continue; }   // put away: below the picture
+            const float top = g == int(sm::Gun::Sack) ? 0.3f : 0.06f;   // the sack is swung from over his shoulder; a heavy kick lifts a mouth to the eye's height
+            if (!(mz[2] > 0.4f && mz[2] < 1.8f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top)) std::printf("  weapon %d, moment %d: muzzle %.3f %.3f %.3f\n", g, m, mz[0], mz[1], mz[2]);
+            CHECK(mz[2] > 0.4f && mz[2] < 1.8f && mz[0] > -0.02f && mz[0] < 0.3f && mz[1] < top);
+            int behind = 0;
+            for (const vm::Vtx& v : d.v) {
+                behind += v.p[2] < vm::kNear;
+                CHECK(v.p[2] < vm::kFar);
+                CHECK(std::fabs(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2] - 1.f) < 1e-2f);
+            }
+            CHECK(behind < int(d.v.size()) / 4);   // only the far end of the sleeve may reach behind the lens
+        }
+        // In the middle of the picture when asked.
+        float mid[3];
+        vm::Look centre;
+        centre.centre = true;
+        vm::Muzzle(sm::Gun(g), {}, centre, mid);
+        CHECK(std::fabs(mid[0]) < 0.02f);
+    }
+    return 0;
+}
+
 static int TestRide() {
     namespace rd = scit::gameplay::ride;
     constexpr double kPi = 3.14159265358979;
@@ -3362,6 +3752,8 @@ int main(int argc, char** argv) {
         GROUP(TestHardThemesV12),
         GROUP(TestScoreGuard),
         GROUP(TestRide),
+        GROUP(TestShooter),
+        GROUP(TestNight),
         GROUP(TestMusic),
         GROUP(TestInstaller),
     };
