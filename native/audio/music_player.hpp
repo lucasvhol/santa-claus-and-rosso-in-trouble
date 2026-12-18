@@ -1,5 +1,5 @@
 #pragma once
-// Soundtrack choice: the game's own OST, the classic 2002 tracks, both, Christmas MIDIs, or a custom folder.
+// Soundtrack choice: the game's own OST, the classic 2002 tracks, both, Christmas MIDIs, a custom folder, or the mod's carols by place.
 //
 // The game plays its music through one FMOD channel group named "playlist" (0x514A90): it stops the group,
 // then plays every stream loaded from audio/music/*.mp3 into it (paused, delayed back to back, then unpaused).
@@ -14,6 +14,7 @@
 // Tracks are read from <game>\scit-music\{classic,midi,custom}\ (the player's own files) and carols\ (the mod's MIDI files,
 // used when midi\ is empty).
 // FMOD opens them itself: FMOD_CREATESOUNDEXINFO.ignoresetfilesystem bypasses the game's pak file system.
+#include "audio/carol_places.hpp"
 #include "audio/playlist.hpp"
 
 #include <cstdint>
@@ -29,6 +30,7 @@ enum Source : int {
     kMidi = 3,           // Christmas MIDIs (FMOD's MIDI player with Windows' gm.dls)
     kEverything = 4,     // all of the above
     kCustom = 5,         // any mp3 / ogg / wav / flac / mid in the custom folder
+    kCarols = 6,         // v52: the mod's own carols, one for the menus and one for every level (carol_places.hpp)
     kSourceCount
 };
 
@@ -51,6 +53,7 @@ struct TestHooks {
     bool (*level)();
     std::vector<Track> classic, midi;
     bool threads = false;   // music_probe: close on another thread, as in the game
+    CarolPlace (*place)() = nullptr;   // v52: where the game is, for Carols
 };
 void UseForTests(const TestHooks& t);
 int TestCreate(void* system, const char* name, void** sound);

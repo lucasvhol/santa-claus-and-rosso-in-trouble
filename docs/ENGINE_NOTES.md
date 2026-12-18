@@ -447,3 +447,11 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - `lamps <0..1>` in a plan: lanterns at open sides whatever the look. Homeward rises from 0.05 to 0.64 over its 20 levels. Lanterns can be
   stood on, so more of them can open a short cut past a checkpoint; the check for that shows it.
 - The game stops its loop while its window is not in front, so nothing can be tried in the running game from a script in the background.
+
+## Carols by place (v52)
+- `music_source = 6`. `audio/carol_places.hpp` says which file plays where (pure, tested); `PlaceNow()` in music_player.cpp reads the
+  place: session episode and level, `CurrentHard() % 10` for a drawn chapter, the finish flag `world+0x1C4` for the end of a level.
+- One track in the list, so it loops; `Tick()` counts another place as a change (fade, then the new piece).
+- tools/make_carols.py: tunes in ABC, feel `six` for 6/8, `HOME` for Homeward's versions, `CREDITS` for the MIDI text. A new file needs
+  its line in `kCarols` (setup_core.hpp) and setup.rc.in, both in the order of the file names.
+- The melodies were typed from memory and checked for bar lengths only; nobody has compared them with a printed source yet.

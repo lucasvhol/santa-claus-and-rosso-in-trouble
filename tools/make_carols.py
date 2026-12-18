@@ -50,6 +50,81 @@ SONGS = [
     ("O Come All Ye Faithful", "G", 8, 116, (STRINGS, TRUMPET, TRUMPET), "four", [
         ("z6G2|G4D2G2|A4D4|B2A2B2c2|B4A2G2|G4F2E2|F2G2A2B2|F4E3D|D6z2|d4c2B2|c4B4|A2B2G2A2|F3ED2G2|G2F2G2A2|G4D2B2|B2A2B2c2|B4A2B2|c2B2A2G2|F4G2c2|B4A3G|G6z2",
          "G|G|D|G|G|Em|D|D A7|D|G|C G|D7|D|G|G|G|G|Am|D7|G D7|G")]),
+    # v52: more tunes, all long out of copyright (see CREDITS).
+    ("Good King Wenceslas", "G", 8, 132, (CLARINET, FLUTE, TRUMPET), "two", [
+        ("G2G2G2A2|G2G2D4|E2D2E2F2|G4G4|G2G2G2A2|G2G2D4|E2D2E2F2|G4G4|d2c2B2A2|B2A2G4|E2D2E2F2|G4G4|D2D2E2F2|G2G2A4|d2c2B2A2|G4c4|G8",
+         "G|G|C D|G|G|G|C D|G|G D|Em|C D|G|G|G D|G D|G C|G")]),
+    ("Hark the Herald Angels Sing", "G", 8, 112, (TRUMPET, STRINGS, TRUMPET), "four", [
+        ("D2G2G3F|G2B2B2A2|d2d2d3c|B2A2B4|D2G2G3F|G2B2B2A2|d2A2A3F|F2E2D4|d2d2d2G2|c2B2B2A2|d2d2d2G2|c2B2B2A2|e2e2e2d2|c2B2c4|A2Bcd3G|G2A2B4|e3ee2d2|c2B2c4|A2Bcd3G|G2A2G4",
+         "G|G D|G|D G|G|G D|D|A7 D|G|C D|G|C D|C|Am|D G|D G|C|Am|D G|D7 G")]),
+    ("We Three Kings", "Em", 6, 150, (CLARINET, STRINGS, TRUMPET), "six", [
+        ("B2AG2E|FGFE3|B2AG2E|FGFE3|G2GA2A|B2BdcB|ABAG2F|E6|F3A3|G2GG2D|G2EG3|G2GG2D|G2EG3|G2GA2B|c2BA2B|G2GG2D|G2EG3",
+         "Em|B7 Em|Em|B7 Em|G D|G|Am Em|B7 Em|D7|G|C G|G|C G|G D|C D|G|C G")]),
+    ("Jolly Old Saint Nicholas", "G", 8, 132, (GLOCK, CLARINET, FLUTE), "two", [
+        ("B2B2B2B2|A2A2A4|G2G2G2G2|B8|E2E2E2E2|D2D2G4|A2G2A2B2|A8|B2B2B2B2|A2A2A4|G2G2G2G2|B8|E2E2E2E2|D2D2G4|A2G2A2B2|G8",
+         "G|D|Em|G|C|G|D7|D7|G|D|Em|G|C|G|D7|G")]),
+    ("Greensleeves", "Em", 6, 132, (FLUTE, HARP, STRINGS), "six", [
+        ("z5E|G2AB3/2^c/2B|A2FD3/2E/2F|G2EE3/2^D/2E|F2^DB,2E|G2AB3/2^c/2B|A2FD3/2E/2F|G3/2F/2E^D3/2^C/2^D|E3E3|d3d3/2^c/2B|A2FD3/2E/2F|G2EE3/2^D/2E|F2^DB,3|d3d3/2^c/2B|A2FD3/2E/2F|G3/2F/2E^D3/2^C/2^D|E6",
+         "Em|Em|D|Em|B7|Em|D|Em B7|Em|G|D|Em|B7|G|D|Em B7|Em")]),
+    ("I Saw Three Ships", "G", 6, 168, (FLUTE, CLARINET, GLOCK), "six", [
+        ("z5D|G2GA2B|d2BA2c|B2GG2B|A2FD2D|G2GA2B|d2BA2c|B2GGAB|A3G3",
+         "G|G D|G D|G|D|G D|G D|G C|D G")]),
+    ("O Come O Come Emmanuel", "Em", 8, 96, (CLARINET, CHOIR, STRINGS), "four", [
+        ("z6E2|G2B2B2B2|A2c2B2A2|G6A2|B2G2E2G2|A2F2E2D2|E6A2|A2E2E2F2|G4F2E2|D6G2|A2B2B2B2|A2c2B2A2|G6d2|d6B2|B6B2|A2c2B2A2|G6A2|B2G2E2G2|A2F2E2D2|E8",
+         "Em|Em|Am D|G|Em|Am B7|Em|Am|Em D|D|G|Am D|G|D|Em|Am D|G|Em|Am B7|Em")]),
+    ("Auld Lang Syne", "G", 8, 104, (CLARINET, STRINGS, CHOIR), "four", [
+        ("z6D2|G3GG2B2|A3GA2B2|G3GB2d2|e6e2|d3BB2G2|A3GA2B2|G3EE2D2|G6e2|d3BB2G2|A3GA2e2|d3BB2d2|e6e2|d3BB2G2|A3GA2B2|G3EE2D2|G8",
+         "G|G|D7|G|C|G|D7|C D7|G|G|D7|G|C|G|D7|C D7|G")]),
+    ("Away in a Manger", "F", 6, 88, (MUSICBOX, FLUTE, CHOIR), "waltz", [
+        ("z4c2|c3BA2|A2G2F2|F2E2D2|C4C2|C3DC2|C2G2E2|D2C2F2|A4c2|c3BA2|A2G2F2|F2E2D2|C4C2|B3AG2|A2G2F2|G2D2E2|F4z2",
+         "F|F|F|Bb|F|C7|C7|Bb F|F|F|F|Bb|F|C7|F|Gm C7|F")]),
+    ("While Shepherds Watched", "F", 8, 104, (FLUTE, STRINGS, TRUMPET), "four", [
+        ("z6F2|A2A2G2F2|B2B2A2G2|A2c2c2=B2|c6c2|d2c2B2A2|G2F2E2A2|G2F2F2E2|F6z2",
+         "F|F|Bb F|F G7|C|Bb F|C7 F|C7 F|F")]),
+    ("Santa Comes Tomorrow", "C", 8, 120, (MUSICBOX, GLOCK, CLARINET), "two", [
+        ("C2C2G2G2|A2A2G4|F2F2E2E2|D2D2C4|G2G2F2F2|E2E2D4|G2G2F2F2|E2E2D4|C2C2G2G2|A2A2G4|F2F2E2E2|D2D2C4",
+         "C|F C|F C|G7 C|C F|C G7|C F|C G7|C|F C|F C|G7 C")]),
+    ("Carol of the Bells", "Em", 6, 168, (GLOCK, CELESTA, STRINGS), "waltz", [
+        ("G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2|G2FGE2", "Em|Em|D|D|C|C|B7|B7"),
+        ("B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2|B2ABG2", "Em|Em|D|D|C|C|B7|B7"),
+        ("e2deB2|e2deB2|e2deB2|e2deB2|e2d2c2|B2A2G2|F2G2A2|B6", "Em|Em|C|C|Am|Em|B7|B7"),
+        ("G2FGE2|G2FGE2|G2FGE2|E6", "Em|D|C B7|Em")]),
+]
+
+# Who wrote the tune (the arrangements are the mod's own). Everything is long out of copyright.
+CREDITS = {
+    "Jingle Bells": "James Pierpont, 1857", "Joy to the World": "Lowell Mason, 1839", "Silent Night": "Franz Xaver Gruber, 1818",
+    "O Come All Ye Faithful": "John Francis Wade, about 1743", "Hark the Herald Angels Sing": "Felix Mendelssohn, 1840",
+    "We Three Kings": "John Henry Hopkins Jr., 1857", "Away in a Manger": "James R. Murray, 1887",
+    "Carol of the Bells": "Mykola Leontovych, 1916, on a Ukrainian folk chant; this short version by the mod",
+    "Good King Wenceslas": "Piae Cantiones, 1582", "While Shepherds Watched": "Winchester Old, 1592",
+    "O Come O Come Emmanuel": "French, 15th century", "Greensleeves": "English, 16th century",
+    "Santa Comes Tomorrow": "French, 18th century (Ah! vous dirai-je, maman; in German: Morgen kommt der Weihnachtsmann)",
+    "Jolly Old Saint Nicholas": "American, 19th century",
+}
+
+# v52: Homeward's own versions, one for each of its 20 levels: file name, tune, quarter notes a minute, lead instruments, feel.
+HOME = [
+    ("Homeward 01 - Jingle Bells", "Jingle Bells", 160, (VIBES, CLARINET, STRINGS), "two"),
+    ("Homeward 02 - Deck the Halls", "Deck the Halls", 132, (CLARINET, VIBES, FLUTE), "two"),
+    ("Homeward 03 - Good King Wenceslas", "Good King Wenceslas", 116, (STRINGS, CLARINET, TRUMPET), "four"),
+    ("Homeward 04 - We Wish You a Merry Christmas", "We Wish You a Merry Christmas", 144, (VIBES, FLUTE, STRINGS), "waltz"),
+    ("Homeward 05 - O Christmas Tree", "O Christmas Tree", 84, (MUSICBOX, CELESTA, CHOIR), "lullaby"),
+    ("Homeward 06 - Greensleeves", "Greensleeves", 96, (CELESTA, FLUTE, CHOIR), "lullaby"),
+    ("Homeward 07 - Carol of the Bells", "Carol of the Bells", 132, (MUSICBOX, CELESTA, CHOIR), "lullaby"),
+    ("Homeward 08 - Away in a Manger", "Away in a Manger", 72, (CELESTA, CHOIR, MUSICBOX), "lullaby"),
+    ("Homeward 09 - We Three Kings", "We Three Kings", 162, (STRINGS, TRUMPET, STRINGS), "six"),
+    ("Homeward 10 - God Rest Ye Merry Gentlemen", "God Rest Ye Merry Gentlemen", 152, (STRINGS, CLARINET, TRUMPET), "two"),
+    ("Homeward 11 - O Come O Come Emmanuel", "O Come O Come Emmanuel", 104, (CHOIR, STRINGS, TRUMPET), "four"),
+    ("Homeward 12 - Hark the Herald Angels Sing", "Hark the Herald Angels Sing", 108, (STRINGS, TRUMPET, TRUMPET), "four"),
+    ("Homeward 13 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 126, (MUSICBOX, GLOCK, PIANO), "two"),
+    ("Homeward 14 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 112, (GLOCK, PIANO, MUSICBOX), "two"),
+    ("Homeward 15 - I Saw Three Ships", "I Saw Three Ships", 156, (PIANO, GLOCK, CLARINET), "six"),
+    ("Homeward 16 - Angels We Have Heard on High", "Angels We Have Heard on High", 108, (CELESTA, CHOIR, STRINGS), "four"),
+    ("Homeward 17 - Auld Lang Syne", "Auld Lang Syne", 92, (PIANO, STRINGS, CHOIR), "four"),
+    ("Homeward 18 - O Come All Ye Faithful", "O Come All Ye Faithful", 108, (TRUMPET, CHOIR, TRUMPET), "four"),
+    ("Homeward 19 - The First Noel", "The First Noel", 100, (MUSICBOX, FLUTE, STRINGS), "waltz"),
+    ("Homeward 20 - Silent Night", "Silent Night", 60, (CHOIR, MUSICBOX, STRINGS), "lullaby"),
 ]
 
 
@@ -142,6 +217,15 @@ def arrange(song):
                     if beat % 6 == 0 or i == 0:
                         tracks["bass"].append((t, min(steps, 6) * EIGHTH - 60, low, 62))
                     continue
+                if feel == "six":   # 6/8: two beats of three
+                    if beat % 6 == 0 or i == 0:
+                        tracks["bass"].append((t, 3 * EIGHTH - 50, low, 78))
+                    elif beat % 6 == 3:
+                        tracks["bass"].append((t, 3 * EIGHTH - 60, fifth, 64))
+                    if beat % 3 == 2:
+                        for n, p in enumerate(mid):
+                            tracks["chords"].append((t + n * 8, EIGHTH, p, 54))
+                    continue
                 if i % 2:
                     continue
                 q = beat // 2
@@ -154,7 +238,14 @@ def arrange(song):
                     for n, p in enumerate(mid):   # strummed
                         tracks["chords"].append((t + n * 8, EIGHTH if feel != "four" else 2 * EIGHTH - 60, p, 58))
         # Sleigh bells from the beginning, drums from the second verse.
-        if feel != "lullaby":
+        if feel == "six":
+            for i in range(length // EIGHTH):
+                t, beat = at + i * EIGHTH, i % bar
+                if beat % 3 != 1:
+                    tracks["drums"].append((t, 60, 54, 46 if beat % 3 == 0 else 26))
+                if verse >= 1 and beat % 3 == 0:
+                    tracks["drums"].append((t, 60, 36 if beat == 0 else 42, 70 if beat == 0 else 40))
+        elif feel != "lullaby":
             for i in range(length // EIGHTH):
                 t, beat = at + i * EIGHTH, i % bar
                 if beat % 2 == 0 or feel == "two":
@@ -196,8 +287,8 @@ def midi(song):
     def text(kind, s):
         return (0, 0, bytes([0xFF, kind, len(s)]) + s.encode("ascii"))
 
-    head = [text(3, song[0]), text(2, "Traditional. Arranged for SCIT HD Enhanced, MIT licence"), (0, 0, b"\xff\x51\x03" + (60000000 // bpm).to_bytes(3, "big")),
-            (0, 0, bytes([0xFF, 0x58, 4, num, 2, 24, 8]))]
+    head = [text(3, song[0]), text(2, (CREDITS.get(song[0], "Traditional") + ". Arranged for SCIT HD Enhanced, MIT licence").encode("ascii", "replace").decode()), (0, 0, b"\xff\x51\x03" + (60000000 // bpm).to_bytes(3, "big")),
+            (0, 0, bytes([0xFF, 0x58, 4, 6, 3, 36, 8]) if song[5] == "six" else bytes([0xFF, 0x58, 4, num, 2, 24, 8]))]
     chunks = [chunk(head)]
     mix = dict(lead=(0, 108, 64), second=(1, 74, 44), chords=(2, 84, 84), bass=(3, 96, 64), bells=(4, 64, 90), drums=(9, 80, 70))
     for name, notes in tracks.items():
@@ -213,10 +304,15 @@ def midi(song):
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/carols")
     out.mkdir(parents=True, exist_ok=True)
-    for song in SONGS:
+    by_name = {s[0]: s for s in SONGS}
+    todo = [(s[0], s) for s in SONGS]
+    for file, tune, bpm, leads, feel in HOME:
+        name, key, bar, _, _, _, parts = by_name[tune]
+        todo.append((file, (name, key, bar, bpm, leads, feel, parts)))
+    for file, song in todo:
         data, seconds = midi(song)
-        (out / f"{song[0]}.mid").write_bytes(data)
-        print(f"{song[0]:32} {len(data):6} bytes  {int(seconds) // 60}:{int(seconds) % 60:02}")
+        (out / f"{file}.mid").write_bytes(data)
+        print(f"{file:46} {len(data):6} bytes  {int(seconds) // 60}:{int(seconds) % 60:02}")
 
 
 if __name__ == "__main__":

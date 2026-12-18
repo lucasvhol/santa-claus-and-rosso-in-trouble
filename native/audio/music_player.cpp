@@ -5,7 +5,9 @@
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/random_chapter.hpp"
 #include "hooks/hook_manager.hpp"
+#include "random/hard_version.hpp"
 
 #include <windows.h>
 
@@ -202,6 +204,25 @@ Library& Lib() {
 
 // The tracks for a source in the front end (menus) or in a level. Classic "Menu" tracks play only in menus;
 // when a source has nothing for the context the game's track is used.
+// v52: where the game is, for Carols: the menus, a level by its chapter and number, or the end of one.
+CarolPlace PlaceNow(bool inLevel) {
+    if (g_test) { CarolPlace p = g_test->place ? g_test->place() : CarolPlace{}; p.inLevel = inLevel; return p; }
+    CarolPlace p;
+    p.inLevel = inLevel;
+    int e = 0, l = 0;
+    if (!inLevel || !game::SessionLevel(e, l)) return p;
+    p.level = l;
+    p.chapter = e;
+    if (e == gameplay::random_chapter::kEpisode) {
+        const int id = gameplay::random_chapter::CurrentHard();
+        p.chapter = id % 10;
+        p.home = scit::random::IsHome(id);
+    }
+    uint32_t done = 0;
+    if (auto* w = static_cast<uint8_t*>(game::World())) p.complete = game::InLevel() && game::ReadU32(w + 0x1C4, done) && (done & 0xFF);   // the game's own flag (modes.cpp)
+    return p;
+}
+
 std::vector<Track> TracksFor(int source, bool inLevel) {
     auto& lib = Lib();
     std::vector<Track> out;
@@ -224,6 +245,13 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
         if (inLevel || out.empty()) { addGame(); for (const auto& t : lib.midi) out.push_back(t); }
         break;
     case kCustom: out = lib.custom; break;
+    case kCarols: {   // one piece: it goes round until Santa is somewhere else
+        Track t;
+        t.path = MusicFolder() + L"\\carols\\" + CarolFile(PlaceNow(inLevel));
+        t.menu = !inLevel;
+        if (g_test || GetFileAttributesW(t.path.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back(std::move(t));
+        break;
+    }
     default: break;
     }
     if (out.empty()) addGame();
@@ -231,7 +259,7 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
 }
 
 const char* SourceName(int s) {
-    static const char* n[] = { "game OST", "classic OST", "classic + game OST", "Christmas MIDI", "everything", "custom folder" };
+    static const char* n[] = { "game OST", "classic OST", "classic + game OST", "Christmas MIDI", "everything", "custom folder", "carols" };
     return s >= 0 && s < kSourceCount ? n[s] : "?";
 }
 
@@ -577,7 +605,8 @@ void Tick() {
         ReadPosition();
         if (g_fade == Fade::None && g_getVolume && g_activeSource >= 0) g_getVolume(g_channel, &g_volume);
         // Another soundtrack, or the front end / level changed.
-        const bool moved = source != g_activeSource || inLevel != g_activeLevel;
+        // v52: with Carols also another level, or the end of this one.
+        const bool moved = source != g_activeSource || inLevel != g_activeLevel || (source == kCarols && !TrackFits(source, inLevel));
         if (moved && !TrackFits(source, inLevel)) {
             if (g_fade != Fade::Out) { g_fade = Fade::Out; g_fadeSince = Now(); }
             g_soon = false;
@@ -588,7 +617,7 @@ void Tick() {
             if (t < 1.0 || !ready) return;
             const bool other = source != g_activeSource;
             g_deck.Interrupted(g_activeSource, g_activeLevel, g_current, g_lastMs);   // it is paused here
-            StartPrepared(source, inLevel, other ? "soundtrack changed" : inLevel ? "into a level" : "back in the menus");
+            StartPrepared(source, inLevel, other ? "soundtrack changed" : inLevel != g_activeLevel ? (inLevel ? "into a level" : "back in the menus") : "another place");
             return;
         }
         if (moved) Adopt(source, inLevel);

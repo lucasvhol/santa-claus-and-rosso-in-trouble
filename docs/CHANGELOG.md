@@ -2,6 +2,11 @@
 
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
+- **Carols, a soundtrack by place** (v52): *Sound > Soundtrack > Carols*. One piece for the menus, one for each of the 20 level slots
+  (chapter 1 level 1 and so on, in every set of levels), one for the end of a level. Homeward has its own 20 versions: evening sounds, then
+  music boxes for the night, strings for the storm, toys for the workshop, *Silent Night* on the last walk and *Joy to the World* at the door.
+  - 21 old tunes in the mod's own arrangements, 11 of them new (tools/make_carols.py, with who wrote each). No one's recording or MIDI file.
+  - It is a choice; the game's own music stays the default. *Christmas MIDI* with your own files works as before.
 - **Fixed: the exit of some levels did not end the level** (v51). In Homeward, and in Journeys, the exit stood level with the floor. The game
   ends a level only when the exit is the piece it finds under Santa, and with a floor tile at the same height it could find the tile. Every
   exit now stands 1 m out of the floor, as in the original levels, with nothing on it. The level tests apply the game's own rule to all 60.

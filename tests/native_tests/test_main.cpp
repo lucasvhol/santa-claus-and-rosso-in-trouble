@@ -491,7 +491,7 @@ int TestSkinAndConfigV5() {
         const DWORD ps[] = { 0xFFFF0300, 0x0002FFFE, 0x0000FFFF, 1, 0x02000001, 0x800F0800, 0x90E40000, 0x0000FFFF, 7 };
         CHECK(sa::CodeLength(ps, 9) == 8 && sa::CodeLength(ps, 7) == 0 && sa::CodeLength(ps + 1, 8) == 0);
     }
-    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 5);
+    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 6);
     return 0;
 }
 
@@ -3052,6 +3052,65 @@ static int TestMusic() {
     fake::g_now += 2;   // a level loads
     fake::Run(1);
     CHECK(fake::Heard() && fake::g_released >= 6);
+
+    // v52 Carols: a piece for every place. The right one plays, another level brings another, the end of a level its own,
+    // and the menus theirs; in one place the piece goes round and round.
+    {
+        namespace st = scit::setup;
+        std::set<std::wstring> shipped, used;
+        for (const wchar_t* n : st::kCarols) shipped.insert(std::wstring(n).substr(std::wstring(n).find_last_of(L'\\') + 1));
+        auto name = [](const wchar_t* w) { const std::wstring s = w; return std::string(s.begin(), s.end()); };
+        for (int home = 0; home < 2; ++home)
+            for (int c = 1; c <= 5; ++c)
+                for (int l = 1; l <= 4; ++l) {
+                    const mu::CarolPlace at{ true, false, home != 0, c, l };
+                    CHECK(shipped.count(mu::CarolFile(at)) && used.insert(mu::CarolFile(at)).second);   // each level its own, and in the installer
+                    mu::CarolPlace done = at;
+                    done.complete = true;
+                    CHECK(shipped.count(mu::CarolFile(done)) && (std::wstring(mu::CarolFile(done)) == mu::kCarolTheEnd) == (home && c == 5 && l == 4));
+                }
+        CHECK(used.size() == 40 && shipped.count(mu::kCarolMenu) && shipped.count(mu::kCarolComplete) && !used.count(mu::kCarolMenu) && !used.count(mu::kCarolComplete));
+        CHECK(std::wstring(mu::CarolFile({ true, false, false, 9, 9 })) == mu::kCarolLevels[0] && std::wstring(mu::CarolFile({})) == mu::kCarolMenu);
+        CHECK(std::wstring(mu::CarolFile({ true, false, true, 5, 4 })) == L"Homeward 20 - Silent Night.mid");
+        for (const std::wstring& n : shipped) fake::g_len[std::string(n.begin(), n.end())] = 20;
+
+        static mu::CarolPlace where;
+        h.place = [] { return where; };
+        cfg.music_source = mu::kCarols;
+        fake::g_level = false;
+        fake::g_waits = 0;
+        fake::Run(3);
+        CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 3));
+        fake::g_level = true;
+        where = { true, false, false, 2, 4 };
+        fake::Run(3);
+        CHECK(fake::Hears("Greensleeves.mid", 0, 3));
+        const int before2 = fake::g_plays;
+        fake::Run(50);   // 20 s long: it goes round, nothing else is started
+        CHECK(fake::Hears("Greensleeves.mid", 0, 20) && fake::g_plays == before2);
+        where.complete = true;
+        fake::Run(3);
+        CHECK(fake::Hears(name(mu::kCarolComplete).c_str(), 0, 3));
+        where = { true, false, false, 3, 1 };
+        fake::Run(3);
+        CHECK(fake::Hears("We Three Kings.mid", 0, 3));
+        where = { true, false, true, 5, 4 };
+        fake::Run(3);
+        CHECK(fake::Hears("Homeward 20 - Silent Night.mid", 0, 3));
+        where.complete = true;
+        fake::Run(3);
+        CHECK(fake::Hears(name(mu::kCarolTheEnd).c_str(), 0, 3));
+        fake::g_level = false;
+        fake::Run(3);
+        CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 3) && fake::g_waits == 0);
+        cfg.music_source = mu::kMidi;   // another soundtrack and back
+        fake::Run(3);
+        CHECK(fake::Heard() && fake::Heard()->s->name.rfind("long", 0) == 0);
+        cfg.music_source = mu::kCarols;
+        fake::Run(3);
+        CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 6));
+        h.place = nullptr;
+    }
     cfg = before;
     return 0;
 }

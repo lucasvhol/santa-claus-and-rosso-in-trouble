@@ -50,7 +50,7 @@ Windows blocks the mod and it can't be used.
 
 - **Leaderboards**: *Original* and *Original + new look* send scores as the game does. Once you play with anything that changes
   the gameplay, or in the mod's own chapters, no scores are sent until you start the game again.
-- **Music**: *Mod Options > All settings > Sound* plays the game's music, ten Christmas carols that come with the mod (*Christmas
+- **Music**: *Mod Options > All settings > Sound* plays the game's music, the mod's own Christmas carols, one for every level (*Carols*) or shuffled (*Christmas
   MIDI*), or your own files: *Add my music* in the installer copies them to `scit-music` in the game's folder. Own files in
   `scit-music\midi` replace the carols.
 - **The soundtrack of the 2002 game isn't included.** It belongs to its makers, who still sell the game. If you have it, *Add my
