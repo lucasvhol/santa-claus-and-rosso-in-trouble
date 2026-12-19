@@ -657,7 +657,9 @@ void Draw(IDirect3DDevice9* dev) {
             dev->SetRenderState(D3DRS_DEPTHBIAS, 0);
             dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
         }
-        if (whyNot && g_inWorld != (inWorld ? 1 : 0)) {
+        static int said = 0;
+        if (whyNot && g_inWorld != (inWorld ? 1 : 0) && said < 8) {
+            ++said;
             g_inWorld = inWorld ? 1 : 0;
             char b[240];
             if (inWorld) std::snprintf(b, sizeof b, "the world's things are drawn inside the game's picture: its depth buffer %ux%u, compare %lu, depth %.4f %+.4f / ahead, fog %s",
