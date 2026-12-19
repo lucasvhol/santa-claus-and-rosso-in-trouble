@@ -1,5 +1,6 @@
 // See shooter.hpp.
 #include "shooter/shooter.hpp"
+#include "gameplay/random_chapter.hpp"
 
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
@@ -241,6 +242,8 @@ struct LevelCount { int creatures = 0; uint32_t shots = 0, hits = 0, kills = 0; 
 LevelCount g_lvl;
 Summary g_summary;
 int g_episode = 0, g_levelNo = 0;
+int g_countsAs = 0;   // v75: a chapter of the mod (episode 6) stands for this chapter: its weapons, its creatures' health
+int Chapter() { return g_episode > 5 && g_countsAs ? g_countsAs : g_episode; }
 std::wstring RecordsPath() {
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -480,7 +483,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
     g_lastHitHead = head;
     auto it = g_hp.find(t.elem);
     if (it == g_hp.end()) {
-        it = g_hp.emplace(t.elem, enemy::HealthAt(t.role, g_episode, core::PluginMain::Instance().GetConfig().blizzard_level)).first;
+        it = g_hp.emplace(t.elem, enemy::HealthAt(t.role, Chapter(), core::PluginMain::Instance().GetConfig().blizzard_level)).first;
         if (++g_met[int(t.role)] <= 3) Log("a %s (ball %.2f m, %d health)", enemy::kRoleName[int(t.role)], double(t.radius[0] - 0.12f), it->second);
     }
     it->second -= damage;
@@ -1418,10 +1421,9 @@ bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
 math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
-int g_countsAs = 0;   // v75: a chapter of the mod (episode 6) hands over the weapons of this chapter
 void Begin(int episode, int level, int countsAs) {
     g_countsAs = std::clamp(countsAs, 0, 5);
-    episode = std::clamp(episode, 1, 5);
+    episode = std::clamp(episode, 1, 6);   // v75: 6 is a chapter of the mod, put in place before this is called
     level = std::clamp(level, 1, 4);
     if ((g_on && g_armed) || !game::CallsReady()) return;   // (v68: asked again while no level has come yet: once more)
     g_on = true;
@@ -1538,7 +1540,7 @@ void Frame(double dtIn) {
         game::CountPresents(s.presentsAll, s.presents);
         s.time = g_lvl.time;
         wchar_t key[32], val[64];
-        swprintf_s(key, L"%d-%d-%d", g_episode, g_levelNo, std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3));
+        swprintf_s(key, L"%d-%d-%d", g_episode > 5 ? 100 + gameplay::random_chapter::CurrentHard() : g_episode, g_levelNo, std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3));
         const std::wstring path = RecordsPath();
         s.best = float(GetPrivateProfileIntW(L"best_ms", key, 0, path.c_str())) / 1000.f;
         s.record = s.best <= 0.f || s.time < s.best;

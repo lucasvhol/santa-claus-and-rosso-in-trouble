@@ -31,6 +31,9 @@
 - A chapter of the mod hands over the weapons of the chapter it stands for (before, a chapter of the mod counted as
   the last level: every weapon).
 - A chapter that is not prepared yet still plays as the original; the log says so.
+- (second try) Blizzard's own start still cut the chapter number down to 5, so the chapter put in place was never
+  the one started. Creatures in a chapter of the mod have the health of the chapter it stands for, and its best times
+  are kept apart from the fifth chapter's.
 
 ### v74: Play screen, your own styles, settings in five groups; the rest of the creatures' attacks
 
