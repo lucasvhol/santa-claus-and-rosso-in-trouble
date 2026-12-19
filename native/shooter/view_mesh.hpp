@@ -134,7 +134,7 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
 void BuildLoose(math::Gun g, const M34& at, Drawn& out);
 void BuildBox(math::Ammo kind, const M34& at, Drawn& out);
 // v72: a thing of a fight (shooter.hpp Item::fx), 1 m large before `at` sizes it; `t` s it has been there.
-constexpr int kFxKinds = 16;   // v77
+constexpr int kFxKinds = 17;   // v78: 17 the glint of a weak spot
 void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn = 0.f);   // turn: degrees about the upright, for those that lie along something
 void BuildGlow(const float centre[3], float radius, uint32_t colour, Drawn& out);
 void BuildBeam(const float foot[3], const float up[3], float height, float width, uint32_t colour, Drawn& out);   // v63

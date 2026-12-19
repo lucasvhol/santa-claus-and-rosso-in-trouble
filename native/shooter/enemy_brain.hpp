@@ -130,6 +130,48 @@ inline void RoleRules(Role role, gameplay::brain::Rules& r) {
 }
 // v63: a hedgehog rolled up is all spines: a shot does this much of its damage (at least 1) until it has uncurled.
 inline int Rolled(int damage) { return std::max(1, damage * 3 / 10); }
+// v78: what a hit really takes, by what made it and what it met. Every weapon has creatures it is the answer to:
+//  - the icicle goes through packed snow and spines (neither rule below holds for it) and takes a brute a quarter harder;
+//  - a burst (bauble, star) and the shotgun inside 6 m break a snowman: half as much again, and no snow rule;
+//  - a burst and the knife's stab get at a hedgehog that is rolled up.
+// And two openings anyone can use: a hedgehog that has just uncurled (half as much again), and the back of a brute that
+// has just run past him (double). `weak` says that one of these counted: he is told.
+struct HitBy { math::Gun gun = math::Gun::Pistol; bool blast = false, stab = false; };
+struct HitOn { Role role = Role::Rusher; bool head = false, walks = false, rolled = false, opening = false, back = false; float dist = 0.f; };
+constexpr float kSnowFar = 10.f, kShotgunNear = 6.f, kOpenFor = 2.f, kUncurlFor = 1.6f;
+inline int Dealt(int damage, const HitBy& by, const HitOn& on, bool* weak = nullptr) {
+    bool w = false;
+    float d = float(damage);
+    const bool icicle = by.gun == math::Gun::Icicle && !by.blast;
+    if (on.head && !by.blast && !by.stab) d *= math::FeelOf(by.gun).head;
+    switch (on.role) {
+    case Role::Thrower: {
+        const bool breaks = by.blast || (by.gun == math::Gun::Shotgun && on.dist <= kShotgunNear);
+        if (breaks) { d *= 1.5f; w = true; }
+        else if (!icicle && !on.head) d *= on.walks ? 2.f / 3.f : on.dist > kSnowFar ? 0.5f : 1.f;
+        break;
+    }
+    case Role::Roller:
+        if (on.rolled) { if (by.blast || by.stab) w = true; else if (!icicle) d *= 0.3f; }
+        else if (on.opening) { d *= 1.5f; w = true; }
+        break;
+    case Role::Brute:
+        if (icicle) { d *= 1.25f; w = true; }
+        if (on.opening && on.back && !by.blast) { d *= 2.f; w = true; }
+        break;
+    default: break;
+    }
+    if (weak) *weak = w;
+    return std::max(1, int(d + 0.5f));
+}
+// Shots a weapon needs for one of `role` at `dist` m (in the body, standing; a snowman that stands), and how long
+// that takes: the first shot at once, then its pace. The star and the bauble count as their burst's middle.
+inline int ShotsFor(math::Gun g, Role role, int health, float dist) {
+    const math::GunDef& def = math::Def(g);
+    const int one = Dealt(def.flies ? def.damage : math::AtRange(def, dist), { g, def.flies, false }, { role, false, false, false, false, false, dist }) * def.pellets;
+    return (health + one - 1) / one;
+}
+inline float TimeFor(math::Gun g, Role role, int health, float dist) { return float(ShotsFor(g, role, health, dist) - 1) * math::Def(g).interval; }
 // v63: the ravens. One flies its own path until he is near; then, one at a time, it stoops at his head, goes through and
 // climbs back to where it left its path. The place it makes for follows him for the first part of the way and then
 // stands, so a step aside is enough if it is taken late.

@@ -24,6 +24,25 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v78: Blizzard: shots go where the crosshair is, the Icicle Rifle has its own job, weaknesses and weak spots
+
+- **Fixed: the first shot flew above the crosshair.** A shot's own kick was added to the aim before the shot was traced, so every
+  first shot went high: 0.6 degrees with the pistol, 1.7 with the Icicle Rifle (60 cm at 20 m, over the head of anything small while
+  tall creatures were still hit). A shot now goes exactly where the view was when the trigger was pulled; the kick only moves the next.
+- **Icicle Rifle**: behind the scope a walk cost up to 5 degrees of aim, now 1.2; without the scope 1.5 degrees (it was 4); the scope
+  is steady a third of a second after it comes up and is back half a second after a shot (0.95 before). It hits harder the further it
+  flies (350 near, 450 from 30 m on), three times in the head, goes through packed snow and a hedgehog's spines, and takes a brute a
+  quarter harder. Fifteen icicles carried (ten before), three in a box; an icicle through two or more creatures comes back.
+- **Candy Cane Rifle**: whole to 20 m and half at the end of its range (it was 26 m and 70 %): the far distance is the icicle's.
+- **Weaknesses**: a burst (Bauble Launcher, Star Cannon) and the shotgun inside 6 m do half as much again to a snowman and ignore the
+  snow rule; a burst and the knife's stab get at a hedgehog that is rolled up. Such a hit shows and sounds like a head shot, with a word.
+- **Openings**: a hedgehog that has just uncurled takes half as much again for a moment; a brute that has charged past takes double
+  in the back for two seconds.
+- **Weak spots glint through the scope**: heads, an uncurled hedgehog, the back of a brute that ran past. Only behind the scope.
+- The log names shots, shots that met a creature and creatures down for every weapon when the mode is left.
+- Developer: `SCIT_TABLE=1 scit_native_tests --rest` prints shots and seconds for every weapon against every creature at 5, 15, 30
+  and 60 m.
+
 ### v77: a Remix level that could not be begun; Blizzard: soft hit sounds, new looks for warps and attacks, creatures stay down, extra creatures
 
 - **Remix chapter 1, level 3** is the original level played backwards. Its round wooden platforms that travel once

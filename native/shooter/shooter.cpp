@@ -206,6 +206,16 @@ std::unordered_map<uint8_t*, int> g_hp;
 Tracer g_tracers[16];
 int g_tracerAt = 0;
 uint32_t g_shots = 0, g_hits = 0, g_kills = 0;
+// v78: the same per weapon (shots, shots that met a creature, creatures down), for the log: which weapon misses.
+uint32_t g_gunShots[int(math::Gun::Count)] = {}, g_gunMet[int(math::Gun::Count)] = {}, g_gunKills[int(math::Gun::Count)] = {};
+// v78: what the shot being fired added to the view. The shot itself goes where the view was before it: its own kick
+// was already in the aim (the icicle flew 1.7 degrees over what the scope was on, 60 cm at 20 m).
+float g_shotPunchUp = 0.f, g_shotPunchSide = 0.f;
+// v78: openings. A hedgehog that has just uncurled, a brute that has just run past: for a moment a hit counts more.
+struct Opening { V3 last; V2 dir; bool busy = false; double until = 0.0; bool here = true; };
+std::unordered_map<uint8_t*, Opening> g_openings;
+double g_weakNoteAt = -10.0;
+std::vector<V3> g_glints;                        // v78: weak spots, shown through the scope only
 // The weapon's motion.
 float g_bob = 0.f, g_bobAmount = 0.f, g_swayX = 0.f, g_swayY = 0.f, g_time = 0.f, g_raise = 0.f;
 float g_turnX = 0.f, g_turnY = 0.f;              // degrees turned since the last picture
@@ -367,6 +377,8 @@ void Leave(const char* why) {
     MouseScale(nullptr, false);
     core::PluginMain::Instance().SetShooterMode(false);
     Log("left (%s): %u shots, %u hits, %u creatures down, %u flinches, %u blast jumps", why, g_shots, g_hits, g_kills, g_flinches, g_blastJumps);
+    for (int g = 0; g < int(math::Gun::Count); ++g)   // v78: which weapon misses, which one kills
+        if (g_gunShots[g]) Log("  %s: %u shots, %u met a creature, %u down", math::Def(math::Gun(g)).name, g_gunShots[g], g_gunMet[g], g_gunKills[g]);
 }
 
 void AddTracer(V3 from, V3 to) {
@@ -473,20 +485,29 @@ void EndDives() {
 }
 
 // A creature takes `damage` at `at`. True: that was its last.
-bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
-    if (head) { damage = int(float(damage) * math::FeelOf(g_gun).head + 0.5f); ++g_heads; }
+bool Damage(Target& t, int damage, V3 at, float dist, bool head = false, enemy::HitBy by = {}) {
+    if (head) ++g_heads;
     if (t.elem == g_openElem && Now() < g_openUntil) { damage *= 2; g_openElem = nullptr; }   // v72
     // v68: a snowman is packed snow. One that stands shrugs off half of what comes from beyond 10 m (go in, or aim
     // for its head); one that walks shrugs off a third while it walks, and nothing while it stands to throw.
-    if (t.role == enemy::Role::Thrower && !head) {
+    // v63: a hedgehog rolling at him is all spines.
+    // v78: and what each weapon is the answer to, and the openings (enemy::Dealt has all of it, and is tested).
+    enemy::HitOn on{ t.role, head, false, false, false, false, dist };
+    if (t.role == enemy::Role::Thrower) {
         float sp = 0.f;
         game::ReadF(t.elem + game::kElemSpeed, sp);
-        const bool walks = sp > 0.05f;                  // (a walker that has stopped reads as standing: near it, all of it counts)
-        if (walks) damage = std::max(1, damage * 2 / 3);
-        else if (dist > 10.f) damage = std::max(1, damage / 2);
+        on.walks = sp > 0.05f;                          // (a walker that has stopped reads as standing: near it, all of it counts)
     }
-    // v63: a hedgehog rolling at him is all spines.
-    if (t.role == enemy::Role::Roller && (gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem))) damage = enemy::Rolled(damage);
+    if (t.role == enemy::Role::Roller) on.rolled = gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem);
+    if (const auto o = g_openings.find(t.elem); o != g_openings.end() && Now() < o->second.until) {
+        on.opening = true;
+        const V3 eye = Eye();
+        on.back = o->second.dir.x * (t.ball[0].x - eye.x) + o->second.dir.z * (t.ball[0].z - eye.z) > 0.f;   // he is behind it
+    }
+    bool weak = false;
+    damage = enemy::Dealt(damage, by, on, &weak);
+    if (weak && Now() - g_weakNoteAt > 1.2) { g_weakNoteAt = Now(); Note(false, on.opening && t.role == enemy::Role::Brute && on.back ? "In the back" : "Weak to it"); }
+    head = head || weak;                                // it sounds and shows as a hit that counted
     g_lastHitHead = head;
     auto it = g_hp.find(t.elem);
     if (it == g_hp.end()) {
@@ -521,6 +542,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
         gameplay::creature_ai::Hold(t.elem);
         g_fall.push_back(f);
         ++g_kills;
+        ++g_gunKills[std::clamp(int(by.blast ? by.gun : g_gun), 0, int(math::Gun::Count) - 1)];
         if (core::PluginMain::Instance().GetConfig().blizzard_level < 3) g_health = std::max(g_health, std::min(math::kHealth, g_health + math::kHealthPerKill));   // v69 Nightmare: only a parry gives any back
         Burst(at, 4);
         audio::music::ArmPitch(0.8f);
@@ -789,6 +811,7 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
     }
     bool any = false;
     float last = wall;
+    int through = 0;
     for (int pass = 0; pass < (def.through ? 8 : 1); ++pass) {
         Target* best = nullptr;
         float bestAt = wall;
@@ -810,8 +833,14 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
         const bool head = def.range > 5.f && (two ? bestBall == 1 : where.y > best->ball[0].y + 0.45f * best->radius[0]);
         // v66: hit from far off, it and those around it know where he is and come, however far that is.
         if (bestAt > kRouseFrom) gameplay::creature_ai::Rouse(best->elem, 14.f, 12.f);
-        Damage(*best, math::AtRange(def, bestAt), where, bestAt, head);
+        Damage(*best, math::AtRange(def, bestAt), where, bestAt, head, { g_gun, false, g_gun == math::Gun::Sack && g_stab });
         best->elem = nullptr;   // one line hits a creature once
+        ++through;
+    }
+    // v78: an icicle through two or more of them comes back: lining them up is what it is for.
+    if (through >= 2 && g_gun == math::Gun::Icicle) {
+        math::AddAmmo(g_kit, math::Ammo::Icicles, 1);
+        Note(false, "Lined up  +1");
     }
     if (!def.through && any) wall = last;
     if (!any && wall < def.range) {
@@ -830,7 +859,7 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
     for (Target& t : targets) {
         if (!t.elem) continue;
         const float d = std::max(0.f, math::Len(math::Sub(t.ball[0], at)) - (t.radius[0] - 0.12f));
-        if (const int dmg = enemy::BlastDamage(def.damage, d, def.blast)) Damage(t, dmg, t.ball[0], d);
+        if (const int dmg = enemy::BlastDamage(def.damage, d, def.blast)) Damage(t, dmg, t.ball[0], d, false, { def.through ? math::Gun::Star : math::Gun::Bauble, true, false });
     }
     React(1.f, 0.8f, 2.5f);   // whatever lives through a burst is thrown
     game::Vec3 feet{};
@@ -1157,10 +1186,52 @@ void StepActs(const std::vector<Target>& targets, float dt) {
     for (size_t i = 0; i < g_acts.size();) if (!g_acts[i].here) { g_acts[i] = g_acts.back(); g_acts.pop_back(); } else ++i;
 }
 
+// v78: who is open. While a hedgehog rolls or a brute charges, the way it goes is kept; when it stops, it is open for
+// a moment: the hedgehog anywhere (it has uncurled), the brute in its back (it has run past and must turn).
+void StepOpenings(const std::vector<Target>& targets) {
+    for (auto& o : g_openings) o.second.here = false;
+    for (const Target& t : targets) {
+        if (t.role != enemy::Role::Roller && t.role != enemy::Role::Brute) continue;
+        const bool busy = gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem);
+        auto it = g_openings.find(t.elem);
+        if (it == g_openings.end()) {
+            if (!busy || g_openings.size() >= 64) continue;
+            it = g_openings.emplace(t.elem, Opening{ t.ball[0], {}, false, 0.0, true }).first;
+        }
+        Opening& o = it->second;
+        o.here = true;
+        if (busy) {
+            const V2 d{ t.ball[0].x - o.last.x, t.ball[0].z - o.last.z };
+            const float l = math::Len(d);
+            if (l > 0.02f) { o.dir = { d.x / l, d.z / l }; o.last = t.ball[0]; }
+        } else if (o.busy) o.until = Now() + double(t.role == enemy::Role::Brute ? enemy::kOpenFor : enemy::kUncurlFor);
+        o.busy = busy;
+    }
+    // Through the scope the weak spots glint: a head, a hedgehog just uncurled, the back of a brute that ran past.
+    g_glints.clear();
+    if (ZoomNow() > 0) {
+        const V3 eye = Eye();
+        for (const Target& t : targets) {
+            if (g_glints.size() >= 24) break;
+            const auto o = g_openings.find(t.elem);
+            const bool open = o != g_openings.end() && !o->second.busy && Now() < o->second.until;
+            const bool two = t.radius[1] > 0.f && t.ball[1].y > t.ball[0].y + 0.1f;
+            if (t.role == enemy::Role::Roller) { if (open) g_glints.push_back(t.ball[0]); continue; }
+            if (t.role == enemy::Role::Flyer) continue;
+            if (two) g_glints.push_back(t.ball[1]);
+            else g_glints.push_back({ t.ball[0].x, t.ball[0].y + 0.72f * (t.radius[0] - 0.12f), t.ball[0].z });
+            if (t.role == enemy::Role::Brute && open && o->second.dir.x * (t.ball[0].x - eye.x) + o->second.dir.z * (t.ball[0].z - eye.z) > 0.f)
+                g_glints.push_back({ t.ball[0].x - o->second.dir.x * t.radius[0] * 0.8f, t.ball[0].y, t.ball[0].z - o->second.dir.z * t.radius[0] * 0.8f });
+        }
+    }
+    for (auto it = g_openings.begin(); it != g_openings.end();) it = !it->second.here || (!it->second.busy && Now() > it->second.until) ? g_openings.erase(it) : std::next(it);
+}
+
 void StepThrown(void* controller, float dt) {
     DeathAskFrame();
     std::vector<Target> targets;
     Targets(targets);
+    StepOpenings(targets);
     g_ctl = controller;
     StepPosts(controller, targets, dt);
     for (size_t i = 0; i < g_later.size();) {
@@ -1360,7 +1431,7 @@ void StepFlying(void* controller, float dt) {
             if (d < 0.f || d > std::min(len, stop)) continue;
             if (def.through) {   // the star goes on through it
                 s.done.push_back(t.elem);
-                if (Damage(t, def.damage, t.ball[0], d)) t.elem = nullptr;
+                if (Damage(t, def.damage, t.ball[0], d, false, { s.gun, true, false })) t.elem = nullptr;
             } else { stop = d; burst = true; }
         }
         s.age += dt;
@@ -1383,7 +1454,11 @@ void FireQueued(void* controller) {
     std::vector<Target> targets;
     Targets(targets);
     const V3 eye = Eye();
-    const math::View aim = Aim();   // v62: where the shots have left it pointing
+    math::View aim = Aim();   // v62: where the shots have left it pointing
+    aim.pitch = std::clamp(aim.pitch - g_shotPunchUp, -math::kPitchLimit, math::kPitchLimit);   // v78: ... before this one
+    aim.yaw = math::WrapDeg(aim.yaw - g_shotPunchSide);
+    g_shotPunchUp = g_shotPunchSide = 0.f;
+    ++g_gunShots[std::clamp(int(g_gun), 0, int(math::Gun::Count) - 1)];
     float mz[3];
     vm::Muzzle(g_gun, WeaponAnim(), WeaponLook(), mz);
     const V3 muzzle = math::Add(eye, math::Add(math::Mul(math::Right(aim), mz[0]), math::Add(math::Mul(math::Up(aim), mz[1]), math::Mul(math::Ahead(aim), mz[2]))));
@@ -1408,6 +1483,7 @@ void FireQueued(void* controller) {
         any = FireLine(controller, def, eye, math::Line(aim, g_shotSpread, g_rng), left, muzzle) || any;
     }
     ++g_shots;
+    if (any) ++g_gunMet[std::clamp(int(g_gun), 0, int(math::Gun::Count) - 1)];
     // v61: the sack and the icicle always hit hard; the shotgun when half its load or more went into one of them.
     if (melee) React(1.f, 0.6f, 1.6f);
     else if (g_gun == math::Gun::Icicle) React(1.f, 0.7f, 1.2f);
@@ -1614,6 +1690,8 @@ void Begin(int episode, int level, int countsAs) {
     g_noteAt = g_barAt = -10.0;
     g_level = nullptr;
     g_shots = g_hits = g_kills = g_flinches = g_blastJumps = 0;
+    for (int g = 0; g < int(math::Gun::Count); ++g) g_gunShots[g] = g_gunMet[g] = g_gunKills[g] = 0;
+    g_openings.clear();
     std::memset(g_met, 0, sizeof g_met);
     core::score_guard::Note(true);   // nothing made here goes to the public leaderboards
     const bool lookAt = !std::memcmp(game::Rva<uint8_t>(kRvaLookAt), kLookAtSig, sizeof kLookAtSig);
@@ -2063,8 +2141,11 @@ void Input(uint32_t* out) {
                 const int spray = math::SprayAfter(g_spray, float(now - g_shotAt));
                 g_shotSpread = math::Spread(g_gun, MoveShare(), !g_grounded, spray, scoped);
                 const math::Punch punch = math::Recoil(g_gun, spray);
+                const float upWas = g_punchUp, sideWas = g_punchSide;
                 g_punchUp = std::min(math::kPunchMost, g_punchUp + punch.up);
                 g_punchSide = std::clamp(g_punchSide + punch.side, -math::kPunchMost * 0.5f, math::kPunchMost * 0.5f);
+                g_shotPunchUp = g_punchUp - upWas;      // v78: the shot goes where the view was (FireQueued)
+                g_shotPunchSide = g_punchSide - sideWas;
                 g_spray = spray + 1;
                 g_nextShot = now + def.interval;
                 g_shotAt = now;
@@ -2072,7 +2153,7 @@ void Input(uint32_t* out) {
                 g_inspectAt = -1.0;
                 if (g_gun == math::Gun::Sack) { g_stab = false; g_meleeDue = now + 0.14; }   // v64: the slash arrives when it is across
                 else ++g_shotsQueued;
-                if (scoped) g_scopeDownUntil = now + 0.95;   // the bolt is worked: the scope comes down for it
+                if (scoped) g_scopeDownUntil = now + double(math::kScopeBack);   // the bolt is worked: the scope comes down for it
                 if (!math::CanFire(g_kit, g_gun)) {
                     if (math::CanReload(g_kit, g_gun)) { if (!scoped) StartReload(); }   // empty: changed by itself
                     else if (!math::Ready(g_kit, g_gun)) Select(math::BestGun(g_kit));   // that was the last one
@@ -2486,6 +2567,9 @@ int Items(Item* out, int most) {
             }
         }
     }
+    // v78: the weak spots, through the scope: a small gold glint that grows a little with the distance.
+    if (ZoomNow() > 0)
+        for (const V3& g : g_glints) fx(g, 17, std::clamp(0.07f + 0.004f * math::Len(math::Sub(g, g_camEye)), 0.07f, 0.3f), g_time);
     // v77: over those about to act. Blue: what they do can be met with the parry. Red: get out of its way.
     for (const Tell& m : g_tells) fx(m.at, 14, 0.36f, g_time);
     if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, m.red ? 0.36f : 0.34f, g_time);

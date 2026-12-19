@@ -2343,8 +2343,16 @@ int TestCreatures() {
         CHECK(sm::AtRange(pistol, 5.f) == pistol.damage && sm::AtRange(pistol, 14.f) == pistol.damage);
         CHECK(sm::AtRange(pistol, 60.f) == pistol.damage * 3 / 5 && sm::AtRange(pistol, 37.f) < pistol.damage && sm::AtRange(pistol, 37.f) > pistol.damage / 2);
         CHECK(sm::AtRange(smg, 9.f) == smg.damage && sm::AtRange(smg, 24.f) == 8 && sm::AtRange(shot, 14.f) == 8);
-        CHECK(sm::AtRange(ice, 149.f) == ice.damage);   // the icicle keeps all of it: that is its job
-        for (int g = 0; g < int(sm::Gun::Count); ++g) for (float d = 0.f; d < 160.f; d += 3.f) CHECK(sm::AtRange(sm::Def(sm::Gun(g)), d) >= 1 && sm::AtRange(sm::Def(sm::Gun(g)), d) <= sm::Def(sm::Gun(g)).damage);
+        // v78: the icicle gains on its way (350 near, 450 from 30 m on): the far distance is its own; the candy cane
+        // rifle is whole to 20 m and half at the end of its range.
+        const sm::GunDef& rifle = sm::Def(sm::Gun::Rifle);
+        CHECK(sm::AtRange(ice, 5.f) == ice.damage && sm::AtRange(ice, 30.f) == 450 && sm::AtRange(ice, 149.f) == 450 && sm::AtRange(ice, 19.f) > ice.damage && sm::AtRange(ice, 19.f) < 450);
+        CHECK(sm::AtRange(rifle, 20.f) == rifle.damage && sm::AtRange(rifle, 70.f) == rifle.damage / 2 && sm::AtRange(rifle, 45.f) <= rifle.damage * 3 / 4);
+        for (int g = 0; g < int(sm::Gun::Count); ++g) for (float d = 0.f; d < 160.f; d += 3.f) {
+            const sm::GunDef& gd = sm::Def(sm::Gun(g));
+            CHECK(sm::AtRange(gd, d) >= 1 && sm::AtRange(gd, d) <= (sm::Gun(g) == sm::Gun::Icicle ? 450 : gd.damage));
+            if (d >= 3.f) CHECK(sm::Gun(g) == sm::Gun::Icicle ? sm::AtRange(gd, d) >= sm::AtRange(gd, d - 3.f) : sm::AtRange(gd, d) <= sm::AtRange(gd, d - 3.f));
+        }
         scit::core::ModConfig c;
         c.blizzard_cross_style = 3; c.blizzard_cross_dynamic = false; c.blizzard_cross_size = 12.f; c.blizzard_cross_thick = 2.5f; c.blizzard_cross_gap = 0.f;
         c.blizzard_cross_outline = false; c.blizzard_cross_colour = 4; c.blizzard_cross_alpha = 60.f;
@@ -3819,6 +3827,66 @@ static int TestShooter() {
                 if (c > 1) CHECK(en::HealthAt(en::Role::Rusher, c, l) > en::HealthAt(en::Role::Rusher, c - 1, l));
                 if (l > 0) CHECK(en::HealthAt(en::Role::Rusher, c, l) > en::HealthAt(en::Role::Rusher, c, l - 1));
             }
+        {   // v78: what each weapon is the answer to, the openings, and the icicle's own distance
+            const en::HitOn distant{ en::Role::Thrower, false, false, false, false, false, 20.f }, walking{ en::Role::Thrower, false, true, false, false, false, 5.f };
+            bool weak = false;
+            const en::HitBy byRifle{ sm::Gun::Rifle }, byIcicle{ sm::Gun::Icicle }, byBurst{ sm::Gun::Bauble, true }, byShotgun{ sm::Gun::Shotgun }, byStab{ sm::Gun::Sack, false, true };
+            const en::HitBy byPistol{ sm::Gun::Pistol }, byStar{ sm::Gun::Star, true };
+            const en::HitOn bruteHead{ en::Role::Brute, true, false, false, false, false, 30.f };
+            CHECK(en::Dealt(100, byRifle, distant) == 50 && en::Dealt(100, byRifle, walking) == 67);          // packed snow, as before
+            CHECK(en::Dealt(100, byIcicle, distant, &weak) == 100 && !weak && en::Dealt(100, byIcicle, walking) == 100);   // the icicle goes through it
+            CHECK(en::Dealt(100, byBurst, walking, &weak) == 150 && weak);                                    // a burst breaks a snowman
+            en::HitOn close = distant; close.dist = 5.f;
+            CHECK(en::Dealt(20, byShotgun, close, &weak) == 30 && weak && en::Dealt(20, byShotgun, distant, &weak) == 10 && !weak);
+            en::HitOn head = distant; head.head = true;
+            CHECK(en::Dealt(100, byRifle, head) == 200 && en::Dealt(100, byIcicle, head) == 300 && en::Dealt(100, byStab, head) == 100);
+            en::HitOn rolled{ en::Role::Roller, false, false, true, false, false, 8.f }, uncurled{ en::Role::Roller, false, false, false, true, false, 8.f };
+            CHECK(en::Dealt(40, byPistol, rolled, &weak) == 12 && !weak && en::Dealt(350, byIcicle, rolled) == 350);
+            CHECK(en::Dealt(100, byStar, rolled, &weak) == 100 && weak && en::Dealt(175, byStab, rolled, &weak) == 175 && weak);
+            CHECK(en::Dealt(40, byPistol, uncurled, &weak) == 60 && weak);
+            en::HitOn brute{ en::Role::Brute, false, false, false, false, false, 12.f }, back{ en::Role::Brute, false, false, false, true, true, 12.f }, front{ en::Role::Brute, false, false, false, true, false, 12.f };
+            CHECK(en::Dealt(100, byRifle, brute, &weak) == 100 && !weak && en::Dealt(100, byIcicle, brute, &weak) == 125 && weak);
+            CHECK(en::Dealt(100, byRifle, back, &weak) == 200 && weak && en::Dealt(100, byRifle, front, &weak) == 100 && !weak);
+            CHECK(en::Dealt(1, byPistol, rolled) == 1);
+            // The icicle: one shot for everything but a brute at every distance, chapter and difficulty, snow and spines
+            // or not; a brute's head is one shot from 30 m everywhere, and two in the body are enough on Normal.
+            for (int c = 1; c <= 5; ++c)
+                for (int l = 0; l <= 3; ++l) {
+                    for (en::Role r : { en::Role::Rusher, en::Role::Thrower, en::Role::Leaper, en::Role::Roller, en::Role::Flyer })
+                        for (float d : { 3.f, 15.f, 40.f }) CHECK(en::ShotsFor(sm::Gun::Icicle, r, en::HealthAt(r, c, l), d) == 1);
+                    CHECK(en::Dealt(sm::AtRange(sm::Def(sm::Gun::Icicle), 30.f), byIcicle, bruteHead) >= en::HealthAt(en::Role::Brute, c, l));
+                    if (l <= 1) CHECK(en::ShotsFor(sm::Gun::Icicle, en::Role::Brute, en::HealthAt(en::Role::Brute, c, l), 10.f) <= 2);
+                }
+            // Beyond 40 m the icicle is quicker than the candy cane rifle at anything; inside 15 m the rifle is quicker at a troll.
+            const int troll = en::HealthAt(en::Role::Rusher, 3, 1);
+            CHECK(en::TimeFor(sm::Gun::Icicle, en::Role::Rusher, troll, 45.f) < en::TimeFor(sm::Gun::Rifle, en::Role::Rusher, troll, 45.f));
+            CHECK(en::ShotsFor(sm::Gun::Rifle, en::Role::Rusher, troll, 60.f) > en::ShotsFor(sm::Gun::Rifle, en::Role::Rusher, troll, 10.f));
+            // More icicles to work with: fifteen carried, three in a box.
+            CHECK(sm::kAmmoMost[int(sm::Ammo::Icicles)] == 15 && sm::kAmmoDrop[int(sm::Ammo::Icicles)] == 3 && sm::kScopeBack <= 0.5f);
+            if (std::getenv("SCIT_TABLE")) {   // the table to read: shots (seconds) per weapon and creature, body shots
+                static constexpr en::Role kRoles[6] = { en::Role::Flyer, en::Role::Leaper, en::Role::Thrower, en::Role::Roller, en::Role::Rusher, en::Role::Brute };
+                static constexpr const char* kNames[6] = { "raven", "little yeti", "snowman", "hedgehog", "troll", "brute" };
+                for (int c : { 1, 3, 5 })
+                    for (int l : { 1, 2 }) {
+                        std::printf("\nChapter %d, %s: shots (seconds) with body shots\n%-18s", c, l == 1 ? "Normal" : "Hard", "");
+                        for (float d : { 5.f, 15.f, 30.f, 60.f }) std::printf("| %-58.0f m", double(d));
+                        std::printf("\n%-18s", "");
+                        for (int k = 0; k < 4; ++k) for (const char* n : kNames) std::printf("%-11.10s", n);
+                        std::printf("\n");
+                        for (int g = 1; g < int(sm::Gun::Count); ++g) {
+                            std::printf("%-18s", sm::Def(sm::Gun(g)).name);
+                            for (float d : { 5.f, 15.f, 30.f, 60.f })
+                                for (en::Role r : kRoles) {
+                                    if (d > sm::Def(sm::Gun(g)).range) { std::printf("%-11s", "-"); continue; }
+                                    char cell[32];
+                                    std::snprintf(cell, sizeof cell, "%d (%.1f)", en::ShotsFor(sm::Gun(g), r, en::HealthAt(r, c, l), d), double(en::TimeFor(sm::Gun(g), r, en::HealthAt(r, c, l), d)));
+                                    std::printf("%-11s", cell);
+                                }
+                            std::printf("\n");
+                        }
+                    }
+            }
+        }
         // Each has its job: the pistol is the most exact of the quick ones and the slowest of them, the SMG and the shotgun
         // reach no further than a room, the rifle reaches far and costs more a shot.
         CHECK(sm::Def(sm::Gun::Pistol).spread < sm::Def(sm::Gun::Rifle).spread && sm::Def(sm::Gun::Rifle).spread < sm::Def(sm::Gun::Smg).spread);
@@ -3969,7 +4037,8 @@ static int TestShooter() {
         CHECK(sm::Spread(sm::Gun::Rifle, 1.f, false, 0, false) > sm::Spread(sm::Gun::Smg, 1.f, false, 0, false));
         // The icicle rifle: exact only behind its scope and standing.
         CHECK(sm::Spread(sm::Gun::Icicle, 0.f, false, 0, true) == 0.f && sm::Spread(sm::Gun::Icicle, 0.f, false, 0, false) >= sm::kHipSpread);
-        CHECK(sm::Spread(sm::Gun::Icicle, 1.f, false, 0, true) > 3.f);
+        // v78: behind the scope a walk costs little (it was up to 5 degrees: every shot on the move missed).
+        CHECK(sm::Spread(sm::Gun::Icicle, 1.f, false, 0, true) > 0.5f && sm::Spread(sm::Gun::Icicle, 1.f, false, 0, true) < 1.5f && sm::kHipSpread <= 2.f);
         // A spray is the same spray for a moment after the last shot, then it is forgotten shot by shot.
         CHECK(sm::SprayAfter(8, 0.1f) == 8 && sm::SprayAfter(8, sm::kSprayHold + 0.01f) == 7 && sm::SprayAfter(8, 2.f) == 0 && sm::SprayAfter(0, 0.f) == 0);
         // The pattern: the same every time, little and straight at first, then it climbs and goes to both sides.
@@ -3987,7 +4056,8 @@ static int TestShooter() {
         CHECK(std::fabs(sm::ZoomFov(140.f, 0) - 140.f) < 1e-3f && sm::ZoomFov(140.f, 1) < 70.f && sm::ZoomFov(140.f, 2) < sm::ZoomFov(140.f, 1) && sm::ZoomFov(140.f, 2) > 8.f);
         // It wanders most when it has just come up, and on the move; standing a second later it is nearly still.
         const auto reach = [](float since, float move) { float m = 0.f; for (float t = 0.f; t < 12.f; t += 0.05f) m = std::max(m, sm::Len(sm::Sway(since, move, t))); return m; };
-        CHECK(reach(0.f, 0.f) > 1.f && reach(1.5f, 0.f) < 0.25f && reach(1.5f, 1.f) > 1.2f);
+        CHECK(reach(0.f, 0.f) > 1.f && reach(1.5f, 0.f) < 0.25f && reach(1.5f, 1.f) > 0.4f);
+        CHECK(reach(0.35f, 0.f) < 0.2f && reach(1.5f, 1.f) < 1.f);   // v78: steady a third of a second after it is up; a walk costs little
         // Head shots: double for the aimed weapons, so the rifle needs half the shots.
         CHECK(sm::FeelOf(sm::Gun::Rifle).head == 2.f && sm::FeelOf(sm::Gun::Sack).head == 1.f && sm::FeelOf(sm::Gun::Star).head == 1.f);
         // What a creature leaves: about every second one a box, a brute always and double; of what he is shortest of, never

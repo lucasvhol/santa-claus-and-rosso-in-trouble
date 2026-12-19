@@ -1723,6 +1723,15 @@ const Model& FxModel(int kind) {
         // v77: 15 the shadow of what falls (it grows as it comes down); 16 the red rim of a place to get out of.
         case 15: lac.Bar(0.f, 0.f, 0.f, 0.02f, 1.f, 1.f, 0xFF27303E, 24); lac.Ring(0.f, 0.f, 0.02f, 1.f, 0.03f, 0xFFD42A18, 24, 4); break;
         case 16: lac.Ring(0.f, 0.f, 0.f, 1.f, 0.045f, 0xFFD42A18, 32, 5); glow.Ring(0.f, 0.f, 0.f, 1.f, 0.10f, 0xFF5A140A, 32, 5); break;
+        // v78: the glint of a weak spot, seen through the scope: a four-pointed gold star with a light of its own.
+        case 17:
+            for (int ax = 0; ax < 3; ++ax) {   // a long point up and down, shorter ones to the sides
+                Maker arm{ met.part, ax == 0 ? M34{} : ax == 1 ? RotY(90.f) : RotX(90.f) };
+                const float l = ax == 0 ? 1.f : 0.6f;
+                arm.Bar(0.f, 0.f, -l, 0.f, 0.02f, 0.2f, kGold, 4); arm.Bar(0.f, 0.f, 0.f, l, 0.2f, 0.02f, kGold, 4);
+            }
+            glow.Ball(0.f, 0.f, 0.f, 0.9f, 0.9f, 0.9f, 0xFF6A5010, 8, 6);
+            break;
         default: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFE8C860, 12, 8); glow.Ball(0.f, 0.f, 0.f, 1.6f, 1.6f, 1.6f, 0xFF5A4410, 10, 8); break;
         }
         Shade(mo);
@@ -1744,6 +1753,7 @@ void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn) {
     case 12: m = Mul(at, Mul(RotY(t * 420.f), RotX(90.f))); break;                           // standing, whirling
     case 13: case 14: m = Mul(at, Mul(RotY(t * 200.f), RotX(90.f))); break;
     case 15: case 16: m = Mul(at, RotX(90.f)); break;
+    case 17: m = Mul(at, Mul(RotY(t * 160.f), Mul(RotX(90.f), Scale(1.f, 1.f, 1.f + 0.25f * std::sin(t * 9.f))))); break;   // it turns and twinkles
     default: break;
     }
     for (const Part& p : FxModel(kind).parts) AddPart(p, m, out);

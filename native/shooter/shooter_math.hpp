@@ -148,7 +148,9 @@ struct GunDef {
     float blast;          // m, where it bursts
     // v66: a line loses strength on its way: all of it up to `fullTo` m, then evenly less down to the share `least`
     // at the end of its range. (Shooting from where nothing can answer was the easy way through every level.)
-    float fullTo = 1e9f, least = 1.f;
+    // v78: `least` above 1 is a line that gains on its way (the icicle); `endAt` is where the change is complete
+    // (0: at the end of its range).
+    float fullTo = 1e9f, least = 1.f, endAt = 0.f;
 };
 // v61: each has its own job. The pistol is exact and slow and never runs dry; the SMG sprays and is for close work; the
 // rifle is the one for the middle distance and eats two pellets a shot; the shotgun is the strongest thing there is at
@@ -158,20 +160,23 @@ constexpr GunDef kGuns[int(Gun::Count)] = {
     // v76: the later creatures took too many shots: the SMG and the rifle hit harder and keep their strength further out.
     { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f, 18.f, 0.60f },
     { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.3f, 15, 24.f,  0.5f, false, false, 0.f, 11.f, 0.55f },
-    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 36, 70.f, 0.9f, false, false, 0.f, 26.f, 0.70f },
+    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 36, 70.f, 0.9f, false, false, 0.f, 20.f, 0.50f },
     { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.0f, 20, 14.f,  4.0f, false, false, 0.f, 6.f, 0.40f },
-    { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f },
+    { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f, 8.f, 450.f / 350.f, 30.f },
     { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 220, 60.f,  2.5f, true,  false, 3.5f },
     { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 500, 90.f,  3.5f, true,  true,  5.f },
 };
 inline const GunDef& Def(Gun g) { return kGuns[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
 // v66: what a line of this weapon does at `dist` m.
+// v78: the far distance is the icicle rifle's: the candy cane rifle is whole to 20 m and half at its end (it was 26 m
+// and 70 %, and did the icicle's work with two hundred pellets), and the icicle hits harder the further it flies.
 inline int AtRange(const GunDef& d, float dist) {
-    if (d.least >= 1.f || dist <= d.fullTo || d.range <= d.fullTo) return d.damage;
-    const float k = std::clamp((dist - d.fullTo) / (d.range - d.fullTo), 0.f, 1.f);
+    const float end = d.endAt > 0.f ? d.endAt : d.range;
+    if (d.least == 1.f || dist <= d.fullTo || end <= d.fullTo) return d.damage;
+    const float k = std::clamp((dist - d.fullTo) / (end - d.fullTo), 0.f, 1.f);
     return std::max(1, int(std::lround(float(d.damage) * (1.f + (d.least - 1.f) * k))));
 }
-constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 200, 24, 10, 8, 5 };
+constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 200, 24, 15, 8, 5 };   // v78: icicles 10 -> 15
 
 constexpr int kHealth = 100, kArmourMost = 100;
 
@@ -198,12 +203,14 @@ constexpr Feel kFeel[int(Gun::Count)] = {
     { 30, 1.9f, 0.99f,  0.5f, 2.0f, 0.09f, 1.7f, 0.50f, 0.40f, 2.f },  // SMG: the one that sprays well on the run
     { 25, 2.3f, 0.98f,  1.8f, 4.5f, 0.22f, 2.6f, 0.85f, 0.60f, 2.f },  // rifle: taps and bursts while standing
     { 6,  2.6f, 0.975f, 1.0f, 2.5f, 0.f,   0.f,  3.5f, 0.50f, 1.5f },  // shotgun
-    { 5,  3.0f, 0.97f,  5.0f, 9.0f, 0.f,   0.f,  3.0f, 0.30f, 2.f },   // icicle rifle: see Spread (the scope)
+    // v78: a shot on the move was up to 5 degrees off even behind the scope (he walks there): 1.2 now, 4 in the air.
+    { 5,  3.0f, 0.97f,  1.2f, 4.0f, 0.f,   0.f,  3.0f, 0.30f, 3.f },   // icicle rifle: see Spread (the scope); three times in the head
     { 4,  2.8f, 0.96f,  0.f,  0.f,  0.f,   0.f,  2.5f, 0.40f, 1.f },   // launcher
     { 1,  3.2f, 0.95f,  0.f,  0.f,  0.f,   0.f,  3.5f, 0.20f, 1.f },   // star cannon: only a touch slower (5 %)
 };
 inline const Feel& FeelOf(Gun g) { return kFeel[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
-constexpr float kHipSpread = 4.f;            // the icicle rifle without its scope
+constexpr float kScopeBack = 0.5f;           // v78: s the scope is down while the bolt is worked (was 0.95)
+constexpr float kHipSpread = 1.5f;           // the icicle rifle without its scope (v78: was 4, useless up close)
 constexpr float kSprayHold = 0.28f, kSprayFade = 0.09f;   // s a spray is still the same spray; then one shot less every so long
 // How many shots of the spray still count, `since` s after the last one.
 inline int SprayAfter(int count, float since) {
@@ -237,7 +244,8 @@ inline float ZoomFov(float fov, int zoom) {   // `fov` as the game counts it: tw
 }
 // Where a scoped aim wanders (degrees): wide when the scope has just come up, steady after a second, wider on the move.
 inline V2 Sway(float sinceUp, float move, float time) {
-    const float amp = 0.10f + 1.3f * std::exp(-std::max(0.f, sinceUp) * 3.5f) + 1.6f * std::clamp(move, 0.f, 1.f);
+    // v78: steady a third of a second after it comes up (it took a second), and a walk behind it costs little.
+    const float amp = 0.08f + 1.0f * std::exp(-std::max(0.f, sinceUp) * 10.f) + 0.5f * std::clamp(move, 0.f, 1.f);
     return { amp * std::sin(time * 1.3f), amp * 0.7f * std::sin(time * 2.1f + 1.f) };
 }
 
@@ -317,7 +325,7 @@ inline void Give(Kit& k, Gun g) {
 }
 // v62: what a creature shot leaves behind: a box of the kind he is shortest of, among those he has a weapon for.
 // `roll` and `pick` 0 .. 1; `big`: a brute (always, and more). Nothing: None.
-constexpr int kAmmoDrop[int(Ammo::Count)] = { 0, 18, 3, 2, 1, 1 };   // v76: pellets 14 -> 18
+constexpr int kAmmoDrop[int(Ammo::Count)] = { 0, 18, 3, 3, 1, 1 };   // v76: pellets 14 -> 18; v78: icicles 2 -> 3
 struct Dropped { Ammo kind = Ammo::None; int count = 0; };
 inline Dropped Drop(const Kit& k, float roll, float pick, bool big) {
     if (!big && roll >= 0.5f) return {};
