@@ -518,6 +518,8 @@ void RouseAround(const float* at, float around, float seconds) {
 }
 void SetShade(uint8_t* elem) { if (elem && g_shades.size() < 64 && std::find(g_shades.begin(), g_shades.end(), elem) == g_shades.end()) g_shades.push_back(elem); }
 void ClearShades() { g_shades.clear(); }
+bool Has(const uint8_t* elem) { return Find(elem) != nullptr; }
+bool Quiet() { return g_safe.On(); }
 bool TakeToss(TossEvent& e) {
     if (g_tossEvents.empty()) return false;
     e = g_tossEvents.front();

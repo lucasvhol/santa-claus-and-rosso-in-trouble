@@ -107,6 +107,8 @@ struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; ui
 std::vector<Thrown> g_thrown;
 struct GameBall { uint8_t* elem; uint8_t* thrower; bool red; V3 pos, vel; bool here; };
 std::vector<GameBall> g_gameBalls;
+struct Post { uint8_t* elem; float wait; bool here; };
+std::vector<Post> g_posts;
 double g_parryAt = -10.0, g_deathAskAt = -1.0;
 float g_killHeightWas = 0.f;
 unsigned g_throwLogs = 0, g_parries = 0;
@@ -304,6 +306,7 @@ void ResetForLevel() {
     g_summary = {};
     g_flying.clear();
     g_thrown.clear();
+    g_posts.clear();
     g_gameBalls.clear();
     g_parryAt = -10.0;
     for (auto& b : g_blasts) b.age = 10.f;
@@ -889,10 +892,60 @@ void SendBack(V3 from, const uint8_t* thrower, const std::vector<Target>& target
     if (g_thrown.size() < 28) g_thrown.push_back(p);
 }
 
+// v70: the ones without a brain of their own (the snowmen that stand or ride, the yetis, the sliding penguins, the
+// trolls on lifts) did nothing but walk their paths. Each of them that has a free line to him within 34 m now throws
+// from where it is, at its own pace. A few lines are tried a frame, in turn.
+size_t g_postTurn = 0;
+unsigned g_postLogs = 0;
+void StepPosts(void* controller, const std::vector<Target>& targets, float dt) {
+    if (dt <= 0.f || !Alive() || !game::ray::Usable()) return;
+    const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3);
+    static constexpr float kRest[4] = { 4.2f, 3.2f, 2.4f, 1.8f };
+    game::Vec3 feet{};
+    if (!game::GetPos(feet)) return;
+    const V3 chest{ feet.x, feet.y + 0.9f, feet.z };
+    for (Post& p : g_posts) p.here = false;
+    for (const Target& t : targets) {
+        if (t.role == enemy::Role::Flyer || gameplay::creature_ai::Has(t.elem)) continue;
+        Post* p = nullptr;
+        for (Post& q : g_posts) if (q.elem == t.elem) p = &q;
+        if (!p) {
+            if (g_posts.size() >= 96) continue;
+            g_posts.push_back({ t.elem, 1.0f + 2.0f * std::clamp(float(g_rng.Next()), 0.f, 1.f), true });
+            continue;
+        }
+        p->here = true;
+        p->wait = std::max(0.f, p->wait - dt);
+    }
+    for (size_t i = 0; i < g_posts.size();) if (!g_posts[i].here) { g_posts[i] = g_posts.back(); g_posts.pop_back(); } else ++i;
+    if (gameplay::creature_ai::Quiet() || g_posts.empty()) return;
+    for (int tries = 0, cast = 0; tries < int(g_posts.size()) && cast < 3; ++tries) {
+        Post& p = g_posts[g_postTurn++ % g_posts.size()];
+        if (p.wait > 0.f) continue;
+        const Target* t = nullptr;
+        for (const Target& q : targets) if (q.elem == p.elem) t = &q;
+        if (!t) continue;
+        const V3 from{ t->ball[0].x, t->ball[0].y + t->radius[0] * 0.6f, t->ball[0].z };
+        const V3 d = math::Sub(chest, from);
+        const float len = math::Len(d);
+        if (len < 3.f || len > 34.f || std::fabs(d.y) > 16.f) { p.wait = 0.4f; continue; }
+        ++cast;
+        const V3 dir = math::Mul(d, 1.f / len);
+        const V3 start = math::Add(from, math::Mul(dir, t->radius[0] + 0.3f));
+        game::ray::Hit hit;
+        if (game::ray::Cast(controller, start.x, start.y, start.z, dir.x, dir.y, dir.z, len - t->radius[0] - 0.8f, hit) == 1) { p.wait = 0.5f; continue; }
+        p.wait = kRest[level] * (0.85f + 0.3f * std::clamp(float(g_rng.Next()), 0.f, 1.f)) * (t->role == enemy::Role::Brute ? 1.5f : 1.f);
+        gameplay::creature_ai::TossEvent e{ p.elem, { start.x, start.y, start.z }, { chest.x, chest.y, chest.z } };
+        Throw(e, targets);
+        if (++g_postLogs <= 12) Log("a %s without a brain throws from where it is (%.0f m)", enemy::kRoleName[int(t->role)], double(len));
+    }
+}
+
 void StepThrown(void* controller, float dt) {
     DeathAskFrame();
     std::vector<Target> targets;
     Targets(targets);
+    StepPosts(controller, targets, dt);
     gameplay::creature_ai::TossEvent e{};
     while (gameplay::creature_ai::TakeToss(e)) Throw(e, targets);
     game::Vec3 feet{};

@@ -93,6 +93,7 @@ inline int Hits(uint32_t id, bool adventure, int extra) {
 inline bool Walker(uint32_t id) {
     switch (id) {
     case 1: case 2: case 366: case 367: case 20: case 11: case 13: case 14: case 15: case 400: return true;
+    case 6: case 7: case 368: return true;   // v70: the snowmen that walk (one that will not go where it is sent keeps its path)
     default: return false;
     }
 }

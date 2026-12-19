@@ -17,6 +17,9 @@ constexpr const char* kRoleName[int(Role::Count)] = { "rusher", "thrower", "leap
 inline Role RoleOf(uint32_t id, bool throws) {
     switch (id) {
     case 367: case 13: case 14: case 15: case 400: return Role::Brute;    // the big troll, the polar bears
+    case 16: case 17: case 18: case 19: return Role::Brute;               // v70: the yetis that stand and throw
+    case 3: case 4: case 6: case 7: case 8: case 368: return Role::Thrower;   // v70: every snowman, walking or not
+    case 12: return Role::Leaper;                                         // v70: the penguin that slides
     case 20: case 11: return Role::Leaper;                                // the little yeti and its like
     case 1: return Role::Roller;                                          // the hedgehog
     case 9: case 10: case 369: case 398: return Role::Flyer;              // the ravens
