@@ -16,13 +16,13 @@ void Snow(const Kit& k, int id, float y, float z, float hx, float hz) {   // lyi
 // A magazine that curves forward as it goes down: six short pieces along an arc from its top at (y0, z0), a band on
 // one of them, a plate under the last.
 void Curved(const Kit& k, float y0, float z0, float len, float lean0, float bend, float hx, float hz, uint32_t c, uint32_t band) {
-    constexpr int kN = 10;   // v79: ten (six read as beads on a string)
+    constexpr int kN = 20;   // v80: twenty rounded pieces: one smooth curved body
     float y = y0, z = z0;
     for (int i = 0; i < kN; ++i) {
         const float ang = lean0 + bend * (float(i) + 0.5f) / float(kN), seg = len / float(kN), r = ang * kPi / 180.f;
-        const bool banded = i == kN - 3;
+        const bool banded = i == kN - 5 || i == kN - 6;
         Maker m = k(banded ? paint::kMetal : paint::kLacquer, kClip, Mul(Move(0.f, y, z), RotX(ang)));
-        m.RBox(0.f, -seg * 0.5f, 0.f, hx + (banded ? 0.0007f : 0.f), seg * 0.5f + 0.0035f, hz + (banded ? 0.0007f : 0.f), 0.0010f, banded ? band : c, 0.03f);   // (square ends, well into each other: one curved body, not beads)
+        m.RBox(0.f, -seg * 0.5f, 0.f, hx + (banded ? 0.0007f : 0.f), seg * 0.5f + 0.0035f, hz + (banded ? 0.0007f : 0.f), 0.0034f, banded ? band : c, 0.004f);   // (square ends, well into each other: one curved body, not beads)
         y -= seg * std::cos(r);
         z += seg * std::sin(r);
         if (i == kN - 1) {
@@ -50,28 +50,25 @@ Model Pistol() {
     const float lean = -13.f;
     const Kit k{ mo };
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), plain = k(paint::kPlain);
-    lac.RBox(0.f, 0.0080f, 0.064f, 0.0116f, 0.0105f, 0.1100f, 0.0030f, kR);                    // the frame, right to the mouth
+    lac.RBox(0.f, 0.0080f, 0.064f, 0.0116f, 0.0105f, 0.1100f, 0.0050f, kR, 0.004f);            // the frame, right to the mouth (v80: softer edges)
     lac.RBox(0.f, 0.0135f, -0.052f, 0.0095f, 0.0055f, 0.0110f, 0.0035f, kR);                   // the tang over his hand
-    for (int i = 0; i < 3; ++i) plain.Box(0.f, -0.0030f, 0.118f + 0.018f * float(i), 0.0118f, 0.0012f, 0.0030f, kRD);   // the rail's grooves
     met.Bar(0.f, 0.0350f, 0.170f, 0.188f, 0.0066f, 0.0066f, kAg, 14);                          // the barrel's end
     plain.Bar(0.f, 0.0350f, 0.1882f, 0.1886f, 0.0042f, 0.0042f, kBk, 12);
     // The guard: squared, with a flat front.
     met.RBox(0.f, -0.0310f, 0.050f, 0.0055f, 0.0024f, 0.0300f, 0.0015f, kStD, 0.03f);
     met.RBox(0.f, -0.0160f, 0.0790f, 0.0055f, 0.0170f, 0.0026f, 0.0015f, kStD, 0.03f);
     { Maker t = k(paint::kMetal, kFixed, Mul(Move(0.f, -0.006f, 0.046f), RotX(-14.f))); t.RBox(0.f, -0.008f, 0.f, 0.0024f, 0.0105f, 0.0030f, 0.0018f, kAu, 0.02f); }
-    // v79, the small things: two cream bands round the frame's front as on a cracker's end, screws, holly on his side.
-    for (float z : { 0.150f, 0.164f }) lac.RBox(0.f, 0.0080f, z, 0.0119f, 0.0108f, 0.0034f, 0.0030f, kCr);
-    for (float side : { -1.f, 1.f })
-        for (float z : { -0.020f, 0.095f }) met.Ball(side * 0.0118f, 0.0080f, z, 0.0009f, 0.0022f, 0.0022f, kAg, 8, 5);
-    lac.Ball(-0.0121f, 0.0105f, 0.030f, 0.0008f, 0.0036f, 0.0072f, kGD, 8, 5);
-    lac.Ball(-0.0121f, 0.0065f, 0.043f, 0.0008f, 0.0034f, 0.0068f, kGD, 8, 5);
-    for (float z : { 0.035f, 0.040f }) lac.Ball(-0.0126f, z > 0.038f ? 0.0095f : 0.0125f, z, 0.0019f, 0.0019f, 0.0019f, kR, 8, 6);
+    // v80: few and bold: two cream bands round the frame's front as on a cracker's end, a sprig of holly on his side.
+    for (float z : { 0.146f, 0.162f }) lac.RBox(0.f, 0.0080f, z, 0.0119f, 0.0108f, 0.0042f, 0.0040f, kCr, 0.003f);
+    lac.Ball(-0.0122f, 0.0085f, 0.022f, 0.0012f, 0.0052f, 0.0105f, kGD, 10, 6);
+    lac.Ball(-0.0122f, 0.0085f, 0.050f, 0.0012f, 0.0052f, 0.0105f, kGD, 10, 6);
+    for (float z : { 0.0330f, 0.0390f }) lac.Ball(-0.0130f, z > 0.036f ? 0.0105f : 0.0068f, z, 0.0030f, 0.0030f, 0.0030f, kR, 10, 7);
     GripOf(k, lean, 0.0116f, 0.112f, 0.0200f, paint::kLacquer, kR, kStD);
     for (float side : { -1.f, 1.f }) {
-        Maker pn = k(paint::kWool, kFixed, RotX(lean));
-        pn.RBox(side * 0.0120f, -0.058f, 0.f, 0.0012f, 0.0380f, 0.0140f, 0.0010f, kG, 0.03f);  // knitted green cheeks
-        Maker st{ met.part, Mul(RotX(lean), Mul(Move(side * 0.0136f, -0.050f, 0.f), RotY(side * 90.f))) };
-        st.Star(0.f, 0.f, 0.f, 0.0075f, 0.0032f, 5, kAu, kAuD, kPi * 0.5f);
+        Maker pn = k(paint::kLacquer, kFixed, RotX(lean));
+        pn.RBox(side * 0.0118f, -0.058f, 0.f, 0.0016f, 0.0380f, 0.0140f, 0.0016f, kG, 0.004f);  // green cheeks (v80: smooth, no longer knitted)
+        Maker st{ met.part, Mul(RotX(lean), Mul(Move(side * 0.0138f, -0.050f, 0.f), RotY(-side * 90.f))) };   // v80: its face outward (it was lit from behind)
+        st.Star(0.f, 0.f, 0.f, 0.0100f, 0.0042f, 5, kAu, kAu, kPi * 0.5f);
     }
     { Maker ring = k(paint::kLacquer, kFixed, Mul(RotX(lean), Mul(Move(0.f, -0.116f, -0.014f), RotY(90.f)))); ring.Ring(0.f, 0.f, 0.f, 0.0060f, 0.0018f, kCr, 12, 6); }   // for a cord
     met.RBox(0.f, 0.0240f, -0.0600f, 0.0030f, 0.0070f, 0.0040f, 0.0018f, kStD, 0.02f);         // the hammer's spur
@@ -81,11 +78,11 @@ Model Pistol() {
     LeftArm(fixed, -0.072f, 0.004f, 2);
     // The slide, squared, with its grooves at the back and the sights.
     Maker sl = k(paint::kMetal, kSlide), slp = k(paint::kPlain, kSlide);
-    sl.RBox(0.f, 0.0340f, 0.060f, 0.0120f, 0.0150f, 0.1160f, 0.0028f, kSt);
-    for (int i = 0; i < 8; ++i)
-        for (float side : { -1.f, 1.f }) slp.Box(side * 0.0122f, 0.0345f, -0.046f + 0.0058f * float(i), 0.0004f, 0.0110f, 0.0015f, kStD);
+    sl.RBox(0.f, 0.0340f, 0.060f, 0.0120f, 0.0150f, 0.1160f, 0.0048f, kSt, 0.004f);   // v80: softer edges, four wide grooves
+    for (int i = 0; i < 4; ++i)
+        for (float side : { -1.f, 1.f }) slp.Box(side * 0.0122f, 0.0345f, -0.044f + 0.0110f * float(i), 0.0004f, 0.0090f, 0.0030f, kStD);
     slp.Box(0.0122f, 0.0400f, 0.055f, 0.0004f, 0.0060f, 0.0180f, kBk);                         // where the case leaves
-    for (float side : { -1.f, 1.f }) { Maker ln = k(paint::kLacquer, kSlide); ln.Box(side * 0.0122f, 0.0235f, 0.075f, 0.0003f, 0.0012f, 0.0700f, kAu); }   // a gold line
+    for (float side : { -1.f, 1.f }) { Maker ln = k(paint::kLacquer, kSlide); ln.RBox(side * 0.0122f, 0.0300f, 0.070f, 0.0009f, 0.0022f, 0.0640f, 0.0008f, kAu, 0.004f); }   // a gold band
     sl.RBox(0.f, 0.0510f, 0.166f, 0.0014f, 0.0026f, 0.0045f, 0.0008f, kAg, 0.02f);
     for (float side : { -1.f, 1.f }) sl.RBox(side * 0.0058f, 0.0512f, -0.048f, 0.0022f, 0.0028f, 0.0035f, 0.0008f, kAg, 0.02f);
     Snow(k, kSlide, 0.0496f, 0.060f, 0.0070f, 0.0900f);
@@ -112,10 +109,10 @@ Model Smg() {
     const Kit k{ mo };
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), plain = k(paint::kPlain);
     lac.Bar(0.f, 0.0360f, -0.100f, 0.165f, 0.0150f, 0.0150f, kG, 24);                          // the receiver's round top
-    lac.RBox(0.f, 0.0200f, 0.040f, 0.0122f, 0.0140f, 0.1000f, 0.0030f, kG);                    // ... and its flat sides
+    lac.RBox(0.f, 0.0200f, 0.040f, 0.0122f, 0.0140f, 0.1000f, 0.0055f, kG, 0.004f);            // ... and its flat sides (v80: softer edges)
     met.Bar(0.f, 0.0360f, -0.112f, -0.100f, 0.0160f, 0.0160f, kStD, 16);                       // the cap at the back
-    met.RBox(0.f, 0.0020f, 0.030f, 0.0112f, 0.0080f, 0.0520f, 0.0030f, kStD);                  // the trigger housing
-    met.RBox(0.f, 0.0020f, 0.104f, 0.0108f, 0.0110f, 0.0170f, 0.0025f, kStD);                  // the magazine's well
+    met.RBox(0.f, 0.0020f, 0.030f, 0.0112f, 0.0080f, 0.0520f, 0.0050f, kStD, 0.004f);          // the trigger housing
+    met.RBox(0.f, 0.0020f, 0.104f, 0.0108f, 0.0110f, 0.0170f, 0.0045f, kStD, 0.004f);          // the magazine's well
     plain.Box(0.0124f, 0.0300f, 0.070f, 0.0004f, 0.0070f, 0.0220f, kBk);                       // where the cases fly out
     met.Bar(0.f, 0.0480f, 0.165f, 0.338f, 0.0082f, 0.0082f, kStD, 14);                         // the cocking tube
     met.Bar(0.f, 0.0480f, 0.338f, 0.344f, 0.0090f, 0.0090f, kAu, 14);
@@ -124,8 +121,10 @@ Model Smg() {
     met.Bar(0.f, 0.0290f, 0.356f, 0.372f, 0.0072f, 0.0072f, kStD, 12);
     plain.Bar(0.f, 0.0290f, 0.3722f, 0.3726f, 0.0036f, 0.0036f, kBk, 10);
     // The handguard: round, wound with tinsel.
-    met.Bar(0.f, 0.0270f, 0.170f, 0.305f, 0.0172f, 0.0160f, kAu, 18, true, true, kAuD, 11, 3.2f);
-    for (float z : { 0.170f, 0.299f }) met.Bar(0.f, 0.0270f, z, z + 0.006f, 0.0180f, 0.0180f, kStD, 18);
+    // v80: clean gold with two wide red bands, in place of the chequered winding.
+    met.Bar(0.f, 0.0270f, 0.170f, 0.305f, 0.0172f, 0.0160f, kAu, 24);
+    for (float z : { 0.203f, 0.250f }) lac.Bar(0.f, 0.0270f, z, z + 0.020f, 0.0176f, 0.0172f, kR, 24, false, false);
+    for (float z : { 0.170f, 0.299f }) met.Bar(0.f, 0.0270f, z, z + 0.006f, 0.0180f, 0.0180f, kStD, 24);
     // Sights: a drum at the back, a hooded ring in front; a small bell hangs under the ring.
     met.RBox(0.f, 0.0550f, -0.060f, 0.0070f, 0.0050f, 0.0090f, 0.0020f, kStD, 0.03f);
     met.Bar(0.f, 0.0590f, -0.066f, -0.054f, 0.0062f, 0.0062f, kAg, 12);
@@ -137,24 +136,20 @@ Model Smg() {
     // The stock: fixed, going straight back.
     { Maker st = k(paint::kLacquer, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f))); st.RBox(0.f, -0.004f, -0.110f, 0.0085f, 0.0185f, 0.1100f, 0.0070f, kGD); }
     { Maker bp = k(paint::kMetal, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f))); bp.RBox(0.f, -0.006f, -0.222f, 0.0095f, 0.0230f, 0.0040f, 0.0025f, kStD, 0.03f); }
-    // v79, the small things: a gold line and three screws along each side, holly on his side, candy bands and a
-    // sling ring on the stock, a notch plate at the back sight.
-    for (float side : { -1.f, 1.f }) {
-        met.RBox(side * 0.0124f, 0.0305f, 0.040f, 0.0005f, 0.0011f, 0.0940f, 0.0004f, kAu, 0.03f);
-        for (float z : { -0.045f, 0.030f, 0.122f }) met.Ball(side * 0.0125f, 0.0150f, z, 0.0009f, 0.0023f, 0.0023f, kAg, 8, 5);
-    }
-    lac.Ball(-0.0128f, 0.0215f, -0.012f, 0.0008f, 0.0042f, 0.0085f, kGD, 8, 5);
-    lac.Ball(-0.0128f, 0.0170f, 0.004f, 0.0008f, 0.0040f, 0.0080f, kGD, 8, 5);
-    for (float z : { -0.004f, 0.0035f }) lac.Ball(-0.0134f, 0.0225f - (z > 0.f ? 0.0035f : 0.f), z + 0.002f, 0.0022f, 0.0022f, 0.0022f, kR, 8, 6);
+    // v80: few and bold: one gold band along each side, a sprig of holly on his side, candy bands and a sling ring on
+    // the stock. (v79's thin line and screws are gone: too small to be anything but noise.)
+    for (float side : { -1.f, 1.f }) met.RBox(side * 0.0121f, 0.0150f, 0.040f, 0.0008f, 0.0026f, 0.0900f, 0.0008f, kAu, 0.004f);
+    lac.Ball(-0.0128f, 0.0262f, -0.020f, 0.0012f, 0.0062f, 0.0125f, kGD, 10, 6);
+    lac.Ball(-0.0128f, 0.0262f, 0.012f, 0.0012f, 0.0062f, 0.0125f, kGD, 10, 6);
+    for (float z : { -0.0075f, -0.0005f }) lac.Ball(-0.0136f, z > -0.004f ? 0.0285f : 0.0245f, z, 0.0034f, 0.0034f, 0.0034f, kR, 10, 7);
     {
-        Maker band = k(paint::kLacquer, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f)));
-        band.RBox(0.f, -0.004f, -0.058f, 0.0088f, 0.0188f, 0.0056f, 0.0030f, kR);
-        band.RBox(0.f, -0.004f, -0.070f, 0.0088f, 0.0188f, 0.0056f, 0.0030f, 0xFFF4F0E8);
-        band.RBox(0.f, -0.004f, -0.082f, 0.0088f, 0.0188f, 0.0056f, 0.0030f, kR);
-        Maker ring = k(paint::kMetal, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f)));
-        ring.RBox(0.f, -0.0240f, -0.196f, 0.0020f, 0.0030f, 0.0040f, 0.0010f, kStD, 0.03f);
-        Maker loop{ ring.part, Mul(Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f)), Mul(Move(0.f, -0.0330f, -0.196f), RotY(90.f))) };
-        loop.Ring(0.f, 0.f, 0.f, 0.0070f, 0.0012f, kAu, 14, 6);
+        const M34 back = Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f));
+        Maker band = k(paint::kLacquer, kFixed, back);
+        band.RBox(0.f, -0.004f, -0.056f, 0.0102f, 0.0200f, 0.0066f, 0.0020f, kR, 0.003f);
+        band.RBox(0.f, -0.004f, -0.070f, 0.0102f, 0.0200f, 0.0066f, 0.0020f, 0xFFF4F0E8, 0.003f);
+        band.RBox(0.f, -0.004f, -0.084f, 0.0102f, 0.0200f, 0.0066f, 0.0020f, kR, 0.003f);
+        Maker loop{ k(paint::kMetal).part, Mul(back, Mul(Move(0.f, -0.0300f, -0.196f), RotY(90.f))) };
+        loop.Ring(0.f, 0.f, 0.f, 0.0070f, 0.0016f, kAu, 16, 8);
     }
     met.RBox(0.f, 0.0610f, -0.074f, 0.0062f, 0.0048f, 0.0010f, 0.0006f, kStD, 0.03f);
     Guard(mo, 0.045f, kStD);

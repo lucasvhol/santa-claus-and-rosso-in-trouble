@@ -37,6 +37,10 @@
 - **Knife tricks**: drawn, the cane is thrown up, turns once and is caught, or (every third time) is spun twice by its crook.
   An attack ends the trick at once. Looking it over (F): three spins by the crook, then a high throw with two turns.
   "Knife tricks": Full / Short / Off on the Blizzard page.
+- **A clean finish** on every weapon: paint, metal, wood and brick are even and clean, as on a new toy: no grime, specks,
+  nicks, chips or scratches. **Cracker Pistol** and **Tinsel SMG** reworked first: softer edges, a smooth magazine, and few
+  bold details (a gold band, holly, candy bands, a plain green grip panel with a gold star, red bands on the gold handguard)
+  in place of the many small ones.
 
 ### v79: Blizzard: one magazine in the reload, a slam wave of snow and star sparkles
 

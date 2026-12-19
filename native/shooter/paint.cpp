@@ -51,7 +51,8 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 const float streak = Cloud(u, v, 2, 40, 3, 11), tone = Cloud(u, v, 2, 3, 2, 12);
                 const float wave = 0.5f + 0.5f * std::sin((v * 14.f + Cloud(u, v, 3, 6, 2, 13) * 2.2f) * kTwoPi);
                 const float pore = Noise(u * 64.f, v * 256.f, 64, 256, 14) > 0.93f ? -0.10f : 0.f;
-                px = Grey(0.36f + 0.16f * streak + 0.10f * tone + 0.07f * wave + pore, 1.04f, 1.f, 0.93f);
+                (void)pore;   // v80: clean, as a new toy: a calm wide grain, no pores
+                px = Grey(0.47f + 0.045f * streak + 0.03f * tone + 0.025f * wave, 1.04f, 1.f, 0.93f);
                 break;
             }
             case kBrick: {  // four rows of two bricks, every other row half a brick on; mortar lighter and a little lower
@@ -59,7 +60,7 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 const float edge = std::min({ fu, 1.f - fu }) * 0.5f * 4.f, edgeV = std::min(fv, 1.f - fv);
                 const float joint = std::min(edge / 0.07f, edgeV / 0.11f);
                 const int id = int(std::floor(bu)) % 2 + int(row) * 2;
-                const float own = Rand(id, 7, 21) * 0.14f - 0.07f, grit = Cloud(u, v, 24, 24, 3, 22) * 0.16f - 0.08f;
+                const float own = Rand(id, 7, 21) * 0.07f - 0.035f, grit = Cloud(u, v, 24, 24, 3, 22) * 0.03f - 0.015f;   // v80: clean bricks
                 if (joint < 1.f) px = Grey(0.60f + 0.10f * joint + grit * 0.5f, 1.f, 0.99f, 0.95f);
                 else px = Grey(0.47f + own + grit + 0.05f * std::min(1.f, (joint - 1.f) * 0.6f), 1.03f, 0.98f, 0.96f);
                 break;
@@ -80,7 +81,8 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             case kMetal: {  // brushed along u, with a few fine scratches
                 const float brush = Noise(u * 4.f, v * 128.f, 4, 128, 51) * 0.5f + Noise(u * 8.f, v * 256.f, 8, 256, 52) * 0.5f;
                 const float scratch = Noise(u * 32.f + v * 6.f, v * 20.f, 32, 20, 53) > 0.965f ? 0.10f : 0.f;
-                px = Grey(0.40f + 0.12f * brush + scratch + 0.07f * Cloud(u, v, 5, 5, 3, 54) - 0.04f * std::clamp((Cloud(u, v, 9, 9, 2, 55) - 0.70f) / 0.10f, 0.f, 1.f), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
+                (void)scratch;   // v80: clean: a fine even brushing and nothing else
+                px = Grey(0.47f + 0.035f * brush + 0.02f * Cloud(u, v, 5, 5, 3, 54), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
                 break;
             }
             case kLacquer: {  // thick toy paint: nearly even, a slow change, and small chips where it has been knocked
@@ -89,7 +91,8 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 // the game). Few and shallow now, with a light edge; and a fine orange-peel in the coat itself.
                 const float worn = chip > 0.80f ? -0.07f * std::min(1.f, (chip - 0.80f) / 0.03f) : 0.f;
                 const float peel = Noise(u * 96.f, v * 96.f, 96, 96, 64) * 0.5f + Noise(u * 48.f, v * 48.f, 48, 48, 65) * 0.5f;
-                px = Grey(0.48f + 0.05f * slow + 0.02f * brush + 0.02f * (peel - 0.5f) + worn + (chip > 0.785f && chip <= 0.80f ? 0.04f : 0.f));
+                (void)worn; (void)brush; (void)peel;   // v80: clean: one even coat with the faintest slow change
+                px = Grey(0.50f + 0.015f * slow);
                 break;
             }
             case kIce: {    // clear with milky veils, fine cracks and trapped bubbles
@@ -124,9 +127,11 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             if (m != kPlain) {
                 // Use and weather on everything: darker patches where hands and soot have been, a few bright nicks.
                 const float grime = Cloud(u, v, 3, 3, 4, 91), speck = Noise(u * 40.f, v * 40.f, 40, 40, 92), nick = Noise(u * 56.f + v * 9.f, v * 30.f, 56, 30, 93);
-                float k = 0.80f + 0.30f * grime;
-                if (speck > 0.90f) k -= 0.16f * (speck - 0.90f) / 0.10f;
-                if ((m == kMetal || m == kLacquer) && nick > 0.975f) k += 0.22f;
+                // v80: the weapons are clean (the look of a new toy): none of it on paint, metal, wood and brick, and
+                // only a little on cloth, fur and wool.
+                const bool hard = m == kMetal || m == kLacquer || m == kWood || m == kBrick || m == kIce;
+                float k = hard ? 1.f : 0.93f + 0.10f * grime;
+                (void)speck; (void)nick;
                 const auto ch = [&](int shift) { return uint32_t(std::clamp(float((px >> shift) & 255) * k, 0.f, 255.f)) << shift; };
                 px = 0xFF000000u | ch(16) | ch(8) | ch(0);
             }
