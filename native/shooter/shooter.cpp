@@ -11,6 +11,7 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "menu/native_menu.hpp"
+#include "shooter/sfx.hpp"
 #include "shooter/enemy_brain.hpp"
 
 #include <windows.h>
@@ -91,6 +92,7 @@ unsigned g_kicks = 0;      // v58: counts the shots; each kicks a little differe
 double g_protectUntil = 0.0, g_hurtAt = -10.0, g_hitAt = -10.0, g_shotAt = -10.0, g_nextShot = 0.0, g_landAt = -10.0;
 bool g_lastHitKilled = false;
 math::Gun g_gun = math::Gun::Pistol, g_wantGun = math::Gun::Pistol;
+math::Gun g_previewGun = math::Gun::Count;   // v67: the one shown in the settings' panel (Count: none)
 math::Kit g_kit;
 constexpr int kLastGun = int(math::Gun::Star);
 uint32_t g_met[int(enemy::Role::Count)] = {}, g_flinches = 0, g_blastJumps = 0, g_returns = 0;
@@ -231,9 +233,8 @@ void Select(math::Gun g) {
         g_dryAt = Now();
         game::Vec3 at{};
         game::GetPos(at);
-        audio::music::ArmPitch(3.2f);
-        game::PlaySound("Shoot_01", &at, 0.22f);
-        audio::music::DisarmPitch();
+        (void)at;
+        sfx::Play(sfx::Id::Dry);
         return;
     }
     if (g == g_wantGun || !math::Ready(g_kit, g)) return;
@@ -347,9 +348,7 @@ void StartReload() {
     g_zoomWant = 0;
     game::Vec3 at{};
     game::GetPos(at);
-    audio::music::ArmPitch(2.6f);
-    game::PlaySound("Shoot_01", &at, 0.18f);   // the clip leaves
-    audio::music::DisarmPitch();
+    (void)at;   // v67: its sounds come step by step (ReloadSounds)
 }
 
 // ---- creatures as targets ----
@@ -384,7 +383,13 @@ void Targets(std::vector<Target>& out) {
     });
 }
 
+// v67: how much show the player wants (Mod Options > Blizzard > Effects): 1 full, less for soft and minimal.
+float Fx() {
+    const int e = core::PluginMain::Instance().GetConfig().blizzard_effects;
+    return e <= 0 ? 1.f : e == 1 ? 0.55f : 0.25f;
+}
 void Burst(V3 at, int n) {
+    n = std::max(1, int(std::lround(float(n) * Fx())));
     for (int i = 0; i < n; ++i) {
         const float a = float(i) * 2.0944f;
         const float r = i ? 0.35f : 0.f;
@@ -453,6 +458,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
         audio::music::ArmPitch(0.8f);
         game::PlaySound("Jumper_Action", &gat, 1.0f);
         audio::music::DisarmPitch();
+        sfx::Play(sfx::Id::Kill);
         if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m%s", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back), head ? ", in the head" : "");
         // v62: what it leaves: a box of what he is shortest of.
         if (const math::Dropped d = math::Drop(g_kit, g_rng.Next(), g_rng.Next(), t.role == enemy::Role::Brute); d.kind != math::Ammo::None && g_boxes.size() < 24)
@@ -463,10 +469,33 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
     audio::music::ArmPitch(1.5f);
     game::PlaySound("Jumper_Action", &gat, 0.5f);
     audio::music::DisarmPitch();
+    sfx::Play(head ? sfx::Id::Head : sfx::Id::Hit, 1.f, 0.94f + 0.12f * std::clamp(float(g_rng.Next()), 0.f, 1.f));
     // What it does to one that lives is decided once the whole shot is known (React).
     for (ShotHit& h : g_shotHits) if (h.elem == t.elem) { h.damage += damage; return false; }
     g_shotHits.push_back({ t.elem, t.role, damage });
     return false;
+}
+
+// v67: a change of the clip is heard step by step, as it is seen: what leaves, what goes in, what is pulled.
+void ReloadSounds() {
+    static float before = -1.f;
+    static math::Gun gunBefore = math::Gun::Count;
+    const float now = g_reloadAt >= 0.0 ? float((Now() - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))) : -1.f;
+    if (gunBefore != g_gun || now < before) before = -1.f;
+    gunBefore = g_gun;
+    struct Step { float at; sfx::Id id; };
+    static constexpr Step kMag[] = { { 0.20f, sfx::Id::ClipOut }, { 0.62f, sfx::Id::ClipIn }, { 0.84f, sfx::Id::Slide } };
+    static constexpr Step kTube[] = { { 0.24f, sfx::Id::Shell }, { 0.42f, sfx::Id::Shell }, { 0.60f, sfx::Id::Shell }, { 0.84f, sfx::Id::Slide } };
+    static constexpr Step kBolt[] = { { 0.16f, sfx::Id::ClipOut }, { 0.52f, sfx::Id::ClipIn }, { 0.66f, sfx::Id::Bolt } };
+    static constexpr Step kOpen[] = { { 0.18f, sfx::Id::Break }, { 0.55f, sfx::Id::Shell }, { 0.82f, sfx::Id::Break } };
+    const Step* steps = kMag;
+    int count = 3;
+    if (g_gun == math::Gun::Shotgun) { steps = kTube; count = 4; }
+    else if (g_gun == math::Gun::Icicle) { steps = kBolt; count = 3; }
+    else if (g_gun == math::Gun::Bauble || g_gun == math::Gun::Star) { steps = kOpen; count = 3; }
+    if (now >= 0.f && now < 1.2f)
+        for (int i = 0; i < count; ++i) if (before < steps[i].at && now >= steps[i].at) sfx::Play(steps[i].id);
+    before = now;
 }
 
 // v61: after a shot, for every creature that took some of it and lives. A hard hit (most of a shotgun's load, an
@@ -671,9 +700,8 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
     g_blasts[g_blastAt] = { at, def.blast, 0.f };
     g_blastAt = (g_blastAt + 1) % 6;
     const game::Vec3 gat{ at.x, at.y, at.z };
-    audio::music::ArmPitch(0.5f);
-    game::PlaySound("Shoot_01", &gat, 1.0f);
-    audio::music::DisarmPitch();
+    (void)gat;
+    sfx::Play(sfx::Id::Blast, std::clamp(1.2f - math::Len(math::Sub(at, V3{ feet.x, feet.y, feet.z })) / 40.f, 0.25f, 1.f));
 }
 
 void StepFlying(void* controller, float dt) {
@@ -732,9 +760,8 @@ void FireQueued(void* controller) {
         if (g_flying.size() < 12) g_flying.push_back({ math::Add(eye, math::Mul(math::Ahead(aim), 0.5f)), v, g_gun, 0.f, {} });
         ++g_shots;
         const game::Vec3 from{ eye.x, eye.y, eye.z };
-        audio::music::ArmPitch(g_gun == math::Gun::Star ? 0.45f : 0.6f);
-        game::PlaySound("Shoot_01", &from, 0.9f);
-        audio::music::DisarmPitch();
+        (void)from;
+        sfx::Play(g_gun == math::Gun::Star ? sfx::Id::ShotStar : sfx::Id::ShotBauble);
         return;
     }
     const bool melee = g_gun == math::Gun::Sack;
@@ -754,13 +781,13 @@ void FireQueued(void* controller) {
     else React(1e9f, 0.f, 0.f);
     if (melee) g_struck = any;
     const game::Vec3 at{ eye.x, eye.y, eye.z };
-    // One sound of the game's for all of them, each at its own pitch: the big ones low, the quick ones high.
-    static constexpr float kPitch[int(math::Gun::Count)] = { 0.6f, 1.7f, 2.3f, 1.35f, 0.75f, 2.8f, 0.55f, 0.45f };
-    static constexpr float kLoud[int(math::Gun::Count)] = { 0.f, 0.75f, 0.5f, 0.7f, 1.0f, 0.8f, 0.9f, 1.0f };
-    audio::music::ArmPitch(kPitch[int(g_gun)]);
-    if (melee) game::PlaySound("Player_Jump_2nd", &at, any ? 0.9f : 0.5f);
-    else game::PlaySound("Shoot_01", &at, kLoud[int(g_gun)]);
-    audio::music::DisarmPitch();
+    // v67: each has its own sound, made by the mode itself (shooter/sfx_synth.hpp); a shot is never quite the same twice.
+    (void)at;
+    static constexpr sfx::Id kShot[int(math::Gun::Count)] = { sfx::Id::Swing, sfx::Id::ShotPistol, sfx::Id::ShotSmg, sfx::Id::ShotRifle, sfx::Id::ShotShotgun,
+                                                              sfx::Id::ShotIcicle, sfx::Id::ShotBauble, sfx::Id::ShotStar };
+    const float vary = 0.96f + 0.08f * std::clamp(float(g_rng.Next()), 0.f, 1.f);
+    if (melee) { sfx::Play(g_stab ? sfx::Id::Stab : sfx::Id::Swing, 1.f, vary); if (any) sfx::Play(sfx::Id::Hurt, 0.7f, 1.3f); }
+    else sfx::Play(kShot[int(g_gun)], 1.f, vary);
     if (melee) g_tracers[(g_tracerAt + 15) % 16].age = 10.f;   // no line for a swing
 }
 
@@ -775,7 +802,7 @@ static void CallLookAt(uint8_t* self, const float* eye, const float* target) {
 bool On() { return g_on; }
 bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
-math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_gun; }
+math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
 void Begin() {
     if (g_on || !game::CallsReady()) return;
@@ -806,7 +833,18 @@ void Frame(double dtIn) {
     else if (g_armed && mode == 1) { Leave("back in the main menu"); return; }
     else if (!g_armed && Now() - g_beganAt > 30.0) { Leave("no level came"); return; }
     // Its own plain settings while it is played; the player's own while a menu of the mod is open over it.
-    core::PluginMain::Instance().SetShooterMode(g_armed && !menu::IsOpen());
+    const int page = menu::BlizzardPage();
+    core::PluginMain::Instance().SetShooterMode(g_armed && (!menu::IsOpen() || page > 0));
+    if (page > 0) {
+        // v67: its own pages are open: the mode stays, every change shows at once, and a number shows that weapon in the panel.
+        core::PluginMain::Instance().SyncBlizzard();
+        const HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        if (g_previewGun == math::Gun::Count) g_previewGun = g_gun;
+        if (pid == GetCurrentProcessId())
+            for (int g = 0; g < int(math::Gun::Count); ++g) if (Key('1' + g)) g_previewGun = math::Gun(g);
+    } else g_previewGun = math::Gun::Count;
     if (!Active()) return;
 
     // v63: a new level is another number, not only another level object: the game keeps the object from level to
@@ -896,7 +934,9 @@ void Frame(double dtIn) {
     const bool up = (playing || menu::BlizzardPage() > 0) && g_wantGun == g_gun;   // v66: up behind Blizzard's own settings
     const float drawTime = vm::DrawTime(g_gun);   // v61: each its own
     g_raise = std::clamp(g_raise + (up ? dt / drawTime : -dt / (drawTime * 0.6f)), 0.f, 1.f);
+    ReloadSounds();
     if (g_raise <= 0.f && g_wantGun != g_gun) {
+        sfx::Play(sfx::Id::Draw);
         g_gun = g_wantGun;
         g_shotAt = -10.0;
         g_nextShot = std::max(g_nextShot, Now() + 0.12);
@@ -974,6 +1014,7 @@ void Frame(double dtIn) {
             Note(true, "%s", math::Def(g_pick.gun).name);
             Select(g_pick.gun);
             game::PlaySound("Player_Extralife", &feet, 1.0f);
+            sfx::Play(sfx::Id::Weapon);
             Log("picked up the %s after %.0f s", math::Def(g_pick.gun).name, double(g_lvl.time));
         }
         static constexpr const char* kKind[int(math::Ammo::Count)] = { "", "Pellets", "Shells", "Icicles", "Baubles", "Stars" };
@@ -984,6 +1025,7 @@ void Frame(double dtIn) {
             if (take) {
                 math::AddAmmo(g_kit, b.kind, b.count);
                 Note(false, "%s +%d", kKind[int(b.kind)], b.count);
+                sfx::Play(sfx::Id::Ammo);
                 audio::music::ArmPitch(2.0f);
                 game::PlaySound("Jumper_Action", &feet, 0.6f);
                 audio::music::DisarmPitch();
@@ -1367,6 +1409,7 @@ int Touch(uint8_t* type, const float* pos) {
     math::Hurt(g_health, g_armour, damage);
     g_protectUntil = now + math::kProtect;
     g_hurtAt = now;
+    sfx::Play(sfx::Id::Hurt);
     game::Vec3 feet{};
     game::GetPos(feet);
     g_hurtYaw = std::atan2(pos[0] - feet.x, pos[2] - feet.z) / math::kDeg;
@@ -1417,6 +1460,7 @@ Hud GetHud() {
         if (std::getenv("SCIT_SCOPE")) { h.scope = 1.f; h.spread = 0.f; h.fov = 30.f; }
         return h;
     }
+    h.fx = Fx();
     h.menu = game::Paused() || menu::IsOpen();   // v66: nothing of the mode over a menu, but the weapon behind its own settings
     h.show = Active() && (!menu::IsOpen() || menu::BlizzardPage() > 0) && !Finished();
     if (!h.show) return h;
@@ -1516,6 +1560,7 @@ vm::Look WeaponLook() {
     l.ofs[1] = std::clamp(cfg.blizzard_gun_y, -6.f, 6.f) * 0.01f;
     l.ofs[2] = std::clamp(cfg.blizzard_gun_z, -12.f, 12.f) * 0.01f;
     l.left = cfg.blizzard_left;
+    l.flash = cfg.blizzard_effects <= 0 ? 1.f : cfg.blizzard_effects == 1 ? 0.55f : 0.f;   // v67
     return l;
 }
 bool WeaponShown() { return core::PluginMain::Instance().GetConfig().blizzard_weapon != 2 && g_zoomK > 0.75f; }   // v62: not behind the scope

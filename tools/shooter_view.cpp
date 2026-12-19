@@ -6,6 +6,7 @@
 #include "menu/menu_files.hpp"
 #include "shooter/paint.hpp"
 #include "shooter/santa_arms.hpp"
+#include "shooter/sfx.hpp"
 #include "shooter/viewmodel.hpp"
 #include "shooter/view_mesh.hpp"
 
@@ -249,8 +250,33 @@ int ArmSheet(int argc, char** argv) {
     return 0;
 }
 
+// v67: every sound of the mode as a .wav in a folder (to listen to), and whether this PC's sound device takes them.
+// Nothing is played here.
+static int Sounds(const char* dir) {
+    namespace sfx = scit::shooter::sfx;
+    static const char* kName[int(sfx::Id::Count)] = { "shot_pistol", "shot_smg", "shot_rifle", "shot_shotgun", "shot_icicle", "shot_bauble", "shot_star", "swing", "stab", "dry",
+        "clip_out", "clip_in", "slide", "bolt", "shell", "break", "draw", "hit", "head", "kill", "ammo", "weapon", "blast", "warp_out", "warp_in", "spine", "hurt" };
+    for (int i = 0; i < int(sfx::Id::Count); ++i) {
+        const std::vector<int16_t> pcm = sfx::Make(sfx::Id(i));
+        int peak = 0; double sum = 0;
+        for (int16_t v : pcm) { peak = std::max(peak, std::abs(int(v))); sum += double(v) * v; }
+        std::ofstream f(std::string(dir) + "/" + kName[i] + ".wav", std::ios::binary);
+        const uint32_t bytes = uint32_t(pcm.size() * 2), rate = sfx::kRate;
+        const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + bytes); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16); f.write("data", 4); u32(bytes);
+        f.write(reinterpret_cast<const char*>(pcm.data()), bytes);
+        std::printf("%-13s %.2f s  peak %5d  rms %5.0f\n", kName[i], double(pcm.size()) / rate, peak, std::sqrt(sum / std::max<size_t>(1, pcm.size())));
+    }
+    sfx::Prepare();
+    std::printf("sound device: %s\n", sfx::Ready() ? "ready" : "NOT there");
+    sfx::Shutdown();
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 2 && !strcmp(argv[1], "bones")) return Bones(argv[2]);
+    if (argc > 2 && !strcmp(argv[1], "sounds")) return Sounds(argv[2]);
     if (argc > 2 && !strcmp(argv[1], "arm")) return ArmSheet(argc, argv);
     if (argc < 2) { std::printf("usage: scit_shooter_view <out.bmp> [gun 0..7] [centre|draw|acts]\n"); return 2; }
     if (const char* t = std::getenv("SCIT_TRY")) {   // "x,y,z,yaw,pitch,1,rx,ry,rz,lx,ly,lz"

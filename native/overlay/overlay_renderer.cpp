@@ -1717,20 +1717,34 @@ void OverlayRenderer::DrawShooter(float W, float H) {
     if (h.menu) {
         // A menu is open. On the crosshair's own page it is shown in a box at the left, as large as it is in play;
         // a dynamic one opens and closes there.
-        if (shooter::Active() && menu::BlizzardPage() == 2) {
-            const float half = 92.f * hk, bx = std::round(W * 0.115f), by = std::round(H * 0.74f);
-            Rect(bx - half - 3.f, by - half - 3.f, 2.f * half + 6.f, 2.f * half + 6.f, kGoldC);
-            RectV(bx - half, by - half, 2.f * half, 2.f * half, Argb(255, 26, 44, 92), Argb(255, 226, 232, 244));   // night sky over snow
-            cross(bx, by, (0.5f + 0.5f * std::sin(float(Now()) * 2.4f)) * 16.f * hk);
-            const float px = 22.f * hk;
-            GameTextOutlined(px, bx - GameMeasure(px, "Crosshair") * 0.5f, by - half - 34.f * hk, "Crosshair", kCream, kLine);
+        // v67: the weapon is in a panel beside the settings window (shooter/viewmodel.cpp draws it): its frame and
+        // what it is; on the crosshair's page the crosshair in the middle of a box above it, as large as in play.
+        if (shooter::view::Panel p{}; shooter::view::PanelRect(W, H, p)) {
+            const float b = std::max(2.f, std::round(3.f * hk));
+            const auto frame = [&](float x, float y, float w, float hh) {
+                Rect(x - b, y - b, w + 2.f * b, b, kGoldC); Rect(x - b, y + hh, w + 2.f * b, b, kGoldC);
+                Rect(x - b, y, b, hh, kGoldC); Rect(x + w, y, b, hh, kGoldC);
+                Rect(x - b - 1.f, y - b - 1.f, w + 2.f * b + 2.f, 1.f, kLine); Rect(x - b - 1.f, y + hh + b, w + 2.f * b + 2.f, 1.f, kLine);
+            };
+            frame(p.x, p.y, p.w, p.h);
+            const float px = 20.f * hk;
+            const std::string name = shooter::math::Def(shooter::CurrentGun()).name;
+            GameTextOutlined(px, p.x + p.w * 0.5f - GameMeasure(px, name) * 0.5f, p.y + p.h + 8.f * hk, name, kCream, kLine);
+            const std::string keys = "1 to 8: another weapon";
+            GameTextOutlined(px * 0.8f, p.x + p.w * 0.5f - GameMeasure(px * 0.8f, keys) * 0.5f, p.y + p.h + 34.f * hk, keys, kCream, kLine);
+            if (menu::BlizzardPage() == 2) {
+                const float half = std::min(92.f * hk, p.w * 0.5f), bx = std::round(p.x + p.w * 0.5f), by = std::round(p.y - half - 26.f * hk);
+                RectV(bx - half, by - half, 2.f * half, 2.f * half, Argb(255, 30, 48, 96), Argb(255, 206, 216, 234));   // night sky over snow
+                frame(bx - half, by - half, 2.f * half, 2.f * half);
+                cross(bx, by, (0.5f + 0.5f * std::sin(float(Now()) * 2.4f)) * 16.f * hk);
+            }
         }
         return;
     }
     if (!h.show) return;
     // A hit taken: red from the edges.
     if (h.hurt > 0.f) {
-        const int a = int(150.f * h.hurt);
+        const int a = int(150.f * h.hurt * h.fx);   // v67: as much as the player wants
         const float e = H * 0.22f;
         RectV(0, 0, W, e, Argb(a, 200, 20, 16), Argb(0, 200, 20, 16));
         RectV(0, H - e, W, e, Argb(0, 200, 20, 16), Argb(a, 200, 20, 16));
@@ -1756,7 +1770,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             const float dx = ex - mx, dy = ey - my, l = std::sqrt(dx * dx + dy * dy);
             if (l < 4.f) continue;
             const float k = 1.f - t.age / 0.07f, w = 2.2f * hk, nx = -dy / l * w, ny = dx / l * w;
-            const D3DCOLOR c = Argb(int(190.f * k), 255, 240, 190);
+            const D3DCOLOR c = Argb(int(190.f * k * h.fx), 255, 240, 190);
             Tri(mx + nx, my + ny, mx - nx, my - ny, ex, ey, c);
         }
     }
@@ -1793,8 +1807,8 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             float x = 0.f, y = 0.f, px = 0.f;
             if (!size(h.blast[i].at, h.blast[i].reach * 0.5f, x, y, px)) continue;
             const float t = h.blast[i].age / 0.35f, grow = 0.25f + 0.75f * std::sqrt(t);
-            Circle(x, y, px * grow, Argb(int(150.f * (1.f - t)), 255, 226, 150));
-            Circle(x, y, px * grow * 0.55f, Argb(int(220.f * (1.f - t) * (1.f - t)), 255, 252, 235));
+            Circle(x, y, px * grow, Argb(int(150.f * (1.f - t) * h.fx), 255, 226, 150));
+            if (h.fx >= 1.f) Circle(x, y, px * grow * 0.55f, Argb(int(220.f * (1.f - t) * (1.f - t)), 255, 252, 235));   // the white heart of it: only at full
         }
     }
     // v62: behind the scope: everything dark but a round window, with its fine cross and a mark for the range.
@@ -1841,7 +1855,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         if (h.hit > 0.f) {
             // A hit in the head: the cross is larger and white-hot, with a second one inside it.
             const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : h.head ? Argb(int(255.f * h.hit), 255, 250, 235) : Argb(int(255.f * h.hit), 255, 214, 96);
-            const float big = h.head ? 1.45f : 1.f;
+            const float big = h.head && h.fx >= 1.f ? 1.45f : 1.f;
             const float a = (9.f + 5.f * (1.f - h.hit)) * hk * big, b = a + 8.f * hk * big, w = 1.6f * hk * big;
             for (int q = 0; q < 4; ++q) {
                 const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;

@@ -22,4 +22,10 @@ void OnDeviceLost();
 // The weapon's muzzle on the screen (pixels), for the HUD's tracers. False when nothing is drawn.
 bool MuzzleOnScreen(float W, float H, float& x, float& y);
 
+// v67: the panel beside the settings window in which the weapon is shown while Blizzard's pages are open: its place on
+// a picture of W x H pixels. The settings window is in the middle (its right edge 0.472 H from the middle), so the
+// panel has the strip to its right. False: no such page is open.
+struct Panel { float x, y, w, h; };
+bool PanelRect(float W, float H, Panel& p);
+
 } // namespace scit::shooter::view

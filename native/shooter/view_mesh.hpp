@@ -101,6 +101,7 @@ struct Look {
     float fovY = 54.f;
     float ofs[3] = {};
     bool left = false;
+    float flash = 1.f;        // v67: the muzzle flash's size; 0: none
     int noArms = 0;           // v65, for the picture tool: 1 the weapon alone, 2 with the gloves but no sleeves
 };
 // Where the weapon as a whole is, and where each moving part is within it.

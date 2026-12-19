@@ -122,6 +122,10 @@ struct ModConfig {
     bool blizzard_cross_outline = true;
     int blizzard_cross_colour = 0;
     float blizzard_cross_alpha = 100.f;
+    // v67: how much show there is around a shot and a hit (0 full, 1 soft, 2 minimal), and the mode's own sounds:
+    // all of them, and its three groups on top (0 .. 1).
+    int blizzard_effects = 0;
+    float blizzard_snd_all = 1.f, blizzard_snd_weapons = 1.f, blizzard_snd_hits = 0.8f, blizzard_snd_pickups = 0.9f;
     float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
     int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
     bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
@@ -235,6 +239,8 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
+    to.blizzard_effects = from.blizzard_effects; to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
+    to.blizzard_snd_hits = from.blizzard_snd_hits; to.blizzard_snd_pickups = from.blizzard_snd_pickups;
     to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;
 }
 // v38: what holds for the creatures right now: the settings, or Nightmare's own, or (playing together) the original game's.

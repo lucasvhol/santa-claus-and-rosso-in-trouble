@@ -26,6 +26,9 @@ public:
     ModConfig& UserConfig() { return config_; }
     const ModConfig& GetConfig() const { return shooter_ ? shooter_config_ : config_; }
     void SetShooterMode(bool on);
+    // v67: while Blizzard's own pages are open over a level the mode stays on, and its working copy takes every change
+    // of the player's Blizzard rows at once (the world's field of view, the creatures' level, the weapon, the crosshair).
+    void SyncBlizzard();
     bool ShooterMode() const { return shooter_; }
     void SetNightMode(bool on);   // v60 Long Night: the same for the loot mode (the two never run together)
     const BuildInfo& GetBuildInfo() const { return build_info_; }

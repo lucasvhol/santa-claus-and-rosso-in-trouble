@@ -2,6 +2,7 @@
 #include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
 #include "night/night_math.hpp"
+#include "shooter/sfx_synth.hpp"
 #include "shooter/enemy_brain.hpp"
 #include "shooter/shooter_math.hpp"
 #include "shooter/view_mesh.hpp"
@@ -2278,6 +2279,18 @@ int TestCreatures() {
         scit::core::ModConfig to;
         scit::core::CopyBlizzard(to, c);
         CHECK(to.blizzard_cross_style == 3 && to.blizzard_cross_colour == 4 && to.blizzard_cross_alpha == 60.f);
+    }
+    {   // v67: every sound of the mode is there, is heard, does not clip and ends in silence
+        namespace sfx = scit::shooter::sfx;
+        for (int i = 0; i < int(sfx::Id::Count); ++i) {
+            const std::vector<int16_t> pcm = sfx::Make(sfx::Id(i));
+            int peak = 0; double sum = 0;
+            for (int16_t v : pcm) { peak = std::max(peak, std::abs(int(v))); sum += double(v) * v; }
+            CHECK(pcm.size() > size_t(sfx::kRate / 25) && pcm.size() < size_t(sfx::kRate * 5 / 4));
+            CHECK(peak > 6000 && peak <= 32000 && std::sqrt(sum / double(pcm.size())) > 300.0);
+            CHECK(std::abs(int(pcm.back())) < 200);
+        }
+        CHECK(sfx::GroupOf(sfx::Id::ShotRifle) == sfx::Group::Weapons && sfx::GroupOf(sfx::Id::Kill) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
     }
     {   // v40: the menu: every setting once, at most 8 rows a page
         std::vector<std::wstring> seen;

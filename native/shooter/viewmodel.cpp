@@ -1,4 +1,6 @@
 // See viewmodel.hpp.
+#include "menu/native_menu.hpp"
+#include "shooter/sfx.hpp"
 #include "shooter/viewmodel.hpp"
 
 #include "diagnostics/logger.hpp"
@@ -189,6 +191,25 @@ bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
     return colour;
 }
 
+// The part of the picture the panel shows, in the picture's own measure (-1 .. 1): the lower right, where the weapon
+// is held; the lower left for the left hand; the lower middle for a weapon held in the middle.
+struct Crop { float x0, x1, y0, y1; };
+Crop PanelCrop() {
+    const vm::Look l = shooter::WeaponLook();
+    if (l.centre) return { -0.46f, 0.46f, -1.f, -0.04f };
+    return l.left ? Crop{ -1.f, -0.08f, -1.f, -0.04f } : Crop{ 0.08f, 1.f, -1.f, -0.04f };
+}
+bool PanelRect(float W, float H, Panel& p) {
+    if (menu::BlizzardPage() <= 0 || !shooter::Active() || H < 1.f) return false;
+    const Crop c = PanelCrop();
+    const float edge = W * 0.5f + 0.472f * H, margin = 0.022f * H;
+    p.w = std::floor(std::clamp(W - edge - 2.f * margin, 0.30f * H, 0.52f * H));   // a narrow screen: it reaches over the window's edge
+    p.h = std::floor(p.w * ((c.y1 - c.y0) * H) / ((c.x1 - c.x0) * W));
+    p.x = std::floor(W - margin - p.w);
+    p.y = std::floor(H * 0.60f - p.h * 0.5f);
+    return true;
+}
+
 void Draw(IDirect3DDevice9* dev) {
     if (!dev || g_failed || !(shooter::Active() || shooter::Preview())) return;
     const Hud hud = shooter::GetHud();
@@ -205,6 +226,7 @@ void Draw(IDirect3DDevice9* dev) {
         char b[120];
         std::snprintf(b, sizeof b, "all weapons and surfaces made ahead in %llu ms", GetTickCount64() - t0);
         Log(b);
+        sfx::Prepare();   // v67: and its sounds
     }
     // v62: first what lies in the world (the level's weapon, boxes of ammo), through the world's own lens; then the
     // weapon in his hand over it, through its own.
@@ -267,14 +289,31 @@ void Draw(IDirect3DDevice9* dev) {
     dev->GetDepthStencilSurface(&prevDs);
     dev->SetRenderTarget(0, back);
     dev->SetDepthStencilSurface(g_depth);
-    const D3DVIEWPORT9 vp{ 0, 0, desc.Width, desc.Height, 0.f, 1.f };
+    D3DVIEWPORT9 vp{ 0, 0, desc.Width, desc.Height, 0.f, 1.f };
+    Panel panel{};
+    const bool inPanel = PanelRect(float(desc.Width), float(desc.Height), panel);   // v67: beside the settings window, not over it
     dev->SetViewport(&vp);
     dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.f, 0);
+    if (inPanel) {
+        // A night sky over snow behind it, as in a level.
+        const LONG px = LONG(panel.x), py = LONG(panel.y), pw = LONG(panel.w), ph = LONG(panel.h), sky = ph * 46 / 100;
+        const D3DRECT top{ px, py, px + pw, py + sky }, low{ px, py + sky, px + pw, py + ph };
+        dev->Clear(1, &top, D3DCLEAR_TARGET, D3DCOLOR_XRGB(30, 48, 96), 1.f, 0);
+        dev->Clear(1, &low, D3DCLEAR_TARGET, D3DCOLOR_XRGB(206, 216, 234), 1.f, 0);
+        vp = D3DVIEWPORT9{ DWORD(px), DWORD(py), DWORD(pw), DWORD(ph), 0.f, 1.f };
+        dev->SetViewport(&vp);
+    }
 
     dev->SetVertexShader(nullptr);
     dev->SetPixelShader(nullptr);
     dev->SetFVF(kFvf);
-    const D3DMATRIX id = Identity(), proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1), shooter::WeaponLook().fovY);   // the weapon's own lens (v65: the player's)
+    const D3DMATRIX id = Identity();
+    D3DMATRIX proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1), shooter::WeaponLook().fovY);   // the weapon's own lens (v65: the player's)
+    if (inPanel) {   // the same picture, of which the panel shows one part
+        const Crop c = PanelCrop();
+        proj._11 *= 2.f / (c.x1 - c.x0); proj._31 = -(c.x0 + c.x1) / (c.x1 - c.x0);
+        proj._22 *= 2.f / (c.y1 - c.y0); proj._32 = -(c.y0 + c.y1) / (c.y1 - c.y0);
+    }
     dev->SetTransform(D3DTS_WORLD, &id);
     dev->SetTransform(D3DTS_VIEW, &id);
     dev->SetTransform(D3DTS_PROJECTION, &proj);

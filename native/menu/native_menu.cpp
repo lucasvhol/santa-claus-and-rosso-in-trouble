@@ -502,6 +502,10 @@ std::vector<Page> BuildPages() {
             return c.blizzard_reload ? L"Weapons have clips. R or X changes one; an empty one is changed by itself."
                                      : L"No clips: every weapon shoots straight from its store.";
         }));
+        pg.rows.push_back(HelpEach(Choice(L"Effects", { L"Full", L"Soft", L"Minimal" }, [&c] { return c.blizzard_effects; }, [&c](int i) { c.blizzard_effects = i; }),
+                                   [&c] { return c.blizzard_effects; },
+                                   { L"Every flash, burst and sparkle, as the mode came.", L"Half the flash and bursts, a fainter red when hit, no white flash.",
+                                     L"No muzzle flash, one small burst a hit, hardly any red: only what shows that a shot hit." }));
         // v65: in degrees, as shooters count it (from side to side on a 4:3 screen); the game keeps twice the angle from top to bottom.
         static const auto shown = [](float game) { return 2.f * std::atan(std::tan(game * 0.25f * 0.0174533f) * 4.f / 3.f) / 0.0174533f; };
         static const auto kept = [](float deg) { return 4.f * std::atan(std::tan(deg * 0.5f * 0.0174533f) * 0.75f) / 0.0174533f; };
@@ -548,6 +552,14 @@ std::vector<Page> BuildPages() {
         Row reset{ L"Weapon view", [] { return std::wstring(L"Reset"); }, [&c](int) { const core::ModConfig d; c.blizzard_gun_x = c.blizzard_gun_y = c.blizzard_gun_z = 0.f; c.blizzard_gun_fov = d.blizzard_gun_fov; c.blizzard_left = false; } };
         fine.rows.push_back(Help(reset, L"Puts the weapon back where it came: position, lens and hand."));
         p.push_back(std::move(fine));
+
+        Page snd{ L"Blizzard sound", {} };
+        const auto vol = [](const wchar_t* label, float& v, const wchar_t* text) { return Help(Number(label, v, 0.f, 1.f, 0.1f, L"%.0f%%", 100.f), text); };
+        snd.rows.push_back(vol(L"All of it", c.blizzard_snd_all, L"The mode's own sounds together: shots, reloads, hits and finds. The game's own sounds and music are under Sound."));
+        snd.rows.push_back(vol(L"Weapons", c.blizzard_snd_weapons, L"Shots, the knife, reloads and a weapon being drawn."));
+        snd.rows.push_back(vol(L"Hits", c.blizzard_snd_hits, L"The tick of a hit, the bell of one in the head, a creature going down, bursts, and creatures warping."));
+        snd.rows.push_back(vol(L"Finds", c.blizzard_snd_pickups, L"A box of ammunition or a new weapon picked up."));
+        p.push_back(std::move(snd));
 
         Page cr{ L"Crosshair", {} };
         cr.rows.push_back(HelpEach(Choice(L"Style", { L"Cross", L"Cross and point", L"Point", L"Circle", L"None" }, [&c] { return c.blizzard_cross_style; }, [&c](int i) { c.blizzard_cross_style = i; }),
@@ -989,7 +1001,7 @@ std::vector<Page> BuildPages() {
     // v64: what was installed decides what is here (core::ModConfig::edition).
     const auto page = [&p](const wchar_t* name) -> Page* { for (Page& g : p) if (wcscmp(g.name, name) == 0) return &g; return nullptr; };
     const auto hide = [](Row& r) { r.visible = [] { return false; }; };
-    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
+    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Weapon view", L"Fine tune", L"Blizzard sound", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
     if (core::BlizzardOnly(c)) {
         // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
         Page* first = page(L"Mod Options");
@@ -1038,7 +1050,7 @@ std::vector<Category>& Categories() {
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
-            { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
+            { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)

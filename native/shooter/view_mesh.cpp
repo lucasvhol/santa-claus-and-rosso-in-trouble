@@ -1436,11 +1436,12 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
         }
         for (const Part& p : mo.parts) {
             if (p.glow != glow || (!glow && p.mat != run)) continue;
-            if (p.id == kFlash && !FlashOn(g, a)) continue;
+            if (p.id == kFlash && (!FlashOn(g, a) || look.flash <= 0.f)) continue;
             if (p.hand == 1 && leftAway) continue;   // v64: his left hand is away
             if (p.arm && look.noArms == 1) continue;
             M34 m = Slimmed(g, p.id, PartMove(g, p.id, a));
             if (p.hand == 1) m = Mul(LeftHand(g, a), m);   // v64
+            if (p.id == kFlash && look.flash < 1.f) m = Mul(m, Scale(look.flash, look.flash, look.flash));   // v67
             m = Mul(rig, m);
             const uint16_t base = uint16_t(out.v.size());
             for (const Vtx& v : p.v) {

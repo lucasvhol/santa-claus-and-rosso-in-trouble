@@ -189,6 +189,17 @@ void PluginMain::SetShooterMode(bool on) {
     shooter_ = on;
 }
 
+void PluginMain::SyncBlizzard() {
+    if (!shooter_) return;
+    CopyBlizzard(shooter_config_, config_);
+    const int level = std::clamp(config_.blizzard_level, 0, 2);
+    shooter_config_.creature_attackers = level == 0 ? 2 : 0;
+    shooter_config_.creature_quick = level;
+    shooter_config_.creature_rush = level;
+    shooter_config_.creature_speed = level == 2 ? 1.25f : level == 1 ? 1.15f : 1.f;
+    shooter_config_.fov_degrees = std::clamp(config_.blizzard_fov, 100.f, 190.f);
+}
+
 void PluginMain::SetNightMode(bool on) {
     if (on == shooter_) return;
     if (on) {

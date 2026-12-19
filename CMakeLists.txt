@@ -153,6 +153,7 @@ add_library(scit_core STATIC
     native/shooter/santa_arms.cpp
     native/shooter/paint.cpp
     native/shooter/viewmodel.cpp
+    native/shooter/sfx.cpp
     native/night/night.cpp
 )
 
