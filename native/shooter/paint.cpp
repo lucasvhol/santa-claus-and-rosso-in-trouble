@@ -85,8 +85,11 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             }
             case kLacquer: {  // thick toy paint: nearly even, a slow change, and small chips where it has been knocked
                 const float slow = Cloud(u, v, 3, 3, 3, 61), chip = Cloud(u, v, 28, 28, 2, 62), brush = Noise(u * 6.f, v * 96.f, 6, 96, 63);
-                const float worn = chip > 0.70f ? -0.20f * std::min(1.f, (chip - 0.70f) / 0.04f) : 0.f;
-                px = Grey(0.47f + 0.07f * slow + 0.025f * brush + worn + (chip > 0.68f && chip <= 0.70f ? 0.05f : 0.f));
+                // v79: the chips were many and dark (a fifth down over a third of the surface: it read as camouflage in
+                // the game). Few and shallow now, with a light edge; and a fine orange-peel in the coat itself.
+                const float worn = chip > 0.80f ? -0.07f * std::min(1.f, (chip - 0.80f) / 0.03f) : 0.f;
+                const float peel = Noise(u * 96.f, v * 96.f, 96, 96, 64) * 0.5f + Noise(u * 48.f, v * 48.f, 48, 48, 65) * 0.5f;
+                px = Grey(0.48f + 0.05f * slow + 0.02f * brush + 0.02f * (peel - 0.5f) + worn + (chip > 0.785f && chip <= 0.80f ? 0.04f : 0.f));
                 break;
             }
             case kIce: {    // clear with milky veils, fine cracks and trapped bubbles

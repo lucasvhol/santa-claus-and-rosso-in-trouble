@@ -33,6 +33,10 @@
 - **The slam wave** is a low drift of snow, knee high, that thins as it runs out, with the game's kind of gold star sparkles dancing
   over it and a few holly berries; the red bar is gone.
 - A big fight can show more: what lies and flies in the world has a second lot of 60000 corners when the first is full.
+- **Painted surfaces**: the lacquer's chips were many and dark and read as camouflage on every weapon; few, shallow and light-edged
+  now, with a fine grain in the coat.
+- **Tinsel SMG, first of the detail passes**: a smoother magazine, a gold line and screws along the receiver, holly on Santa's side,
+  candy bands and a sling ring on the stock, a notch plate at the back sight, a rounder receiver top.
 
 ### v78: Blizzard: shots go where the crosshair is, the Icicle Rifle has its own job, weaknesses and weak spots
 

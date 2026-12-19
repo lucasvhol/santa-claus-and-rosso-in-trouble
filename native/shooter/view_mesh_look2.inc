@@ -16,7 +16,7 @@ void Snow(const Kit& k, int id, float y, float z, float hx, float hz) {   // lyi
 // A magazine that curves forward as it goes down: six short pieces along an arc from its top at (y0, z0), a band on
 // one of them, a plate under the last.
 void Curved(const Kit& k, float y0, float z0, float len, float lean0, float bend, float hx, float hz, uint32_t c, uint32_t band) {
-    constexpr int kN = 6;
+    constexpr int kN = 10;   // v79: ten (six read as beads on a string)
     float y = y0, z = z0;
     for (int i = 0; i < kN; ++i) {
         const float ang = lean0 + bend * (float(i) + 0.5f) / float(kN), seg = len / float(kN), r = ang * kPi / 180.f;
@@ -43,7 +43,7 @@ void Finish(Model& mo) { mo.own = true; mo.slim[0] = mo.slim[1] = 1.f; }
 // in Santa's red, knitted green panels on the grip with a gold star, snow along the slide.
 Model Pistol() {
     Model mo;
-    mo.parts.reserve(48);
+    mo.parts.reserve(96);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     mo.parts[1].id = kSlide;
@@ -97,14 +97,14 @@ Model Pistol() {
 // side, a round handguard wound with gold tinsel, a curved red magazine, a ring for a front sight with a bell under it.
 Model Smg() {
     Model mo;
-    mo.parts.reserve(48);
+    mo.parts.reserve(96);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     mo.parts[1].id = kSlide;
     const float lean = -14.f;
     const Kit k{ mo };
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), plain = k(paint::kPlain);
-    lac.Bar(0.f, 0.0360f, -0.100f, 0.165f, 0.0150f, 0.0150f, kG, 16);                          // the receiver's round top
+    lac.Bar(0.f, 0.0360f, -0.100f, 0.165f, 0.0150f, 0.0150f, kG, 24);                          // the receiver's round top
     lac.RBox(0.f, 0.0200f, 0.040f, 0.0122f, 0.0140f, 0.1000f, 0.0030f, kG);                    // ... and its flat sides
     met.Bar(0.f, 0.0360f, -0.112f, -0.100f, 0.0160f, 0.0160f, kStD, 16);                       // the cap at the back
     met.RBox(0.f, 0.0020f, 0.030f, 0.0112f, 0.0080f, 0.0520f, 0.0030f, kStD);                  // the trigger housing
@@ -130,6 +130,26 @@ Model Smg() {
     // The stock: fixed, going straight back.
     { Maker st = k(paint::kLacquer, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f))); st.RBox(0.f, -0.004f, -0.110f, 0.0085f, 0.0185f, 0.1100f, 0.0070f, kGD); }
     { Maker bp = k(paint::kMetal, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f))); bp.RBox(0.f, -0.006f, -0.222f, 0.0095f, 0.0230f, 0.0040f, 0.0025f, kStD, 0.03f); }
+    // v79, the small things: a gold line and three screws along each side, holly on his side, candy bands and a
+    // sling ring on the stock, a notch plate at the back sight.
+    for (float side : { -1.f, 1.f }) {
+        met.RBox(side * 0.0124f, 0.0305f, 0.040f, 0.0005f, 0.0011f, 0.0940f, 0.0004f, kAu, 0.03f);
+        for (float z : { -0.045f, 0.030f, 0.122f }) met.Ball(side * 0.0125f, 0.0150f, z, 0.0009f, 0.0023f, 0.0023f, kAg, 8, 5);
+    }
+    lac.Ball(-0.0128f, 0.0215f, -0.012f, 0.0008f, 0.0042f, 0.0085f, kGD, 8, 5);
+    lac.Ball(-0.0128f, 0.0170f, 0.004f, 0.0008f, 0.0040f, 0.0080f, kGD, 8, 5);
+    for (float z : { -0.004f, 0.0035f }) lac.Ball(-0.0134f, 0.0225f - (z > 0.f ? 0.0035f : 0.f), z + 0.002f, 0.0022f, 0.0022f, 0.0022f, kR, 8, 6);
+    {
+        Maker band = k(paint::kLacquer, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f)));
+        band.RBox(0.f, -0.004f, -0.058f, 0.0088f, 0.0188f, 0.0056f, 0.0030f, kR);
+        band.RBox(0.f, -0.004f, -0.070f, 0.0088f, 0.0188f, 0.0056f, 0.0030f, 0xFFF4F0E8);
+        band.RBox(0.f, -0.004f, -0.082f, 0.0088f, 0.0188f, 0.0056f, 0.0030f, kR);
+        Maker ring = k(paint::kMetal, kFixed, Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f)));
+        ring.RBox(0.f, -0.0240f, -0.196f, 0.0020f, 0.0030f, 0.0040f, 0.0010f, kStD, 0.03f);
+        Maker loop{ ring.part, Mul(Mul(Move(0.f, 0.0300f, -0.110f), RotX(-4.f)), Mul(Move(0.f, -0.0330f, -0.196f), RotY(90.f))) };
+        loop.Ring(0.f, 0.f, 0.f, 0.0070f, 0.0012f, kAu, 14, 6);
+    }
+    met.RBox(0.f, 0.0610f, -0.074f, 0.0062f, 0.0048f, 0.0010f, 0.0006f, kStD, 0.03f);
     Guard(mo, 0.045f, kStD);
     GripOf(k, lean, 0.0114f, 0.108f, 0.0195f, paint::kWood, kWD, kAu);
     Curved(k, 0.0000f, 0.104f, 0.128f, 2.f, 22.f, 0.0080f, 0.0125f, kR, kAu);
@@ -154,7 +174,7 @@ Model Smg() {
 // like a cane, a long curved green magazine, the gas tube over the barrel and the sight tower near its end.
 Model Rifle() {
     Model mo;
-    mo.parts.reserve(48);
+    mo.parts.reserve(96);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     mo.parts[1].id = kSlide;
@@ -212,7 +232,7 @@ Model Rifle() {
 // top, the mouth is a chimney's pot, the pump is ribbed wood.
 Model Shotgun() {
     Model mo;
-    mo.parts.reserve(48);
+    mo.parts.reserve(96);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     Part& pump = mo.parts[1];
@@ -262,7 +282,7 @@ Model Shotgun() {
 // barrel a long icicle with a brake at its end, the bolt's knob gold and on his side.
 Model Icicle() {
     Model mo;
-    mo.parts.reserve(48);
+    mo.parts.reserve(96);
     mo.parts.resize(3);
     Part& fixed = mo.parts[0];
     mo.parts[1].id = kSlide;
