@@ -741,12 +741,11 @@ Model MakeBaubleAs(bool arena) {
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), glass = k(paint::kIce), wood = k(paint::kWood), plain = k(paint::kPlain);
     met.RBox(0.f, 0.028f, 0.020f, 0.0220f, 0.0240f, 0.070f, 0.0060f, body);                    // the body
     met.RBox(0.f, 0.054f, 0.020f, 0.0120f, 0.0030f, 0.060f, 0.0015f, kGunDark, 0.03f);
-    Rivets(met, 0.0222f, 0.0280f, -0.030f, 0.033f, 4, kSteel);
     // v79, the small things: a gold line along each side of the body, holly on his side.
-    for (float side : { -1.f, 1.f }) met.RBox(side * 0.0222f, 0.0440f, 0.020f, 0.0006f, 0.0012f, 0.0600f, 0.0005f, kGold, 0.03f);
-    lac.Ball(-0.0226f, 0.0200f, -0.004f, 0.0010f, 0.0050f, 0.0100f, 0xFF1E6A34, 8, 5);
-    lac.Ball(-0.0226f, 0.0150f, 0.014f, 0.0010f, 0.0046f, 0.0094f, 0xFF1E6A34, 8, 5);
-    for (float z : { 0.003f, 0.010f }) lac.Ball(-0.0234f, z > 0.006f ? 0.0185f : 0.0225f, z, 0.0027f, 0.0027f, 0.0027f, 0xFFD42A18, 8, 6);
+    for (float side : { -1.f, 1.f }) met.RBox(side * 0.0220f, 0.0440f, 0.020f, 0.0010f, 0.0026f, 0.0600f, 0.0009f, kGold, 0.004f);   // v80: bolder
+    lac.Ball(-0.0226f, 0.0220f, -0.012f, 0.0016f, 0.0076f, 0.0150f, 0xFF1E6A34, 10, 6);
+    lac.Ball(-0.0226f, 0.0220f, 0.028f, 0.0016f, 0.0076f, 0.0150f, 0xFF1E6A34, 10, 6);
+    for (float z : { 0.004f, 0.012f }) lac.Ball(-0.0238f, z > 0.008f ? 0.0245f : 0.0198f, z, 0.0042f, 0.0042f, 0.0042f, 0xFFD42A18, 10, 7);
     // The tube, with a band at each end and a wide brass mouth.
     lac.Bar(0.f, 0.040f, 0.090f, 0.400f, 0.0400f, 0.0400f, tube, 20);
     met.Bar(0.f, 0.040f, 0.090f, 0.110f, 0.0425f, 0.0425f, band, 20);
@@ -810,12 +809,11 @@ Model MakeStarAs(bool arena) {
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), wood = k(paint::kWood), plain = k(paint::kPlain);
     met.RBox(0.f, 0.030f, 0.030f, 0.0260f, 0.0280f, 0.090f, 0.0070f, kNightDeep);              // the body
     met.RBox(0.f, 0.060f, 0.030f, 0.0180f, 0.0030f, 0.080f, 0.0015f, kGold, 0.03f);
-    Rivets(met, 0.0262f, 0.0300f, -0.040f, 0.035f, 5, kGold);
     // v79, the small things: three small gold stars inlaid along each side of the body, over the rivets.
     for (float side : { -1.f, 1.f })
         for (int n = 0; n < 3; ++n) {
-            Maker st{ met.part, Mul(Move(side * 0.0266f, 0.0460f, -0.030f + 0.060f * float(n)), RotY(side * 90.f)) };
-            st.Star(0.f, 0.f, 0.f, 0.0068f - 0.0010f * float(n % 2), 0.0028f, 5, 0xFFFFF0C0, kStarGold, kPi * 0.5f);
+            Maker st{ met.part, Mul(Move(side * 0.0268f, 0.0460f, -0.030f + 0.060f * float(n)), RotY(-side * 90.f)) };   // v80: faces outward
+            st.Star(0.f, 0.f, 0.f, 0.0105f - 0.0020f * float(n % 2), 0.0044f, 5, 0xFFFFF0C0, kStarGold, kPi * 0.5f);   // v80: bolder
         }
     // The barrel: wide, getting wider, with brass hoops and rivets on them.
     lac.Bar(0.f, 0.042f, 0.110f, 0.430f, 0.0440f, 0.0520f, kNight, 22);
