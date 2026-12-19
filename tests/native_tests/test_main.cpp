@@ -4187,6 +4187,21 @@ static int TestShooter() {
                 a = {}; a.reload = 0.43f;
                 CHECK(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3] < -0.12f && vm::LeftHand(sm::Gun(g), a).r[1][3] < -0.12f);
                 for (float t : { 0.f, 0.2f, 0.7f, 0.95f }) { a.reload = t; CHECK(std::fabs(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3]) < 1e-6f); }
+                // v79: a weapon's own clip stays in his left hand from when it leaves until it is home: the two keep
+                // their distance to a tenth of a millimetre all the way down and back.
+                if (g == int(sm::Gun::Smg) || g == int(sm::Gun::Rifle) || g == int(sm::Gun::Icicle)) {
+                    float gap[3] = {};
+                    for (float t = 0.25f; t < 0.67f; t += 0.01f) {
+                        a = {}; a.reload = t;
+                        const vm::M34 hand = vm::LeftHand(sm::Gun(g), a), clip = vm::PartMove(sm::Gun(g), vm::kClip, a);
+                        for (int k = 0; k < 3; ++k) {
+                            if (t == 0.25f) gap[k] = hand.r[k][3] - clip.r[k][3];
+                            CHECK(std::fabs(hand.r[k][3] - clip.r[k][3] - gap[k]) < 1e-4f);
+                        }
+                    }
+                    a = {}; a.reload = 0.43f;
+                    CHECK(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3] < -0.4f);   // and it goes out of the picture with it
+                }
                 a = {}; a.raise = 0.2f;
                 CHECK(vm::LeftHand(sm::Gun(g), a).r[1][3] < -0.1f);   // it arrives after the weapon
                 CHECK(vm::InspectTime(sm::Gun(g)) > 2.f && vm::InspectTime(sm::Gun(g)) < 5.f);

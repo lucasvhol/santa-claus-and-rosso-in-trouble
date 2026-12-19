@@ -24,6 +24,16 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v79: Blizzard: one magazine in the reload, a slam wave of snow and star sparkles
+
+- **Fixed: two magazines in every reload.** The weapon's own magazine slid 18 cm out by itself while Santa's left hand went 42 cm
+  down with a second, larger one that was not in his grip. Now the weapon's own magazine is the one he takes: it stays in his hand
+  all the way out of the picture and back. The pistol's old clip falls once, not twice. Shells, baubles and stars (weapons without
+  a clip) are still shown in his hand, nearer their real size.
+- **The slam wave** is a low drift of snow, knee high, that thins as it runs out, with the game's kind of gold star sparkles dancing
+  over it and a few holly berries; the red bar is gone.
+- A big fight can show more: what lies and flies in the world has a second lot of 60000 corners when the first is full.
+
 ### v78: Blizzard: shots go where the crosshair is, the Icicle Rifle has its own job, weaknesses and weak spots
 
 - **Fixed: the first shot flew above the crosshair.** A shot's own kick was added to the aim before the shot was traced, so every

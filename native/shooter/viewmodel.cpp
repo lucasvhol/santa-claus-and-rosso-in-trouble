@@ -134,6 +134,7 @@ D3DMATRIX Projection(float aspect, float fovY = vm::kFovY, float zn = vm::kNear,
     return m;
 }
 vm::Drawn g_world;   // v62: what lies in the world
+vm::Drawn g_world2;  // v79: and a second lot when the first is full (a lot holds 60000 corners: a big fight needed more)
 D3DMATRIX Identity() {
     D3DMATRIX m{};
     m._11 = m._22 = m._33 = m._44 = 1.f;
@@ -233,12 +234,16 @@ void Draw(IDirect3DDevice9* dev) {
     static shooter::Item items[160];   // v72: with what flies and lies in a fight
     const int count = hud.menu ? 0 : shooter::Items(items, 160);   // v66: nothing of the world over a menu
     g_world.v.clear();
+    g_world2.v.clear(); g_world2.ix.clear(); g_world2.batches.clear();
+    bool second = false;
     const float worldFov = std::clamp(hud.fov, 5.f, 120.f), tanHalf = std::tan(worldFov * 0.5f * math::kDeg);
     D3DVIEWPORT9 seenVp{};
     dev->GetViewport(&seenVp);
     const float pw = float(seenVp.Width ? seenVp.Width : 1), ph = float(seenVp.Height ? seenVp.Height : 1);
     for (int i = 0; i < count; ++i) {
         shooter::Item it = items[i];
+        if (!second && g_world.v.size() > 40000) { vm::Finish(g_world); second = true; }   // v79: the rest goes into the second lot
+        vm::Drawn& world = second ? g_world2 : g_world;
         const bool gun = it.gun != math::Gun::Count;
         const float bob = 0.10f * std::sin(it.age * 2.2f);
         float size = it.fx ? it.size : gun ? 2.4f : 3.0f;
@@ -255,22 +260,22 @@ void Draw(IDirect3DDevice9* dev) {
         const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
         const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
         if (it.fx) {   // v72: a thing of a fight: where it is, as large as it is, no bobbing and no light of its own
-            vm::BuildFx(it.fx, vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Scale(size, size, size))), it.age, g_world, it.turn);
+            vm::BuildFx(it.fx, vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Scale(size, size, size))), it.age, world, it.turn);
             continue;
         }
         const float pulse = 0.75f + 0.25f * std::sin(it.age * 3.f);
         const int g8 = int((gun ? 110.f : 70.f) * pulse);
         const float centre[3] = { it.at.x, it.at.y + bob * 0.5f, it.at.z + 0.3f };
         const uint32_t warm = 0xFF000000u | uint32_t(g8) << 16 | uint32_t(g8 * 4 / 5) << 8 | uint32_t(g8 / 3);
-        vm::BuildGlow(centre, gun ? 1.3f : 0.45f, warm, g_world);
+        vm::BuildGlow(centre, gun ? 1.3f : 0.45f, warm, world);
         if (gun) {   // a beam of light over it, seen from far
             const float up[3] = { upright.r[0][1], upright.r[1][1], upright.r[2][1] };
             const float foot[3] = { it.at.x - up[0] * 0.6f, it.at.y - up[1] * 0.6f, it.at.z - up[2] * 0.6f };
-            vm::BuildBeam(foot, up, 16.f, 0.9f + 0.012f * it.at.z, warm, g_world);
-            vm::BuildLoose(it.gun, at, g_world);
-        } else vm::BuildBox(it.kind, at, g_world);
+            vm::BuildBeam(foot, up, 16.f, 0.9f + 0.012f * it.at.z, warm, world);
+            vm::BuildLoose(it.gun, at, world);
+        } else vm::BuildBox(it.kind, at, world);
     }
-    vm::Finish(g_world);
+    vm::Finish(second ? g_world2 : g_world);
     const bool weapon = shooter::WeaponShown() && anim.raise > 0.001f;
     if (weapon) vm::Build(shooter::CurrentGun(), anim, shooter::WeaponLook(), g_drawn);
     else { g_drawn.v.clear(); g_drawn.ix.clear(); g_drawn.batches.clear(); }
@@ -432,6 +437,7 @@ void Draw(IDirect3DDevice9* dev) {
         const D3DMATRIX far_ = Projection(aspect, std::clamp(hud.fov, 5.f, 120.f), 0.2f, 120.f);
         dev->SetTransform(D3DTS_PROJECTION, &far_);
         pass(g_world);
+        if (!g_world2.ix.empty()) pass(g_world2);
         dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.f, 0);
         dev->SetTransform(D3DTS_PROJECTION, &proj);
     }

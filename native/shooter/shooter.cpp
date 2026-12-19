@@ -2608,7 +2608,7 @@ int Items(Item* out, int most) {
         case 2: {                                    // v77: a low wave: ridges side by side, each along the ring
             const float r = z.grow * z.age;
             const int count = std::clamp(int(r * 6.2832f / 1.5f) + 1, 6, 40);
-            const float piece = std::clamp(r * 6.2832f / float(count) / 2.0f, 0.35f, 1.0f);
+            const float piece = std::clamp(r * 6.2832f / float(count) / 2.0f, 0.35f, 1.0f) * (1.f - 0.3f * std::clamp(z.age / z.life, 0.f, 1.f));   // v79: it thins as it runs out
             for (int k = 0; k < count; ++k) {
                 const float a = float(k) * 6.2832f / float(count);
                 fx({ z.at.x + std::cos(a) * r, z.at.y + 0.05f, z.at.z + std::sin(a) * r }, 8, piece, z.age, -a / math::kDeg);

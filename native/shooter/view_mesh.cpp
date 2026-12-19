@@ -1367,7 +1367,11 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
         const Model& mo = Weapon(g);
         return Mul(LeftHand(g, a), Move(mo.left[0] - mo.clip[0], mo.left[1] - mo.clip[1], mo.left[2] - mo.clip[2]));
     }
-    if (part == kClip) { const float out = ClipOut(a); return Move(0.f, -0.18f * out, -0.03f * out); }   // v64
+    // v79: the clip is in his left hand from the moment it leaves the weapon until it is home again: it goes exactly
+    // the hand's own way down out of the picture and back (LeftHand's `deep`). It slid 18 cm by itself before, while the
+    // hand went 42 cm with a second, larger clip in it.
+    if (part == kClip && g != math::Gun::Shotgun && g != math::Gun::Bauble && g != math::Gun::Star) { const float deep = TripOf(g, a.reload).deep; return Move(-0.02f * deep, -0.42f * deep, -0.08f * deep); }
+    if (part == kClip) { const float out = ClipOut(a); return Move(0.f, -0.18f * out, -0.03f * out); }   // v64 (these have no clip part)
     if (g == math::Gun::Pistol && part == kSlide) {    // v63: the slide: thrown back by the shot and home again at once
         const float t = a.shot >= 0.f && a.shot < 0.13f ? a.shot / 0.13f : 1.f;
         const float way = std::max(t < 0.28f ? t / 0.28f : t < 1.f ? 1.f - (t - 0.28f) / 0.72f : 0.f, DrawWork(g, a));   // v64: racked as it comes up
@@ -1525,15 +1529,15 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
     // v70: what he loads, in his left hand; and the pistol's old clip falling away.
     if (a.reload >= 0.f && a.reload < 1.f && g != math::Gun::Sack && !look.noArms) {
         const bool pistol = g == math::Gun::Pistol;
-        const bool held = pistol ? a.reload > 0.30f && a.reload < kPistolHome - 0.005f : TripOf(g, a.reload).item;
+        // v79: only what has no clip of its own is shown as a thing in his hand (shells, a bauble, a star): a weapon's
+        // own clip is the one he holds (PartMove).
+        bool ownClip = false;
+        for (const Part& p : mo.parts) ownClip = ownClip || p.id == kClip;
+        const bool held = !ownClip && TripOf(g, a.reload).item;
         const auto put = [&](const M34& at) { for (const Part& p : RoundModel(g).parts) { extra.push_back(p); extraAt.push_back(at); } };
         if (held) {
             const bool flat = g == math::Gun::Shotgun || g == math::Gun::Icicle;
-            put(Mul(rig, Mul(LeftHand(g, a), Mul(Move(mo.left[0] - (pistol ? 0.f : 0.012f), mo.left[1] + (pistol ? 0.024f : flat ? 0.052f : 0.050f), mo.left[2] + (pistol ? 0.006f : 0.020f)), pistol ? M34{} : Mul(RotZ(flat ? 0.f : 6.f), Scale(1.7f, 1.7f, 1.7f))))));
-        }
-        if (pistol && a.reload >= kPistolDrop && a.reload < kPistolNew) {
-            const float k = (a.reload - kPistolDrop) / (kPistolNew - kPistolDrop);
-            put(Mul(rig, Mul(Move(mo.clip[0], mo.clip[1] - 0.75f * k * k - 0.04f * k, mo.clip[2] - 0.16f * k * k - 0.008f * k), RotX(-50.f * k * k))));
+            put(Mul(rig, Mul(LeftHand(g, a), Mul(Move(mo.left[0] - (pistol ? 0.f : 0.012f), mo.left[1] + (pistol ? 0.024f : flat ? 0.052f : 0.050f), mo.left[2] + (pistol ? 0.006f : 0.020f)), pistol ? M34{} : Mul(RotZ(flat ? 0.f : 6.f), Scale(1.3f, 1.3f, 1.3f))))));
         }
     }
     // v65: his arms, from the gloves on the weapon back over the elbows to his shoulders.
@@ -1686,19 +1690,26 @@ const Model& FxModel(int kind) {
         case 7:   // three tongues: solid, so they show on snow too (a light alone is lost on white)
             lac.Bar(0.f, 0.f, 0.f, 1.5f, 0.30f, 0.01f, 0xFFE8501A, 10); lac.Bar(0.26f, 0.10f, 0.f, 0.95f, 0.20f, 0.01f, 0xFFF39A22, 8); lac.Bar(-0.22f, -0.14f, 0.f, 0.75f, 0.18f, 0.01f, 0xFFF8C840, 8);
             lac.Bar(0.02f, -0.22f, 0.f, 0.6f, 0.16f, 0.01f, 0xFFFFE27A, 8); glow.Ball(0.f, 0.f, 0.15f, 0.7f, 0.7f, 0.3f, 0xFF3A1404, 10, 6); break;
-        // v77: a piece of the wave that runs out from a slam: a low ridge of snow along z. Pieces stand side by side
-        // round the ring. v78: holly along its crest (berries and leaves) in place of a red bar: red still says get
-        // away, here: jump it.
+        // v77: a piece of the wave that runs out from a slam: a ridge of snow along z; pieces stand side by side round
+        // the ring. v79: a low drift, knee high (it was chest high seen from near, with a red bar on it): soft lumps,
+        // two holly berries and a leaf, and the game's own kind of star sparkles dancing over it (BuildFx adds them,
+        // kind 19). (A wave is up to forty of these: few faces each.)
         case 8:
-            // (A wave is up to forty of these and all of a fight shares 60000 corners: few faces each.)
-            snow.Ball(0.f, 0.f, 0.f, 0.42f, 0.55f, 1.05f, 0xFFF4F8FF, 8, 6);
-            snow.Ball(0.10f, 0.20f, 0.45f, 0.30f, 0.34f, 0.5f, 0xFFDCE8F4, 6, 4);
-            for (int n = 0; n < 5; ++n) {
-                const float z = -0.8f + 0.4f * float(n);
-                lac.Ball(n % 2 ? 0.07f : -0.07f, 0.56f, z, 0.12f, 0.12f, 0.12f, n % 2 ? 0xFFD42A18 : 0xFFE2401C, 5, 3);
-                if (n < 4) lac.Ball(0.f, 0.50f, z + 0.2f, 0.08f, 0.035f, 0.18f, 0xFF1E6A34, 4, 2);   // a leaf between two berries
+            snow.Ball(0.f, 0.f, 0.f, 0.40f, 0.27f, 1.05f, 0xFFF4F8FF, 8, 6);
+            snow.Ball(0.12f, 0.10f, 0.50f, 0.26f, 0.20f, 0.42f, 0xFFDCE8F4, 6, 4);
+            snow.Ball(-0.12f, 0.08f, -0.45f, 0.24f, 0.18f, 0.40f, 0xFFE6F0FA, 6, 4);
+            lac.Ball(0.05f, 0.28f, 0.18f, 0.075f, 0.075f, 0.075f, 0xFFD42A18, 6, 4);
+            lac.Ball(-0.05f, 0.27f, 0.02f, 0.065f, 0.065f, 0.065f, 0xFFE2401C, 6, 4);
+            lac.Ball(0.f, 0.26f, -0.16f, 0.07f, 0.03f, 0.16f, 0xFF1E6A34, 4, 2);
+            break;
+        // v79: a star sparkle, as round the game's lanterns: four points, white in the middle and gold at the tips,
+        // seen from every side, with a light of its own.
+        case 19:
+            for (int n = 0; n < 4; ++n) {
+                Maker face{ met.part, RotY(90.f * float(n)) }, light{ glow.part, RotY(90.f * float(n)) };
+                face.Star(0.f, 0.f, 0.f, 1.f, 0.2f, 4, 0xFFFFFFFF, 0xFFF2D060);
+                light.Star(0.f, 0.f, 0.f, 1.5f, 0.45f, 4, 0xFF7A6420, 0xFF2A2008, 0.7854f);
             }
-            glow.Bar(0.f, 0.56f, -0.9f, 0.9f, 0.15f, 0.15f, 0xFF3A0E05, 6);
             break;
         case 9: lac.Bar(0.f, 0.f, 0.f, 0.9f, 0.30f, 0.01f, 0xFFD42A18, 8); glow.Bar(0.f, 0.f, 0.f, 1.2f, 0.5f, 0.02f, 0xFF8A1C0C, 8); break;
         // v77: a warp. 12: the column of snow that turns where it leaves and rises where it arrives.
@@ -1807,6 +1818,13 @@ void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn) {
     default: break;
     }
     for (const Part& p : FxModel(kind).parts) AddPart(p, m, out);
+    if (kind == 8)   // v79: three sparkles over a piece of the wave, each coming and going in its own time
+        for (int k = 0; k < 3; ++k) {
+            const float s = 0.24f * std::max(0.f, std::sin(t * 5.f + 2.1f * float(k) + turn * 0.07f));
+            if (s < 0.03f) continue;
+            const M34 at2 = Mul(m, Mul(Move(0.06f * float(k - 1), 0.46f + 0.10f * float((k * 2) % 3), -0.62f + 0.62f * float(k)), Mul(RotY(t * 120.f), Scale(s, s, s))));
+            for (const Part& p : FxModel(19).parts) AddPart(p, at2, out);
+        }
 }
 void BuildBox(math::Ammo kind, const M34& at, Drawn& out) {
     for (const Part& p : BoxModel(kind).parts) AddPart(p, at, out);
