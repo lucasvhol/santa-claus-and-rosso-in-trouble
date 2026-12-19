@@ -52,9 +52,19 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     // own: alone, all of them; beside the platform mod, its own rows only.
     const auto there = [&](const wchar_t* name) { return GetFileAttributesW((base_dir_ + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES; };
     const bool platformHere = there(L"scit-enhanced-manifest.txt"), blizzardHere = there(L"scit-blizzard-manifest.txt");
+#ifdef SCIT_BLIZZARD_BUILD
+    // v69: built as Blizzard's own project: whatever lies in the folder, this is the first-person mod alone. The
+    // platform mod's moves, modes, presets and co-op are not reachable from it.
+    const int edition = 2;
+#else
     const int edition = platformHere == blizzardHere ? 0 : platformHere ? 1 : 2;
+#endif
     blizzard_path_ = base_dir_ + L"\\scit-blizzard.toml";
+#ifdef SCIT_BLIZZARD_BUILD
+    blizzard_file_ = true;
+#else
     blizzard_file_ = blizzardHere;
+#endif
     config_path_ = edition == 2 ? blizzard_path_ : base_dir_ + L"\\scit-enhanced.toml";
     auto cfgRes = LoadConfigFile(config_path_);
     config_ = cfgRes.config;
@@ -66,7 +76,13 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     if (config_.coop_local) config_.window_mode = WindowMode::Windowed;   // two windows side by side
 
     const auto logLevel = diagnostics::ParseLogLevel(config_.log_level);
-    diagnostics::Logger::Instance().Init(base_dir_ + (instance::Index() ? L"\\scit-enhanced.2.log" : L"\\scit-enhanced.log"), logLevel,
+    diagnostics::Logger::Instance().Init(base_dir_ + (instance::Index() ? L"\\scit-enhanced.2.log" :
+#ifdef SCIT_BLIZZARD_BUILD
+                                         L"\\scit-blizzard.log"
+#else
+                                         L"\\scit-enhanced.log"
+#endif
+                                         ), logLevel,
                                          config_.max_log_bytes);
     if (BlizzardOnly(config_)) {   // v64: the platform game is the original one here, with the fixes and nothing else
         const auto music = config_.music_source;
@@ -167,6 +183,7 @@ void PluginMain::SetShooterMode(bool on) {
         presets::Apply(shooter_config_, 0);            // Classic: none of the platform game's extras
         shooter_config_.music_source = config_.music_source;
         shooter_config_.chapter_tone = config_.chapter_tone;
+        shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
         shooter_config_.game_mode = 0;
         shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint, nothing more
@@ -207,6 +224,7 @@ void PluginMain::SetNightMode(bool on) {
         presets::Apply(shooter_config_, 0);            // Classic: none of the platform game's extras
         shooter_config_.music_source = config_.music_source;
         shooter_config_.chapter_tone = config_.chapter_tone;
+        shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
         shooter_config_.game_mode = 0;
         shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint

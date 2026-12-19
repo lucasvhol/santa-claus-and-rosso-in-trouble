@@ -4,6 +4,8 @@ project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
 set(SCIT_VERSION "1.0.0-beta.6")
+# v69: ON builds Blizzard's own project: the first-person mod alone, with its own settings file and log.
+option(SCIT_BLIZZARD "Build the first-person mod alone" OFF)
 set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
@@ -22,6 +24,9 @@ add_compile_definitions(
     _CRT_SECURE_NO_WARNINGS
     SCIT_ENHANCED_VERSION="${SCIT_VERSION}"
 )
+if(SCIT_BLIZZARD)
+    add_compile_definitions(SCIT_BLIZZARD_BUILD)
+endif()
 
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/MP>)

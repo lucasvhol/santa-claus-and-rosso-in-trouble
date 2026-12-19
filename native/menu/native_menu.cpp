@@ -148,7 +148,8 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
-int      g_playChapter = 0, g_playLevel = 0;   // ... for this level (from 0)
+int      g_playChapter = 0, g_playLevel = 0;   // v68: the level Play Blizzard starts (from 0)
+int      g_playSet = 0;                        // v69: and of which levels (the chapter_levels setting)
 bool     g_tryAsk = false;                     // v66: "Try it" was pressed
 int      g_tryStage = 0, g_tryCat = 0, g_tryPage = 0, g_tryRow = 0;   // 1 playing, 2 the pause menu was asked for
 double   g_tryUntil = 0.0;
@@ -559,6 +560,12 @@ std::vector<Page> BuildPages() {
 
         {   // v68: which level Blizzard starts in (the main menu's Blizzard button). Every level is open.
             Page play{ L"Play Blizzard", {} };
+            play.rows.push_back(HelpEach(Choice(L"Levels", { L"Original", L"Towers", L"Remix", L"Journeys", L"Homeward" }, [] { return g_playSet; }, [](int i) { g_playSet = i; }),
+                                         [] { return g_playSet; },
+                                         { L"The game's own 20 levels.", L"The mod's Towers: tall, hard versions of the chapters. A chapter that is not built yet plays as the original.",
+                                           L"The mod's Remix chapters. A chapter that is not built yet plays as the original.",
+                                           L"The mod's Journeys: long, narrow levels. A chapter that is not built yet plays as the original.",
+                                           L"The mod's Homeward: the way home, sunset to morning. A chapter that is not built yet plays as the original." }));
             play.rows.push_back(Help(Choice(L"Chapter", { L"1", L"2", L"3", L"4", L"5" }, [] { return g_playChapter; }, [](int i) { g_playChapter = i; }),
                                      L"The chapter to start in. Every level is open."));
             play.rows.push_back(Help(Choice(L"Level", { L"1", L"2", L"3", L"4" }, [] { return g_playLevel; }, [](int i) { g_playLevel = i; }),
@@ -567,6 +574,7 @@ std::vector<Page> BuildPages() {
                 // Inside the game's own handling of the click, as the main menu's button did it before v68: started a
                 // frame later from the mod's frame hook, the game took the command and no level came (the user's log).
                 { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
+                Cfg().chapter_levels = std::clamp(g_playSet, 0, 4);
                 shooter::Begin(g_playChapter + 1, g_playLevel + 1);
             } };
             go.button = true;
