@@ -1945,6 +1945,42 @@ int TestCreatures() {
             }
             return ok && most <= 1 && active == 0 && std::fabs(f.pos.z) < 0.01f && std::fabs(f.pos.y) < 0.01f && f.pos.x > -2.01f && f.pos.x < 2.01f;   // and home again
         };
+        {   // v70: a fence between them, 6 m wide, on one floor: it goes round an end of it and gets to him
+            for (float santaZ : { 0.f, 1.5f, -2.f }) {
+                const auto rayW = [&](br::V a, br::V d, float len, float& dist) {
+                    if (d.y < -0.9f) { if (std::fabs(a.z) > 9.f || a.x < -12.f || a.x > 14.f || a.y < 0.f) return 0; dist = a.y; return dist <= len ? 1 : 0; }
+                    if (d.y > 0.9f) return 0;
+                    for (float k = 0.f; k <= len; k += 0.05f) {
+                        const br::V p{ a.x + d.x * k, a.y + d.y * k, a.z + d.z * k };
+                        if (p.x > 4.2f && p.x < 4.6f && std::fabs(p.z) < 3.f && p.y < 1.4f) { dist = k; return 1; }
+                    }
+                    return 0;
+                };
+                SimFoe f = make(0.f, 1.9f);
+                br::Rules r;
+                r.jump = false;
+                r.toss = false;
+                r.roam = 40.f;
+                r.roused = true;   // it knows of him (a fence is no free line)
+                active = 0;
+                const br::V santa{ 9.f, 0.f, santaZ };
+                float best = 99.f;
+                bool through = false;
+                for (float t = 0.f; t < 30.f; t += dt) {
+                    f.GameStep(dt);
+                    f.b.pos = f.pos;
+                    const br::Out o = br::Tick(f.b, r, santa, reach, f.walk, f.prev, f.target, f.speed, active, dt);
+                    if (o.place) f.pos = o.at;
+                    if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+                    else if (o.drive) { f.prev = f.pos; f.target = o.target; f.speed = o.speed; }
+                    through = through || (f.pos.x > 4.2f && f.pos.x < 4.6f && std::fabs(f.pos.z) < 2.9f);
+                    best = std::min(best, br::HDist(f.pos, santa));
+                    br::Probe(f.b, santa, r, rayW);
+                }
+                CHECK(!through && best < reach + 1.5f && f.b.rounds >= 1);
+            }
+            active = 0;
+        }
         int tosses = 0, leaps = 0;
         for (int style = 0; style < 2; ++style) {
             for (float high : { 1.f, 1.6f, 2.4f }) {            // up to him, down again, home

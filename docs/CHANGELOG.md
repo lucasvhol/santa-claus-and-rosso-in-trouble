@@ -24,6 +24,18 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v70: Blizzard: every creature fights, round the fence, reloads that load something
+
+- **Creatures that did nothing.** Only ten kinds had the fighting brain. Every snowman, the yetis, the sliding
+  penguins and the trolls on lifts now throw from where they are when they have a free line within 34 m (yetis the
+  red ball that bursts, penguins a lobbed one). Snowmen that walk may leave their paths like the trolls.
+- **Round what is in the way.** A step refused by a fence or a block is tried again turned further to one side, then
+  the other; a turn that worked is kept and the thing is followed round its end. It does not give up or warp while
+  it is on its way round. Only on Santa's own floor: a ledge or a gap is still a leap.
+- **Reloads.** His left hand fetches what is loaded from below the picture and pushes it in: a clip (the old one
+  pulled out first), two shells one after the other, a bauble, a star. The launcher and the cannon stay in the
+  picture while they are loaded.
+
 ### v69: Blizzard: creatures and the scenery, Nightmare, level sets, its own project
 
 - **Creatures that never came.** Most of those that "stood stuck" had never left their paths: a fence is no free
