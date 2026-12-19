@@ -1087,16 +1087,63 @@ float ClipOut(const Anim& a) {
     return Sm(0.30f, 0.40f, a.reload) - Sm(0.47f, 0.61f, a.reload);
 }
 }
+// v70: a reload that shows what is loaded. His left hand goes to the weapon (`there`), down out of the picture and
+// back (`deep`), and while `item` it holds something: the old clip on its way out, the new one on its way in, a shell
+// (two, one after the other), a bauble, a star.
+namespace {
+struct Trip { float there, deep; bool item; };
+Trip TripOf(math::Gun g, float r) {
+    if (r < 0.f || r >= 1.f) return { 0.f, 0.f, false };
+    switch (g) {
+    case math::Gun::Shotgun:
+        return { Sm(0.06f, 0.16f, r) - Sm(0.66f, 0.78f, r), (Sm(0.08f, 0.16f, r) - Sm(0.20f, 0.30f, r)) + (Sm(0.34f, 0.42f, r) - Sm(0.46f, 0.56f, r)),
+                 (r > 0.17f && r < 0.325f) || (r > 0.43f && r < 0.585f) };
+    case math::Gun::Bauble: case math::Gun::Star:
+        return { Sm(0.10f, 0.24f, r) - Sm(0.70f, 0.84f, r), Sm(0.12f, 0.24f, r) - Sm(0.36f, 0.54f, r), r > 0.25f && r < 0.60f };
+    default:
+        return { Sm(0.10f, 0.24f, r) - Sm(0.68f, 0.82f, r), Sm(0.28f, 0.40f, r) - Sm(0.46f, 0.58f, r), r > 0.27f && r < 0.635f };
+    }
+}
+Model g_rounds[int(math::Gun::Count)];
+bool g_roundBuilt[int(math::Gun::Count)] = {};
+const Model& RoundModel(math::Gun g) {
+    const int i = std::clamp(int(g), 0, int(math::Gun::Count) - 1);
+    if (!g_roundBuilt[i]) {
+        g_roundBuilt[i] = true;
+        Model mo;
+        mo.parts.reserve(6);
+        const Kit k{ mo };
+        Maker met = k(paint::kMetal), lac = k(paint::kLacquer);
+        switch (g) {
+        case math::Gun::Pistol: met.RBox(0.f, 0.f, 0.f, 0.0085f, 0.046f, 0.016f, 0.002f, kGunDark); met.RBox(0.f, 0.047f, 0.002f, 0.006f, 0.004f, 0.010f, 0.001f, kGold); break;
+        case math::Gun::Smg: met.RBox(0.f, 0.f, 0.f, 0.010f, 0.062f, 0.017f, 0.002f, kGunDark); lac.RBox(0.f, -0.030f, 0.f, 0.0108f, 0.008f, 0.0178f, 0.001f, kRed); met.RBox(0.f, 0.064f, 0.002f, 0.007f, 0.004f, 0.011f, 0.001f, kGold); break;
+        case math::Gun::Rifle: met.RBox(0.f, 0.f, 0.f, 0.011f, 0.040f, 0.026f, 0.002f, kGunDark); lac.RBox(0.f, -0.020f, 0.f, 0.0118f, 0.007f, 0.0268f, 0.001f, kGreen); met.RBox(0.f, 0.042f, 0.002f, 0.008f, 0.004f, 0.018f, 0.001f, kGold); break;
+        case math::Gun::Shotgun: lac.Bar(0.f, 0.f, -0.030f, 0.022f, 0.0105f, 0.0105f, kRed, 12); met.Bar(0.f, 0.f, 0.022f, 0.034f, 0.0112f, 0.0112f, kGold, 12); break;
+        case math::Gun::Icicle: { Maker ice = k(paint::kIce); met.RBox(0.f, -0.012f, 0.f, 0.012f, 0.012f, 0.030f, 0.002f, kGunDark);
+                                   for (int n = 0; n < 3; ++n) ice.Bar(-0.008f + 0.008f * float(n), 0.010f, -0.045f, 0.050f, 0.0050f, 0.0008f, 0xFF9CC4D6, 8); break; }
+        case math::Gun::Bauble: lac.Ball(0.f, 0.f, 0.f, 0.030f, 0.030f, 0.030f, kRed, 14, 10); met.Bar(0.f, 0.030f, -0.006f, 0.006f, 0.008f, 0.008f, kGold, 10); break;
+        case math::Gun::Star: lac.Star(0.f, 0.f, 0.f, 0.050f, 0.021f, 5, 0xFFE8C860, kGold); break;
+        default: break;
+        }
+        Shade(mo);
+        g_rounds[i] = std::move(mo);
+    }
+    return g_rounds[i];
+}
+}
+namespace {
+}
 // v64: his left hand, beyond what it holds: to the clip and back in a reload, away from the weapon while he looks it
 // over, and a moment later than the weapon when that comes up.
 M34 LeftHand(math::Gun g, const Anim& a) {
     const Model& mo = Weapon(g);
     float x = 0.f, y = 0.f, z = 0.f;
     if (a.reload >= 0.f && a.reload < 1.f) {
-        const float there = Sm(0.12f, 0.28f, a.reload) - Sm(0.66f, 0.80f, a.reload), out = ClipOut(a);
-        x += there * (mo.clip[0] - mo.left[0]);
-        y += there * (mo.clip[1] - mo.left[1]) - 0.18f * out;
-        z += there * (mo.clip[2] - mo.left[2]) - 0.03f * out;
+        // v70: the hand fetches what is loaded: down out of the picture and back with it (TripOf).
+        const Trip tr = TripOf(g, a.reload);
+        x += tr.there * (mo.clip[0] - mo.left[0]) - 0.02f * tr.deep;
+        y += tr.there * (mo.clip[1] - mo.left[1]) - 0.42f * tr.deep;
+        z += tr.there * (mo.clip[2] - mo.left[2]) - 0.08f * tr.deep;
     }
     if (a.inspect >= 0.f && a.inspect < 1.f) {
         const float away = Sm(0.f, 0.12f, a.inspect) - Sm(0.86f, 1.f, a.inspect);
@@ -1171,7 +1218,8 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         const float t = a.reload;
         const float in = Clamp01(t / 0.22f), outK = Clamp01((1.f - t) / 0.24f);
         const float down = std::min(in * in * (3.f - 2.f * in), outK * outK * (3.f - 2.f * outK));
-        const float jerk = std::exp(-(t - 0.36f) * (t - 0.36f) / 0.0018f), push = std::exp(-(t - 0.66f) * (t - 0.66f) / 0.0014f);
+        // v70: in time with his hand (TripOf): the old one leaves at 0.31, the new one is home at 0.60.
+        const float jerk = std::exp(-(t - 0.31f) * (t - 0.31f) / 0.0018f), push = std::exp(-(t - 0.60f) * (t - 0.60f) / 0.0014f);
         const bool longOne = g == math::Gun::Rifle || g == math::Gun::Icicle || g == math::Gun::Shotgun;
         const bool heavy = g == math::Gun::Bauble || g == math::Gun::Star;
         if (g == math::Gun::Pistol) {
@@ -1185,11 +1233,11 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
             roll += -38.f * down + 5.f * j - 5.f * ps;
             yaw += -4.f * down;
         } else {
-        y += (heavy ? -0.075f : 0.045f) * down - 0.012f * jerk + 0.016f * push;   // v65: lifted, so the clip is in the picture
+        y += (heavy ? -0.012f : 0.045f) * down - 0.012f * jerk + 0.016f * push;   // v70: the heavy ones stay in the picture too   // v65: lifted, so the clip is in the picture
         x += -0.035f * down;
         z += -0.02f * down;
         // v65: turned less far over: the clip and the hand at it are seen from the side, not the weapon from below.
-        pitch += (heavy ? -30.f : 12.f) * down - 4.f * jerk + 5.f * push;
+        pitch += (heavy ? -18.f : 12.f) * down - 4.f * jerk + 5.f * push;
         roll += (heavy ? -22.f : 16.f) * down + 6.f * jerk - 5.f * push;
         yaw += (heavy ? -8.f : -8.f) * down;
         }
@@ -1472,6 +1520,20 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
             const bool cold = g == math::Gun::Icicle || g == math::Gun::Sack;
             const float at[3] = { mo.muzzle[0], mo.muzzle[1], mo.muzzle[2] + 0.025f };
             twinkle(at, 0.040f * look.flash * std::sin(k * kPi), k * 2.2f, cold ? 0xFFD8F2FF : kFlashA, cold ? 0xFF8CCBF0 : kFlashB);
+        }
+    }
+    // v70: what he loads, in his left hand; and the pistol's old clip falling away.
+    if (a.reload >= 0.f && a.reload < 1.f && g != math::Gun::Sack && !look.noArms) {
+        const bool pistol = g == math::Gun::Pistol;
+        const bool held = pistol ? a.reload > 0.30f && a.reload < kPistolHome - 0.005f : TripOf(g, a.reload).item;
+        const auto put = [&](const M34& at) { for (const Part& p : RoundModel(g).parts) { extra.push_back(p); extraAt.push_back(at); } };
+        if (held) {
+            const bool flat = g == math::Gun::Shotgun || g == math::Gun::Icicle;
+            put(Mul(rig, Mul(LeftHand(g, a), Mul(Move(mo.left[0] - (pistol ? 0.f : 0.012f), mo.left[1] + (pistol ? 0.024f : flat ? 0.052f : 0.050f), mo.left[2] + (pistol ? 0.006f : 0.020f)), pistol ? M34{} : Mul(RotZ(flat ? 0.f : 6.f), Scale(1.7f, 1.7f, 1.7f))))));
+        }
+        if (pistol && a.reload >= kPistolDrop && a.reload < kPistolNew) {
+            const float k = (a.reload - kPistolDrop) / (kPistolNew - kPistolDrop);
+            put(Mul(rig, Mul(Move(mo.clip[0], mo.clip[1] - 0.75f * k * k - 0.04f * k, mo.clip[2] - 0.16f * k * k - 0.008f * k), RotX(-50.f * k * k))));
         }
     }
     // v65: his arms, from the gloves on the weapon back over the elbows to his shoulders.
