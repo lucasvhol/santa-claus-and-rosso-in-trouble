@@ -22,7 +22,7 @@ namespace scit::shooter {
 bool On();                    // the mode was started and not left yet (also while a level loads)
 bool Active();                // ... and a level is being played right now
 bool Playing();               // ... and nothing is over it: not paused, alive
-void Begin(int episode = 1, int level = 1);   // v68: in any level
+void Begin(int episode = 1, int level = 1, int countsAs = 0);   // v68: in any level. v75: countsAs = the chapter (1..5) a chapter of the mod stands for
 //                // the main menu's button: starts the first level in this mode
 void Frame(double dt);        // once a picture, after Present
 

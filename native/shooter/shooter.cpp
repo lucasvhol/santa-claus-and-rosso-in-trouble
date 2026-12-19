@@ -1418,7 +1418,9 @@ bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
 math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
-void Begin(int episode, int level) {
+int g_countsAs = 0;   // v75: a chapter of the mod (episode 6) hands over the weapons of this chapter
+void Begin(int episode, int level, int countsAs) {
+    g_countsAs = std::clamp(countsAs, 0, 5);
     episode = std::clamp(episode, 1, 5);
     level = std::clamp(level, 1, 4);
     if ((g_on && g_armed) || !game::CallsReady()) return;   // (v68: asked again while no level has come yet: once more)
@@ -1485,7 +1487,7 @@ void Frame(double dtIn) {
         g_levelNo = l;
         // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
         g_kit.clips = core::PluginMain::Instance().GetConfig().blizzard_reload;   // v62
-        const int given = math::EnterLevel(g_kit, math::LevelIndex(e, l), kLastGun);
+        const int given = math::EnterLevel(g_kit, math::LevelIndex(e > 5 && g_countsAs ? g_countsAs : e, l), kLastGun);
         for (int g = 0; g < int(math::Gun::Count); ++g) if (g_kit.have[g]) math::Load(g_kit, math::Gun(g));   // every level begins with full clips
         const math::Gun hidden = math::Hidden(g_kit, kLastGun);
         Log("level %d-%d (%d of %d): the mode is on (health %d); %d weapons handed over, %s; reloads %s", e, l, g_kit.level, math::kLevels, g_health, given,

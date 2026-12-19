@@ -651,7 +651,17 @@ std::vector<Page> BuildPages() {
                 // Inside the game's own handling of the click, as the main menu's button did it before v68: started a
                 // frame later from the mod's frame hook, the game took the command and no level came (the user's log).
                 { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
-                Cfg().chapter_levels = std::clamp(g_playSet, 0, 4);
+                UseLevels(std::clamp(g_playSet, 0, 4));   // v75: with what tells Towers from Remix
+                // v75: the mod's own levels are a chapter put in place in the sixth episode (as the chapter list does it);
+                // before, the game's own chapter of that number was started whatever "Levels" said.
+                namespace rc = gameplay::random_chapter;
+                const int id = Cfg().chapter_levels ? rc::HardId(g_playChapter + 1) : 0;
+                if (id && rc::StartHard(id)) {
+                    Log("Blizzard: %s in place", rc::IdText(id).c_str());
+                    shooter::Begin(rc::kEpisode, g_playLevel + 1, g_playChapter + 1);
+                    return;
+                }
+                if (Cfg().chapter_levels) Log(id ? "Blizzard: that chapter is not ready yet, the original one instead" : "Blizzard: no such chapter in these levels, the original one instead");
                 shooter::Begin(g_playChapter + 1, g_playLevel + 1);
             } };
             go.button = true;

@@ -24,6 +24,14 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v75: Blizzard starts the levels it was asked for
+
+- **Play Blizzard > Levels** had no effect: Start always began the game's own chapter of that number. Now Towers,
+  Remix, Journeys and Homeward are put in place and started, as the chapter list of the platform game does it.
+- A chapter of the mod hands over the weapons of the chapter it stands for (before, a chapter of the mod counted as
+  the last level: every weapon).
+- A chapter that is not prepared yet still plays as the original; the log says so.
+
 ### v74: Play screen, your own styles, settings in five groups; the rest of the creatures' attacks
 
 - **Play.** New Game opens one screen: *Style*, *Levels* and *Difficulty*, then *Start* (the focus is on it, so the
