@@ -70,6 +70,7 @@ constexpr float kStep = 1.f / 60.f;
 
 // ---- state ----
 bool g_on = false, g_armed = false;
+int g_startEpisode = 1, g_startLevel = 1, g_startTries = 0;   // v68
 double g_beganAt = 0.0;
 math::Tune g_tune;
 math::View g_view;
@@ -1062,8 +1063,11 @@ math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview
 void Begin(int episode, int level) {
     episode = std::clamp(episode, 1, 5);
     level = std::clamp(level, 1, 4);
-    if (g_on || !game::CallsReady()) return;
+    if ((g_on && g_armed) || !game::CallsReady()) return;   // (v68: asked again while no level has come yet: once more)
     g_on = true;
+    g_startEpisode = episode;
+    g_startLevel = level;
+    g_startTries = 0;
     g_armed = false;
     g_beganAt = Now();
     g_health = math::kHealth;
@@ -1088,7 +1092,13 @@ void Frame(double dtIn) {
     if (desk) game::ReadU32(desk + game::kDeskMode, mode);
     if (game::InLevel()) g_armed = true;
     else if (g_armed && mode == 1) { Leave("back in the main menu"); return; }
-    else if (!g_armed && Now() - g_beganAt > 30.0) { Leave("no level came"); return; }
+    else if (!g_armed && g_startTries < 2 && Now() - g_beganAt > 1.5 + 1.5 * double(g_startTries)) {
+        // v68: the level has not come: asked for once more, and what the game's menus are doing goes to the log.
+        ++g_startTries;
+        Log("no level after %.1f s (the game's mode %u): level %d-%d asked for again", Now() - g_beganAt, mode, g_startEpisode, g_startLevel);
+        menu::StartLevel(g_startEpisode, g_startLevel);
+    }
+    else if (!g_armed && Now() - g_beganAt > 8.0) { Leave("no level came"); return; }
     // Its own plain settings while it is played; the player's own while a menu of the mod is open over it.
     const int page = menu::BlizzardPage();
     core::PluginMain::Instance().SetShooterMode(g_armed && (!menu::IsOpen() || page > 0));

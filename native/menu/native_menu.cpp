@@ -148,7 +148,6 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
-bool     g_playAsk = false;                    // v68: "Start" on Play Blizzard was pressed
 int      g_playChapter = 0, g_playLevel = 0;   // ... for this level (from 0)
 bool     g_tryAsk = false;                     // v66: "Try it" was pressed
 int      g_tryStage = 0, g_tryCat = 0, g_tryPage = 0, g_tryRow = 0;   // 1 playing, 2 the pause menu was asked for
@@ -563,7 +562,12 @@ std::vector<Page> BuildPages() {
                                      L"The chapter to start in. Every level is open."));
             play.rows.push_back(Help(Choice(L"Level", { L"1", L"2", L"3", L"4" }, [] { return g_playLevel; }, [](int i) { g_playLevel = i; }),
                                      L"The level of that chapter. Further on you start with the weapons the levels before it hold, loaded."));
-            Row go{ L"Start", [] { return std::wstring(); }, [](int) { g_playAsk = true; } };
+            Row go{ L"Start", [] { return std::wstring(); }, [](int) {
+                // Inside the game's own handling of the click, as the main menu's button did it before v68: started a
+                // frame later from the mod's frame hook, the game took the command and no level came (the user's log).
+                { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
+                shooter::Begin(g_playChapter + 1, g_playLevel + 1);
+            } };
             go.button = true;
             play.rows.push_back(Help(std::move(go), L"Starts that level in the first-person mode. After it the game goes on with the next one."));
             p.push_back(std::move(play));
@@ -2337,14 +2341,6 @@ void OnFrame() {
         was = now;
     }
     NameLevel();   // v40
-    if (g_playAsk) {   // v68
-        g_playAsk = false;
-        if (!game::InLevel()) {   // (a button row has closed the window already)
-            if (g_open) Close(true);
-            { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
-            shooter::Begin(g_playChapter + 1, g_playLevel + 1);
-        }
-    }
     // v66 "Try it": the window and the pause menu close, five seconds of play, then both come back to the same row.
     if (g_tryAsk) {
         g_tryAsk = false;
