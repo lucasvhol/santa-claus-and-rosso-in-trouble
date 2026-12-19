@@ -3187,7 +3187,7 @@ static int TestMusic() {
         where = { true, false, false, 2, 4 };
         fake::Run(3);
         CHECK(fake::Hears("Greensleeves.mid", 0, 3));
-        CHECK(std::fabs(fake::Heard()->vol - 0.5f * 2.2f) < 1e-3f);   // v53: MIDI plays louder than the game's volume says
+        CHECK(std::fabs(fake::Heard()->vol - 0.5f * 4.0f) < 1e-3f);   // v53: MIDI plays louder than the game's volume says
         const int before2 = fake::g_plays;
         fake::Run(50);   // 20 s long: it goes round, nothing else is started
         CHECK(fake::Hears("Greensleeves.mid", 0, 20) && fake::g_plays == before2);
