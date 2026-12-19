@@ -2339,8 +2339,8 @@ void OnFrame() {
     NameLevel();   // v40
     if (g_playAsk) {   // v68
         g_playAsk = false;
-        if (g_open && !game::InLevel()) {
-            Close(true);
+        if (!game::InLevel()) {   // (a button row has closed the window already)
+            if (g_open) Close(true);
             { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
             shooter::Begin(g_playChapter + 1, g_playLevel + 1);
         }
