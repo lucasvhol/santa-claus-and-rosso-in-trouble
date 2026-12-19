@@ -191,6 +191,11 @@ struct Body {
     float wayAge = 0.f;                      // s the answer still counts
     bool wayOk = false;
     float noWay = 0.f;                       // s it still knows that it can't get to him from here
+    // v67: s it has been after him without getting nearer (no way, no landing, something in the way, out of sight);
+    // and a warp: the "flight" is no arc, it stays where it is and then is at the other place.
+    float stuck = 0.f;
+    bool warp = false;
+    int warps = 0;
     bool noLanding = false;                  // ... and found no place to leap to either
     V noWayAt;                               // where he stood then
 };
@@ -312,6 +317,23 @@ inline void Fly(Body& b, V to) {
     b.leapTo = to;
     b.flyTime = 0.42f + 0.05f * HDist(b.pos, to) + 0.06f * std::fabs(to.y - b.pos.y);
 }
+// v67: it cannot get to him: it goes into the snow here and comes out of it there, `seconds` later (most of that it
+// is still here, to be seen and shot). The way back is the same, like a leap's.
+constexpr float kWarpAt = 0.82f;             // of the time: until then it is still at the old place
+inline void Warp(Body& b, V to, float seconds) {
+    if (b.nCrumbs + 2 <= Body::kCrumbs) {
+        b.hops[b.nCrumbs] = false;
+        b.crumbs[b.nCrumbs++] = b.pos;
+        b.hops[b.nCrumbs] = true;
+        b.crumbs[b.nCrumbs++] = to;
+    }
+    Fly(b, to);
+    b.flyTime = std::max(0.2f, seconds);
+    b.warp = true;
+    ++b.warps;
+    b.stuck = b.cant = b.noWay = b.blocked = 0.f;
+    b.noLanding = b.leapAsk = b.hasWant = b.going = false;
+}
 inline V Arc(V a, V c, float u) {
     const float h = 0.7f + 0.55f * std::max(0.f, c.y - a.y);
     return { a.x + (c.x - a.x) * u, a.y + (c.y - a.y) * u + 4.f * h * u * (1.f - u), a.z + (c.z - a.z) * u };
@@ -366,6 +388,10 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         o.yaw = Yaw(HDir(b.pos, p));
         o.rate = std::min(2.f, v / std::max(walk, 0.5f));
     };
+    // v67: how long it has been after him and got nowhere.
+    if (b.engaged && r.on && b.st == St::Chase && !b.flying && d > reach + 2.5f &&
+        (b.cant > 0.3f || b.noWay > 0.f || b.blocked > 0.6f || b.unseen > 1.2f || dy >= 2.5f)) b.stuck += dt;
+    else if (b.st != St::Throw && b.st != St::Leap) b.stuck = std::max(0.f, b.stuck - 2.f * dt);
     const auto onLeash = [&](V p) { return SegDist(p, b.prev, b.target) <= r.Leash() + (b.rushing ? kRushLeash : 0.f); };
 
     const bool tries = r.jump || r.toss;     // v26
@@ -373,11 +399,12 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         const V way = HDir(b.flyFrom, b.leapTo);
         b.fly = std::min(1.f, b.fly + dt / b.flyTime);
         o.place = true;
-        o.at = b.fly < 1.f ? Arc(b.flyFrom, b.leapTo, b.fly) : b.leapTo;
+        o.at = b.warp ? (b.fly < kWarpAt ? b.flyFrom : b.leapTo) : b.fly < 1.f ? Arc(b.flyFrom, b.leapTo, b.fly) : b.leapTo;
         b.pos = o.at;
         hold(way, 1.6f);
         if (b.fly < 1.f) return o;
         b.flying = false;
+        if (b.warp) { b.warp = false; b.landStagger = std::max(b.landStagger, 0.7f); }   // it cannot strike at once
         if (b.st == St::Return) return o;
         Set(b, St::Leap, active);
         b.tossed = true;                     // = landed

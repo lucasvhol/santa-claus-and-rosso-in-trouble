@@ -124,6 +124,8 @@ struct Slot {
     V last;
     bool held = false;                    // v61: going down, moved by the mode that shot it
     float roused = 0.f;                   // v66: s it still knows where he is, from however far
+    int warpTry = 0;                      // v67: places tried for a warp
+    float warpRest = 0.f;                 // s until it may warp again
     bool checked = false, sent = false;   // does it go where it is sent? (Follows)
     V sentDir;
     float checkT = 0.f, along = 0.f;
@@ -150,9 +152,19 @@ float Walk(const Slot& s) {
     return game::ReadF(s.type + game::kTypeSpeed, v) && std::isfinite(v) ? std::clamp(std::fabs(v), 0.5f, 25.f) : 1.5f;
 }
 // v62: in the first-person mode every kind has its own job (shooter/enemy_brain.hpp); everywhere else one set for all.
+constexpr float kThrowAfter = 1.2f;       // s of getting nowhere
+constexpr float kWarpAfter[3] = { 5.5f, 4.0f, 2.8f }, kWarpTime[3] = { 1.5f, 1.2f, 1.0f }, kWarpRest[3] = { 14.f, 10.f, 7.f };   // by the mode's level
+std::vector<WarpEvent> g_warpEvents;
+int g_warps = 0;
 brain::Rules RulesOf(const Slot& s) {
     brain::Rules r = g_rules;
     if (shooter::Active()) shooter::enemy::RoleRules(shooter::enemy::RoleOf(s.id, false), r);
+    if (shooter::Active() && s.b.stuck > kThrowAfter) {   // v67: it cannot get to him: whatever its job, it throws
+        r.toss = true;
+        r.tossAfter = 0.2f;
+        r.tossFrom = std::max(r.tossFrom, 30.f);
+        if (r.tossRest <= 0.f) r.tossRest = 2.4f;
+    }
     if (s.roused > 0.f) {                 // v66
         r.roused = true;
         r.sight += 70.f;
@@ -163,7 +175,7 @@ brain::Rules RulesOf(const Slot& s) {
     return r;
 }
 void Write(Slot& s, const brain::Out& o) {
-    if (o.place) { WriteV(s.elem + game::kElemPos, o.at); s.b.pos = o.at; }
+    if (o.place) { WriteV(s.elem + game::kElemPos, o.at); s.b.pos = o.at; s.last = o.at; }   // (v67: a warp is far: it is not "put back by the game")
     if (o.restore) {
         WriteV(s.elem + game::kElemPrev, s.b.prev);
         WriteV(s.elem + game::kElemTarget, s.b.target);
@@ -390,6 +402,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (s.b.engaged && brain::HDist(pos, s.last) > 3.f) { Drop(i); continue; }      // the game put it back itself
         if (s.held) { ++i; continue; }                                                  // v61: until it is marked defeated
         s.roused = std::max(0.f, s.roused - dt);
+        s.warpRest = std::max(0.f, s.warpRest - dt);
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
         brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
@@ -420,6 +433,44 @@ void Leave() {
     if (!g_slots.empty()) Clear();
 }
 
+// v67 (Blizzard): one that has got nowhere for long enough looks for a place near him: floor at about his height,
+// 4.5 to 8 m from him, with a free line to him. One place a call. Found: it warps there. True = rays were used.
+template <class Ray> bool TryWarp(Slot& s, Ray&& ray) {
+    if (!shooter::Active() || s.held || !s.b.engaged || s.b.flying || s.warpRest > 0.f || !s.b.floorKnown || s.b.noFloor) return false;
+    const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
+    if (s.b.stuck < kWarpAfter[level] || brain::Danger(s.b) || s.b.st == brain::St::Stagger) return false;
+    const int t = s.warpTry++;
+    if (t >= 36) { s.warpTry = 0; s.warpRest = 3.f; s.b.stuck = kThrowAfter + 0.1f; return false; }   // nowhere to go: it keeps throwing, and looks again later
+    const float ang = float(t) * 2.39996f + float(s.id % 7), rad = 4.5f + float(t % 4) * 1.15f;
+    const V at{ g_santa.x + std::cos(ang) * rad, g_santa.y, g_santa.z + std::sin(ang) * rad };
+    float hit = 0.f;
+    if (ray(V{ at.x, at.y + 2.2f, at.z }, V{ 0.f, -1.f, 0.f }, 4.4f, hit) != 1) return true;
+    const float floorY = at.y + 2.2f - hit;
+    if (hit < 1.1f || std::fabs(floorY - g_santa.y) > 1.3f) return true;                // under a roof, or a step too high or low
+    const V from{ at.x, floorY + 1.f, at.z };
+    const float dx = g_santa.x - from.x, dy = g_santa.y + 0.9f - from.y, dz = g_santa.z - from.z, l = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const int r = ray(from, V{ dx / l, dy / l, dz / l }, l, hit);
+    if (!(r == 0 || (r == 1 && hit >= l - 0.3f))) return true;                          // something between it and him
+    // And floor on the way to him, so it does not come out on a ledge of its own.
+    if (ray(V{ at.x + dx / l * 1.5f, floorY + 1.f, at.z + dz / l * 1.5f }, V{ 0.f, -1.f, 0.f }, 2.2f, hit) != 1) return true;
+    const V to{ at.x, floorY + s.b.floorOff, at.z };
+    WarpEvent e{ { s.b.pos.x, s.b.pos.y, s.b.pos.z }, { to.x, to.y, to.z }, kWarpTime[level] };
+    if (g_warpEvents.size() < 8) g_warpEvents.push_back(e);
+    if (++g_warps <= 20) Log("%u got nowhere for %.1f s: it warps %.0f m, to %.1f m from him", s.id, double(s.b.stuck), double(brain::HDist(s.b.pos, to)), double(rad));
+    brain::Warp(s.b, to, kWarpTime[level]);
+    s.warpTry = 0;
+    s.warpRest = kWarpRest[level];
+    s.roused = std::max(s.roused, 20.f);     // far from its own path: it stays after him
+    return true;
+}
+bool TakeWarp(WarpEvent& e) {
+    if (g_warpEvents.empty()) return false;
+    e = g_warpEvents.front();
+    g_warpEvents.erase(g_warpEvents.begin());
+    return true;
+}
+int Warps() { return g_warps; }
+
 void Probe(void* controller) {
     if (g_slots.empty() || !game::ray::Usable()) return;
     const auto ray = [&](V from, V dir, float len, float& dist) {
@@ -434,6 +485,7 @@ void Probe(void* controller) {
     for (; k < n && done < 4; ++k) {
         Slot& s = g_slots[(g_next + k) % n];
         const bool knew = s.b.noFloor;
+        if (TryWarp(s, ray)) { ++done; continue; }
         if (brain::Probe(s.b, g_santa, RulesOf(s), ray)) ++done;
         if (s.b.noFloor && !knew) Log("%u has no fixed floor under it: left on its path", s.id);
     }

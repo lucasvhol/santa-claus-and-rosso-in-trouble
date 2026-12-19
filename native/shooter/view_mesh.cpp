@@ -1080,6 +1080,8 @@ float DrawWork(math::Gun g, const Anim& a) {
     return way * way * (3.f - 2.f * way);
 }
 // v64: the clip leaves downward with his hand and a new one comes back up: 0 in the weapon .. 1 out of the picture.
+constexpr float kClipBelow[3] = { 0.f, -0.115f, -0.024f };   // v67: a clip's length under the pistol's grip, along its lean
+constexpr float kPistolDrop = 0.30f, kPistolNew = 0.44f, kPistolHome = 0.66f;
 float ClipOut(const Anim& a) {
     if (a.reload < 0.f || a.reload >= 1.f) return 0.f;
     return Sm(0.30f, 0.40f, a.reload) - Sm(0.47f, 0.61f, a.reload);
@@ -1100,12 +1102,29 @@ M34 LeftHand(math::Gun g, const Anim& a) {
         const float away = Sm(0.f, 0.12f, a.inspect) - Sm(0.86f, 1.f, a.inspect);
         x += -0.07f * away; y += -0.32f * away; z += -0.06f * away;
     }
-    if (g == math::Gun::Pistol) {   // v66: the pistol is held in one hand; the other comes up only to change the clip
-        const float here = a.reload >= 0.f && a.reload < 1.f ? Sm(0.f, 0.10f, a.reload) - Sm(0.88f, 1.f, a.reload) : 0.f;
-        x += -0.08f * (1.f - here); y += -0.36f * (1.f - here); z += -0.08f * (1.f - here);
-    }
     const float late = 1.f - Sm(0.35f, 0.90f, Clamp01(a.raise));
     x += -0.05f * late; y += -0.16f * late;
+    if (g == math::Gun::Pistol) {
+        // v66: the pistol is held in one hand; the other comes up only to change the clip.
+        // v67: and it comes the way a hand does: up from below on a curve with the new clip in it (sideways first, then
+        // up, turning as it comes), under the grip, a push that sends the clip home, and away again the same way. It no
+        // longer appears beside the grip.
+        const float rest[3] = { -0.10f, -0.40f, -0.08f };
+        if (a.reload < 0.f || a.reload >= 1.f) return Move(x + rest[0], y + rest[1], z + rest[2]);
+        const float r = a.reload;
+        const float seat[3] = { mo.clip[0] - mo.left[0], mo.clip[1] - mo.left[1], mo.clip[2] - mo.left[2] };
+        const float below[3] = { seat[0] + kClipBelow[0], seat[1] + kClipBelow[1], seat[2] + kClipBelow[2] };
+        // From its rest to just under the picture while nothing of it is seen, then slowly into it.
+        const float near[3] = { seat[0] - 0.05f, seat[1] - 0.27f, seat[2] - 0.05f };
+        const float ready = Sm(0.20f, 0.32f, r), side = Sm(0.32f, 0.50f, r), rise = Sm(0.32f, 0.57f, r), push = Sm(0.59f, 0.66f, r);
+        const float goDown = Sm(0.70f, 0.88f, r), goSide = Sm(0.74f, 0.90f, r), gone = Sm(0.88f, 0.98f, r);
+        const float way[3] = { side, rise, side }, back[3] = { goSide, goDown, goSide };
+        float p[3];
+        for (int k = 0; k < 3; ++k)
+            p[k] = rest[k] + (near[k] - rest[k]) * ready + (below[k] - near[k]) * way[k] + (seat[k] - below[k]) * push + (near[k] - seat[k]) * back[k] + (rest[k] - near[k]) * gone;
+        const float turn = -30.f * (1.f - rise) + 26.f * goDown;
+        return Mul(Move(p[0], p[1], p[2]), Mul(Move(mo.left[0], mo.left[1], mo.left[2]), Mul(RotZ(turn), Move(-mo.left[0], -mo.left[1], -mo.left[2]))));
+    }
     return Move(x, y, z);
 }
 namespace {
@@ -1155,6 +1174,17 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         const float jerk = std::exp(-(t - 0.36f) * (t - 0.36f) / 0.0018f), push = std::exp(-(t - 0.66f) * (t - 0.66f) / 0.0014f);
         const bool longOne = g == math::Gun::Rifle || g == math::Gun::Icicle || g == math::Gun::Shotgun;
         const bool heavy = g == math::Gun::Bauble || g == math::Gun::Star;
+        if (g == math::Gun::Pistol) {
+            // v67: the pistol is brought up before him and tipped over to the left, its grip's foot towards the hand
+            // that comes with the new clip: all of the change is in the picture, none of it behind his right cuff.
+            const float j = std::exp(-(t - kPistolDrop) * (t - kPistolDrop) / 0.0014f), ps = std::exp(-(t - kPistolHome) * (t - kPistolHome) / 0.0012f);
+            y += 0.105f * down - 0.010f * j + 0.018f * ps;
+            x += -0.085f * down;
+            z += 0.02f * down;
+            pitch += 20.f * down - 3.f * j + 5.f * ps;
+            roll += -38.f * down + 5.f * j - 5.f * ps;
+            yaw += -4.f * down;
+        } else {
         y += (heavy ? -0.075f : 0.045f) * down - 0.012f * jerk + 0.016f * push;   // v65: lifted, so the clip is in the picture
         x += -0.035f * down;
         z += -0.02f * down;
@@ -1162,6 +1192,7 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         pitch += (heavy ? -30.f : 12.f) * down - 4.f * jerk + 5.f * push;
         roll += (heavy ? -22.f : 16.f) * down + 6.f * jerk - 5.f * push;
         yaw += (heavy ? -8.f : -8.f) * down;
+        }
     }
     if (a.inspect >= 0.f && a.inspect < 1.f) {
         // v64: he looks it over because he was asked to. His left hand lets go; the weapon is brought up before him and
@@ -1269,6 +1300,18 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
     if (g == math::Gun::Icicle && part == kSlide) {    // the bolt: lifted, pulled back and pushed home after the shot
         const float way = std::max(Work(g, a), DrawWork(g, a));
         return Mul(Move(0.f, 0.f, 0.030f - 0.060f * way), RotZ(-35.f * std::min(1.f, way * 4.f)));
+    }
+    if (part == kClip && g == math::Gun::Pistol && a.reload >= 0.f && a.reload < 1.f) {
+        // v67: the old one is let go and falls out of the picture; the new one comes up in his left hand.
+        const float r = a.reload;
+        if (r < kPistolDrop) return M34{};
+        if (r < kPistolNew) {
+            const float k = (r - kPistolDrop) / (kPistolNew - kPistolDrop);
+            return Mul(Move(0.f, -0.75f * k * k - 0.04f * k, -0.16f * k * k - 0.008f * k), RotX(-50.f * k * k));
+        }
+        if (r >= kPistolHome) return M34{};
+        const Model& mo = Weapon(g);
+        return Mul(LeftHand(g, a), Move(mo.left[0] - mo.clip[0], mo.left[1] - mo.clip[1], mo.left[2] - mo.clip[2]));
     }
     if (part == kClip) { const float out = ClipOut(a); return Move(0.f, -0.18f * out, -0.03f * out); }   // v64
     if (g == math::Gun::Pistol && part == kSlide) {    // v63: the slide: thrown back by the shot and home again at once
@@ -1398,6 +1441,32 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
             }
         }
         if (lightPart.ix.empty()) { extra.pop_back(); extraAt.pop_back(); }
+    }
+    // v67: a little of the workshop's magic: a gold twinkle as a new clip goes home, and one at the mouth (or the
+    // blade's point) as a weapon has come up. As large as Effects says; none at Minimal.
+    if (look.flash > 0.f) {
+        const auto twinkle = [&](const float* at, float size, float turn, uint32_t ca, uint32_t cb) {
+            extra.emplace_back();
+            extra.back().glow = true;
+            Maker st{ extra.back(), M34{} };
+            st.Star(0.f, 0.f, 0.f, size, size * 0.20f, 4, ca, cb, turn);
+            st.Star(0.f, 0.f, 0.001f, size * 0.50f, size * 0.15f, 4, 0xFFFFFFFF, ca, turn + 0.7854f);
+            extraAt.push_back(Mul(rig, Move(at[0], at[1], at[2])));
+        };
+        const bool clip = mo.clip[0] != 0.f || mo.clip[1] != 0.f || mo.clip[2] != 0.f;
+        const float home = g == math::Gun::Pistol ? kPistolHome - 0.02f : 0.59f;
+        if (clip && a.reload >= home && a.reload < home + 0.15f) {
+            const float k = (a.reload - home) / 0.15f;
+            const float at[3] = { mo.clip[0], mo.clip[1] - 0.012f, mo.clip[2] - 0.035f };   // before the grip's foot, not inside his hand
+            twinkle(at, 0.046f * look.flash * std::sin(k * kPi), k * 1.6f, kFlashA, kFlashB);
+        }
+        const float up = Clamp01(a.raise);
+        if (up > 0.72f && up < 1.f && (mo.muzzle[0] != 0.f || mo.muzzle[1] != 0.f || mo.muzzle[2] != 0.f)) {
+            const float k = (up - 0.72f) / 0.28f;
+            const bool cold = g == math::Gun::Icicle || g == math::Gun::Sack;
+            const float at[3] = { mo.muzzle[0], mo.muzzle[1], mo.muzzle[2] + 0.025f };
+            twinkle(at, 0.040f * look.flash * std::sin(k * kPi), k * 2.2f, cold ? 0xFFD8F2FF : kFlashA, cold ? 0xFF8CCBF0 : kFlashB);
+        }
     }
     // v65: his arms, from the gloves on the weapon back over the elbows to his shoulders.
     const bool leftAway = a.inspect > 0.11f && a.inspect < 0.87f;

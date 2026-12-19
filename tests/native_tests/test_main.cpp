@@ -2280,6 +2280,33 @@ int TestCreatures() {
         scit::core::CopyBlizzard(to, c);
         CHECK(to.blizzard_cross_style == 3 && to.blizzard_cross_colour == 4 && to.blizzard_cross_alpha == 60.f);
     }
+    {   // v67: a warp: it stays where it is for most of the warning, then is at the other place, staggered, with its way back
+        namespace br = scit::gameplay::brain;
+        br::Body b;
+        br::Rules r;
+        r.on = true;
+        b.pos = { 0.f, 5.f, 0.f };
+        b.engaged = true;
+        b.st = br::St::Chase;
+        b.nCrumbs = 1;
+        b.crumbs[0] = b.pos;
+        b.stuck = 6.f;
+        int active = 0;
+        const br::V santa{ 20.f, 0.f, 0.f }, to{ 15.f, 0.f, 0.f };
+        br::Warp(b, to, 1.f);
+        CHECK(b.flying && b.warp && b.warps == 1 && b.stuck == 0.f && b.nCrumbs == 3 && b.hops[2]);
+        bool early = true, moved = false;
+        float t = 0.f;
+        for (int i = 0; i < 200 && b.flying; ++i) {
+            const br::Out o = br::Tick(b, r, santa, 0.8f, 1.9f, b.pos, b.pos, 0.f, active, 0.01f);
+            t += 0.01f;
+            CHECK(o.place);
+            if (t < 0.80f && (o.at.x != 0.f || o.at.y != 5.f)) early = false;
+            if (t > 0.84f && t < 0.99f && o.at.x == 15.f && o.at.y == 0.f) moved = true;
+        }
+        CHECK(early && moved && !b.flying && !b.warp && t > 0.97f && t < 1.05f);
+        CHECK(b.pos.x == 15.f && b.st == br::St::Stagger);
+    }
     {   // v67: every sound of the mode is there, is heard, does not clip and ends in silence
         namespace sfx = scit::shooter::sfx;
         for (int i = 0; i < int(sfx::Id::Count); ++i) {

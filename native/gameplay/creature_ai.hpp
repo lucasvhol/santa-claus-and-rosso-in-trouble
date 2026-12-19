@@ -25,6 +25,11 @@ bool Hit(uint8_t* elem);                             // survived a hit: staggers
 // is, however far and whether they see him: they leave their paths and come, weaving, and those that throw do so from
 // further off.
 void Rouse(uint8_t* elem, float seconds, float around);
+// v67 (Blizzard): a walker that cannot get to him throws, and if that goes on, warps to a place near him. A warp that
+// has just begun, once: where it leaves and where it will be `seconds` later. False: none.
+struct WarpEvent { float from[3], to[3], seconds; };
+bool TakeWarp(WarpEvent& e);
+int Warps();
 // v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is
 // floor. Also in the middle of its own attack. False = not a walker.
 bool Shove(uint8_t* elem, float seconds, float metres);

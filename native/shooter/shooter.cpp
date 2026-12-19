@@ -476,6 +476,41 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
     return false;
 }
 
+// v67: a creature that could not get to him warps. It is seen and heard before it happens: snow whirls up where it
+// stands and where it will come out, over the whole of the warning, and a rising sound; then a burst at both ends.
+struct WarpSeen { V3 from, to; float t, len, next; bool landed; };
+std::vector<WarpSeen> g_warpsSeen;
+void WarpShow(float dt) {
+    gameplay::creature_ai::WarpEvent e{};
+    game::Vec3 feet{};
+    game::GetPos(feet);
+    const auto loud = [&](V3 at) { return std::clamp(1.15f - math::Len(math::Sub(at, V3{ feet.x, feet.y, feet.z })) / 45.f, 0.2f, 1.f); };
+    while (gameplay::creature_ai::TakeWarp(e)) {
+        if (g_warpsSeen.size() >= 8) continue;
+        const WarpSeen w{ { e.from[0], e.from[1], e.from[2] }, { e.to[0], e.to[1], e.to[2] }, 0.f, std::max(0.2f, e.seconds), 0.f, false };
+        g_warpsSeen.push_back(w);
+        sfx::Play(sfx::Id::WarpOut, std::max(loud(w.from), loud(w.to)), 1.f / std::max(0.7f, w.len));
+    }
+    for (size_t i = 0; i < g_warpsSeen.size();) {
+        WarpSeen& w = g_warpsSeen[i];
+        w.t += dt;
+        w.next -= dt;
+        if (w.next <= 0.f && !w.landed) {     // the whirl, at both ends
+            w.next = 0.16f;
+            const float a = w.t * 9.f, r = 0.7f * (1.f - 0.6f * std::min(1.f, w.t / w.len));
+            Burst({ w.to.x + std::cos(a) * r, w.to.y + 0.3f + 1.2f * w.t / w.len, w.to.z + std::sin(a) * r }, 1);
+            Burst({ w.from.x - std::cos(a) * r, w.from.y + 0.3f, w.from.z - std::sin(a) * r }, 1);
+        }
+        if (!w.landed && w.t >= w.len * 0.82f) {
+            w.landed = true;
+            Burst({ w.to.x, w.to.y + 0.6f, w.to.z }, 5);
+            Burst({ w.from.x, w.from.y + 0.4f, w.from.z }, 3);
+            sfx::Play(sfx::Id::WarpIn, loud(w.to));
+        }
+        if (w.t >= w.len + 0.2f) { g_warpsSeen[i] = g_warpsSeen.back(); g_warpsSeen.pop_back(); } else ++i;
+    }
+}
+
 // v67: a change of the clip is heard step by step, as it is seen: what leaves, what goes in, what is pulled.
 void ReloadSounds() {
     static float before = -1.f;
@@ -488,7 +523,8 @@ void ReloadSounds() {
     static constexpr Step kTube[] = { { 0.24f, sfx::Id::Shell }, { 0.42f, sfx::Id::Shell }, { 0.60f, sfx::Id::Shell }, { 0.84f, sfx::Id::Slide } };
     static constexpr Step kBolt[] = { { 0.16f, sfx::Id::ClipOut }, { 0.52f, sfx::Id::ClipIn }, { 0.66f, sfx::Id::Bolt } };
     static constexpr Step kOpen[] = { { 0.18f, sfx::Id::Break }, { 0.55f, sfx::Id::Shell }, { 0.82f, sfx::Id::Break } };
-    const Step* steps = kMag;
+    static constexpr Step kPistol[] = { { 0.31f, sfx::Id::ClipOut }, { 0.63f, sfx::Id::ClipIn }, { 0.86f, sfx::Id::Slide } };
+    const Step* steps = g_gun == math::Gun::Pistol ? kPistol : kMag;
     int count = 3;
     if (g_gun == math::Gun::Shotgun) { steps = kTube; count = 4; }
     else if (g_gun == math::Gun::Icicle) { steps = kBolt; count = 3; }
@@ -935,6 +971,7 @@ void Frame(double dtIn) {
     const float drawTime = vm::DrawTime(g_gun);   // v61: each its own
     g_raise = std::clamp(g_raise + (up ? dt / drawTime : -dt / (drawTime * 0.6f)), 0.f, 1.f);
     ReloadSounds();
+    WarpShow(dt);
     if (g_raise <= 0.f && g_wantGun != g_gun) {
         sfx::Play(sfx::Id::Draw);
         g_gun = g_wantGun;

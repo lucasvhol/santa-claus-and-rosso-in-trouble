@@ -24,6 +24,32 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v67: Blizzard: a preview beside the settings, its own sounds, Effects, creatures that warp
+
+- **Preview panel.** On Blizzard's settings pages the weapon is drawn in a framed panel to the right of the settings
+  window, not over it. Keys 1 to 8 show another weapon there. Blizzard's rows now take effect at once while a level
+  is paused (the mode kept its own copy of the settings and only read it when a level began).
+- **Effects: Full, Soft, Minimal** (Mod Options > Blizzard). Scales the muzzle flash, bursts of sparkle, the red
+  edges when hit, tracers, and the white of a blast and of a hit in the head.
+- **The mode's own sounds.** 27 sounds made in code and played through XAudio2: a shot for each weapon, the steps
+  of each reload (clip out, clip in, slide, bolt, shells), a dry click, hits, kills, finds, blasts and warps. Until
+  now every shot was the game's snowball sound at another pitch, which the game only loads in levels that have a
+  thrower: elsewhere the weapons were silent. New page **Blizzard sound**: All of it, Weapons, Hits, Finds.
+- **Creatures that cannot get to Santa** (a ledge, a wall, high ground) no longer stand there. After about a second
+  of getting nowhere any of them throws; if that goes on (5.5 / 4 / 2.8 s on Easy / Normal / Hard) it warps to a
+  place near him: floor at his height, 4.5 to 8 m away, with a free line to him. Snow whirls at both ends and a
+  rising sound plays for 1 to 1.5 s before it moves, it can be shot all that time, and it arrives staggered. It
+  then waits 7 to 14 s before it may warp again.
+- **Pistol reload.** The pistol is brought up and tipped over, the old clip falls out, and the left hand comes up
+  from below on a curve with the new one, pushes it home and leaves the same way. A gold twinkle as a clip goes
+  home and at the mouth as a weapon comes up (not at Effects: Minimal).
+
+### v66.1: Blizzard: settings that stick, the pistol in one hand
+
+- Blizzard's rows changed a copy of the settings that was thrown away when the menu closed. They now change the
+  player's own settings.
+- The pistol is held in one hand; the left one comes up only to change the clip.
+
 ### v66: Blizzard: hands with a skeleton, settings you can see, fair long range, crosshair options
 
 - **Santa's hands hold the weapon.** A hand was the game's own mitten: one lump with no fingers, bent as far as it went. It lay beside

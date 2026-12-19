@@ -318,7 +318,8 @@ int main(int argc, char** argv) {
         const char* w = argv[4];
         for (int i = 0; i < 6; ++i) {
             a[i] = vm::Anim{};
-            const float k = (float(i) + 0.5f) / 6.f;
+            float k = (float(i) + 0.5f) / 6.f;
+            if (const char* rg = std::getenv("SCIT_RANGE")) { float r0 = 0.f, r1 = 1.f; if (sscanf(rg, "%f,%f", &r0, &r1) == 2) k = r0 + (r1 - r0) * float(i) / 5.f; }   // v67: a part of it
             if (!strcmp(w, "slash")) a[i].shot = 0.42f * k;
             else if (!strcmp(w, "back")) { a[i].shot = 0.42f * k; a[i].shots = 1; }
             else if (!strcmp(w, "stab")) { a[i].shot = 0.78f * k; a[i].stab = true; }
