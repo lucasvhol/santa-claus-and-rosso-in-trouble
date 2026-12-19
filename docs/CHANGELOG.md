@@ -24,6 +24,22 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v69: Blizzard: creatures and the scenery, Nightmare, level sets, its own project
+
+- **Creatures that never came.** Most of those that "stood stuck" had never left their paths: a fence is no free
+  line, and one that looks the other way sees nothing. One that Santa has been near for over a second now knows of
+  him anyway; one that still cannot leave its path throws from there; a shot is heard by all within 28 m. "Getting
+  nowhere" counts faster where scenery is in the way, and a warp never ends nearer than 5.5 m.
+- **Ravens** with no free line from their path fly to a place above Santa that has one and dive from there.
+- **Nightmare** (Creatures, above Hard): six attack at once, two of three throws are red, a hit costs double, no
+  health for a kill (only for a parry), smaller ammunition drops, one that has seen him follows him through the
+  level, and those shot come back once as frost shades: one hit, faster, with a pale glow.
+- **Play Blizzard: Levels.** Original, Towers, Remix, Journeys or Homeward, in first person. A chapter that is not
+  built yet plays as the original.
+- **Its own project.** `SCIT_BLIZZARD` builds the first-person mod alone (own settings file, log, version). The
+  repository santa-claus-in-trouble-fps-mode starts from this source with that option on.
+- `tools/make_laments.py`: the carols as slow pieces in the minor (22 of them); not yet the game's soundtrack.
+
 ### v68: Blizzard: any level, sound in balance, creatures that throw, a parry
 
 - **Any level.** The main menu's Blizzard button opens Play Blizzard: Chapter, Level, Start. Every level is open.
