@@ -341,7 +341,6 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "move_anims") ParseBool(val, &ok);   // gone in v21: the moves always have their animations
             else if (key == "exp_sack_attack") { old.exp_sack_attack = ParseBool(val, &ok); old.seen = true; }
             else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 5);
-            else if (key == "edition") res.config.edition = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
             else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 2); sawAnims = true; }
             else if (key == "feet_ground") { res.config.feet_ground = ParseBool(val, &ok); sawFeet = true; }
@@ -539,7 +538,6 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "exp_slide = " << (cfg.exp_slide ? "true" : "false") << "\n";
     out << "exp_wall_run = " << (cfg.exp_wall_run ? "true" : "false") << "\n";
     out << "game_mode = " << cfg.game_mode << "\n";
-    out << "edition = " << cfg.edition << "\n";
     out << "pit_rescue = " << (cfg.pit_rescue ? "true" : "false") << "\n";
     out << "santa_anims = " << cfg.santa_anims << "\n";
     out << "feet_ground = " << (cfg.feet_ground ? "true" : "false") << "\n";

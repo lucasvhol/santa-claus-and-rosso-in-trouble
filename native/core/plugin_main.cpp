@@ -47,9 +47,19 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         base_dir_ = L".";
     }
 
-    config_path_ = base_dir_ + L"\\scit-enhanced.toml";
+    // v65: two mods share these files. Each installer leaves a list of what it installed, and by those the game knows
+    // which is here; without either (a copy put here by hand) both are. Blizzard keeps its settings in a file of its
+    // own: alone, all of them; beside the platform mod, its own rows only.
+    const auto there = [&](const wchar_t* name) { return GetFileAttributesW((base_dir_ + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES; };
+    const bool platformHere = there(L"scit-enhanced-manifest.txt"), blizzardHere = there(L"scit-blizzard-manifest.txt");
+    const int edition = platformHere == blizzardHere ? 0 : platformHere ? 1 : 2;
+    blizzard_path_ = base_dir_ + L"\\scit-blizzard.toml";
+    blizzard_file_ = blizzardHere;
+    config_path_ = edition == 2 ? blizzard_path_ : base_dir_ + L"\\scit-enhanced.toml";
     auto cfgRes = LoadConfigFile(config_path_);
     config_ = cfgRes.config;
+    if (edition == 0 && blizzardHere && there(L"scit-blizzard.toml")) CopyBlizzard(config_, LoadConfigFile(blizzard_path_).config);
+    config_.edition = edition;
 
     instance::Detect();   // v15: a second copy beside the first (local co-op) gets its own log and saves
     file_window_mode_ = config_.window_mode;
@@ -219,6 +229,11 @@ bool PluginMain::SaveConfig() const {
     if (instance::Index() != 0) return true;   // v15: the second copy never writes the toml
     ModConfig saved = config_;   // (never the Blizzard mode's copy)
     if (saved.coop_local) saved.window_mode = file_window_mode_;   // the forced window isn't the user's choice
+    if (blizzard_file_ && config_path_ != blizzard_path_) {   // v65: both mods: Blizzard's rows go to its own file as well
+        ModConfig b = LoadConfigFile(blizzard_path_).config;
+        CopyBlizzard(b, saved);
+        SaveConfigFileAtomic(blizzard_path_, b);
+    }
     return SaveConfigFileAtomic(config_path_, saved);
 }
 

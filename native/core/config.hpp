@@ -136,8 +136,9 @@ struct ModConfig {
     // Game mode (Quick setup): 0 Original Game, 1 Creature Hunt, 2 Full Hunt, 3 Time Attack,
     // 4 Adventure (v17.1).
     int game_mode = 0;
-    // v64: what was chosen in the installer. 0 the platform mod and Blizzard, 1 the platform mod alone, 2 Blizzard alone: the
-    // original game with the fixes, and none of the platform mod's changes or menus.
+    // v64: which of the two mods is installed. 0 the platform mod and Blizzard, 1 the platform mod alone, 2 Blizzard alone: the
+    // original game with the fixes, and none of the platform mod's changes or menus. v65: not in the file: each mod has
+    // its own installer, and the game sees which is there by their lists (core/plugin_main.cpp).
     int edition = 0;
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
@@ -218,6 +219,13 @@ inline bool AdventureLike(int mode) { return mode == 4 || mode == 5; }
 inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
 inline bool BlizzardOnly(const ModConfig& c) { return c.edition == 2; }
 inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
+// v65: Blizzard's own settings, which it keeps in a file of its own.
+inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
+    to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
+    to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_fov = from.blizzard_fov;
+    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
+    to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
+}
 // v38: what holds for the creatures right now: the settings, or Nightmare's own, or (playing together) the original game's.
 struct CreatureSet {
     bool fights = false, fierce = false, nightmare = false;

@@ -20,6 +20,9 @@ std::vector<fs::path> FindGame();   // the same, starting from Steam's registry 
 
 // ---- what is in a folder ----
 enum class Proxy { None, Ours, Other };   // whose d3d9.dll
+// v65: two mods in one set of files. Each has its own installer, its own list of what is installed (which is also how
+// the game knows that it is there) and its own settings; either can be installed and removed without the other.
+enum class Part { Platform, Blizzard };
 struct Look {
     bool game = false;          // SantaClausInTrouble.exe is here
     bool knownVersion = false;  // and it is the version the mod is made for
@@ -27,13 +30,13 @@ struct Look {
     std::string version;        // the installed mod's version ("" if unknown or not installed)
     bool leftovers = false;     // the mod isn't installed, but files of it are here
     bool settings = false;      // scit-enhanced.toml
-    int edition = 0;            // v64: what those settings say is installed (InstallOptions::edition)
+    bool platform = false, blizzard = false;   // v65: which of the two mods is installed
+    bool blizzardSettings = false;             // scit-blizzard.toml
     bool running = false;       // the game, from this folder
     bool writable = false;
     int chaptersReady = 0, chapters = 0;
 };
 Look Inspect(const fs::path& dir);
-bool PlatformSettingsKept(const fs::path& dir);   // v64: the platform mod's settings wait beside, from before Blizzard alone was installed
 bool IsOurProxy(const fs::path& dll);
 void AcceptExeForTests(const std::string& sha256);   // the tests have no game: a stand-in exe
 std::string FileProductVersion(const fs::path& file);
@@ -87,15 +90,13 @@ struct File { std::wstring name; const void* data = nullptr; size_t size = 0; };
 struct InstallOptions {
     std::string preset = "Recommended";   // for a new settings file only
     bool setAside = false;                // another mod's d3d9.dll may be moved out of the way
-    // v64: what to install. 0 the platform mod and Blizzard, 1 the platform mod alone, 2 Blizzard alone (the original game with
-    // the fixes and the first-person mode). The files are the same; the settings say which, so a second run changes it.
-    // Going to Blizzard alone keeps the platform mod's settings in a file beside, and coming back takes them from there.
-    int edition = 0;
+    Part part = Part::Platform;           // v65
 };
 // All or nothing: on an error every file is as it was, and `error` says why in plain words.
 bool Install(const fs::path& dir, const std::vector<File>& files, const InstallOptions& o, std::wstring& error);
 // Removes all the mod made. `mine`: also the settings, records and ghosts. The game's saves and scit-music stay.
-bool Uninstall(const fs::path& dir, bool mine, std::wstring& error);
+// v65: while the other mod is installed, only this one's list (and with `mine` its settings and records) goes.
+bool Uninstall(const fs::path& dir, bool mine, std::wstring& error, Part part = Part::Platform);
 
 // ---- the player's own music (v35) ----
 struct MusicFound { std::vector<fs::path> files; unsigned long long bytes = 0; bool menu = false; };   // menu: one is named "...menu..."

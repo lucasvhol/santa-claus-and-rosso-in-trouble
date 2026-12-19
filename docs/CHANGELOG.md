@@ -17,12 +17,36 @@
     the checkpoint.
   - **Creatures** fight with the mod's creature brain at its hardest: they hear shots and see far, all come at once, charge, leap up to you
     and throw. The shooter gives each a role by its kind (rusher, thrower, leaper, brute) with its own health, hit and chance to flinch
-    when shot. *Mod Options > Game mode > Blizzard > Creatures* has Easy, Normal and Hard.
+    when shot. *Mod Options > All settings > Blizzard > Creatures* has Easy, Normal and Hard.
   - **Its own settings** on that page: where the weapon is held (right, middle, not shown), its sway, bunny hop, and how wide the view is.
   - **End of a level**: creatures shot, hits, time and the best time for that level and difficulty (kept in `scit-blizzard.ini`).
   - Not in it yet: levels of its own (it uses the game's), creatures fighting each other, co-op.
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
+
+### v65: Blizzard: its own installer and settings, real arms, weapon view settings, the new weapons
+
+- **Two mods, two installers.** `SCIT-Blizzard-Setup.exe` installs Blizzard by itself: the original game with the fixes and the *Blizzard*
+  button, and nothing of the platform mod (no new moves, levels, modes or co-op; *New Game* opens the game's own chapters; *Mod Options* has
+  Blizzard, Screen and Sound). `SCIT-HD-Enhanced-Setup.exe` installs the platform mod without Blizzard. Both can be installed in the same
+  game: then the main menu has both and nothing else changes. Either can be removed without the other.
+  - Each has its own settings: `scit-enhanced.toml` for the platform mod, `scit-blizzard.toml` for Blizzard. Neither installer touches the
+    other's. What was set for Blizzard before comes along the first time its installer runs.
+  - The game sees which is installed by the lists the installers leave (`scit-enhanced-manifest.txt`, `scit-blizzard-manifest.txt`).
+  - *Mod Options > All settings* has an entry of its own for Blizzard where it is installed.
+- **Santa's arms are arms.** Until now an arm was a sleeve stretched from the corner of the picture to the weapon, which made a long thin
+  stick behind a hand far out on a rifle or a shotgun. Now only the glove belongs to the weapon; behind it are a forearm and an upper arm of
+  fixed length with an elbow, worked out every frame from where his shoulder is. The sleeve is red cloth with folds at the elbow, the cuff a
+  full roll of white fur.
+- **The knife sits in his fist.** Its grip ran along the back of his hand and showed through the glove; it now runs through the middle of
+  the fist. Its draw, slash, back slash, stab and inspect are remade as moves of the wrist and forearm: nothing turns inside a still hand.
+- **Weapon view** (*Mod Options > Blizzard*, second page): where the weapon is held (Classic, Close, Far, or by the centimetre: side,
+  height, distance), the weapon's own lens in degrees, and the left hand. *Field of view* is now in degrees (70 to 110; 90 is the classic
+  shooter view).
+- **The new weapons are in the game**: the eight of the approved sheet.
+- **Reloads** lift the weapon so that the clip leaving and the hand bringing the new one are in the picture.
+- Developer: `scit_shooter_view <out.bmp> <weapon> strip slash|back|stab|inspect|draw|reload|shot`; `SCIT_VIEW=lens,right,up,away,left`;
+  `SCIT_NOARMS=2` shows the gloves without the sleeves; `SCIT_LOOK=0` the first look.
 
 ### v64: Blizzard: fair creatures, white gloves, a knife, smooth handling, its own install choice
 
@@ -38,11 +62,7 @@
   drawn, slashes with the left button and stabs with the right button or the left trigger (slower, two and a half times the damage).
 - **A second look for the weapons** (not in the game yet, pictures only): pistol, SMG, rifle, shotgun and sniper on slim real outlines in
   the game's own colours, the launcher and the star cannon stouter, in arena style.
-- **Install choice.** The installer asks what to install: the platform mod and Blizzard, the platform mod alone, or Blizzard alone.
-  Blizzard alone is the original game with the fixes plus the *Blizzard* button: no new moves, levels, modes or co-op, *New Game* opens the
-  game's own chapters, and *Mod Options* has only Blizzard, Screen and Sound. The platform mod alone has no Blizzard button or page.
-  It is one setting (`edition` in `scit-enhanced.toml`: 0, 1, 2), so running the installer again changes it; the platform mod's settings
-  wait in `scit-enhanced.platform.toml` while Blizzard is alone and come back with it. Quiet: `--edition both|platform|blizzard`.
+- (An install choice inside one installer was tried here and replaced in v65 by two installers.)
 - Developer: `scit_shooter_view <out.bmp> <weapon> inspect|knife|big <pose> [yaw pitch dist]`; `SCIT_LOOK=1` draws the second look,
   `SCIT_NOARMS=1` leaves the arms out.
 

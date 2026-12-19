@@ -3205,35 +3205,52 @@ static int TestInstaller() {
         CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
     }
 
-    {   // v64: what to install is a setting. Blizzard alone plays the original game; the platform mod's settings wait beside and come back.
-        const auto load = [&] { return scit::core::LoadConfigFile((dir / L"scit-enhanced.toml").wstring()).config; };
-        st::InstallOptions o;
-        o.edition = 2;
-        o.preset = "Recommended";   // not asked for with Blizzard alone
-        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 2 && load().preset == "Classic" && !load().gameplay_enabled);
-        CHECK(st::Inspect(dir).edition == 2 && !st::PlatformSettingsKept(dir));
-        o.edition = 1;
-        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 1 && load().preset == "Recommended" && load().gameplay_enabled);
-        auto mine = load();
-        mine.santa_speed = 1.5f;
+    {   // v65: two mods in one set of files, each with its own list and settings; either comes and goes without the other.
+        const auto load = [&](const wchar_t* n) { return scit::core::LoadConfigFile((dir / n).wstring()); };
+        st::InstallOptions b;
+        b.part = st::Part::Blizzard;
+        b.preset = "Recommended";   // not asked for by Blizzard: the game itself plays as the original
+        CHECK(st::Install(dir, files(dll), b, err) && err.empty());
+        st::Look l = st::Inspect(dir);
+        CHECK(l.blizzard && !l.platform && l.blizzardSettings && !l.settings && l.proxy == st::Proxy::Ours);
+        CHECK(load(L"scit-blizzard.toml").config.preset == "Classic" && !load(L"scit-blizzard.toml").config.gameplay_enabled);
+        CHECK(FolderNow(dir).size() == vanilla.size() + 4);
+        // The platform mod beside it: its own settings, Blizzard's untouched.
+        auto mine = load(L"scit-blizzard.toml").config;
         mine.blizzard_level = 2;
-        CHECK(scit::core::SaveConfigFileAtomic((dir / L"scit-enhanced.toml").wstring(), mine));
-        o.edition = 2;
-        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 2 && load().preset == "Classic" && load().santa_speed == 1.f && load().blizzard_level == 2);
-        CHECK(st::PlatformSettingsKept(dir) && FolderNow(dir).size() == vanilla.size() + 5);
-        CHECK(st::Install(dir, files(dll2), o, err) && load().edition == 2 && st::PlatformSettingsKept(dir));   // again: nothing changes
-        o.edition = 0;
-        o.preset = "Classic";       // not used: their own settings are there
-        CHECK(st::Install(dir, files(dll), o, err) && load().edition == 0 && load().santa_speed == 1.5f);
-        CHECK(!st::PlatformSettingsKept(dir) && FolderNow(dir).size() == vanilla.size() + 4);
-        o.edition = 2;
-        CHECK(st::Install(dir, files(dll), o, err) && st::PlatformSettingsKept(dir));
-        CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
-        // The settings file itself: the choice is kept.
+        mine.blizzard_gun_z = -5.f;
+        CHECK(scit::core::SaveConfigFileAtomic((dir / L"scit-blizzard.toml").wstring(), mine));
+        const std::string blizzardFile = FolderNow(dir)["scit-blizzard.toml"];
+        st::InstallOptions p;
+        p.preset = "Recommended";
+        CHECK(st::Install(dir, files(dll2), p, err));
+        l = st::Inspect(dir);
+        CHECK(l.blizzard && l.platform && l.settings && load(L"scit-enhanced.toml").config.preset == "Recommended");
+        CHECK(FolderNow(dir)["scit-blizzard.toml"] == blizzardFile && FolderNow(dir).size() == vanilla.size() + 6);
+        // Blizzard again (an update): both settings files stay as they are.
+        const std::string platformFile = FolderNow(dir)["scit-enhanced.toml"];
+        CHECK(st::Install(dir, files(dll), b, err) && FolderNow(dir)["scit-blizzard.toml"] == blizzardFile && FolderNow(dir)["scit-enhanced.toml"] == platformFile);
+        // The platform mod removed: Blizzard works on (the shared files stay), and its settings are its own.
+        CHECK(st::Uninstall(dir, true, err, st::Part::Platform));
+        l = st::Inspect(dir);
+        CHECK(l.blizzard && !l.platform && !l.settings && l.blizzardSettings && l.proxy == st::Proxy::Ours && FolderNow(dir)["scit-blizzard.toml"] == blizzardFile);
+        // And the other way round.
+        CHECK(st::Install(dir, files(dll), p, err) && st::Uninstall(dir, false, err, st::Part::Blizzard));
+        l = st::Inspect(dir);
+        CHECK(!l.blizzard && l.platform && l.settings && l.blizzardSettings && l.proxy == st::Proxy::Ours);   // not asked to delete: its settings wait
+        // The last one removed takes everything.
+        CHECK(st::Uninstall(dir, true, err, st::Part::Platform) && FolderNow(dir) == vanilla);
+        CHECK(st::Install(dir, files(dll), b, err) && st::Uninstall(dir, true, err, st::Part::Blizzard) && FolderNow(dir) == vanilla);
+        // Blizzard's own rows, and only those, are what its file adds beside the platform mod.
+        scit::core::ModConfig x, y;
+        y.blizzard_level = 0; y.blizzard_fov = 120.f; y.blizzard_gun_fov = 60.f; y.blizzard_gun_x = 2.f; y.blizzard_left = true; y.santa_speed = 2.f;
+        scit::core::CopyBlizzard(x, y);
+        CHECK(x.blizzard_level == 0 && x.blizzard_fov == 120.f && x.blizzard_gun_fov == 60.f && x.blizzard_gun_x == 2.f && x.blizzard_left && x.santa_speed == 1.f);
+        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(y)).config;
+        CHECK(back.blizzard_gun_fov == 60.f && back.blizzard_gun_x == 2.f && back.blizzard_left && back.edition == 0);
         scit::core::ModConfig c;
         c.edition = 2;
         CHECK(scit::core::BlizzardOnly(c) && scit::core::HasBlizzard(c));
-        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.edition == 2);
         c.edition = 1;
         CHECK(!scit::core::BlizzardOnly(c) && !scit::core::HasBlizzard(c) && scit::core::HasBlizzard(scit::core::ModConfig{}));
     }

@@ -150,7 +150,7 @@ uint8_t* g_win = nullptr;
 int      g_page = 0;
 enum class View { Hub, Page, Sets, Styles, Ask, Leave };   // v48: the play styles, the five questions, "keep the changes?"
 View     g_view = View::Hub;          // v12: the list under All settings or one page; v41: "Choose your levels"
-constexpr int kAllGroups = 7, kMainGroup = 7, kCoopGroup = 8, kSummaryGroup = 9;   // Categories(): the list under All settings, then the first page, Co-op and the summary
+constexpr int kAllGroups = 8, kBlizzardGroup = 7, kMainGroup = 8, kCoopGroup = 9, kSummaryGroup = 10;   // Categories(): the list under All settings, then the first page, Co-op and the summary
 int      g_ask = 0;                   // v48: the question on screen
 core::ModConfig g_askBefore;          // what was set before the first one
 int      g_cat = kMainGroup;                   // v12: the category the page belongs to
@@ -975,7 +975,7 @@ std::vector<Page> BuildPages() {
                 r.button = true;
                 first->rows.push_back(Help(std::move(r), text));
             };
-            press(L"Blizzard", 0, L"Everything about the first-person mode: creatures, hops, reloads, the view, and where and how the weapon is held.");
+            press(L"Blizzard", kBlizzardGroup, L"Everything about the first-person mode: creatures, hops, reloads, the view, and where and how the weapon is held.");
             press(L"Screen", 5, L"Window, frame rate and the FPS counter.");
             press(L"Sound", 6, L"The soundtrack and the volumes.");
         }
@@ -995,21 +995,21 @@ std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now()
 std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
-            core::BlizzardOnly(Cfg()) ? Category{ L"Blizzard", L"The first-person mode's own settings.", {}, {} } :
-            Category{ L"Game mode", L"What to do in a level. The play styles bring their own.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)); }, {} },
+            { L"Game mode", L"What to do in a level. The play styles bring their own.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)); }, {} },
             { L"Santa", L"His look and his moves, in every game mode.", [] { return SantaNow(Cfg()); }, {} },
             { L"Creatures", L"How they act and how strong they are, one by one.", [] { return CreaturesNow(Cfg()); }, {} },
             { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
             { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {}, {} },
             { L"Screen", L"Window, frame rate and what shows on screen.", {}, {} },
             { L"Sound", L"The soundtrack and the volumes.", {}, {} },
+            { L"Blizzard", L"The first-person mode: its creatures, the view, and where and how the weapon is held. Kept in its own file.", {}, {} },   // kBlizzardGroup (v65)
             { L"Mod Options", L"Every setting applies at once and is saved when you leave.", {}, {} },        // kMainGroup
             { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },   // kCoopGroup
             { L"Your style", L"What is set now.", {}, {} },   // kSummaryGroup
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Game mode", L"Blizzard", L"Weapon view" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
-            { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
+            { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
+            { L"Blizzard", L"Weapon view" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1129,7 +1129,8 @@ ListView AskList() {
 ListView LeaveList() { return { L"Keep your changes?", { L"Keep them", L"Undo them" }, { L"What you chose so far stays.", L"Everything is as it was before the first question." }, -1 }; }
 ListView HubList() {
     ListView l{ L"All settings", {}, {}, -1 };
-    for (int i = 0; i < kAllGroups; ++i) { const Category& k = Categories()[size_t(i)]; l.names.push_back(k.name); l.helps.push_back(HubHelp(k)); }
+    const int groups = core::HasBlizzard(Cfg()) ? kAllGroups : kBlizzardGroup;   // v65: the last one is Blizzard's, where that is installed
+    for (int i = 0; i < groups; ++i) { const Category& k = Categories()[size_t(i)]; l.names.push_back(k.name); l.helps.push_back(HubHelp(k)); }
     return l;
 }
 bool IsList() { return g_view == View::Hub || g_view == View::Styles || g_view == View::Ask || g_view == View::Leave; }

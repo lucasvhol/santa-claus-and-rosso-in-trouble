@@ -42,6 +42,8 @@ private:
     std::wstring config_path_;
     ModConfig config_;
     ModConfig shooter_config_;
+    std::wstring blizzard_path_;       // v65: scit-blizzard.toml, Blizzard's own settings
+    bool blizzard_file_ = false;       // ... which are kept there (its installer was run)
     bool shooter_ = false;
     WindowMode file_window_mode_ = WindowMode::Vanilla;   // v15: as in the toml (coop_local forces Windowed)
     BuildInfo build_info_;
