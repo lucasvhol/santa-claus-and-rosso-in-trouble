@@ -153,11 +153,15 @@ int      g_playSet = 0;                        // v69: and of which levels (the 
 bool     g_tryAsk = false;                     // v66: "Try it" was pressed
 int      g_tryStage = 0, g_tryCat = 0, g_tryPage = 0, g_tryRow = 0;   // 1 playing, 2 the pause menu was asked for
 double   g_tryUntil = 0.0;
-enum class View { Hub, Page, Sets, Styles, Ask, Leave };   // v48: the play styles, the five questions, "keep the changes?"
+enum class View { Hub, Page, Sets, Slots, SlotAct };   // v74: the player's own styles, and what to do with one
 View     g_view = View::Hub;          // v12: the list under All settings or one page; v41: "Choose your levels"
-constexpr int kAllGroups = 8, kBlizzardGroup = 7, kMainGroup = 8, kCoopGroup = 9, kSummaryGroup = 10, kPlayGroup = 11;   // Categories(): the list under All settings, then the first page, Co-op and the summary
-int      g_ask = 0;                   // v48: the question on screen
-core::ModConfig g_askBefore;          // what was set before the first one
+// Categories(): the list under All settings (v74: five groups, and Blizzard's where it is installed), then the first page, Blizzard's
+// start and the platform game's Play screen.
+constexpr int kSantaGroup = 0, kCreaturesGroup = 1, kRulesGroup = 2, kScreenGroup = 3, kCoopGroup = 4, kBlizzardGroup = 5, kAllGroups = 6,
+              kMainGroup = 6, kPlayGroup = 7, kNewGameGroup = 8;
+bool     g_coopFromFirst = false;     // Co-op was opened by the first page's button, not from the list
+int      g_slot = 0;                  // v74: the saved style being looked at
+int      g_listFrom = 0, g_hubFrom = 0;   // the page a list was opened from: back goes there
 int      g_cat = kMainGroup;                   // v12: the category the page belongs to
 int      g_helpFor = -2;              // v12: the element the help text was last written for
 std::vector<int> g_order;             // v17: the buttons on screen, top to bottom = the focus grid's rows
@@ -238,6 +242,34 @@ template <class T> int IndexOf(const std::vector<T>& list, const T& v) {
 core::styles::Chooser g_presets;
 bool g_mineRead = false;
 std::wstring MinePath() { return core::PluginMain::Instance().GetBaseDirectory() + L"\\scit-my-settings.toml"; }
+// v74: the player's own styles, a file each next to the settings (scit-style-1.toml ...).
+core::styles::Shelf g_shelf;
+std::wstring SlotPath(int i) { return core::PluginMain::Instance().GetBaseDirectory() + L"\\scit-style-" + std::to_wstring(i + 1) + L".toml"; }
+void ShelfBegin() {
+    static bool read = false;
+    g_presets.shelf = &g_shelf;
+    if (read) return;
+    read = true;
+    for (int i = 0; i < core::styles::kSlots; ++i) {
+        if (GetFileAttributesW(SlotPath(i).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        const auto res = core::LoadConfigFile(SlotPath(i));
+        if (res.had_parse_errors) continue;
+        g_shelf.slot[i] = res.config;
+        g_shelf.has[i] = true;
+    }
+}
+void SaveSlot(int i) {
+    if (i < 0 || i >= core::styles::kSlots) return;
+    g_shelf.slot[i] = Cfg();
+    g_shelf.has[i] = true;
+    if (core::instance::Index() == 0) core::SaveConfigFileAtomic(SlotPath(i), Cfg());
+}
+void ClearSlot(int i) {
+    if (i < 0 || i >= core::styles::kSlots) return;
+    g_shelf.has[i] = false;
+    if (core::instance::Index() == 0) DeleteFileW(SlotPath(i).c_str());
+}
+// The Style row, the same on the Play screen and on the first page: left and right walk through the built-in styles and the saved ones.
 void PresetsBegin() {
     core::ModConfig file;
     bool ok = false;
@@ -249,6 +281,7 @@ void PresetsBegin() {
             file = res.config;
         }
     }
+    ShelfBegin();
     g_presets.Begin(Cfg(), ok ? &file : nullptr);
 }
 void PresetsEnd() {
@@ -407,13 +440,41 @@ std::wstring HelpersNow(const core::ModConfig& c) {
 // v12 layout: the hub lists the categories; a category is one or two pages (LB / RB between pages).
 // Every setting is on exactly one page.
 void ShowHub(int focusRow);
-void ShowStyles();
-void StartAsking();
+void ShowSlots();
+void StartPlay();
+void StartLongNight();
+int SetRowOf(int which);
+const wchar_t* SetInfo(int which);
 void OpenGroup(int group);
 // v52: the Soundtrack row's help for Carols.
 const wchar_t* const kCarolsHelp = L"The mod's own carols: one for the menus and one for every level. Homeward has its own.";
 const wchar_t* const kWinterHelp = L"The same carols, slow, sad and far away: one for the menus and one for every level.";
 const wchar_t* const kCarolsMissing = L"The carols are missing. Run the mod's installer again to bring them back.";
+
+// v40: the first page's Difficulty; v74: also on the Play screen.
+Row Difficulty(core::ModConfig& c) {
+    // Difficulty, or in Nightmare what a hit costs: one row in the same place.
+    Row level = Choice(L"Difficulty", { L"Calm", L"Normal", L"Hard", L"Brutal" }, [&c] { return core::presets::Difficulty(c); }, [&c](int i) { core::presets::SetDifficulty(c, i); });
+    Row cost = Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; });
+    Row both{ L"Difficulty",
+              [&c, level, cost] { return gameplay::coop::Active() ? std::wstring(L"Paused in co-op") : core::Nightmare(c) ? cost.value() : level.value(); },
+              [&c, level, cost](int dir) { if (!gameplay::coop::Active()) (core::Nightmare(c) ? cost : level).step(dir); } };
+    both.dynLabel = [&c] { return std::wstring(core::Nightmare(c) ? L"A hit costs" : L"Difficulty"); };
+    both.help = [&c]() -> std::wstring {
+        if (gameplay::coop::Active()) return L"Playing together, creatures keep to their original paths.";
+        if (core::Nightmare(c)) return c.nightmare_hit == 0 ? L"Creatures take one heart a hit." : c.nightmare_hit == 1 ? L"Creatures take two hearts a hit."
+                                     : L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart.";
+        const bool hearts = c.game_mode == 4;
+        switch (core::presets::Difficulty(c)) {
+        case 0: return L"Creatures keep to their own paths, as in the original game.";
+        case 1: return hearts ? L"Creatures notice Santa, chase him and strike after a warning." : L"Creatures chase Santa and strike after a warning. Without hearts a touch costs a life.";
+        case 2: return L"Fierce and faster, two attack at once, they rush and can throw Santa off a ledge. Each kind has its own attack.";
+        case 3: return L"They all attack at once, hardly warn, rush often and throw Santa far. Each kind has its own attack.";
+        default: return L"Your own mix, from All settings > Creatures. Left or right picks one of the levels instead.";
+        }
+    };
+    return both;
+}
 
 std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
@@ -427,48 +488,63 @@ std::vector<Page> BuildPages() {
                           L"Enhanced as it was in v20, before the new steps. Here to compare." });
     };
 
+    // v74: the Style row.
+    const auto styleRow = [] {
+        Row r{ L"Style",
+               [] { const auto pl = core::styles::Places(g_shelf, g_presets, Cfg()); return core::styles::PlaceName(pl[size_t(core::styles::PlaceNow(pl, g_shelf, Cfg()))]); },
+               [](int dir) {
+                   const auto pl = core::styles::Places(g_shelf, g_presets, Cfg());
+                   const int at = core::styles::PlaceNow(pl, g_shelf, Cfg());
+                   core::styles::Go(Cfg(), g_presets, g_shelf, pl[size_t(Wrap(at + dir, int(pl.size())))]);
+               } };
+        r.help = [] {
+            const int slot = core::styles::Now(Cfg()) < 0 ? g_shelf.Find(Cfg()) : -1;
+            return slot >= 0 ? L"One of your own. " + core::styles::From(Cfg()) : core::styles::About(Cfg());
+        };
+        return r;
+    };
+    // -- v74: Play, what New Game opens: how to play and which levels, then the chapters --
+    {
+        Page pg{ L"Play", {} };
+        pg.rows.push_back(styleRow());
+        Row levels = Choice(L"Levels", { L"Original", L"Towers", L"Journeys", L"Homeward", L"Remix" }, [&c] { return SetRowOf(c.chapter_levels); }, [](int i) { UseLevels(LevelSet(i)); });
+        pg.rows.push_back(HelpFn(levels, [&c] { return std::wstring(SetInfo(c.chapter_levels)); }));
+        pg.rows.push_back(Difficulty(c));
+        const auto press = [&pg](Row r, const wchar_t* text) { r.button = true; pg.rows.push_back(Help(std::move(r), text)); };
+        const auto nothing = [] { return std::wstring(); };
+        Row go{ L"Start", nothing, [](int) {} };
+        go.open = [] { StartPlay(); };
+        press(go, L"On to the chapters, with the style, levels and difficulty above.");
+        Row more{ L"Customise", nothing, [](int) {} };
+        more.open = [] { g_hubFrom = kNewGameGroup; ShowHub(0); };
+        press(more, L"Every detail, in five groups. A star marks what is not as in the style.");
+        Row mine{ L"My styles", nothing, [](int) {} };
+        mine.open = [] { g_listFrom = kNewGameGroup; ShowSlots(); };
+        press(mine, L"Five places to keep how the game plays now, and to bring it back later.");
+        Row night{ L"Long Night", nothing, [](int) {} };
+        night.open = [] { StartLongNight(); };
+        press(night, L"A mode of its own, seen from above: packs of creatures, things to find and wear.");
+        p.push_back(std::move(pg));
+    }
+
     // -- The first page (v40): what matters; v48: the two settings one changes most, and the ways on from here --
     {
         Page pg{ L"Mod Options", {} };
-        // Difficulty, or in Nightmare what a hit costs: one row in the same place.
-        Row level = Choice(L"Difficulty", { L"Calm", L"Normal", L"Hard", L"Brutal" }, [&c] { return core::presets::Difficulty(c); }, [&c](int i) { core::presets::SetDifficulty(c, i); });
-        Row cost = Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; });
-        Row both{ L"Difficulty",
-                  [&c, level, cost] { return gameplay::coop::Active() ? std::wstring(L"Paused in co-op") : core::Nightmare(c) ? cost.value() : level.value(); },
-                  [&c, level, cost](int dir) { if (!gameplay::coop::Active()) (core::Nightmare(c) ? cost : level).step(dir); } };
-        both.dynLabel = [&c] { return std::wstring(core::Nightmare(c) ? L"A hit costs" : L"Difficulty"); };
-        both.help = [&c]() -> std::wstring {
-            if (gameplay::coop::Active()) return L"Playing together, creatures keep to their original paths.";
-            if (core::Nightmare(c)) return c.nightmare_hit == 0 ? L"Creatures take one heart a hit." : c.nightmare_hit == 1 ? L"Creatures take two hearts a hit."
-                                         : L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart.";
-            const bool hearts = c.game_mode == 4;
-            switch (core::presets::Difficulty(c)) {
-            case 0: return L"Creatures keep to their own paths, as in the original game.";
-            case 1: return hearts ? L"Creatures notice Santa, chase him and strike after a warning." : L"Creatures chase Santa and strike after a warning. Without hearts a touch costs a life.";
-            case 2: return L"Fierce and faster creatures, two attack at once, they rush at Santa and can throw him off a ledge.";
-            case 3: return L"They all attack at once, hardly warn, rush often and throw Santa far.";
-            default: return L"Your own mix, from All settings > Creatures. Left or right picks one of the levels instead.";
-            }
-        };
-        pg.rows.push_back(both);
+        pg.rows.push_back(styleRow());
+        pg.rows.push_back(Difficulty(c));
         pg.rows.push_back(animations());   // v42: also under Santa > Look
         // v41: what is pressed stands below what is set.
         const auto press = [&pg](Row r, const wchar_t* text) { r.button = true; pg.rows.push_back(Help(std::move(r), text)); };
         const auto nothing = [] { return std::wstring(); };
         Row coop{ L"Co-op", nothing, [](int) {} };
         coop.dynLabel = [] { return std::wstring(gameplay::coop::Active() ? L"Co-op (playing)" : L"Co-op"); };
-        coop.open = [] { OpenGroup(kCoopGroup); };
-        Row styles{ L"Play style", nothing, [](int) {} };
-        styles.dynLabel = [&c] { return L"Style: " + core::styles::NameNow(c); };
-        styles.open = [] { ShowStyles(); };
-        styles.button = true;
-        pg.rows.push_back(HelpFn(styles, [&c] { return core::styles::About(c); }));
-        Row ask{ L"Make it my own", nothing, [](int) {} };
-        ask.open = [] { StartAsking(); };
-        press(ask, L"Five short questions, starting from how the game plays now.");
+        coop.open = [] { g_coopFromFirst = true; OpenGroup(kCoopGroup); };
         Row more{ L"All settings", nothing, [](int) {} };
-        more.open = [] { ShowHub(0); };
-        press(more, L"Every detail: game mode, Santa's look and moves, creatures, helpers, camera, controls, screen and sound.");
+        more.open = [] { g_hubFrom = kMainGroup; ShowHub(0); };
+        press(more, L"Every detail, in five groups. A star marks what is not as in the style.");
+        Row mine{ L"My styles", nothing, [](int) {} };
+        mine.open = [] { g_listFrom = kMainGroup; ShowSlots(); };
+        press(mine, L"Five places to keep how the game plays now, and to bring it back later.");
         press(coop, L"Beta: play together with a Steam friend who has the game and this mod.");
         Row restart{ L"Restart level", nothing, [](int) { RequestRestartLevel(); }, [] { return CanRestartHere(); } };
         restart.action = true;
@@ -605,36 +681,6 @@ std::vector<Page> BuildPages() {
                                L"Its colour. Green and blue stand out most on the game's reds and golds."));
         cr.rows.push_back(Help(Number(L"Opacity", c.blizzard_cross_alpha, 20.f, 100.f, 10.f, L"%.0f%%"), L"How solid it is. Lower lets the world show through."));
         p.push_back(std::move(cr));
-    }
-
-    // -- What a play style set (v48): shown after picking one and after the questions --
-    {
-        Page pg{ L"Your style", {} };
-        const auto say = [&pg](const wchar_t* label, std::function<std::wstring()> value, std::function<std::wstring()> help) { pg.rows.push_back(HelpFn(Row{ label, std::move(value), [](int) {} }, std::move(help))); };
-        say(L"Goal", [&c] { return std::wstring(gameplay::modes::Name(c.game_mode)); }, [&c] { return ModeHelp(c); });
-        say(L"Creatures", [&c] {
-                static const wchar_t* n[] = { L"Calm", L"Normal", L"Hard", L"Brutal" };
-                const int d = core::presets::Difficulty(c);
-                return std::wstring(core::Nightmare(c) ? L"Nightmare" : d < 0 ? L"Your own mix" : n[d]);
-            }, [&c] { return L"Now: " + CreaturesNow(c) + L"."; });
-        say(L"Santa", [&c] { return std::wstring(c.free_move ? L"3D analog" : c.key_strafe ? L"A/D sidestep" : L"Original"); }, [&c] { return L"Now: " + SantaNow(c) + L"."; });
-        say(L"Moves", [&c] {
-                const int n = (DashNow(c) != 0) + (c.santa_ledge != 0) + (SackNow(c) != 0) + c.stomp_kills + (c.exp_bunny_hop != 0) + c.exp_wall_jump + c.exp_wall_run + c.exp_ground_pound + c.exp_slide +
-                              c.exp_glide + c.exp_super_bounce;
-                return n ? std::to_wstring(n) + (n == 1 ? L" new move" : L" new moves") : std::wstring(L"Original");
-            }, [&c] { return MovesNow(c); });
-        say(L"Helpers", [&c] {
-                const int n = c.gift_finder + c.checkpoint_travel + c.pit_rescue + (c.jump_buffering || c.coyote_time_override) + c.infinite_lives;
-                return n ? std::to_wstring(n) + L" on" : std::wstring(L"All off");
-            }, [&c] { return L"Now: " + HelpersNow(c) + L"."; });
-        Row done{ L"Done", [] { return std::wstring(); }, [](int) {} };
-        done.button = true;
-        pg.rows.push_back(HelpFn(done, [&c] { return core::styles::About(c); }));
-        Row ask{ L"Make it my own", [] { return std::wstring(); }, [](int) {} };
-        ask.button = true;
-        ask.open = [] { StartAsking(); };
-        pg.rows.push_back(Help(ask, L"Five short questions, starting from this style."));
-        p.push_back(std::move(pg));
     }
 
     // -- Santa (v21): one row a thing, the same in every mode. v33: Look changes nothing about how he plays, Moves does --
@@ -1041,6 +1087,7 @@ std::vector<Page> BuildPages() {
         if (first && bliz && bliz->rows.size() >= 2) {
             first->rows.clear();
             first->rows.push_back(bliz->rows.front());   // Creatures
+            first->rows.push_back(bliz->rows[1]);        // Weapon sway (v74: three settings stand above the buttons)
             first->rows.push_back(bliz->rows.back());    // View
             const auto press = [first](const wchar_t* label, int group, const wchar_t* text) {
                 Row r{ label, [] { return std::wstring(); }, [](int) {} };
@@ -1049,8 +1096,7 @@ std::vector<Page> BuildPages() {
                 first->rows.push_back(Help(std::move(r), text));
             };
             press(L"Blizzard", kBlizzardGroup, L"Everything about the first-person mode: creatures, hops, reloads, the view, where the weapon is held and the crosshair. In a level the weapon stays up behind these pages and shows every change.");
-            press(L"Screen", 5, L"Window, frame rate and the FPS counter.");
-            press(L"Sound", 6, L"The soundtrack and the volumes.");
+            press(L"Screen & sound", kScreenGroup, L"Window, frame rate and the FPS counter; the soundtrack and the volumes.");
         }
         if (Page* g = page(L"Game mode")) for (Row& r : g->rows) hide(r);
         if (Page* o = page(L"On-screen info"))
@@ -1068,22 +1114,19 @@ std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now()
 std::vector<Category>& Categories() {
     static std::vector<Category> cats = [] {
         std::vector<Category> v = {
-            { L"Game mode", L"What to do in a level. The play styles bring their own.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)); }, {} },
-            { L"Santa", L"His look and his moves, in every game mode.", [] { return SantaNow(Cfg()); }, {} },
+            { L"Santa", L"His look and moves, the camera and the controls.", [] { return SantaNow(Cfg()); }, {} },
             { L"Creatures", L"How they act and how strong they are, one by one.", [] { return CreaturesNow(Cfg()); }, {} },
-            { L"Helpers", L"Gift finder, checkpoint travel and easier jumps.", [] { return HelpersNow(Cfg()); }, {} },
-            { L"Camera & controls", L"Camera view, sticks, mouse and vibration.", {}, {} },
-            { L"Screen", L"Window, frame rate and what shows on screen.", {}, {} },
-            { L"Sound", L"The soundtrack and the volumes.", {}, {} },
+            { L"Rules", L"The game mode and the helpers.", [] { return std::wstring(gameplay::modes::Name(Cfg().game_mode)) + L", helpers " + HelpersNow(Cfg()); }, {} },
+            { L"Screen & sound", L"Window, frame rate, what shows on screen, the soundtrack and the volumes.", {}, {} },
+            { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },   // kCoopGroup
             { L"Blizzard", L"The first-person mode: its creatures, the view, and where and how the weapon is held. Kept in its own file.", {}, {} },   // kBlizzardGroup (v65)
             { L"Mod Options", L"Every setting applies at once and is saved when you leave.", {}, {} },        // kMainGroup
-            { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },   // kCoopGroup
-            { L"Your style", L"What is set now.", {}, {} },   // kSummaryGroup
             { L"Play Blizzard", L"Choose the level to start in.", {}, {} },   // kPlayGroup (v68)
+            { L"Play", L"How to play and which levels. The style is kept for next time.", {}, {} },   // kNewGameGroup (v74)
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
-            { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" }, { L"Play Blizzard" } };
+            { L"Look", L"Moves", L"Extra moves", L"Camera", L"Controls" }, { L"Behaviour", L"Strength" }, { L"Game mode", L"Helpers" }, { L"Display", L"On-screen info", L"Sound" },
+            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1179,35 +1222,49 @@ std::wstring HintText(bool pad, Hint h) {
 // v48: the views that are a list to press: a title, the choices, and which one is set now (-1 = none).
 struct ListView { std::wstring title; std::vector<std::wstring> names, helps; int now = -1; };
 std::wstring NowMark(const std::wstring& s) { return s + L"  (now)"; }
-ListView StylesList() {
-    ListView l{ L"Play style", {}, {}, core::styles::Now(Cfg()) };
-    for (int i = 0; i < core::styles::Count(); ++i) { l.names.push_back(core::styles::At(i).name); l.helps.push_back(core::styles::At(i).blurb); }
-    if (g_presets.has) {
-        if (l.now < 0) l.now = core::styles::Count();
-        l.names.push_back(L"My settings");
-        l.helps.push_back(core::styles::About(l.now == core::styles::Count() ? Cfg() : g_presets.mine));
+// v74: what differs from the built-in style the settings come from is marked with a star.
+bool Marked(const std::vector<const wchar_t*>& diff, const std::wstring& name) {
+    for (const wchar_t* d : diff) if (name == d) return true;
+    return false;
+}
+bool GroupMarked(const std::vector<const wchar_t*>& diff, int group) {
+    if (diff.empty() || group < 0 || group > kRulesGroup) return false;
+    const Category& k = Categories()[size_t(group)];
+    if (Marked(diff, k.name)) return true;
+    for (int pi : k.pages) {
+        if (Marked(diff, Pages()[size_t(pi)].name)) return true;
+        if (group != kCreaturesGroup) for (Row& r : Pages()[size_t(pi)].rows) if (Marked(diff, r.label)) return true;
+    }
+    return false;
+}
+std::wstring Star(const std::wstring& s, bool on) { return on ? s + L" *" : s; }
+ListView SlotsList() {
+    ListView l{ L"My styles", {}, {}, core::styles::Now(Cfg()) < 0 ? g_shelf.Find(Cfg()) : -1 };
+    for (int i = 0; i < core::styles::kSlots; ++i) {
+        const std::wstring n = std::to_wstring(i + 1) + L". ";   // "2. Adventure *": the built-in style it comes from, a star when it differs
+        l.names.push_back(g_shelf.has[i] ? Star(n + core::styles::At(core::styles::Root(g_shelf.slot[i])).name, !core::styles::Changes(g_shelf.slot[i]).empty()) : n + L"(empty)");
+        l.helps.push_back(g_shelf.has[i] ? core::styles::From(g_shelf.slot[i]) + L" Choose it to play it, save over it or delete it."
+                                         : std::wstring(L"Keeps how the game plays now in this place: mode, moves, creatures and helpers."));
     }
     return l;
 }
-ListView AskList() {
-    const core::styles::Question q = core::styles::Ask(g_ask, Cfg());
-    ListView l{ std::to_wstring(g_ask + 1) + L"/" + std::to_wstring(core::styles::kQuestions) + L"  " + q.title, {}, {}, core::styles::Answered(q, Cfg()) };
-    for (const auto& a : q.answers) { l.names.push_back(a.name); l.helps.push_back(a.help); }
-    if (l.now < 0) {                         // a mix none of the answers is: it can stay
-        l.now = int(l.names.size());
-        l.names.push_back(L"Keep it");
-        l.helps.push_back(L"Leaves this part as you have it.");
-    }
-    return l;
+ListView SlotActList() {
+    return { L"My style " + std::to_wstring(g_slot + 1), { L"Play this style", L"Save over it", L"Delete it" },
+             { L"Sets how the game plays to what is kept here. Sound, screen and controls stay.", L"What is kept here is replaced by how the game plays now: mode, moves, creatures and helpers.", L"Empties this place." }, -1 };
 }
-ListView LeaveList() { return { L"Keep your changes?", { L"Keep them", L"Undo them" }, { L"What you chose so far stays.", L"Everything is as it was before the first question." }, -1 }; }
 ListView HubList() {
     ListView l{ L"All settings", {}, {}, -1 };
     const int groups = core::HasBlizzard(Cfg()) ? kAllGroups : kBlizzardGroup;   // v65: the last one is Blizzard's, where that is installed
-    for (int i = 0; i < groups; ++i) { const Category& k = Categories()[size_t(i)]; l.names.push_back(k.name); l.helps.push_back(HubHelp(k)); }
+    const auto diff = core::styles::Changes(Cfg());
+    for (int i = 0; i < groups; ++i) {
+        const Category& k = Categories()[size_t(i)];
+        const bool star = GroupMarked(diff, i);
+        l.names.push_back(Star(k.name, star));
+        l.helps.push_back(HubHelp(k));
+    }
     return l;
 }
-bool IsList() { return g_view == View::Hub || g_view == View::Styles || g_view == View::Ask || g_view == View::Leave; }
+bool IsList() { return g_view == View::Hub || g_view == View::Slots || g_view == View::SlotAct; }
 ListView g_list;   // the one on screen
 
 uint8_t* ElemPtr(int idx) {
@@ -1279,7 +1336,7 @@ Hint HintNow() {
     if (g_view == View::Sets) return Hint::Sets;
     if (g_view == View::Hub) return Hint::List;
     if (IsList()) return Hint::Sets;
-    return g_cat == kMainGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
+    return g_cat == kMainGroup || g_cat == kNewGameGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
 }
 
 void SetNote() {
@@ -1298,7 +1355,7 @@ void Refresh() {
         if (sets) { SetText(kSet0 + i, SetName(LevelSet(i))); order.push_back(kSet0 + i); }
     }
     if (hub || sets) {
-        if (hub) g_list = g_view == View::Styles ? StylesList() : g_view == View::Ask ? AskList() : g_view == View::Leave ? LeaveList() : HubList();
+        if (hub) g_list = g_view == View::Slots ? SlotsList() : g_view == View::SlotAct ? SlotActList() : HubList();
         rows = hub ? std::min(int(g_list.names.size()), kHubRows) : 0;
         for (int i = 0; i < kHubRows; ++i) {
             ShowElem(kHub0 + i, i < rows);
@@ -1318,14 +1375,15 @@ void Refresh() {
             ++count;
             if (pi == g_page) mine = count;
         }
-        SetText(kTitle, g_cat == kSummaryGroup ? core::styles::NameNow(Cfg()) : PageTitle(Categories()[size_t(g_cat)], page, mine, count));
+        const auto diff = g_cat <= kRulesGroup ? core::styles::Changes(Cfg()) : std::vector<const wchar_t*>();
+        SetText(kTitle, Star(PageTitle(Categories()[size_t(g_cat)], page, mine, count), Marked(diff, page.name) || (g_cat == kCreaturesGroup && Marked(diff, L"Creatures"))));
         if (count > 1) order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
         for (int r = 0; r < kNativeRows; ++r) {
             const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
             ShowElem(kLabel0 + r, row != nullptr);
             ShowElem(kValue0 + r, row != nullptr);
             if (!row) continue;
-            SetText(kLabel0 + r, LabelOf(*row));
+            SetText(kLabel0 + r, Star(LabelOf(*row), g_cat != kCreaturesGroup && Marked(diff, row->label)));
             SetText(kValue0 + r, row->value());
             order.push_back(kValue0 + r);
         }
@@ -1393,12 +1451,7 @@ void ShowList(View v, int focusRow = -1) {   // v48: on the choice that is set n
     g_lastFocus = kHub0 + std::clamp(focusRow >= 0 ? focusRow : g_list.now, 0, int(g_list.names.size()) - 1);
     FocusElem(g_lastFocus);
 }
-void ShowStyles() { ShowList(View::Styles); }
-void StartAsking() {
-    g_askBefore = Cfg();
-    g_ask = 0;
-    ShowList(View::Ask);
-}
+void ShowSlots() { ShowList(View::Slots, std::max(0, g_list.now)); }
 void ShowSets() {   // v41: on the levels played last
     g_view = View::Sets;
     Refresh();
@@ -1428,10 +1481,10 @@ void ShowFirst(const wchar_t* from = nullptr) {
     if (!from) return;
     for (size_t i = 0; i < g_buttons.size(); ++i) if (g_buttons[i]->label == from) FocusButton(int(i));
 }
-// v48: what is set now, on its Done.
-void ShowSummary() {
-    OpenGroup(kSummaryGroup);
-    FocusButton(0);
+// v74: a page of buttons, on the one a list was opened from.
+void ShowPageButton(int group, const wchar_t* label) {
+    OpenGroup(group);
+    for (size_t i = 0; i < g_buttons.size(); ++i) if (g_buttons[i]->label == label) FocusButton(int(i));
 }
 
 // LB / RB: the next page of this group with something to show, round and round.
@@ -1836,9 +1889,10 @@ bool Open(bool fromPause, bool sets = false) {   // sets: "Choose your levels" i
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
     g_openedAt = Now();
-    if (sets) {
-        ShowSets();
-        Log("Choose your levels");
+    if (sets) {   // v74: the Play screen, on its Start
+        PresetsBegin();
+        ShowPageButton(kNewGameGroup, L"Start");
+        Log("Play: style, levels and difficulty");
         return true;
     }
     PresetsBegin();
@@ -1866,6 +1920,21 @@ void PickSet(int row) {
     g_fromSets = true;
 }
 void BackToSets() { g_fromSets = false; Open(false, true); }
+// v74: Start on the Play screen: the game's own New Game window opens with the chapters of the levels chosen.
+void StartPlay() {
+    Close(true);
+    Log("Play: %s, levels %s", Narrow(core::styles::NameNow(Cfg())).c_str(), Narrow(SetName(Cfg().chapter_levels)).c_str());
+    DressChapters(true, true);   // before it shows: the focus is taken over then
+    if (!GameCommand(kCmdNewGame, 0)) return;
+    DressChapters(true);         // and after: showing it sets the savegame's locks
+    g_fromSets = true;
+}
+void StartLongNight() {
+    Log("Long Night chosen");
+    night::Begin();
+    if (night::On()) Close(true);
+    else PlayMenuSound(4);   // its levels are still being made: the notice under the menu says so
+}
 
 bool RowCommand(int cmd) {
     const int r = (cmd - kCmdRow) / 2, dir = (cmd - kCmdRow) % 2 ? 1 : -1;
@@ -1901,42 +1970,39 @@ bool ButtonCommand(int i) {   // v41
     return true;
 }
 
-// v48: a style, an answer.
 void Applied() { NormalizeMasters(Cfg()); audio::AudioMixer::Instance().Apply(Cfg()); }
-void PickStyle(int i) {
-    g_presets.Pick(Cfg(), i);
-    Applied();
-    Log("Play style: %s (%s)", i < core::styles::Count() ? Narrow(core::styles::At(i).name).c_str() : "My settings", Cfg().preset.c_str());
-    ShowSummary();
+// v74: a place of My styles. An empty one takes how the game plays now; a filled one asks what to do with it.
+void PickSlot(int i) {
+    if (i < 0 || i >= core::styles::kSlots) return;
+    g_slot = i;
+    if (g_shelf.has[i]) { ShowList(View::SlotAct, 0); return; }
+    SaveSlot(i);
+    Log("My style %s saved: %s", std::to_string(i + 1).c_str(), Narrow(core::styles::Built(Cfg())).c_str());
+    ShowList(View::Slots, i);
 }
-void PickAnswer(int i) {
-    const core::styles::Question q = core::styles::Ask(g_ask, Cfg());
-    if (size_t(i) < q.answers.size()) {
-        q.answers[size_t(i)].set(Cfg());
+void PickSlotAct(int i) {
+    if (i == 0) {
+        core::styles::Go(Cfg(), g_presets, g_shelf, { 1, g_slot });
         Applied();
-        Log("%s %s", Narrow(q.title).c_str(), Narrow(q.answers[size_t(i)].name).c_str());
+        Log("My style %s chosen", std::to_string(g_slot + 1).c_str());
+        ShowPageButton(g_listFrom, L"My styles");
+        return;
     }
-    if (++g_ask < core::styles::kQuestions) { ShowList(View::Ask); return; }
-    g_presets.Keep(Cfg());                   // a mix of one's own is My settings from here on
-    ShowSummary();
+    if (i == 1) { SaveSlot(g_slot); Log("My style %s saved over: %s", std::to_string(g_slot + 1).c_str(), Narrow(core::styles::Built(Cfg())).c_str()); }
+    else if (i == 2) { g_presets.Keep(Cfg()); ClearSlot(g_slot); g_presets.Keep(Cfg()); Log("My style %s deleted", std::to_string(g_slot + 1).c_str()); }
+    ShowList(View::Slots, g_slot);
 }
-bool AskChanged() { return core::SerializeConfigToml(g_askBefore) != core::SerializeConfigToml(Cfg()); }
 
 // Back / B / Esc, v40: always one step: a page to the list under All settings, that list and Co-op to the first page; v48: a question to the one
 // before it. The first page and the choice of levels close.
 void GoBack() {
     if (g_view == View::Sets) { Close(false); return; }
     if (g_view == View::Page && g_cat == kMainGroup) { Close(true); return; }
-    if (g_view == View::Page && g_cat == kPlayGroup) { Close(true); return; }   // v68: back to the main menu
-    if (g_view == View::Hub) ShowFirst(L"All settings");
-    else if (g_view == View::Styles) ShowFirst(L"Play style");
-    else if (g_view == View::Leave) ShowList(View::Ask);
-    else if (g_view == View::Ask) {
-        if (g_ask > 0) { --g_ask; ShowList(View::Ask); }
-        else if (AskChanged()) ShowList(View::Leave, 0);
-        else ShowFirst(L"Make it my own");
-    } else if (g_cat == kCoopGroup) ShowFirst(L"Co-op");
-    else if (g_cat == kSummaryGroup) ShowFirst(L"Play style");
+    if (g_view == View::Page && (g_cat == kPlayGroup || g_cat == kNewGameGroup)) { Close(true); return; }   // v68: back to the main menu
+    if (g_view == View::Hub) ShowPageButton(g_hubFrom, g_hubFrom == kNewGameGroup ? L"Customise" : L"All settings");
+    else if (g_view == View::Slots) ShowPageButton(g_listFrom, L"My styles");
+    else if (g_view == View::SlotAct) ShowList(View::Slots, g_slot);
+    else if (g_cat == kCoopGroup && g_coopFromFirst) ShowFirst(L"Co-op");
     else if (core::BlizzardOnly(Cfg())) ShowFirst(Categories()[size_t(g_cat)].name);   // v64: it has no list, its first page has the buttons
     else ShowHub(g_cat);
     PlayMenuSound(0);
@@ -1946,14 +2012,9 @@ bool HubCommand(int i) {
     if (g_view == View::Sets) { if (i >= 0 && i < kSetRows) PickSet(i); return true; }
     if (!IsList() || i < 0 || i >= int(g_list.names.size())) return true;
     switch (g_view) {
-    case View::Styles: PickStyle(i); break;
-    case View::Ask: PickAnswer(i); break;
-    case View::Leave:
-        if (i == 1) { core::presets::CopyStyle(Cfg(), g_askBefore); Cfg().nightmare_hit = g_askBefore.nightmare_hit; Applied(); Log("The questions' changes undone"); }
-        else g_presets.Keep(Cfg());
-        ShowFirst(L"Make it my own");
-        break;
-    default: OpenGroup(i);
+    case View::Slots: PickSlot(i); break;
+    case View::SlotAct: PickSlotAct(i); break;
+    default: g_coopFromFirst = false; OpenGroup(i);
     }
     PlayMenuSound(0);
     return true;
@@ -2095,11 +2156,10 @@ void BuildTour() {
     int n = 0;
     for (size_t k = 0; k < size_t(kAllGroups); ++k)
         g_tour.push_back({ int(k), -1, 0, ShotName(n++, std::wstring(L"hub-") + Categories()[k].name), {} });
-    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"first"), [] { ShowFirst(L"Play style"); } });   // v48
-    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"styles"), [] { ShowStyles(); } });
-    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"summary"), [] { ShowSummary(); } });
-    for (int q = 0; q < core::styles::kQuestions; ++q) g_tour.push_back({ -1, -1, 0, ShotName(n++, L"question" + std::to_wstring(q + 1)), [q] { g_ask = q; ShowList(View::Ask); } });
-    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"leave"), [] { ShowList(View::Leave, 0); } });
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"first"), [] { ShowFirst(L"All settings"); } });
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"play"), [] { ShowPageButton(kNewGameGroup, L"Start"); } });   // v74
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"my-styles"), [] { g_listFrom = kMainGroup; ShowSlots(); } });
+    g_tour.push_back({ -1, -1, 0, ShotName(n++, L"my-style"), [] { g_slot = 0; ShowList(View::SlotAct, 0); } });
     for (size_t k = 0; k < Categories().size(); ++k)
         for (int pi : Categories()[k].pages) {
             int shown = 0;
@@ -2137,15 +2197,15 @@ void BuildPadTest() {
     for (int i = 2; i < hub; ++i) add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down", at(kHub0 + i));
     add(XINPUT_GAMEPAD_DPAD_DOWN, "list: down to OK", at(kBack), L"pad-ok");
     add(XINPUT_GAMEPAD_DPAD_UP, "list: up from OK", at(kHub0 + hub - 1));
-    add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == 2 && FocusedElem() == kValue0; },
-        L"pad-page", [] { FocusElem(kHub0 + 2); });
+    add(XINPUT_GAMEPAD_A, "list: A opens a page", [] { return g_view == View::Page && g_cat == kCreaturesGroup && FocusedElem() == kValue0; },
+        L"pad-page", [] { FocusElem(kHub0 + kCreaturesGroup); });
     add(XINPUT_GAMEPAD_DPAD_DOWN, "page: down", at(kValue0 + 1));
     static int fight = 0;   // the creatures' Behaviour page: row 2 is Fighting
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "page: right changes the value", [] { return Cfg().creature_fight != fight; }, L"",
         [] { fight = Cfg().creature_fight; });
     add(XINPUT_GAMEPAD_DPAD_LEFT, "page: left changes it back", [] { return Cfg().creature_fight == fight; });
-    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == 2 && g_page == Categories()[2].pages[1]; });
-    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, round to its first page", [] { return g_view == View::Page && g_cat == 2 && g_page == Categories()[2].pages[0]; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, its second page", [] { return g_view == View::Page && g_cat == kCreaturesGroup && g_page == Categories()[kCreaturesGroup].pages[1]; });
+    add(XINPUT_GAMEPAD_RIGHT_SHOULDER, "page: RB, round to its first page", [] { return g_view == View::Page && g_cat == kCreaturesGroup && g_page == Categories()[kCreaturesGroup].pages[0]; });
     add(XINPUT_GAMEPAD_DPAD_UP, "page: up to the page arrows", at(kPages), L"pad-arrows");
     static int turned = 0;
     add(XINPUT_GAMEPAD_DPAD_RIGHT, "arrows: right turns the page", [] { return g_page != turned && FocusedElem() == kPages; }, L"", [] { turned = g_page; });
@@ -2153,26 +2213,15 @@ void BuildPadTest() {
     add(XINPUT_GAMEPAD_DPAD_DOWN, "arrows: down to the first row", at(kValue0));
     add(XINPUT_GAMEPAD_B, "page: B, back to the list", [] { return g_view == View::Hub && g_open; });
     add(XINPUT_GAMEPAD_B, "list: B, back to the first page on All settings", [] { return g_open && g_view == View::Page && g_cat == kMainGroup && FocusedElem() >= kBtn0; });
-    // v48: the questions, without an answer: nothing may change.
-    add(XINPUT_GAMEPAD_A, "first page: A on Make it my own asks", [] { return g_view == View::Ask && g_ask == 0; }, L"pad-ask", [] { ShowFirst(L"Make it my own"); });
-    add(XINPUT_GAMEPAD_B, "question: B, back to the first page", [] { return g_view == View::Page && g_cat == kMainGroup; });
-    add(XINPUT_GAMEPAD_A, "first page: A on Play style opens the styles", [] { return g_view == View::Styles; }, L"pad-styles", [] { ShowFirst(L"Play style"); });
-    add(XINPUT_GAMEPAD_B, "styles: B, back to the first page", [] { return g_view == View::Page && g_cat == kMainGroup; });
+    // v74: the player's own styles: into the list and back, nothing chosen.
+    add(XINPUT_GAMEPAD_A, "first page: A on My styles opens the list", [] { return g_view == View::Slots; }, L"pad-styles", [] { ShowFirst(L"My styles"); });
+    add(XINPUT_GAMEPAD_B, "my styles: B, back to the first page", [] { return g_view == View::Page && g_cat == kMainGroup; });
     add(XINPUT_GAMEPAD_A, "first page: A on OK closes", [] { return !g_open; }, L"", [] { FocusElem(kBack); });
-    // v41: Start Game, the choice of levels, the chapters, and back out.
-    static int levels = 0;
-    add(XINPUT_GAMEPAD_DPAD_DOWN, "choose your levels: down", at(kSet0 + 1), L"pad-levels", [] {
-        levels = Cfg().chapter_levels;
-        UseLevels(0);
-        HookDeskCommand(game::Desk(), nullptr, 0, kCmdNewGame, 0);
-    });
-    add(XINPUT_GAMEPAD_A, "choose your levels: A opens the chapters", [] { return !g_open && Submenu() == 1 && Cfg().chapter_levels == LevelSet(1); }, L"pad-chapters");
-    add(XINPUT_GAMEPAD_B, "chapters: B, back to the choice", [] { return g_open && g_view == View::Sets && FocusedElem() == kSet0 + 1; });
-    add(XINPUT_GAMEPAD_B, "choose your levels: B closes", [] {
-        UseLevels(levels);
-        core::PluginMain::Instance().SaveConfig();
-        return !g_open && Submenu() == 6;
-    });
+    // v74: Start Game, the Play screen, the chapters, and back out.
+    add(XINPUT_GAMEPAD_DPAD_UP, "play: up from Start to the last setting", at(kValue0 + 2), L"pad-play", [] { HookDeskCommand(game::Desk(), nullptr, 0, kCmdNewGame, 0); });
+    add(XINPUT_GAMEPAD_A, "play: A on Start opens the chapters", [] { return !g_open && Submenu() == 1; }, L"pad-chapters", [] { FocusButton(0); });
+    add(XINPUT_GAMEPAD_B, "chapters: B, back to the Play screen", [] { return g_open && g_view == View::Page && g_cat == kNewGameGroup; });
+    add(XINPUT_GAMEPAD_B, "play: B closes", [] { return !g_open && Submenu() == 6; });
 }
 
 // True while it runs. One step: set up, hold the button 0.12 s, let go, look 0.35 s later.
@@ -2426,19 +2475,28 @@ std::vector<MenuText> AllTexts() {
         for (const auto& n : l.names) { out.push_back({ MenuText::List, NowMark(n) }); out.push_back({ MenuText::Title, n }); }
         for (const auto& h : l.helps) out.push_back({ MenuText::Help, h });
     };
-    for (int i = 0; i < core::styles::Count(); ++i) {   // v48
-        core::styles::Chooser ch;
-        ch.Pick(Cfg(), i);
-        list(StylesList());
-        for (int own = 0; own < 2; ++own) {
-            out.push_back({ MenuText::List, L"Style: " + core::styles::NameNow(Cfg()) });
-            out.push_back({ MenuText::Help, core::styles::About(Cfg()) });
-            for (g_ask = 0; g_ask < core::styles::kQuestions; ++g_ask) list(AskList());
-            Cfg().santa_speed = 1.5f; Cfg().santa_dash = 1; Cfg().santa_dash_style = 1; Cfg().exp_low_gravity = 1; Cfg().gift_finder = true; Cfg().checkpoint_travel = false; Cfg().camera_distance = 1.5f;
+    {   // v74: the player's own styles, empty and full, of every style and with the longest mix
+        const core::styles::Shelf shelf = g_shelf;
+        list(SlotsList());
+        for (int i = 0; i < core::styles::Count(); ++i) {
+            core::styles::Chooser ch;
+            ch.Pick(Cfg(), i);
+            for (int own = 0; own < 2; ++own) {
+                for (int k = 0; k < core::styles::kSlots; ++k) { g_shelf.slot[k] = Cfg(); g_shelf.has[k] = true; }
+                list(SlotsList());
+                out.push_back({ MenuText::Help, L"One of your own. " + core::styles::From(Cfg()) });
+                out.push_back({ MenuText::Help, core::styles::About(Cfg()) });
+                list(HubList());
+                Cfg().santa_speed = 1.5f; Cfg().santa_dash = 1; Cfg().santa_dash_style = 1; Cfg().exp_low_gravity = 1; Cfg().gift_finder = true; Cfg().checkpoint_travel = false; Cfg().camera_distance = 1.3f;
+                Cfg().santa_ledge = 1; Cfg().santa_sack = 1; Cfg().pit_rescue = !Cfg().pit_rescue; Cfg().creature_reach = 1; Cfg().ranks = !Cfg().ranks; Cfg().infinite_lives = true; Cfg().game_mode = 1;
+            }
         }
+        for (g_slot = 0; g_slot < core::styles::kSlots; ++g_slot) list(SlotActList());
+        g_slot = 0;
+        g_shelf = shelf;
+        for (int i = 0; i < core::styles::kSlots; ++i) out.push_back({ MenuText::Value, core::styles::PlaceName({ 1, i }) });
+        out.push_back({ MenuText::Value, core::styles::PlaceName({ 2, 0 }) });
     }
-    g_ask = 0;
-    list(LeaveList());
     list(HubList());
     Cfg() = saved;
     for (int i = 0; i < kSetRows; ++i) { out.push_back({ MenuText::List, SetName(i) }); out.push_back({ MenuText::Title, SetName(i) }); out.push_back({ MenuText::Help, SetInfo(i) }); }

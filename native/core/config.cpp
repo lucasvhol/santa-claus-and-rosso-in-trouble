@@ -435,6 +435,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     const int preset = sawPreset ? presets::Find(res.config.preset) : -1;   // v33: an older name becomes today's
     res.config.preset = presets::FileName(preset >= 0 ? preset : presets::Nearest(res.config));
 
+    if (res.config.schema_version < 3) {   // v74: what the preset gained since the file was written
+        if (res.config.preset == "Adventurer" || res.config.preset == "Adventure") res.config.creature_attacks = 1;
+        res.config.schema_version = 3;
+    }
     return res;
 }
 

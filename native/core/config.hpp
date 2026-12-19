@@ -28,7 +28,7 @@ enum class FramePacingMode {
 
 struct ModConfig {
     // [General]
-    int schema_version = 2;
+    int schema_version = 3;   // 3 (v74): creature_attacks belongs to the Adventurer preset
     bool enabled = true;
 
     // [Display]

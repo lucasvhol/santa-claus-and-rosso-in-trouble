@@ -319,7 +319,7 @@ int TestMenuFiles() {
     CHECK(cuiOut.size() > cui.size() && ctxOut.size() > ctx.size());
     CHECK(cuiOut.find(std::string("\x15\0\0\0\x0A\0\0\0ModOptions", 18)) != std::string::npos);
     // v12: hub + pages in one window: frames, hub buttons, the help text.
-    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn6", "FrameBtn05", "FrameBtn12", "Value7", "Help", "Note", "Pages" }) {
+    for (const char* nm : { "FrameHub7", "FramePage1", "FramePage8", "FrameSets", "TitleSets", "Hub0", "Hub6", "Set3", "Btn5", "FrameBtn04", "FrameBtn12", "Value7", "Help", "Note", "Pages" }) {
         const std::string want = std::string(1, char(std::strlen(nm))) + std::string(3, '\0') + nm;
         CHECK(cuiOut.find(want) != std::string::npos);
     }
@@ -1548,24 +1548,63 @@ int TestStylesV7() {
             for (int k = 0; k < st::Count(); ++k) none.Pick(c, k);
             CHECK(!none.has);
         }
-        // The questions: every answer is found again, also after saving, and giving the answer that stands changes nothing.
-        for (int i = 0; i < st::Count(); ++i) for (int q = 0; q < st::kQuestions; ++q) {
+        // v74: the player's own styles. A saved one is found again, also from its file's text, and comes back exactly; what is
+        // saved is no mix to keep; sound and screen are no part of it.
+        for (int i = 0; i < st::Count(); ++i) {
             ModConfig c;
-            st::Chooser{}.Pick(c, i);
-            CHECK(q == 2 || q == 4 || st::Answered(st::Ask(q, c), c) >= 0);      // only Time Attack has moves and help of its own
-            CHECK(i == 5 || st::Answered(st::Ask(q, c), c) >= 0);
-            const int n = int(st::Ask(q, c).answers.size());
-            CHECK(n >= 3 && n <= 4);
-            for (int a = 0; a < 2 * n; ++a) {
-                const auto ask = st::Ask(q, c);
-                if (size_t(a % n) >= ask.answers.size()) break;
-                ask.answers[size_t(a % n)].set(c);
-                const std::string now = text(c);
-                CHECK(st::Answered(st::Ask(q, c), c) == a % n);
-                CHECK(st::Answered(st::Ask(q, c), scit::core::ParseConfigToml(now).config) == a % n);
-                ask.answers[size_t(a % n)].set(c);
-                CHECK(text(c) == now);
+            st::Chooser ch;
+            st::Shelf shelf;
+            ch.shelf = &shelf;
+            ch.Pick(c, i);
+            CHECK(st::Changes(c).empty() && st::Root(c) == i && st::Built(c) == st::At(i).name);
+            CHECK(int(st::Places(shelf, ch, c).size()) == st::Count() && st::PlaceNow(st::Places(shelf, ch, c), shelf, c) == i);
+            c.santa_speed = 1.5f; c.santa_ledge = 1; c.exp_glide = !c.exp_glide;
+            CHECK(st::Now(c) == -1 && st::Root(c) == i && st::Changes(c).size() == 3);
+            CHECK(st::Built(c) == std::wstring(st::At(i).name) + L" + 3 changes");
+            auto pl = st::Places(shelf, ch, c);
+            CHECK(int(pl.size()) == st::Count() + 1 && pl.back().kind == 2 && st::PlaceNow(pl, shelf, c) == st::Count());
+            shelf.slot[2] = scit::core::ParseConfigToml(text(c)).config;   // saved, as its file gives it back
+            shelf.has[2] = true;
+            CHECK(shelf.Find(c) == 2 && shelf.Filled() == 1);
+            pl = st::Places(shelf, ch, c);
+            CHECK(int(pl.size()) == st::Count() + 1 && pl.back().kind == 1 && pl.back().index == 2 && st::PlaceNow(pl, shelf, c) == st::Count());
+            CHECK(st::PlaceName(pl.back()) == L"My style 3");
+            const std::string mine = text(c);
+            for (int k = 0; k < st::Count(); ++k) {       // round through every built-in style and back to the saved one
+                st::Go(c, ch, shelf, { 0, k });
+                CHECK(st::Now(c) == k && shelf.Find(c) == -1 && !ch.has);
+                CHECK(int(st::Places(shelf, ch, c).size()) == st::Count() + 1);
             }
+            c.music_source = 5; c.mouse_sensitivity = 2.f;
+            st::Go(c, ch, shelf, { 1, 2 });
+            CHECK(shelf.Find(c) == 2 && c.music_source == 5 && c.mouse_sensitivity == 2.f);
+            c.music_source = 0; c.mouse_sensitivity = 1.f;
+            ModConfig was = scit::core::ParseConfigToml(mine).config;
+            was.music_source = 0;
+            CHECK(st::SameStyle(c, was) && c.santa_speed == 1.5f && c.santa_ledge == 1);
+            st::Go(c, ch, shelf, { 1, 4 });               // an empty place changes nothing
+            CHECK(shelf.Find(c) == 2);
+            c.santa_sack = c.santa_sack == 1 ? 2 : 1;     // changed again: an unsaved mix beside the saved one
+            pl = st::Places(shelf, ch, c);
+            CHECK(int(pl.size()) == st::Count() + 2 && pl.back().kind == 2 && st::PlaceNow(pl, shelf, c) == st::Count() + 1);
+            st::Go(c, ch, shelf, { 1, 2 });
+            CHECK(ch.has && shelf.Find(c) == 2);
+            pl = st::Places(shelf, ch, c);
+            CHECK(int(pl.size()) == st::Count() + 2);
+            st::Go(c, ch, shelf, pl.back());              // and the unsaved mix comes back too
+            CHECK(shelf.Find(c) == -1 && st::Now(c) == -1 && c.santa_sack != was.santa_sack);
+        }
+        {   // own attacks: the Adventurer preset and the harder creatures have them, the original game never
+            for (int i = 0; i < ps::Count(); ++i) { ModConfig c; ps::Apply(c, i); CHECK(c.creature_attacks == (i == ps::kAdventure ? 1 : 0)); }
+            ModConfig c;
+            ps::Apply(c, 3);
+            for (int d = 0; d < 4; ++d) { ps::SetDifficulty(c, d); CHECK(ps::Difficulty(c) == d && c.creature_attacks == (d >= 2 ? 1 : 0)); }
+            ModConfig old = scit::core::ParseConfigToml("[General]\nschema_version = 2\n[Gameplay]\npreset = \"Adventurer\"\ncreature_attacks = 0\n").config;
+            CHECK(old.creature_attacks == 1 && old.schema_version == 3);
+            old = scit::core::ParseConfigToml("[General]\nschema_version = 2\n[Gameplay]\npreset = \"Recommended\"\n").config;
+            CHECK(old.creature_attacks == 0 && old.schema_version == 3);
+            old = scit::core::ParseConfigToml("[General]\nschema_version = 3\n[Gameplay]\npreset = \"Adventurer\"\ncreature_attacks = 0\n").config;
+            CHECK(old.creature_attacks == 0);
         }
     }
     {   // v21: one value a move, the same in every mode
@@ -2365,9 +2404,9 @@ int TestCreatures() {
         size_t rows = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8);
-            if (m.page == L"Mod Options") CHECK(m.buttons == 5 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
-            else if (m.page == L"Your style") CHECK(m.buttons == 2 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[1]);
-            else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1);   // v68: Start
+            if (m.page == L"Mod Options") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
+            else if (m.page == L"Play") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v74: what New Game opens
+            else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v68: Start
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
             for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op" && m.group != L"Your style") {
@@ -2377,12 +2416,13 @@ int TestCreatures() {
                 ++rows;
             }
         }
-        for (const wchar_t* k : { L"Game mode/Mode", L"Mod Options/Difficulty", L"Mod Options/Play style", L"Mod Options/Make it my own", L"Mod Options/Animations", L"Helpers/Race your best run", L"Mod Options/Co-op",
+        for (const wchar_t* k : { L"Rules/Mode", L"Mod Options/Difficulty", L"Mod Options/Style", L"Mod Options/My styles", L"Mod Options/Animations", L"Rules/Race your best run", L"Mod Options/Co-op",
                                   L"Mod Options/Restart level", L"Mod Options/All settings", L"Santa/Animations", L"Santa/Dash style", L"Santa/Bunny hop", L"Creatures/Bounce kills",
-                                  L"Creatures/Where", L"Creatures/Rush", L"Creatures/Toughness", L"Helpers/Pit rescue", L"Camera & controls/Vibration", L"Screen/Window", L"Screen/Ranks",
-                                  L"Screen/Chapter colours", L"Screen/Lock-on cues", L"Sound/Soundtrack" })
+                                  L"Creatures/Where", L"Creatures/Rush", L"Creatures/Toughness", L"Creatures/Own attacks", L"Rules/Pit rescue", L"Santa/Vibration", L"Screen & sound/Window", L"Screen & sound/Ranks",
+                                  L"Screen & sound/Chapter colours", L"Screen & sound/Lock-on cues", L"Screen & sound/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
+                                  L"Play/Customise", L"Play/My styles" })
             CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
-        std::printf("  menu: %d settings, 7 of them on the first page\n", int(rows));
+        std::printf("  menu: %d settings\n", int(rows));
     }
     {   // v41: "Choose your levels": each choice brings its own five chapters
         auto& c = scit::core::PluginMain::Instance().GetConfig();

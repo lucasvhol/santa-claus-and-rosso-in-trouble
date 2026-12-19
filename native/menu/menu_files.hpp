@@ -27,13 +27,13 @@ constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
 constexpr int kSetRows        = 6;   // v41: "Choose your levels", before New Game, in New Game's geometry
-// v41: a page's buttons stand in a box of their own below the settings. v48: two places for it: up to 5 buttons below 2 settings
-// (the first page), up to 2 below 5 (the summary of a play style). Buttons are numbered through: 0-4, 5-6.
+// v41: a page's buttons stand in a box of their own below the settings. v48: two places for it. v74: up to 4 buttons below 3 settings
+// (the first page, Play, Play Blizzard), up to 2 below 5. Buttons are numbered through: 0-3, 4-5.
 constexpr int kButtonSets     = 2;
-constexpr int kButtonAfter[kButtonSets] = { 2, 5 };   // settings above it
-constexpr int kButtonMost[kButtonSets]  = { 5, 2 };
-constexpr int kButtonFirst[kButtonSets] = { 0, 5 };
-constexpr int kButtons        = 7;
+constexpr int kButtonAfter[kButtonSets] = { 3, 5 };   // settings above it
+constexpr int kButtonMost[kButtonSets]  = { 4, 2 };
+constexpr int kButtonFirst[kButtonSets] = { 0, 4 };
+constexpr int kButtons        = 6;
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next
