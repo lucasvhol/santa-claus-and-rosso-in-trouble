@@ -40,6 +40,9 @@
 - **Metal** on every weapon: the hard-edged dark blots are a soft, faint tarnish.
 - **Chimney Shotgun**: gold lines along the brick, three spare shells in a holder on Santa's side, holly, a ribbon round the stock,
   a sling ring at the front. **Icicle Rifle**: a gold line and screws along the stock, an inlaid snowflake, candy bands near its end.
+- **Candy Cane Rifle**: a gold line along the receiver, a ribbon round the stock, a sling ring, a small bell under the front sight.
+  **Cracker Pistol**: cream bands round the frame's front, screws, holly. **Bauble Launcher**: a gold line along the body, holly.
+  **Star Cannon**: small gold stars inlaid along the body. **Candy Knife**: a gold collar and pommel line, holly on the guard.
 
 ### v78: Blizzard: shots go where the crosshair is, the Icicle Rifle has its own job, weaknesses and weak spots
 

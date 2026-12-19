@@ -59,6 +59,13 @@ Model Pistol() {
     met.RBox(0.f, -0.0310f, 0.050f, 0.0055f, 0.0024f, 0.0300f, 0.0015f, kStD, 0.03f);
     met.RBox(0.f, -0.0160f, 0.0790f, 0.0055f, 0.0170f, 0.0026f, 0.0015f, kStD, 0.03f);
     { Maker t = k(paint::kMetal, kFixed, Mul(Move(0.f, -0.006f, 0.046f), RotX(-14.f))); t.RBox(0.f, -0.008f, 0.f, 0.0024f, 0.0105f, 0.0030f, 0.0018f, kAu, 0.02f); }
+    // v79, the small things: two cream bands round the frame's front as on a cracker's end, screws, holly on his side.
+    for (float z : { 0.150f, 0.164f }) lac.RBox(0.f, 0.0080f, z, 0.0119f, 0.0108f, 0.0034f, 0.0030f, kCr);
+    for (float side : { -1.f, 1.f })
+        for (float z : { -0.020f, 0.095f }) met.Ball(side * 0.0118f, 0.0080f, z, 0.0009f, 0.0022f, 0.0022f, kAg, 8, 5);
+    lac.Ball(-0.0121f, 0.0105f, 0.030f, 0.0008f, 0.0036f, 0.0072f, kGD, 8, 5);
+    lac.Ball(-0.0121f, 0.0065f, 0.043f, 0.0008f, 0.0034f, 0.0068f, kGD, 8, 5);
+    for (float z : { 0.035f, 0.040f }) lac.Ball(-0.0126f, z > 0.038f ? 0.0095f : 0.0125f, z, 0.0019f, 0.0019f, 0.0019f, kR, 8, 6);
     GripOf(k, lean, 0.0116f, 0.112f, 0.0200f, paint::kLacquer, kR, kStD);
     for (float side : { -1.f, 1.f }) {
         Maker pn = k(paint::kWool, kFixed, RotX(lean));
@@ -207,6 +214,19 @@ Model Rifle() {
     Guard(mo, 0.045f, kStD);
     GripOf(k, lean, 0.0114f, 0.104f, 0.0180f, paint::kWood, kW, kStD);
     Curved(k, 0.0080f, 0.112f, 0.150f, 6.f, 36.f, 0.0086f, 0.0160f, kG, kAu);
+    // v79, the small things: a gold line along each side, a ribbon round the stock, a ring for a sling at the gas
+    // block and a small bell under the front sight.
+    for (float side : { -1.f, 1.f }) met.RBox(side * 0.0118f, 0.0405f, 0.070f, 0.0005f, 0.0010f, 0.1280f, 0.0004f, kAu, 0.03f);
+    {
+        Maker band = k(paint::kLacquer, kFixed, Mul(Move(0.f, 0.0260f, -0.062f), RotX(-7.f)));
+        band.RBox(0.f, -0.004f, -0.086f, 0.0113f, 0.0203f, 0.0056f, 0.0030f, kR);
+        band.RBox(0.f, -0.004f, -0.098f, 0.0113f, 0.0203f, 0.0056f, 0.0030f, 0xFFF4F0E8);
+        band.RBox(0.f, -0.004f, -0.110f, 0.0113f, 0.0203f, 0.0056f, 0.0030f, kR);
+        Maker loop{ met.part, Mul(Move(0.f, 0.0210f, 0.398f), RotY(90.f)) };
+        loop.Ring(0.f, 0.f, 0.f, 0.0060f, 0.0011f, kAu, 14, 6);
+    }
+    met.Ball(0.f, 0.0230f, 0.612f, 0.0058f, 0.0062f, 0.0058f, kAu, 10, 7);
+    met.Ball(0.f, 0.0165f, 0.612f, 0.0021f, 0.0021f, 0.0021f, kAuD, 6, 4);
     // A sprig of holly on the receiver's side.
     lac.Ball(-0.0122f, 0.0260f, 0.020f, 0.0020f, 0.0055f, 0.0100f, kG, 8, 5);
     lac.Ball(-0.0122f, 0.0220f, 0.036f, 0.0020f, 0.0050f, 0.0090f, kGD, 8, 5);
