@@ -3927,7 +3927,8 @@ static int TestShooter() {
             for (int g = 1; g < int(sm::Gun::Count); ++g) {
                 vm::Anim a;
                 vm::M34 m = vm::LeftHand(sm::Gun(g), a);
-                CHECK(std::fabs(m.r[0][3]) + std::fabs(m.r[1][3]) + std::fabs(m.r[2][3]) < 1e-6f);
+                if (g == int(sm::Gun::Pistol)) CHECK(m.r[1][3] < -0.3f);   // v66: held in one hand: the other is down, out of the picture
+                else CHECK(std::fabs(m.r[0][3]) + std::fabs(m.r[1][3]) + std::fabs(m.r[2][3]) < 1e-6f);
                 a.inspect = 0.5f;
                 m = vm::LeftHand(sm::Gun(g), a);
                 CHECK(m.r[1][3] < -0.25f);
