@@ -21,6 +21,10 @@ bool Danger(uint8_t* elem);                          // about to strike, or stri
 bool Rushing(uint8_t* elem, float* dx = nullptr, float* dz = nullptr);   // v38: and which way
 bool Charging(uint8_t* elem);                        // v37: running at him
 bool Hit(uint8_t* elem);                             // survived a hit: staggers. False = not a walker
+// v66 (Blizzard): it was shot from far away. For `seconds` it and every walker within `around` m of it know where he
+// is, however far and whether they see him: they leave their paths and come, weaving, and those that throw do so from
+// further off.
+void Rouse(uint8_t* elem, float seconds, float around);
 // v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is
 // floor. Also in the middle of its own attack. False = not a walker.
 bool Shove(uint8_t* elem, float seconds, float metres);

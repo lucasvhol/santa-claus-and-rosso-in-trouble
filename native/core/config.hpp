@@ -114,6 +114,14 @@ struct ModConfig {
     float blizzard_gun_fov = 54.f;
     float blizzard_gun_x = 0.f, blizzard_gun_y = 0.f, blizzard_gun_z = 0.f;
     bool blizzard_left = false;
+    // v66: the crosshair. style 0 cross, 1 cross with a point, 2 point, 3 circle, 4 none; size, thickness and gap in
+    // pixels of a 1080-line picture; colour 0 cream, 1 white, 2 gold, 3 green, 4 red, 5 blue; alpha in percent.
+    int blizzard_cross_style = 1;
+    bool blizzard_cross_dynamic = true;   // opens with what the next shot may do; off: always the same
+    float blizzard_cross_size = 7.f, blizzard_cross_thick = 1.5f, blizzard_cross_gap = 4.f;
+    bool blizzard_cross_outline = true;
+    int blizzard_cross_colour = 0;
+    float blizzard_cross_alpha = 100.f;
     float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
     int nightmare_hit = 0;         // v38 Nightmare: a hit costs 0 one heart, 1 two, 2 everything (True Nightmare)
     bool ranks = false;            // v37: S to D at the exit, as a goal in Time Attack and under the levels
@@ -225,6 +233,9 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_fov = from.blizzard_fov;
     to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
+    to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
+    to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
+    to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;
 }
 // v38: what holds for the creatures right now: the settings, or Nightmare's own, or (playing together) the original game's.
 struct CreatureSet {

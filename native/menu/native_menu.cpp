@@ -148,6 +148,9 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
+bool     g_tryAsk = false;                     // v66: "Try it" was pressed
+int      g_tryStage = 0, g_tryCat = 0, g_tryPage = 0, g_tryRow = 0;   // 1 playing, 2 the pause menu was asked for
+double   g_tryUntil = 0.0;
 enum class View { Hub, Page, Sets, Styles, Ask, Leave };   // v48: the play styles, the five questions, "keep the changes?"
 View     g_view = View::Hub;          // v12: the list under All settings or one page; v41: "Choose your levels"
 constexpr int kAllGroups = 8, kBlizzardGroup = 7, kMainGroup = 8, kCoopGroup = 9, kSummaryGroup = 10;   // Categories(): the list under All settings, then the first page, Co-op and the summary
@@ -490,9 +493,6 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.blizzard_level; },
                                    { L"Blizzard only. Two attack at a time, they warn longer and their hits cost less.", L"Blizzard only. All of them come at once, charge, leap and throw.",
                                      L"Blizzard only. Faster, hardly a warning, they rush from afar and their hits cost half as much again." }));
-        pg.rows.push_back(HelpEach(Choice(L"Weapon", { L"Right", L"Middle", L"Not shown" }, [&c] { return c.blizzard_weapon; }, [&c](int i) { c.blizzard_weapon = i; }),
-                                   [&c] { return c.blizzard_weapon; },
-                                   { L"The weapon is held at the right of the picture.", L"The weapon is held in the middle, as in the oldest shooters.", L"Only the crosshair. Shots are the same." }));
         pg.rows.push_back(Help(Toggle(L"Weapon sway", c.blizzard_bob), L"The weapon moves with his steps. Off: it stays still while he runs."));
         pg.rows.push_back(HelpFn(Toggle(L"Bunny hop", c.blizzard_hop), [&c]() -> std::wstring {
             return c.blizzard_hop ? L"Hold jump to hop without a pause. Turning in the air with a side key builds speed, and hops keep it."
@@ -511,8 +511,13 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(fov, L"How much of the world is seen, in degrees: 90 is the classic shooter view. The weapon keeps its size."));
         p.push_back(std::move(pg));
     }
-    // -- v65: the weapon's own picture --
+    // -- v65: the weapon's own picture. v66: three short pages; the weapon stays up behind them and shows every change --
     {
+        const auto tryIt = [] {
+            Row r{ L"Try it", [] { return std::wstring(L"5 seconds"); }, [](int) { g_tryAsk = true; } };
+            r.visible = [] { return g_fromPause && game::InLevel(); };
+            return Help(std::move(r), L"Closes the menu and lets you play for five seconds with what is set, then brings you back to this row.");
+        };
         Page pg{ L"Weapon view", {} };
         struct Place { float x, y, z; };
         static const std::vector<Place> places = { { 0.f, 0.f, 0.f }, { -1.5f, 1.f, -5.f }, { 1.5f, -1.5f, 6.f } };
@@ -525,16 +530,40 @@ std::vector<Page> BuildPages() {
                                           [&c](int i) { c.blizzard_gun_x = places[size_t(i)].x; c.blizzard_gun_y = places[size_t(i)].y; c.blizzard_gun_z = places[size_t(i)].z; }),
                                    [&c] { return std::fabs(c.blizzard_gun_z) < 0.1f ? 0 : c.blizzard_gun_z < 0.f ? 1 : 2; },
                                    { L"Where the weapon is held, as the mode came.", L"Nearer and higher: more of the weapon and of Santa's arms.", L"Further away and lower: more of the world." }));
-        pg.rows.push_back(Help(Number(L"Side", c.blizzard_gun_x, -8.f, 8.f, 0.5f, L"%+.1f cm"), L"The weapon further right (+) or nearer the middle (-)."));
-        pg.rows.push_back(Help(Number(L"Height", c.blizzard_gun_y, -6.f, 6.f, 0.5f, L"%+.1f cm"), L"The weapon higher (+) or lower (-)."));
-        pg.rows.push_back(Help(Number(L"Distance", c.blizzard_gun_z, -12.f, 12.f, 1.f, L"%+.0f cm"), L"The weapon further away (+) or nearer (-). Nearer shows more of his arms."));
-        pg.rows.push_back(Help(Number(L"Weapon lens", c.blizzard_gun_fov, 40.f, 75.f, 1.f, L"%.0f"),
-                               L"The weapon's own field of view, in degrees: 54 as it came. Higher makes the weapon and arms look longer and smaller, lower nearer and larger."));
         pg.rows.push_back(Help(Choice(L"Hand", { L"Right", L"Left" }, [&c] { return c.blizzard_left ? 1 : 0; }, [&c](int i) { c.blizzard_left = i == 1; }),
                                L"The hand the weapon is held in: the picture is mirrored."));
-        Row reset{ L"Weapon view", [] { return std::wstring(L"Reset"); }, [&c](int) { const core::ModConfig d; c.blizzard_gun_x = c.blizzard_gun_y = c.blizzard_gun_z = 0.f; c.blizzard_gun_fov = d.blizzard_gun_fov; c.blizzard_left = false; } };
-        pg.rows.push_back(Help(reset, L"Puts the rows above back to how they came."));
+        pg.rows.push_back(HelpEach(Choice(L"Weapon", { L"Right", L"Middle", L"Not shown" }, [&c] { return c.blizzard_weapon; }, [&c](int i) { c.blizzard_weapon = i; }),
+                                   [&c] { return c.blizzard_weapon; },
+                                   { L"The weapon is held at the right of the picture.", L"The weapon is held in the middle, as in the oldest shooters.", L"Only the crosshair. Shots are the same." }));
+        pg.rows.push_back(tryIt());
         p.push_back(std::move(pg));
+
+        Page fine{ L"Fine tune", {} };
+        fine.rows.push_back(Help(Number(L"Side", c.blizzard_gun_x, -8.f, 8.f, 0.5f, L"%+.1f cm"), L"The weapon further right (+) or nearer the middle (-)."));
+        fine.rows.push_back(Help(Number(L"Height", c.blizzard_gun_y, -6.f, 6.f, 0.5f, L"%+.1f cm"), L"The weapon higher (+) or lower (-)."));
+        fine.rows.push_back(Help(Number(L"Distance", c.blizzard_gun_z, -12.f, 12.f, 1.f, L"%+.0f cm"), L"The weapon further away (+) or nearer (-). Nearer shows more of his arms."));
+        fine.rows.push_back(Help(Number(L"Weapon lens", c.blizzard_gun_fov, 40.f, 75.f, 1.f, L"%.0f"),
+                                 L"The weapon's own field of view, in degrees: 54 as it came. Higher makes the weapon and arms look longer and smaller, lower nearer and larger."));
+        { Row t = tryIt(); t.label = L"Try these"; fine.rows.push_back(std::move(t)); }
+        Row reset{ L"Weapon view", [] { return std::wstring(L"Reset"); }, [&c](int) { const core::ModConfig d; c.blizzard_gun_x = c.blizzard_gun_y = c.blizzard_gun_z = 0.f; c.blizzard_gun_fov = d.blizzard_gun_fov; c.blizzard_left = false; } };
+        fine.rows.push_back(Help(reset, L"Puts the weapon back where it came: position, lens and hand."));
+        p.push_back(std::move(fine));
+
+        Page cr{ L"Crosshair", {} };
+        cr.rows.push_back(HelpEach(Choice(L"Style", { L"Cross", L"Cross and point", L"Point", L"Circle", L"None" }, [&c] { return c.blizzard_cross_style; }, [&c](int i) { c.blizzard_cross_style = i; }),
+                                   [&c] { return c.blizzard_cross_style; },
+                                   { L"Four bars.", L"Four bars and a point in the middle, as the mode came.", L"Only a point.", L"A ring.", L"Nothing in the middle of the picture. Hits still show." }));
+        cr.rows.push_back(HelpEach(Choice(L"Movement", { L"Static", L"Dynamic" }, [&c] { return c.blizzard_cross_dynamic ? 1 : 0; }, [&c](int i) { c.blizzard_cross_dynamic = i == 1; }),
+                                   [&c] { return c.blizzard_cross_dynamic ? 1 : 0; },
+                                   { L"Always the same, whatever he does.", L"Opens with running, jumping and firing: it shows where the next shot may fall." }));
+        cr.rows.push_back(Help(Number(L"Size", c.blizzard_cross_size, 2.f, 24.f, 1.f, L"%.0f"), L"How long the bars are, or how large the point or ring."));
+        cr.rows.push_back(Help(Number(L"Thickness", c.blizzard_cross_thick, 1.f, 6.f, 0.5f, L"%.1f"), L"How thick the bars or the ring are."));
+        cr.rows.push_back(Help(Number(L"Gap", c.blizzard_cross_gap, 0.f, 20.f, 1.f, L"%.0f"), L"The space in the middle. Dynamic: the smallest it gets."));
+        cr.rows.push_back(Help(Toggle(L"Outline", c.blizzard_cross_outline), L"A dark edge, so it shows on snow as well as on the night sky."));
+        cr.rows.push_back(Help(Choice(L"Colour", { L"Cream", L"White", L"Gold", L"Green", L"Red", L"Blue" }, [&c] { return c.blizzard_cross_colour; }, [&c](int i) { c.blizzard_cross_colour = i; }),
+                               L"Its colour. Green and blue stand out most on the game's reds and golds."));
+        cr.rows.push_back(Help(Number(L"Opacity", c.blizzard_cross_alpha, 20.f, 100.f, 10.f, L"%.0f%%"), L"How solid it is. Lower lets the world show through."));
+        p.push_back(std::move(cr));
     }
 
     // -- What a play style set (v48): shown after picking one and after the questions --
@@ -960,7 +989,7 @@ std::vector<Page> BuildPages() {
     // v64: what was installed decides what is here (core::ModConfig::edition).
     const auto page = [&p](const wchar_t* name) -> Page* { for (Page& g : p) if (wcscmp(g.name, name) == 0) return &g; return nullptr; };
     const auto hide = [](Row& r) { r.visible = [] { return false; }; };
-    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Weapon view" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
+    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
     if (core::BlizzardOnly(c)) {
         // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
         Page* first = page(L"Mod Options");
@@ -975,7 +1004,7 @@ std::vector<Page> BuildPages() {
                 r.button = true;
                 first->rows.push_back(Help(std::move(r), text));
             };
-            press(L"Blizzard", kBlizzardGroup, L"Everything about the first-person mode: creatures, hops, reloads, the view, and where and how the weapon is held.");
+            press(L"Blizzard", kBlizzardGroup, L"Everything about the first-person mode: creatures, hops, reloads, the view, where the weapon is held and the crosshair. In a level the weapon stays up behind these pages and shows every change.");
             press(L"Screen", 5, L"Window, frame rate and the FPS counter.");
             press(L"Sound", 6, L"The soundtrack and the volumes.");
         }
@@ -1009,7 +1038,7 @@ std::vector<Category>& Categories() {
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
-            { L"Blizzard", L"Weapon view" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
+            { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -2221,6 +2250,11 @@ void Install(bool native_window) {
 
 bool Available() { return g_available; }
 bool IsOpen() { return g_open; }
+int BlizzardPage() {
+    if (!g_open || g_view != View::Page || !g_fromPause || !game::InLevel() || g_cat != kBlizzardGroup) return 0;
+    return wcscmp(Pages()[size_t(g_page)].name, L"Crosshair") == 0 ? 2 : 1;
+}
+float TryLeft() { return g_tryStage == 1 ? float(std::max(0.0, g_tryUntil - Now())) : 0.f; }
 void FeedPad(WORD raw_buttons) {
     g_pad = raw_buttons;
     g_holdPad.Read((raw_buttons & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START)) != 0, Now());
@@ -2273,6 +2307,28 @@ void OnFrame() {
         was = now;
     }
     NameLevel();   // v40
+    // v66 "Try it": the window and the pause menu close, five seconds of play, then both come back to the same row.
+    if (g_tryAsk) {
+        g_tryAsk = false;
+        if (g_open && g_view == View::Page && g_fromPause && game::InLevel()) {
+            g_tryCat = g_cat; g_tryPage = g_page; g_tryRow = std::max(0, FocusedElem() - kValue0);
+            Close(true);
+            if (ContinueGame()) { g_tryStage = 1; g_tryUntil = Now() + 5.0; Log("Try it: five seconds of play"); }
+        }
+    }
+    if (g_tryStage && !game::InLevel()) g_tryStage = 0;
+    if (g_tryStage == 1 && !g_open && (Now() >= g_tryUntil || game::WindowVisible(game::kDeskPauseMenu))) {
+        if (!game::WindowVisible(game::kDeskPauseMenu)) gameplay::RequestPause();
+        g_tryStage = 2;
+        g_tryUntil = Now() + 1.5;
+    }
+    if (g_tryStage == 2) {
+        if (g_open) g_tryStage = 0;
+        else if (game::WindowVisible(game::kDeskPauseMenu)) {
+            g_tryStage = 0;
+            if (Open(true)) { g_cat = g_tryCat; ShowPage(g_tryPage, g_tryRow); }
+        } else if (Now() >= g_tryUntil) g_tryStage = 0;   // the game did not pause (he fell, the level ended): nothing more
+    }
     static bool wasBack = false;
     const bool back = BackDown();
     if (g_open && Now() - g_openedAt > 0.15 && back && !wasBack) GoBack();

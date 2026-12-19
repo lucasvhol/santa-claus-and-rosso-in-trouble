@@ -24,6 +24,28 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v66: Blizzard: hands with a skeleton, settings you can see, fair long range, crosshair options
+
+- **Santa's hands hold the weapon.** A hand was the game's own mitten: one lump with no fingers, bent as far as it went. It lay beside
+  what it was meant to hold and grips showed through it. It is now a glove of our own in his style (short thick fingers, a broad palm,
+  white knit) with a wrist, a palm, a thumb and four fingers of three bones. Every bone is laid against what the hand holds, so it closes
+  around a grip or a fore-end of any thickness: the right hand around the pistol grip with the index finger at the trigger, the fore-end
+  in the left palm with the fingers up the far side and the thumb up the near side, the second hand around the fist on the pistol.
+- **The weapon stays up behind its own settings.** In a level, on the pages of *Mod Options > All settings > Blizzard*, the weapon is not
+  put away and shows every change at once. Everywhere else in the menus it is lowered as before, and what lies in the world (weapons, boxes)
+  and the mode's own HUD are no longer drawn over a menu.
+- **Blizzard's settings are four short pages**: *Blizzard* (creatures, hops, reloads, sway, field of view), *Weapon view* (position,
+  hand, where it is held), *Fine tune* (side, height, distance, lens, reset) and *Crosshair*.
+- ***Try it*** (an experiment): closes the menu, gives five seconds of play with what is set, and brings back the same row.
+- **Crosshair**: cross, cross and point, point, circle or none; static or dynamic (opens with what the next shot may do); size,
+  thickness, gap, outline, six colours, opacity. On its page it is shown in a box at the left, as large as in play.
+- **No easy kills from far away.**
+  - A line loses strength on its way: the pistol from 14 m down to half at 60, the SMG from 9 m to under half at 22, the rifle from 24 m
+    to two thirds at 70, the shotgun from 5 m to a third at 14. The Icicle Rifle keeps all of it at any distance: that is its job.
+  - A creature shot from more than 15 m, and every walker within 12 m of it, knows for 14 s where he is, however far and whether it sees
+    him: they leave their paths and come, weaving on the way, and those that throw do so from 25 m further off.
+- Fixed: the last ring of the fur cuff was not a number (the power of a tiny negative sine).
+
 ### v65: Blizzard: its own installer and settings, real arms, weapon view settings, the new weapons
 
 - **Two mods, two installers.** `SCIT-Blizzard-Setup.exe` installs Blizzard by itself: the original game with the fixes and the *Blizzard*

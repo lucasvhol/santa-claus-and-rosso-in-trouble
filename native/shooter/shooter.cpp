@@ -595,6 +595,7 @@ void StepBirds(float dt, bool alive, V3 head) {
     if (!ReadPos(best->elem + game::kElemPos, g_birdAsk.home)) g_birdAsk = {};
 }
 
+constexpr float kRouseFrom = 15.f;   // m
 // One line of a shot. True: it hit a creature.
 bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::vector<Target>& targets, V3 tracerFrom) {
     float wall = def.range;
@@ -621,7 +622,9 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
         const V3 where = math::Add(from, math::Mul(dir, bestAt));
         const bool two = best->radius[1] > 0.f && best->ball[1].y > best->ball[0].y + 0.1f;
         const bool head = def.range > 5.f && (two ? bestBall == 1 : where.y > best->ball[0].y + 0.45f * best->radius[0]);
-        Damage(*best, def.damage, where, bestAt, head);
+        // v66: hit from far off, it and those around it know where he is and come, however far that is.
+        if (bestAt > kRouseFrom) gameplay::creature_ai::Rouse(best->elem, 14.f, 12.f);
+        Damage(*best, math::AtRange(def, bestAt), where, bestAt, head);
         best->elem = nullptr;   // one line hits a creature once
     }
     if (!def.through && any) wall = last;
@@ -890,7 +893,7 @@ void Frame(double dtIn) {
     }
     // Another weapon: this one down, that one up.
     if (!math::Ready(g_kit, g_wantGun)) g_wantGun = math::BestGun(g_kit);
-    const bool up = playing && g_wantGun == g_gun;
+    const bool up = (playing || menu::BlizzardPage() > 0) && g_wantGun == g_gun;   // v66: up behind Blizzard's own settings
     const float drawTime = vm::DrawTime(g_gun);   // v61: each its own
     g_raise = std::clamp(g_raise + (up ? dt / drawTime : -dt / (drawTime * 0.6f)), 0.f, 1.f);
     if (g_raise <= 0.f && g_wantGun != g_gun) {
@@ -1414,7 +1417,8 @@ Hud GetHud() {
         if (std::getenv("SCIT_SCOPE")) { h.scope = 1.f; h.spread = 0.f; h.fov = 30.f; }
         return h;
     }
-    h.show = Active() && !menu::IsOpen() && !Finished();
+    h.menu = game::Paused() || menu::IsOpen();   // v66: nothing of the mode over a menu, but the weapon behind its own settings
+    h.show = Active() && (!menu::IsOpen() || menu::BlizzardPage() > 0) && !Finished();
     if (!h.show) return h;
     const double now = Now();
     h.health = g_health;

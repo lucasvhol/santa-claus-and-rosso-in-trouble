@@ -1666,7 +1666,67 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         GameTextOutlined(px, cx - GameMeasure(px, b) * 0.5f, H - 58.f * hk, b, s.record ? kGoldC : kCream, kLine);
         return;
     }
+    // v66: the crosshair as Mod Options > Blizzard > Crosshair has it. Sizes are pixels of a 1080-line picture.
+    const auto cross = [&](float x, float y, float cone) {
+        const core::ModConfig& c = core::PluginMain::Instance().GetConfig();
+        static constexpr int kRgb[6][3] = { { 255, 246, 230 }, { 255, 255, 255 }, { 255, 214, 96 }, { 120, 235, 110 }, { 245, 70, 60 }, { 110, 195, 255 } };
+        const int* rgb = kRgb[std::clamp(c.blizzard_cross_colour, 0, 5)];
+        const float alpha = std::clamp(c.blizzard_cross_alpha, 20.f, 100.f) / 100.f;
+        const D3DCOLOR col = Argb(int(255.f * alpha), rgb[0], rgb[1], rgb[2]), dark = Argb(int(170.f * alpha), 30, 12, 8);
+        const float k = H / 1080.f;
+        const float th = std::max(1.f, std::round(c.blizzard_cross_thick * k)), len = std::max(2.f, std::round(c.blizzard_cross_size * k));
+        const float still = c.blizzard_cross_gap * k;
+        const float gap = std::round(c.blizzard_cross_dynamic ? std::max(still, cone + 2.f * k) : still);
+        const bool edge = c.blizzard_cross_outline;
+        const auto bar = [&](float bx, float by, float w2, float h2) {
+            if (edge) Rect(bx - 1.f, by - 1.f, w2 + 2.f, h2 + 2.f, dark);
+            Rect(bx, by, w2, h2, col);
+        };
+        const auto ring = [&](float r, float w, D3DCOLOR cc) {
+            constexpr int kN = 40;
+            for (int i = 0; i < kN; ++i) {
+                const float a0 = float(i) / float(kN) * 6.2831853f, a1 = float(i + 1) / float(kN) * 6.2831853f;
+                const float x0 = std::cos(a0), y0 = std::sin(a0), x1 = std::cos(a1), y1 = std::sin(a1);
+                Tri(x + x0 * r, y + y0 * r, x + x1 * r, y + y1 * r, x + x1 * (r + w), y + y1 * (r + w), cc);
+                Tri(x + x0 * r, y + y0 * r, x + x1 * (r + w), y + y1 * (r + w), x + x0 * (r + w), y + y0 * (r + w), cc);
+            }
+        };
+        const int style = std::clamp(c.blizzard_cross_style, 0, 4);
+        if (style <= 1) {
+            bar(x - gap - len, y - th * 0.5f, len, th);
+            bar(x + gap, y - th * 0.5f, len, th);
+            bar(x - th * 0.5f, y - gap - len, th, len);
+            bar(x - th * 0.5f, y + gap, th, len);
+            if (style == 1) bar(x - th * 0.5f, y - th * 0.5f, th, th);
+        } else if (style == 2) {
+            const float d = std::max(2.f, std::round(len * 0.5f));
+            bar(x - d * 0.5f, y - d * 0.5f, d, d);
+        } else if (style == 3) {
+            const float r = c.blizzard_cross_dynamic ? std::max(len, cone + 2.f * k) : len;
+            if (edge) ring(r - 1.f, th + 2.f, dark);
+            ring(r, th, col);
+        }
+    };
+    // "Try it" is running: how long is left.
+    if (const float left = menu::TryLeft(); left > 0.f) {
+        const std::string t = Fmt("Back to the settings in %d", int(std::ceil(left)));
+        const float px = 26.f * hk;
+        GameTextOutlined(px, cx - GameMeasure(px, t) * 0.5f, H * 0.16f, t, kCream, kLine);
+    }
     const shooter::Hud h = shooter::GetHud();
+    if (h.menu) {
+        // A menu is open. On the crosshair's own page it is shown in a box at the left, as large as it is in play;
+        // a dynamic one opens and closes there.
+        if (shooter::Active() && menu::BlizzardPage() == 2) {
+            const float half = 92.f * hk, bx = std::round(W * 0.115f), by = std::round(H * 0.74f);
+            Rect(bx - half - 3.f, by - half - 3.f, 2.f * half + 6.f, 2.f * half + 6.f, kGoldC);
+            RectV(bx - half, by - half, 2.f * half, 2.f * half, Argb(255, 26, 44, 92), Argb(255, 226, 232, 244));   // night sky over snow
+            cross(bx, by, (0.5f + 0.5f * std::sin(float(Now()) * 2.4f)) * 16.f * hk);
+            const float px = 22.f * hk;
+            GameTextOutlined(px, bx - GameMeasure(px, "Crosshair") * 0.5f, by - half - 34.f * hk, "Crosshair", kCream, kLine);
+        }
+        return;
+    }
     if (!h.show) return;
     // A hit taken: red from the edges.
     if (h.hurt > 0.f) {
@@ -1773,22 +1833,11 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         Rect(cx - thick * 0.5f, cy + R * 0.55f, thick, R * 0.45f, line);
         Rect(cx - 1.f, cy - 1.f, 2.f, 2.f, Argb(int(255.f * h.scope), 220, 40, 30));
     }
-    // The crosshair: four short bars and a point; a gold cross over it when a shot hits, red for the last one.
-    // v62: the bars stand as far apart as the next shot may fall (the cone at this view's angle).
+    // The crosshair (v66: as it is set), a gold cross over it when a shot hits, red for the last one.
+    // v62: it stands as far open as the next shot may fall (the cone at this view's angle).
     {
         const float cone = std::tan(std::clamp(h.spread, 0.f, 20.f) * 0.0174533f) / std::tan(std::clamp(h.fov, 5.f, 120.f) * 0.5f * 0.0174533f) * H * 0.5f;
-        const float gap = std::max(4.f * hk, cone + 2.f * hk), len = 7.f * hk, th = std::max(1.f, std::round(1.5f * hk));
-        auto bar = [&](float x, float y, float w2, float h2) {
-            Rect(x - 1.f, y - 1.f, w2 + 2.f, h2 + 2.f, Argb(170, 30, 12, 8));
-            Rect(x, y, w2, h2, kCream);
-        };
-        if (h.scope < 0.5f) {
-            bar(cx - gap - len, cy - th * 0.5f, len, th);
-            bar(cx + gap, cy - th * 0.5f, len, th);
-            bar(cx - th * 0.5f, cy - gap - len, th, len);
-            bar(cx - th * 0.5f, cy + gap, th, len);
-            bar(cx - th * 0.5f, cy - th * 0.5f, th, th);
-        }
+        if (h.scope < 0.5f) cross(cx, cy, cone);
         if (h.hit > 0.f) {
             // A hit in the head: the cross is larger and white-hot, with a second one inside it.
             const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : h.head ? Argb(int(255.f * h.hit), 255, 250, 235) : Argb(int(255.f * h.hit), 255, 214, 96);

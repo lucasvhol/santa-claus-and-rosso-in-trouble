@@ -48,6 +48,7 @@ struct Flying { math::V3 at; math::Gun gun = math::Gun::Bauble; float age = 0.f;
 struct Blast { math::V3 at; float reach = 0.f, age = 10.f; };
 struct Hud {
     bool show = false;
+    bool menu = false;        // v66: a menu is open: only the weapon is drawn
     int health = 0, armour = 0;
     math::Gun gun = math::Gun::Pistol;
     int ammo = -1;            // -1: endless

@@ -14,6 +14,11 @@ namespace scit::menu {
 void Install(bool native_window);
 bool Available();          // the button and window exist
 bool IsOpen();
+// v66 Blizzard: the open page is one of Blizzard's while a level is behind it: 1 the weapon stays up and shows every
+// change, 2 the crosshair's page (it is shown in a box of its own). 0 otherwise.
+int BlizzardPage();
+// "Try it": the seconds left before the settings come back; 0 when none is running.
+float TryLeft();
 
 // Game thread, once per frame (Present): close keys, deferred game commands, live display resets.
 void OnFrame();

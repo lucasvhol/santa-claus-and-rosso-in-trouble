@@ -146,21 +146,30 @@ struct GunDef {
     bool flies;           // a thing that flies (a bauble, a star), not a line
     bool through;         // goes on through creatures
     float blast;          // m, where it bursts
+    // v66: a line loses strength on its way: all of it up to `fullTo` m, then evenly less down to the share `least`
+    // at the end of its range. (Shooting from where nothing can answer was the easy way through every level.)
+    float fullTo = 1e9f, least = 1.f;
 };
 // v61: each has its own job. The pistol is exact and slow and never runs dry; the SMG sprays and is for close work; the
 // rifle is the one for the middle distance and eats two pellets a shot; the shotgun is the strongest thing there is at
 // arm's length and nothing beyond a room; the icicle is one line through everything in a row; the last two burst.
 constexpr GunDef kGuns[int(Gun::Count)] = {
     { "Candy Knife",     Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
-    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f },
-    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.6f, 13, 22.f,  0.5f, false, false, 0.f },
-    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 30, 70.f, 0.9f, false, false, 0.f },
-    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.5f, 20, 14.f,  4.0f, false, false, 0.f },
+    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f, 14.f, 0.50f },
+    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.6f, 13, 22.f,  0.5f, false, false, 0.f, 9.f, 0.45f },
+    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 30, 70.f, 0.9f, false, false, 0.f, 24.f, 0.65f },
+    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.5f, 20, 14.f,  4.0f, false, false, 0.f, 5.f, 0.35f },
     { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f },
     { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 220, 60.f,  2.5f, true,  false, 3.5f },
     { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 500, 90.f,  3.5f, true,  true,  5.f },
 };
 inline const GunDef& Def(Gun g) { return kGuns[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
+// v66: what a line of this weapon does at `dist` m.
+inline int AtRange(const GunDef& d, float dist) {
+    if (d.least >= 1.f || dist <= d.fullTo || d.range <= d.fullTo) return d.damage;
+    const float k = std::clamp((dist - d.fullTo) / (d.range - d.fullTo), 0.f, 1.f);
+    return std::max(1, int(std::lround(float(d.damage) * (1.f + (d.least - 1.f) * k))));
+}
 constexpr int kAmmoMost[int(Ammo::Count)] = { 0, 200, 24, 10, 8, 5 };
 
 constexpr int kHealth = 100, kArmourMost = 100;

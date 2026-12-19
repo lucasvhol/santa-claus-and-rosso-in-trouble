@@ -2261,6 +2261,24 @@ int TestCreatures() {
             CHECK(co::presets::Difficulty(c) == -1);
         }
     }
+    {   // v66: a line loses strength on its way; the crosshair's settings are kept; one shot from afar is known where he is
+        namespace sm = scit::shooter::math;
+        const sm::GunDef& pistol = sm::Def(sm::Gun::Pistol), &smg = sm::Def(sm::Gun::Smg), &ice = sm::Def(sm::Gun::Icicle), &shot = sm::Def(sm::Gun::Shotgun);
+        CHECK(sm::AtRange(pistol, 5.f) == pistol.damage && sm::AtRange(pistol, 14.f) == pistol.damage);
+        CHECK(sm::AtRange(pistol, 60.f) == pistol.damage / 2 && sm::AtRange(pistol, 37.f) < pistol.damage && sm::AtRange(pistol, 37.f) > pistol.damage / 2);
+        CHECK(sm::AtRange(smg, 9.f) == smg.damage && sm::AtRange(smg, 22.f) == 6 && sm::AtRange(shot, 14.f) == 7);
+        CHECK(sm::AtRange(ice, 149.f) == ice.damage);   // the icicle keeps all of it: that is its job
+        for (int g = 0; g < int(sm::Gun::Count); ++g) for (float d = 0.f; d < 160.f; d += 3.f) CHECK(sm::AtRange(sm::Def(sm::Gun(g)), d) >= 1 && sm::AtRange(sm::Def(sm::Gun(g)), d) <= sm::Def(sm::Gun(g)).damage);
+        scit::core::ModConfig c;
+        c.blizzard_cross_style = 3; c.blizzard_cross_dynamic = false; c.blizzard_cross_size = 12.f; c.blizzard_cross_thick = 2.5f; c.blizzard_cross_gap = 0.f;
+        c.blizzard_cross_outline = false; c.blizzard_cross_colour = 4; c.blizzard_cross_alpha = 60.f;
+        const scit::core::ModConfig r = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+        CHECK(r.blizzard_cross_style == 3 && !r.blizzard_cross_dynamic && r.blizzard_cross_size == 12.f && r.blizzard_cross_thick == 2.5f && r.blizzard_cross_gap == 0.f);
+        CHECK(!r.blizzard_cross_outline && r.blizzard_cross_colour == 4 && r.blizzard_cross_alpha == 60.f);
+        scit::core::ModConfig to;
+        scit::core::CopyBlizzard(to, c);
+        CHECK(to.blizzard_cross_style == 3 && to.blizzard_cross_colour == 4 && to.blizzard_cross_alpha == 60.f);
+    }
     {   // v40: the menu: every setting once, at most 8 rows a page
         std::vector<std::wstring> seen;
         size_t rows = 0;
@@ -3949,7 +3967,6 @@ static int TestShooter() {
             int behind = 0;
             for (const vm::Vtx& v : d.v) {
                 behind += v.p[2] < vm::kNear;
-                if (!(v.p[2] < vm::kFar)) { std::printf("  weapon %d, moment %d: vertex %d of %d at %.3f %.3f %.3f\n", g, m, int(&v - d.v.data()), int(d.v.size()), v.p[0], v.p[1], v.p[2]); break; }
                 CHECK(v.p[2] < vm::kFar);
                 CHECK(std::fabs(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2] - 1.f) < 1e-2f);
             }

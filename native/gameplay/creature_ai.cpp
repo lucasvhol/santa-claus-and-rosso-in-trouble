@@ -123,6 +123,7 @@ struct Slot {
     brain::Body b;
     V last;
     bool held = false;                    // v61: going down, moved by the mode that shot it
+    float roused = 0.f;                   // v66: s it still knows where he is, from however far
     bool checked = false, sent = false;   // does it go where it is sent? (Follows)
     V sentDir;
     float checkT = 0.f, along = 0.f;
@@ -152,6 +153,13 @@ float Walk(const Slot& s) {
 brain::Rules RulesOf(const Slot& s) {
     brain::Rules r = g_rules;
     if (shooter::Active()) shooter::enemy::RoleRules(shooter::enemy::RoleOf(s.id, false), r);
+    if (s.roused > 0.f) {                 // v66
+        r.roused = true;
+        r.sight += 70.f;
+        r.roam += 45.f;
+        r.noticeUp = std::max(r.noticeUp, 30.f);
+        if (r.toss) r.tossFrom += 25.f;
+    }
     return r;
 }
 void Write(Slot& s, const brain::Out& o) {
@@ -256,6 +264,10 @@ bool FrontView(const game::Vec3& me) {
 
 void AllHome() { for (Slot& s : g_slots) Write(s, brain::Home(s.b, g_active)); }
 
+bool g_rouseAsk = false;
+V g_rouseAt;
+float g_rouseAround = 0.f, g_rouseFor = 0.f;
+int g_rouses = 0;
 void Scan() {
     float body = 0.4f;                                  // Santa's share of the touching distance
     if (uint8_t* set = game::CharSettings()) game::ReadF(set + 0x9C, body);
@@ -265,8 +277,10 @@ void Scan() {
         if ((e.flags & 3) || (e.behaviour != 9 && e.behaviour != 13)) return true;
         const uint32_t id = IdOf(e.type);
         const V p{ e.pos.x, e.pos.y, e.pos.z };
-        if (!brain::Walker(id) || !Animated(e.type) || brain::HDist(p, g_santa) > std::max(24.f, g_rules.sight + 6.f) || Find(e.elem)) return true;
+        const bool roused = g_rouseAsk && brain::HDist(p, g_rouseAt) <= g_rouseAround && std::fabs(p.y - g_rouseAt.y) < 8.f;
+        if (!brain::Walker(id) || !Animated(e.type) || (!roused && brain::HDist(p, g_santa) > std::max(24.f, g_rules.sight + 6.f)) || Find(e.elem)) return true;
         Slot s{};
+        if (roused) s.roused = g_rouseFor;
         s.elem = e.elem;
         s.type = e.type;
         s.id = id;
@@ -279,6 +293,7 @@ void Scan() {
         g_slots.push_back(s);
         return true;
     });
+    g_rouseAsk = false;
 }
 
 // The first chase of each creature: does it go where it is sent? One that doesn't keeps its own path.
@@ -374,6 +389,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (e.flags & 3) { Write(s, brain::Home(s.b, g_active)); Drop(i); continue; }   // defeated: its own path again for when it comes back
         if (s.b.engaged && brain::HDist(pos, s.last) > 3.f) { Drop(i); continue; }      // the game put it back itself
         if (s.held) { ++i; continue; }                                                  // v61: until it is marked defeated
+        s.roused = std::max(0.f, s.roused - dt);
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
         brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
@@ -381,7 +397,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         Write(s, o);
         outOfReach = outOfReach || brain::OutOfReach(s.b, g_santa);
         struckAt = struckAt || s.b.st == brain::St::Lunge || s.b.st == brain::St::Charge;
-        if (!s.b.engaged && (!g_rules.on || brain::HDist(pos, g_santa) > std::max(30.f, g_rules.sight + 12.f))) { Drop(i); continue; }
+        if (!s.b.engaged && s.roused <= 0.f && (!g_rules.on || brain::HDist(pos, g_santa) > std::max(30.f, g_rules.sight + 12.f))) { Drop(i); continue; }
         ++i;
     }
     const brain::Perch was = g_perch;
@@ -473,6 +489,19 @@ bool Hit(uint8_t* elem) {
         !brain::Engage(s->b, prev, target, speed)) return false;
     brain::TakeHit(s->b, g_rules.fierce, g_santa, g_active);
     return true;
+}
+void Rouse(uint8_t* elem, float seconds, float around) {
+    V at;
+    if (!elem || !g_rules.on || !ReadV(elem + game::kElemPos, at)) return;
+    int known = 0;
+    for (Slot& s : g_slots)
+        if (!s.held && brain::HDist(s.b.pos, at) <= around) { s.roused = std::max(s.roused, seconds); ++known; }
+    g_rouseAsk = true;                    // and those the brain has not taken up yet, at the next look round (now)
+    g_rouseAt = at;
+    g_rouseAround = around;
+    g_rouseFor = seconds;
+    g_scanWait = 0.0;
+    if (++g_rouses <= 12) Log("shot from %.0f m: %d already known within %.0f m of it are roused for %.0f s", double(brain::HDist(at, g_santa)), known, double(around), double(seconds));
 }
 bool Shove(uint8_t* elem, float seconds, float metres) {
     Slot* s = Find(elem);

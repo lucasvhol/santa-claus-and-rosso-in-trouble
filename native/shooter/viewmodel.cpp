@@ -209,7 +209,7 @@ void Draw(IDirect3DDevice9* dev) {
     // v62: first what lies in the world (the level's weapon, boxes of ammo), through the world's own lens; then the
     // weapon in his hand over it, through its own.
     shooter::Item items[26];
-    const int count = shooter::Items(items, 26);
+    const int count = hud.menu ? 0 : shooter::Items(items, 26);   // v66: nothing of the world over a menu
     g_world.v.clear();
     const float worldFov = std::clamp(hud.fov, 5.f, 120.f), tanHalf = std::tan(worldFov * 0.5f * math::kDeg);
     D3DVIEWPORT9 seenVp{};

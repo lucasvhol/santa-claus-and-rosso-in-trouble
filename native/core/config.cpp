@@ -325,6 +325,14 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "blizzard_gun_y") res.config.blizzard_gun_y = std::clamp(ParseFloat(val, &ok), -6.f, 6.f);
             else if (key == "blizzard_gun_z") res.config.blizzard_gun_z = std::clamp(ParseFloat(val, &ok), -12.f, 12.f);
             else if (key == "blizzard_left") res.config.blizzard_left = ParseBool(val, &ok);
+            else if (key == "blizzard_cross_style") res.config.blizzard_cross_style = std::clamp(ParseInt(val, &ok), 0, 4);
+            else if (key == "blizzard_cross_dynamic") res.config.blizzard_cross_dynamic = ParseBool(val, &ok);
+            else if (key == "blizzard_cross_size") res.config.blizzard_cross_size = std::clamp(ParseFloat(val, &ok), 2.f, 24.f);
+            else if (key == "blizzard_cross_thick") res.config.blizzard_cross_thick = std::clamp(ParseFloat(val, &ok), 1.f, 6.f);
+            else if (key == "blizzard_cross_gap") res.config.blizzard_cross_gap = std::clamp(ParseFloat(val, &ok), 0.f, 20.f);
+            else if (key == "blizzard_cross_outline") res.config.blizzard_cross_outline = ParseBool(val, &ok);
+            else if (key == "blizzard_cross_colour") res.config.blizzard_cross_colour = std::clamp(ParseInt(val, &ok), 0, 5);
+            else if (key == "blizzard_cross_alpha") res.config.blizzard_cross_alpha = std::clamp(ParseFloat(val, &ok), 20.f, 100.f);
             else if (key == "ranks") { res.config.ranks = ParseBool(val, &ok); sawRanks = true; }
             else if (key == "key_strafe") res.config.key_strafe = ParseBool(val, &ok);
             else if (key == "free_move") res.config.free_move = ParseBool(val, &ok);
@@ -526,6 +534,14 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_gun_y = " << cfg.blizzard_gun_y << "\n";
     out << "blizzard_gun_z = " << cfg.blizzard_gun_z << "\n";
     out << "blizzard_left = " << (cfg.blizzard_left ? "true" : "false") << "\n";
+    out << "blizzard_cross_style = " << cfg.blizzard_cross_style << "\n";
+    out << "blizzard_cross_dynamic = " << (cfg.blizzard_cross_dynamic ? "true" : "false") << "\n";
+    out << "blizzard_cross_size = " << cfg.blizzard_cross_size << "\n";
+    out << "blizzard_cross_thick = " << cfg.blizzard_cross_thick << "\n";
+    out << "blizzard_cross_gap = " << cfg.blizzard_cross_gap << "\n";
+    out << "blizzard_cross_outline = " << (cfg.blizzard_cross_outline ? "true" : "false") << "\n";
+    out << "blizzard_cross_colour = " << cfg.blizzard_cross_colour << "\n";
+    out << "blizzard_cross_alpha = " << cfg.blizzard_cross_alpha << "\n";
     out << "ranks = " << (cfg.ranks ? "true" : "false") << "\n";
     out << "key_strafe = " << (cfg.key_strafe ? "true" : "false") << "\n";
     out << "free_move = " << (cfg.free_move ? "true" : "false") << "\n";
