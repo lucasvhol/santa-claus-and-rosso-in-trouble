@@ -32,6 +32,11 @@
   Kept in Blizzard's own settings (`blizzard_key_*`). The old "Parry key" row is gone; who had Q for the parry has E now.
 - **Present finder** in Blizzard: Tab (pad: press the left stick) shows the way and the distance to a present not yet found,
   drawn as in the platform mod. "Finder points to": Off / Hidden first / Nearest.
+- **Candy Knife**: it is a candy cane now: red and white wound all the way up, a crook under Santa's fist, the straight end
+  licked to a clear point, a green bow. Reach, damage and timing are as before.
+- **Knife tricks**: drawn, the cane is thrown up, turns once and is caught, or (every third time) is spun twice by its crook.
+  An attack ends the trick at once. Looking it over (F): three spins by the crook, then a high throw with two turns.
+  "Knife tricks": Full / Short / Off on the Blizzard page.
 
 ### v79: Blizzard: one magazine in the reload, a slam wave of snow and star sparkles
 

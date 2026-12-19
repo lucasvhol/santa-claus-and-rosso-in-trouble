@@ -89,11 +89,19 @@ struct Anim {
     // v64
     float inspect = -1.f;     // 0 .. 1 through a look at the weapon he asked for; -1: none
     bool stab = false;        // the knife: the last attack was the hard one
+    float flourish = -1.f;    // v80: 0 .. 1 through the cane's trick as it is drawn; -1: none
+    int trick = 0;            // ... which: 1 thrown up and caught, 2 spun round his finger by its crook
     float parry = -1.f;       // v68: 0 .. 1 through a swat at a snowball; -1: none
 };
 // v61: how long each takes to come up (s); put away in a little over half of that. The heavy ones are slow to change to.
 float DrawTime(math::Gun g);
 float InspectTime(math::Gun g);   // v64: s
+float FlourishTime(int trick);                        // v80: s the cane's trick takes
+// v80: how the cane is out of his hand in a trick: how far up (m), how far it has turned (degrees, whole turns when it
+// is back) and round which point (0 its middle, 1 the middle of its crook), and how much it has slid so that point is
+// at his fist (0 .. 1).
+struct CaneAir { float up = 0.f, turn = 0.f, slide = 0.f; int about = 0; };
+CaneAir CaneTrick(const Anim& a);
 struct Look {
     bool centre = false;      // the weapon in the middle of the picture instead of the right
     float bobScale = 1.f;

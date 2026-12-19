@@ -864,43 +864,69 @@ Model MakeStarAs(bool arena) {
     return mo;
 }
 
+constexpr float kCaneFoot = -0.078f, kCaneHook = 0.0210f, kCaneMid = 0.050f, kCaneSide = -1.f;   // v80: where the shaft ends under his fist, the crook's radius, the cane's middle
 // ---- the Sack: his own, of coarse cloth gone dark with use, held by the neck in one fist and swung at whatever is close ----
 Model MakeSack() {
-    // v64: the Candy Knife (it has the sack's place among the weapons). A fighting knife of our own in the long line of
-    // bayonet knives: a clip point, a saw on its back, a guard with a ring on the back's side, a round grip; the grip in
-    // a candy cane's stripes, a red line down the polished blade.
+    // v80: the Candy Knife is a candy cane. Its crook hooks under his fist, red and white wind all the way up it, and the
+    // straight end is licked to a point, the last of it clear as glass. A green bow where a guard would be. The cane is
+    // a part of its own (kClip): he can throw it up and catch it (PartMove).
     Model mo;
     mo.parts.reserve(48);
     mo.parts.resize(1);
     Part& fixed = mo.parts[0];
-    constexpr uint32_t kBlade = 0xFFB6BEC6, kBladeDark = 0xFF6C747C, kCandy = 0xFFA3201C, kCream = 0xFFD6D0C2;
+    constexpr uint32_t kCandy = 0xFFC2241C, kCream = 0xFFF6F1E6, kTip = 0xFFF6DCDC, kBow = 0xFF1F7A3A, kBowDark = 0xFF14562A;
     const Kit k{ mo };
-    const M34 up = RotX(90.f);   // along the grip: this frame's z is up out of his fist, its -y is forward (the edge's side)
-    Maker met = k(paint::kMetal, kFixed, up), lac = k(paint::kLacquer, kFixed, up);
-    Maker bl = k(paint::kMetal, kFixed, Mul(up, Move(0.f, 0.f, 0.020f))), line = k(paint::kLacquer, kFixed, Mul(up, Move(0.f, 0.f, 0.020f)));
-    lac.Bar(0.f, 0.f, -0.104f, 0.016f, 0.0104f, 0.0110f, kCandy, 16, true, true, kCream, 11, 2.7f);    // the grip: seen above and below his fist
-    for (float z : { -0.082f, -0.056f, -0.030f }) met.Ring(0.f, 0.f, z, 0.0108f, 0.0011f, kGunDark, 16, 6);
-    met.Bar(0.f, 0.f, -0.116f, -0.104f, 0.0138f, 0.0132f, kGun, 14);                                    // the pommel
-    // v79, the small things: a gold collar under the guard and a gold line round the pommel, two holly berries and a
-    // leaf on the guard.
-    met.Bar(0.f, 0.f, 0.0125f, 0.0175f, 0.0120f, 0.0120f, kGold, 16);
-    met.Ring(0.f, 0.f, -0.110f, 0.0138f, 0.0012f, kGold, 16, 6);
-    for (float side : { -1.f, 1.f }) {
-        lac.Ball(side * 0.0076f, -0.0100f, 0.022f, 0.0012f, 0.0060f, 0.0034f, 0xFF1E6A34, 8, 5);
-        for (float y : { -0.0020f, 0.0030f }) lac.Ball(side * 0.0082f, y, 0.022f + (y > 0.f ? 0.0010f : -0.0010f), 0.0021f, 0.0021f, 0.0021f, kCandy, 8, 6);
+    const M34 up = RotX(90.f);   // along the cane: this frame's z is up out of his fist, its -y is forward
+    Maker lac = k(paint::kLacquer, kClip, up), ice = k(paint::kIce, kClip, up);
+    // One tube from the crook's end, round under his fist and up to where the point begins. Its corners go round it
+    // as they go along it, so the bands of colour between them wind: a wide red one and a thin one on white.
+    {
+        struct At { float y, z, r, s; float ty, tz; };
+        std::vector<At> path;
+        float run = 0.f;
+        const auto add = [&](float y, float z, float r, float ty, float tz) {
+            if (!path.empty()) run += std::sqrt((y - path.back().y) * (y - path.back().y) + (z - path.back().z) * (z - path.back().z));
+            path.push_back({ y, z, r, run, ty, tz });
+        };
+        constexpr float kR = 0.0098f, kEnd = 0.016f;
+        const float hook = kCaneHook * kCaneSide;
+        for (int n = 0; n < 2; ++n) add(2.f * hook, kCaneFoot + kEnd * (1.f - float(n) / 2.f), kR, 0.f, -1.f);
+        for (int n = 0; n <= 16; ++n) {
+            const float f = kPi * float(n) / 16.f;
+            add(hook + hook * std::cos(f), kCaneFoot - kCaneHook * std::sin(f), kR, -kCaneSide * std::sin(f), -std::cos(f));
+        }
+        for (int n = 1; n <= 26; ++n) add(0.f, kCaneFoot + (0.128f - kCaneFoot) * float(n) / 26.f, kR, 0.f, 1.f);
+        for (int n = 1; n <= 6; ++n) add(0.f, 0.128f + 0.044f * float(n) / 6.f, kR + (0.0046f - kR) * float(n) / 6.f, 0.f, 1.f);
+        constexpr int kSeg = 18;
+        static constexpr bool kRed[9] = { true, true, true, false, false, true, false, false, false };
+        constexpr float kWind = 2.f * kPi / 0.085f;   // once round in this much of its length
+        const auto corner = [&](const At& a, int i, float out[3], float nrm[3]) {
+            const float th = 2.f * kPi * float(i) / float(kSeg) + kWind * a.s, c = std::cos(th), sn = std::sin(th);
+            nrm[0] = c; nrm[1] = sn * a.tz; nrm[2] = -sn * a.ty;          // across (x) and the other way across (T x X)
+            out[0] = a.r * nrm[0]; out[1] = a.y + a.r * nrm[1]; out[2] = a.z + a.r * nrm[2];
+        };
+        for (size_t n = 0; n + 1 < path.size(); ++n)
+            for (int i = 0; i < kSeg; ++i) {
+                const uint32_t col = kRed[i % 9] ? kCandy : kCream;
+                float p[4][3], nn[4][3];
+                corner(path[n], i, p[0], nn[0]); corner(path[n], i + 1, p[1], nn[1]);
+                corner(path[n + 1], i + 1, p[2], nn[2]); corner(path[n + 1], i, p[3], nn[3]);
+                const uint16_t a0 = lac.Add(p[0], nn[0], col), a1 = lac.Add(p[1], nn[1], col), a2 = lac.Add(p[2], nn[2], col), a3 = lac.Add(p[3], nn[3], col);
+                lac.Quad(a0, a1, a2, a3);
+            }
+        lac.Ball(0.f, 2.f * hook, kCaneFoot + kEnd, kR, kR, kR, kCream, 14, 8);
     }
-    met.Bar(0.f, 0.f, -0.121f, -0.116f, 0.0095f, 0.0138f, kGunDark, 14, true, false);
-    met.RBox(0.f, 0.003f, 0.022f, 0.0072f, 0.0265f, 0.0048f, 0.0024f, kGun, 0.03f);                     // the guard
-    met.Ring(0.f, 0.0310f, 0.022f, 0.0086f, 0.0030f, kGun, 16, 8);                                      // ... and its ring
-    met.RBox(0.f, -0.0245f, 0.025f, 0.0058f, 0.0048f, 0.0070f, 0.0024f, kGunDark, 0.03f);
-    static constexpr float kOutline[][3] = {
-        { 0.007f, 0.0140f, 0.0022f }, { 0.122f, 0.0140f, 0.0022f }, { 0.150f, 0.0090f, 0.0010f }, { 0.186f, -0.0030f, 0.0002f },
-        { 0.170f, -0.0115f, 0.0002f }, { 0.142f, -0.0170f, 0.0002f }, { 0.032f, -0.0180f, 0.0002f }, { 0.023f, -0.0140f, 0.0020f },
-        { 0.007f, -0.0140f, 0.0022f },
-    };
-    bl.Sheet(kOutline, int(sizeof(kOutline) / sizeof(kOutline[0])), 0.088f, 0.0030f, 0.0027f, kBlade, kBladeDark);
-    for (int i = 0; i < 7; ++i) bl.RBox(0.f, 0.0152f, 0.036f + 0.011f * float(i), 0.0015f, 0.0022f, 0.0030f, 0.0007f, kBladeDark, 0.03f);   // the saw
-    for (float side : { -1.f, 1.f }) line.RBox(side * 0.0025f, 0.0060f, 0.072f, 0.0004f, 0.0016f, 0.046f, 0.0003f, kCandy, 0.03f);         // the red line
+    ice.Bar(0.f, 0.f, 0.172f, 0.200f, 0.0046f, 0.0004f, kTip, 14, false, true);                                  // ... to a clear point
+    // The bow, just above his fist.
+    {
+        Maker bow = k(paint::kLacquer, kClip, Mul(up, Move(0.f, 0.f, 0.026f)));
+        bow.Bar(0.f, 0.f, -0.0045f, 0.0045f, 0.0112f, 0.0112f, kBowDark, 16);
+        for (float side : { -1.f, 1.f }) {
+            bow.Ball(side * 0.0200f, -0.0030f, 0.0040f, 0.0120f, 0.0040f, 0.0085f, kBow, 12, 8);      // a loop
+            bow.Ball(side * 0.0150f, -0.0050f, -0.0170f, 0.0050f, 0.0030f, 0.0130f, kBow, 10, 6);     // an end hanging
+        }
+        bow.Ball(0.f, -0.0100f, 0.f, 0.0062f, 0.0050f, 0.0062f, kBowDark, 10, 6);                     // the knot
+    }
     RightArm(fixed, 0.f, true);
     mo.muzzle[1] = 0.13f; mo.muzzle[2] = 0.12f;
     mo.hold[0] = 0.020f; mo.hold[1] = -0.040f; mo.hold[2] = 0.030f;
@@ -1196,7 +1222,35 @@ M34 LeftHand(math::Gun g, const Anim& a) {
 namespace {
 }
 float DrawTime(math::Gun g) { return kDraw[std::clamp(int(g), 0, int(math::Gun::Count) - 1)].time; }
-float InspectTime(math::Gun g) { return g == math::Gun::Sack ? 2.8f : 3.4f; }
+float InspectTime(math::Gun g) { return g == math::Gun::Sack ? 3.0f : 3.4f; }
+float FlourishTime(int trick) { return trick == 1 ? 0.80f : trick == 2 ? 0.55f : 0.f; }
+// v80: the cane's tricks. Thrown: it leaves his fist, goes up and comes down as a thrown thing does (fastest at his
+// hand, slow at the top) and turns evenly, whole turns, so it is caught as it was held. Spun: it slides until the
+// middle of its crook is at his fist, goes round that, and slides back.
+CaneAir CaneTrick(const Anim& a) {
+    CaneAir c;
+    const auto thrown = [&c](float u, float high, float turns) {      // u: 0 leaves the hand .. 1 back in it
+        if (u <= 0.f || u >= 1.f) return;
+        c.up = high * 4.f * u * (1.f - u);
+        c.turn = 360.f * turns * u;
+        c.about = 0;
+    };
+    const auto spun = [&c](float u, float turns) {
+        if (u <= 0.f || u >= 1.f) return;
+        c.slide = Sm(0.f, 0.16f, u) - Sm(0.84f, 1.f, u);
+        c.turn = 360.f * turns * Sm(0.10f, 0.90f, u);
+        c.about = 1;
+    };
+    if (a.inspect >= 0.f && a.inspect < 1.f) {
+        // Asked for: round his finger three times, then thrown high with two turns.
+        if (a.inspect < 0.50f) spun((a.inspect - 0.10f) / 0.38f, 3.f);
+        else thrown((a.inspect - 0.56f) / 0.30f, 0.26f, 2.f);
+    } else if (a.flourish >= 0.f && a.flourish < 1.f) {
+        if (a.trick == 1) thrown((a.flourish - 0.16f) / 0.74f, 0.17f, 1.f);
+        else if (a.trick == 2) spun((a.flourish - 0.06f) / 0.90f, 2.f);
+    }
+    return c;
+}
 
 M34 Rig(math::Gun g, const Anim& a, const Look& look) {
     const Model& mo = Weapon(g);
@@ -1278,13 +1332,15 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
             // palm up, so the blade lies across the picture with one flat side to him; he rolls his forearm over, palm
             // down, and the other side shows, the blade swinging through upright on the way; and he takes it back.
             // No more than a quarter turn of the forearm either way from where it rests.
-            const float pa = Sm(0.05f, 0.22f, i) - Sm(0.44f, 0.60f, i), pb = Sm(0.44f, 0.60f, i) - Sm(0.82f, 0.98f, i);
-            const float lift = std::sin(Clamp01((i - 0.44f) / 0.16f) * kPi);   // the roll over goes by way of a small lift
-            const float rock = std::sin(i * 19.f) * (pa + pb);
-            x += -0.105f * pa - 0.085f * pb; y += 0.045f * pa + 0.050f * pb + 0.018f * lift; z += -0.02f * pa + 0.01f * pb;
-            yaw += -16.f * pa + 10.f * pb + rock * 0.8f;
-            pitch += 66.f * pa + 56.f * pb;
-            inHand += 62.f * pa - 58.f * pb + rock * 2.f;
+            // v80: the cane's tricks (CaneTrick): his hand comes up before him and holds still under it; it flicks up
+            // as the cane leaves it and gives as it lands.
+            const float held = Sm(0.03f, 0.12f, i) - Sm(0.90f, 0.99f, i);
+            const float toss = std::exp(-(i - 0.56f) * (i - 0.56f) / 0.0006f), land = std::exp(-(i - 0.87f) * (i - 0.87f) / 0.0008f);
+            const float round = i > 0.10f && i < 0.48f ? std::sin((i - 0.10f) / 0.38f * 6.f * kPi) : 0.f;   // his wrist goes with the spin
+            x += -0.100f * held + 0.004f * round; y += 0.030f * held + 0.030f * toss - 0.022f * land + 0.004f * round; z += -0.01f * held;
+            yaw += -8.f * held;
+            pitch += 30.f * held + 10.f * toss - 8.f * land;
+            inHand += 20.f * held;
         } else {
             const float k = std::clamp(0.30f / std::max(0.1f, mo.muzzle[2]), 0.50f, 1.f);
             x += -0.080f * wa - 0.060f * wb; y += (0.040f * wa + 0.045f * wb) * k; z += -0.02f * (wa + wb);
@@ -1299,6 +1355,12 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         // attack is a slash from the right across, and the next one back from the left; the hard one (the other button)
         // is drawn back to his side and driven forward. One that meets something stops there for a moment.
         pitch += -42.f; yaw += -12.f; roll += 22.f;
+        if (a.flourish >= 0.f && a.flourish < 1.f && !(a.inspect >= 0.f && a.inspect < 1.f)) {   // v80: drawn with a trick: the flick and the catch
+            const float f = a.flourish, toss = a.trick == 1 ? std::exp(-(f - 0.16f) * (f - 0.16f) / 0.004f) : 0.f, land = a.trick == 1 ? std::exp(-(f - 0.92f) * (f - 0.92f) / 0.004f) : 0.f;
+            const float open = Sm(0.f, 0.15f, f) - Sm(0.85f, 1.f, f);
+            x += -0.050f * open; y += 0.025f * open + 0.026f * toss - 0.020f * land;
+            pitch += 18.f * open + 9.f * toss - 7.f * land;
+        }
         // v65: it comes up point first from low at his side and his wrist straightens: no turning over in a still fist.
         const float low = std::max(0.f, lowered);
         pitch += -46.f * low; inHand += 38.f * low; roll += -14.f * low;
@@ -1347,6 +1409,14 @@ M34 Slimmed(math::Gun g, int part, M34 m) {
     return m;
 }
 M34 PartMove(math::Gun g, int part, const Anim& a) {
+    if (g == math::Gun::Sack) {   // v80: the cane out of his hand, in its own frame (z up out of his fist), then back into the weapon's
+        if (part != kClip) return M34{};
+        const CaneAir c = CaneTrick(a);
+        if (c.up == 0.f && c.turn == 0.f && c.slide == 0.f) return M34{};
+        const float py = c.about ? kCaneHook * kCaneSide : 0.f, pz = c.about ? kCaneFoot : kCaneMid;
+        const M34 local = Mul(Move(0.f, -py * c.slide, c.up - (c.about ? pz * c.slide : 0.f)), Mul(Move(0.f, py, pz), Mul(RotX(-c.turn), Move(0.f, -py, -pz))));
+        return Mul(RotX(90.f), Mul(local, RotX(-90.f)));
+    }
     if (part != kFlash && part != kClip && Weapon(g).own) {   // v64: the second look: built where it rests
         const Model& mo = Weapon(g);
         if (part != kSlide) return M34{};

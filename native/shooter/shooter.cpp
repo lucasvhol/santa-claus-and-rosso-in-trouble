@@ -62,7 +62,9 @@ int KeyOf(int action) { return core::PluginMain::Instance().GetConfig().blizzard
 bool Bound(int action) { const int vk = KeyOf(action); return vk != 0 && Key(vk); }
 // The arrow keys walk as well, unless the player gave that arrow to something.
 bool Arrow(int vk) { return bk::Clash(core::PluginMain::Instance().GetConfig().blizzard_keys.v, -1, vk) < 0 && Key(vk); }
-bk::Swap g_swap;                      // the weapon before this one
+bk::Swap g_swap;
+double g_flourishAt = -1.0;           // v80: the cane's trick as it is drawn began then (-1: none)
+int g_trick = 0;                      // the weapon before this one
 int32_t g_savedJump = 0, g_savedJumpAlt = 0;
 bool g_hidJump = false;
 
@@ -305,7 +307,7 @@ void Select(math::Gun g) {
     if (g == g_wantGun || !math::Ready(g_kit, g)) return;
     g_wantGun = g;
     g_reloadAt = -1.0;   // v62: a change of weapon breaks off a change of clip, and the scope comes down
-    g_inspectAt = g_meleeDue = -1.0;
+    g_inspectAt = g_meleeDue = g_flourishAt = -1.0;
     g_zoomWant = 0;
     g_barAt = Now();
 }
@@ -336,6 +338,7 @@ std::vector<Shy> g_birdShy;
 void ResetForLevel() {
     g_vel = g_wish = g_meant = {};
     g_swap = {};
+    g_flourishAt = -1.0;
     g_presentsSeen = -1;
     g_hp.clear();
     g_downed.clear();
@@ -1832,6 +1835,13 @@ void Frame(double dtIn) {
     if (g_raise <= 0.f && g_wantGun != g_gun) {
         sfx::Play(sfx::Id::Draw);
         g_gun = g_wantGun;
+        g_flourishAt = -1.0;
+        if (g_gun == math::Gun::Sack && playing) {   // v80: the cane comes up with a trick: thrown, or spun by its crook
+            static unsigned draws = 0;
+            const int how = core::PluginMain::Instance().GetConfig().blizzard_flourish;
+            g_trick = how == 0 ? (++draws % 3 == 0 ? 2 : 1) : how == 1 ? 2 : 0;
+            if (g_trick) { g_flourishAt = Now() + 0.10; sfx::Play(sfx::Id::Swing, 0.35f, 1.5f); }
+        }
         g_shotAt = -10.0;
         g_nextShot = std::max(g_nextShot, Now() + 0.12);
     }
@@ -2148,7 +2158,7 @@ void Input(uint32_t* out) {
                 g_shotAt = now;
                 ++g_kicks;
                 g_meleeDue = now + 0.27;
-                g_inspectAt = -1.0;
+                g_inspectAt = g_flourishAt = -1.0;
             }
             g_aimPrev = aimNow;
             if (g_gun != math::Gun::Icicle) g_zoomWant = 0;
@@ -2159,7 +2169,7 @@ void Input(uint32_t* out) {
             const bool ask = (focused && Bound(bk::kParry)) || (pad.wButtons & XINPUT_GAMEPAD_B) != 0;
             if (ask && !prev && now - g_parryAt >= double(kParryRest) && g_raise >= 0.5f) {
                 g_parryAt = now;
-                g_inspectAt = -1.0;
+                g_inspectAt = g_flourishAt = -1.0;
                 sfx::Play(sfx::Id::Swing, 0.9f, 1.15f);
             }
             prev = ask;
@@ -2170,7 +2180,7 @@ void Input(uint32_t* out) {
             const bool ask = (focused && Bound(bk::kInspect)) || (pad.wButtons & XINPUT_GAMEPAD_Y) != 0;
             if (ask && !prev && g_inspectAt < 0.0 && g_wantGun == g_gun && g_raise >= 1.f && g_reloadAt < 0.0 && g_zoomWant == 0 && now >= g_nextShot) g_inspectAt = now;
             prev = ask;
-            if (g_inspectAt >= 0.0 && (now - g_inspectAt >= double(vm::InspectTime(g_gun)) || g_zoomWant != 0 || g_wantGun != g_gun)) g_inspectAt = -1.0;
+            if (g_inspectAt >= 0.0 && (now - g_inspectAt >= double(vm::InspectTime(g_gun)) || g_zoomWant != 0 || g_wantGun != g_gun)) g_inspectAt = g_flourishAt = -1.0;
         }
         if (g_meleeDue >= 0.0 && now >= g_meleeDue) {   // the knife arrives
             g_meleeDue = -1.0;
@@ -2207,7 +2217,7 @@ void Input(uint32_t* out) {
                 g_nextShot = now + def.interval;
                 g_shotAt = now;
                 ++g_kicks;
-                g_inspectAt = -1.0;
+                g_inspectAt = g_flourishAt = -1.0;
                 if (g_gun == math::Gun::Sack) { g_stab = false; g_meleeDue = now + 0.14; }   // v64: the slash arrives when it is across
                 else ++g_shotsQueued;
                 if (scoped) g_scopeDownUntil = now + double(math::kScopeBack);   // the bolt is worked: the scope comes down for it
@@ -2548,6 +2558,11 @@ vm::Anim WeaponAnim() {
     a.dry = float(std::min(10.0, Now() - g_dryAt));
     a.struck = g_struck;
     a.stab = g_stab;
+    if (g_flourishAt >= 0.0 && g_gun == math::Gun::Sack) {   // v80
+        const float k = float((Now() - g_flourishAt) / double(vm::FlourishTime(g_trick)));
+        if (k >= 1.f) g_flourishAt = -1.0;
+        else if (k >= 0.f) { a.flourish = k; a.trick = g_trick; }
+    }
     { const float k = float((Now() - g_parryAt) / 0.34); a.parry = k >= 0.f && k < 1.f ? k : -1.f; }   // v68
     a.inspect = g_inspectAt >= 0.0 ? std::clamp(float((Now() - g_inspectAt) / double(vm::InspectTime(g_gun))), 0.f, 0.999f) : -1.f;
     a.reload = g_reloadAt >= 0.0 ? std::clamp(float((Now() - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 0.999f) : -1.f;

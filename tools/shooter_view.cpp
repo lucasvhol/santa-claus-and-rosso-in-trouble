@@ -367,6 +367,9 @@ int main(int argc, char** argv) {
             else if (!strcmp(w, "back")) { a[i].shot = 0.42f * k; a[i].shots = 1; }
             else if (!strcmp(w, "stab")) { a[i].shot = 0.78f * k; a[i].stab = true; }
             else if (!strcmp(w, "inspect")) a[i].inspect = k;
+            else if (!strcmp(w, "toss")) { a[i].flourish = 0.10f + 0.85f * k; a[i].trick = 1; }
+            else if (!strcmp(w, "spin")) { a[i].flourish = 0.05f + 0.90f * k; a[i].trick = 2; }
+            else if (!strcmp(w, "inspect2")) a[i].inspect = 0.5f + 0.45f * k;
             else if (!strcmp(w, "draw")) a[i].raise = k;
             else if (!strcmp(w, "reload")) a[i].reload = k;
             else if (!strcmp(w, "parry")) a[i].parry = k;

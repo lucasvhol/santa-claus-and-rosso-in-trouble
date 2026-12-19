@@ -162,6 +162,31 @@ int TestConfigAndLeaderboard() {
         CHECK(std::fabs(back.config.camera_distance - 1.2f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_height - 0.8f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_smoothing - 0.33f) < 1e-4f);
+        {   // v80: the cane's tricks: it leaves his fist and is back in it exactly, after whole turns; never below his fist
+            namespace vm = scit::shooter::vm;
+            for (int trick = 1; trick <= 2; ++trick) {
+                float top = 0.f;
+                for (int n = 0; n <= 400; ++n) {
+                    vm::Anim a;
+                    a.flourish = float(n) / 400.f * 0.9999f;
+                    a.trick = trick;
+                    const vm::CaneAir c = vm::CaneTrick(a);
+                    CHECK(c.up >= 0.f);
+                    top = std::max(top, c.up);
+                    if (n == 0 || n == 400) CHECK(c.up < 0.002f && c.slide < 0.01f && (std::fabs(c.turn) < 2.f || std::fabs(std::fmod(c.turn, 360.f)) < 2.f || std::fabs(std::fmod(c.turn, 360.f)) > 358.f));
+                }
+                CHECK(trick == 1 ? top > 0.12f : top == 0.f);
+            }
+            vm::Anim none;
+            CHECK(vm::CaneTrick(none).up == 0.f && vm::CaneTrick(none).turn == 0.f);
+            for (float i : { 0.f, 0.05f, 0.52f, 0.9f, 0.99f }) {   // looked over: in his fist at the start, between the two tricks and at the end
+                vm::Anim a;
+                a.inspect = i;
+                const vm::CaneAir c = vm::CaneTrick(a);
+                CHECK(c.up == 0.f && c.slide == 0.f);
+            }
+            CHECK(vm::FlourishTime(1) > 0.5f && vm::FlourishTime(1) <= 0.9f && vm::FlourishTime(2) < vm::FlourishTime(1) && vm::FlourishTime(0) == 0.f);
+        }
         {   // v80: Blizzard's keys: defaults, kept in the file, the old parry choice, clashes, the weapon before
             namespace bk = scit::core::bkeys;
             scit::core::ModConfig k;

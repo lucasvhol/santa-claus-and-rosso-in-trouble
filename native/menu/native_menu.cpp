@@ -591,6 +591,10 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.blizzard_effects; },
                                    { L"Every flash, burst and sparkle, as the mode came.", L"Half the flash and bursts, a fainter red when hit, no white flash.",
                                      L"No muzzle flash, one small burst a hit, hardly any red: only what shows that a shot hit." }));
+        pg.rows.push_back(HelpEach(Choice(L"Knife tricks", { L"Full", L"Short", L"Off" }, [&c] { return c.blizzard_flourish; }, [&c](int i) { c.blizzard_flourish = i; }),
+                                   [&c] { return c.blizzard_flourish; },
+                                   { L"The candy cane is thrown up and caught as it is drawn, or spun by its crook. An attack ends the trick at once.",
+                                     L"A short spin by its crook as it is drawn.", L"It is drawn plainly. Looking it over still shows its tricks." }));
         // v65: in degrees, as shooters count it (from side to side on a 4:3 screen); the game keeps twice the angle from top to bottom.
         static const auto shown = [](float game) { return 2.f * std::atan(std::tan(game * 0.25f * 0.0174533f) * 4.f / 3.f) / 0.0174533f; };
         static const auto kept = [](float deg) { return 4.f * std::atan(std::tan(deg * 0.5f * 0.0174533f) * 0.75f) / 0.0174533f; };
