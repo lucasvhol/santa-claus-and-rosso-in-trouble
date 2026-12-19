@@ -118,7 +118,7 @@ struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; 
 bool g_flat = false;
 std::vector<Zone> g_zones;
 struct Act { uint8_t* elem; float wait; V3 last; bool air, here; float tell = 0.f; int told = 0; };   // v77 tell: s until what it began happens
-struct Tell { V3 at; bool red; };               // v77: over a creature about to act: blue = parry it, red = get away
+struct Tell { V3 at; bool red; float in = 1.f; };   // v78 in: s until it happens (the mark swells just before)               // v77: over a creature about to act: blue = parry it, red = get away
 std::vector<Tell> g_tells;
 std::vector<Act> g_acts;
 struct Later { float in; gameplay::creature_ai::TossEvent e; int volley; };
@@ -1136,7 +1136,7 @@ void StepActs(const std::vector<Target>& targets, float dt) {
         const V3 at = t.ball[0];
         const float hd = std::sqrt((feet.x - at.x) * (feet.x - at.x) + (feet.z - at.z) * (feet.z - at.z)), up = at.y - feet.y;
         const bool due = a->tell > 0.f && (a->tell -= dt) <= 0.f;
-        if (a->tell > 0.f && g_tells.size() < 8) g_tells.push_back({ { at.x, at.y + t.radius[0] + 0.55f, at.z }, true });
+        if (a->tell > 0.f && g_tells.size() < 8) g_tells.push_back({ { at.x, at.y + t.radius[0] + 0.65f, at.z }, true, a->tell });
         switch (t.role) {
         case enemy::Role::Rusher:                       // off its path and near: it slams the ground, a ring runs out, he jumps it
             if (a->wait <= 0.f && a->tell <= 0.f && !due && gameplay::creature_ai::Managed(t.elem) && hd > 3.f && hd < 11.f && std::fabs(up) < 2.f) {
@@ -2559,10 +2559,10 @@ int Items(Item* out, int most) {
             fx({ w.from.x, w.from.y + 1.3f * k, w.from.z }, 12, 0.9f * (1.f - 0.65f * k), w.t);
         }
         if (w.seenTo) {
-            if (!w.landed) fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 2.4f - 1.9f * k, w.t);
+            if (!w.landed) fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 0.4f + 1.5f * k, w.t);   // v78: the frost star grows
             else {
                 const float s = std::clamp(since / 0.45f, 0.f, 1.f);
-                fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 0.5f + 1.4f * s, w.t);
+                fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 1.9f - 1.1f * s, w.t);
                 if (s < 1.f) fx({ w.to.x, w.to.y + 0.9f * s, w.to.z }, 12, 0.5f + 0.9f * std::sin(s * 3.14159f), w.t);
             }
         }
@@ -2571,12 +2571,14 @@ int Items(Item* out, int most) {
     if (ZoomNow() > 0)
         for (const V3& g : g_glints) fx(g, 17, std::clamp(0.07f + 0.004f * math::Len(math::Sub(g, g_camEye)), 0.07f, 0.3f), g_time);
     // v77: over those about to act. Blue: what they do can be met with the parry. Red: get out of its way.
-    for (const Tell& m : g_tells) fx(m.at, 14, 0.36f, g_time);
-    if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, m.red ? 0.36f : 0.34f, g_time);
+    // v78: a third larger, and each swells once in the last quarter second before it happens.
+    const auto swell = [](float in) { const float k = std::clamp(1.f - in / 0.25f, 0.f, 1.f); return 1.f + 0.45f * std::sin(k * 3.14159f); };
+    for (const Tell& m : g_tells) fx(m.at, 14, 0.42f * swell(m.in), g_time);
+    if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, (m.red ? 0.42f : 0.46f) * swell(g_demoTellsLeft - 1.f), g_time);
     for (int i = 0; i < g_threatCount; ++i) {
         bool red = false;
         for (const Tell& m : g_tells) red = red || (std::fabs(m.at.x - g_threats[i].at.x) < 0.5f && std::fabs(m.at.z - g_threats[i].at.z) < 0.5f);
-        if (!red) fx({ g_threats[i].at.x, g_threats[i].at.y + g_threats[i].top, g_threats[i].at.z }, 13, 0.34f, g_time);
+        if (!red) fx({ g_threats[i].at.x, g_threats[i].at.y + g_threats[i].top + 0.1f, g_threats[i].at.z }, 13, 0.46f, g_time);
     }
     for (const Thrown& p : g_thrown)
         if (p.seen) fx(p.pos, p.back ? 10 : p.kind == 1 ? 2 : p.kind == 2 ? 3 : p.kind == 6 ? 4 : 1, p.radius, p.age);
@@ -2592,14 +2594,14 @@ int Items(Item* out, int most) {
         case 0: case 4: {
             if (z.hit) break;
             const float k = std::clamp(z.age / z.warn, 0.f, 1.f);
-            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age);                       // v77: how far it will reach
-            fx({ z.at.x, z.at.y + 0.03f, z.at.z }, 15, z.radius * (0.15f + 0.85f * k), z.age);   // and its shadow, growing as it falls
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius * (1.25f - 0.25f * k), z.age);   // v78: the rope tightens to how far it will reach
+            fx({ z.at.x, z.at.y + 0.06f, z.at.z }, 15, z.radius * (0.15f + 0.8f * k), z.age);   // and its shadow, growing as it falls
             fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 0.9f, z.at.z }, 5, z.kind == 0 ? 1.f : 0.7f, z.age);
             if (z.kind == 0) around(z.radius * 0.5f, 3, 1.f, 5, 0.7f, 16.f * (1.f - k) * (1.f - k) + 0.7f);
             break;
         }
         case 1:
-            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age);                       // v77: the patch has a rim
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 18, z.radius, z.age);                       // v78: coals round a scorched middle
             around(z.radius * 0.75f, 5, z.age * 0.3f, 7, z.age > z.life - 0.8f ? 0.55f * (z.life - z.age) / 0.8f : 0.55f, 0.f);
             around(z.radius * 0.3f, 3, -z.age * 0.4f, 7, z.age > z.life - 0.8f ? 0.75f * (z.life - z.age) / 0.8f : 0.75f, 0.f);
             break;

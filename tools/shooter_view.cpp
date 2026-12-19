@@ -47,8 +47,10 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
         for (int x = 0; x < W; ++x) {
             uint8_t* o = &im.rgb[(size_t(oy + y) * im.w + ox + x) * 3];
             const float t = float(y) / float(H);
-            if (t < 0.52f) { o[0] = uint8_t(96 + 90 * t); o[1] = uint8_t(140 + 90 * t); o[2] = uint8_t(200 + 60 * t); }
-            else { o[0] = uint8_t(236 - 40 * (t - 0.52f)); o[1] = uint8_t(240 - 36 * (t - 0.52f)); o[2] = uint8_t(248 - 20 * (t - 0.52f)); }
+            static const bool allGround = std::getenv("SCIT_FX") && std::atoi(std::getenv("SCIT_FX")) == 3;   // v78: looking down
+            if (t < (allGround ? 0.06f : 0.52f)) { o[0] = uint8_t(96 + 90 * t); o[1] = uint8_t(140 + 90 * t); o[2] = uint8_t(200 + 60 * t); }
+            else if (std::getenv("SCIT_FLOOR")) { const float g = std::max(0.f, t - 0.52f); o[0] = uint8_t(58 - 20 * g); o[1] = uint8_t(52 - 18 * g); o[2] = uint8_t(50 - 16 * g); }   // v78: a dark floor (planks, rock)
+            else { const float g = std::max(0.f, t - 0.52f); o[0] = uint8_t(236 - 40 * g); o[1] = uint8_t(240 - 36 * g); o[2] = uint8_t(248 - 20 * g); }
             if ((std::abs(x - W / 2) < 8 && y == H / 2) || (std::abs(y - H / 2) < 8 && x == W / 2)) { o[0] = o[1] = o[2] = 255; }
             if (x == 0 || y == 0) { o[0] = o[1] = o[2] = 40; }
         }
@@ -58,17 +60,44 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     vm::Build(gun, a, lk, d);
     if (std::getenv("SCIT_FX")) {   // v72: the things of a fight instead, in two rows (shooter.hpp Item::fx 1 .. 10)
         d.v.clear(); d.ix.clear(); d.batches.clear();
-        static constexpr float kS[16] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.20f, 0.26f, 0.13f, 0.20f, 0.16f, 0.17f, 0.17f, 0.20f, 0.20f };
+        static constexpr float kS[18] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.20f, 0.26f, 0.13f, 0.20f, 0.16f, 0.17f, 0.17f, 0.20f, 0.20f, 0.14f, 0.20f };
         const bool more = std::atoi(std::getenv("SCIT_FX")) == 2;   // v77: 2 = the new ones (8, 11 .. 16), tilted so that what lies is seen
-        static constexpr int kNew[7] = { 8, 11, 12, 13, 14, 15, 16 };
-        for (int i = 0; i < (more ? 7 : 10); ++i) {
+        static constexpr int kNew[8] = { 16, 15, 18, 8, 11, 13, 14, 17 };   // v78: the ground first, then what stands
+        for (int i = 0; i < (more ? 8 : 10); ++i) {
             const int kind = more ? kNew[i] : i + 1;
             const float x = more ? -0.9f + 0.6f * float(i % 4) : -0.92f + 0.46f * float(i % 5), y = more ? (i < 4 ? 0.28f : -0.32f) : i < 5 ? 0.24f : -0.26f;
             const float s = kS[kind - 1] * (more ? 1.25f : 1.f);
             const vm::M34 tilt = more ? vm::RotX(-24.f) : vm::M34{};
             vm::BuildFx(kind, vm::Mul(vm::Move(x, y, 2.4f), vm::Mul(tilt, vm::Scale(s, s, s))), a.time + 0.37f * float(i), d, 35.f);
         }
-        vm::Finish(d);
+        if (std::atoi(std::getenv("SCIT_FX")) == 3) {   // v78: the marks of a fight as they lie and stand in a level, at their real sizes, seen from his eye
+            d.v.clear(); d.ix.clear(); d.batches.clear();
+            const vm::M34 cam = vm::Mul(vm::RotX(30.f), vm::Move(0.f, -3.4f, -1.5f));   // from above his head, the view 30 degrees down: what lies is seen
+            const auto put = [&](int kind, float x, float y, float z, float size, float t, float turn = 0.f) {
+                vm::BuildFx(kind, vm::Mul(cam, vm::Mul(vm::Move(x, y, z), vm::Scale(size, size, size))), t, d, turn);
+            };
+            const float t = a.time + 0.4f;
+            // 1: where an icicle will fall: the rope, the shadow growing in it, the icicle on its way
+            put(16, -4.2f, 0.04f, 7.5f, 1.6f * 1.1f, t); put(15, -4.2f, 0.06f, 7.5f, 1.6f * 0.6f, t);
+            // 2: a burning patch
+            put(18, -0.9f, 0.04f, 7.0f, 1.7f, t);
+            for (int k = 0; k < 5; ++k) put(7, -0.9f + std::cos(1.26f * float(k)) * 1.2f, 0.f, 7.0f + std::sin(1.26f * float(k)) * 1.2f, 0.55f, t + float(k));
+            for (int k = 0; k < 3; ++k) put(7, -0.9f + std::cos(2.1f * float(k) + 0.5f) * 0.5f, 0.f, 7.0f + std::sin(2.1f * float(k) + 0.5f) * 0.5f, 0.75f, t + 2.f * float(k));
+            // 3: where a creature will come out of a warp, with the column of snow
+            put(11, 2.6f, 0.05f, 7.0f, 1.6f, t); put(12, 2.6f, 0.5f, 7.0f, 0.8f, t);
+            // 4: a small trap ring, as round what lies on the ground
+            put(16, 5.6f, 0.04f, 7.5f, 0.75f, t); put(6, 5.6f, 0.f, 7.5f, 0.75f, 0.f);
+            // 5: the wave of a slam, a part of its ring, coming at him
+            for (int k = 0; k < 9; ++k) {
+                const float ang = (-40.f + 10.f * float(k)) * math::kDeg, r = 5.f;
+                put(8, 0.5f + std::sin(ang) * r, 0.05f, 9.5f - std::cos(ang) * r, 0.5f, t, -(270.f - (-40.f + 10.f * float(k))) );
+            }
+            // 6: over creatures (grey balls stand in for them): parry it, get away, and the weak spot through the scope
+            static constexpr float kX[3] = { -3.2f, 0.2f, 3.4f };
+            for (int k = 0; k < 3; ++k) put(4, kX[k], 0.7f, 10.8f, 0.7f, 0.f);
+            put(13, kX[0], 2.1f, 10.8f, 0.46f, t); put(14, kX[1], 2.1f, 10.8f, 0.42f, t); put(17, kX[2], 1.1f, 10.1f, 0.16f, t);
+            vm::Finish(d);
+        }
     }
     if (g_orbit) {   // for looking at a weapon from elsewhere: turned about its own middle and set in front of the eye
         float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };

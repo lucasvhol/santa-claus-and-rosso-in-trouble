@@ -39,7 +39,12 @@
 - **Openings**: a hedgehog that has just uncurled takes half as much again for a moment; a brute that has charged past takes double
   in the back for two seconds.
 - **Weak spots glint through the scope**: heads, an uncurled hedgehog, the back of a brute that ran past. Only behind the scope.
+- **Marks of a fight in the game's own look** (the thin red and blue lines are gone): a place to get out of is a candy cane rope
+  laid in a ring on trodden snow, tightening as the hit comes; the shadow of what falls is grey snow; a burning patch is coals round a
+  scorched middle; a slam's wave carries holly on its crest; a warp's way out is a frost star that grows on the ground. Over a creature
+  about to act: a blue snowflake (parry it) or a red bauble with a gold cap (get away), a third larger, swelling once just before.
 - The log names shots, shots that met a creature and creatures down for every weapon when the mode is left.
+- Developer: `SCIT_FX=3 scit_shooter_view <out.bmp> 1 big 0` draws these marks as they lie in a level (`SCIT_FLOOR=1`: on a dark floor).
 - Developer: `SCIT_TABLE=1 scit_native_tests --rest` prints shots and seconds for every weapon against every creature at 5, 15, 30
   and 60 m.
 
