@@ -2485,6 +2485,20 @@ void OverlayRenderer::DrawHazards(float W, float H) {
                     ring(z.at, z.radius + 0.25f, 0.10f, Argb(150, 150, 205, 255));
                     ring(z.at, z.radius, 0.20f, Argb(225, 240, 248, 255));
                     break;
+                case 6: {                                          // v74: a snowball rolling along the ground: its shadow, the ball, a band that turns
+                    ring(z.at, z.radius * 0.9f, 0.05f, Argb(110, 60, 80, 120));
+                    if (!size({ z.at.x, z.at.y + z.radius, z.at.z }, z.radius, x, y, px)) break;
+                    Circle(x, y, px * 1.08f, Argb(235, 150, 190, 235));
+                    Circle(x, y, px, Argb(245, 244, 250, 255));
+                    const float a = z.k * 7.f;
+                    Circle(x + std::cos(a) * px * 0.45f, y + std::sin(a) * px * 0.45f, px * 0.22f, Argb(150, 170, 205, 240));
+                    Circle(x - std::cos(a) * px * 0.5f, y - std::sin(a) * px * 0.5f, px * 0.16f, Argb(130, 170, 205, 240));
+                    break;
+                }
+                case 7:                                            // v74: the ground is about to burn: an orange ring, a second one closing in
+                    ring(z.at, z.radius, 0.10f, Argb(215, 255, 130, 30));
+                    ring(z.at, z.radius * (1.f - 0.85f * z.k), 0.06f, Argb(180, 255, 215, 110));
+                    break;
                 default:                                           // spines: a small dark red ring and its points
                     ring(z.at, z.radius, 0.05f, Argb(170, 200, 50, 30));
                     for (int k = 0; k < 5; ++k) {

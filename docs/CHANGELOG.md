@@ -24,6 +24,32 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v74: Play screen, your own styles, settings in five groups; the rest of the creatures' attacks
+
+- **Play.** New Game opens one screen: *Style*, *Levels* and *Difficulty*, then *Start* (the focus is on it, so the
+  same again is two presses). It replaces "Choose your levels". Long Night starts from there too.
+- **Style** is a row to step through, there and on the first page of Mod Options: the seven built-in styles, then your
+  own saved ones, then a mix that is saved nowhere. "Original + new look" is now "Original + look" (it has to fit).
+- **My styles**: five places that keep how the game plays (mode, moves, creatures, helpers; not sound, screen or
+  controls). An empty place saves; a filled one can be played, saved over or deleted. Kept as `scit-style-1.toml` to
+  `-5` next to the settings, so an update leaves them.
+- **All settings in five groups**: Santa (look, moves, extra moves, camera, controls), Creatures, Rules (game mode,
+  helpers), Screen & sound, Co-op. Q / E or LB / RB turn the pages of a group as before.
+- **A star** marks what is not as in the built-in style the settings come from: on the group, the page and the row.
+- Gone: the list of play styles, its summary page and the five questions of "Make it my own".
+- The button box of a page stands below three settings now (four buttons at most). Play Blizzard's Start no longer
+  overlaps its third row.
+- **Own attacks** are part of the Adventure and Nightmare styles and of Difficulty Hard and Brutal. A settings file
+  from before, with the Adventurer preset, gets them once.
+- **Three more attacks** in the platform game: a yeti rolls a snowball along the ground (jump it, or break it with a
+  dash or a swing), a walking snowman throws three snowballs in a row (the swing sends back those in reach), the big
+  troll and the bears set the ground alight under Santa (an orange ring first, then it burns for four seconds).
+- **Stopping one pays**: breaking the snowball or swinging through the troll's ring gives a second without harm and
+  the air dash back.
+- **Fair**: nothing starts while Santa rides a moving platform or stands on something narrow, and no more large
+  attacks run at once than creatures may attack at once (Creatures > Attackers at once).
+- Not done: the marks are still drawn flat, not as models in the world.
+
 ### v73: the creatures' own attacks in the platform game (a first step)
 
 - **Creatures > Own attacks** (off by default, needs creatures that fight; never in co-op): what began in Blizzard,

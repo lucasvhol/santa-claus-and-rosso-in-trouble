@@ -2253,10 +2253,11 @@ WORD HiddenPadButtons() {
 }
 
 // v73: what a creature's attack on the ground does to him (hazards.cpp): as its touch would, without the creature.
+double g_hazardSafeUntil = -1.0;   // v74: after he stopped one
 bool HazardHit(float fromX, float fromY, float fromZ) {
     const game::Vec3 from{ fromX, fromY, fromZ };
     game::Vec3 feet{};
-    if (!Playing() || !game::GetPos(feet)) return false;
+    if (!Playing() || !game::GetPos(feet) || Now() < g_hazardSafeUntil) return false;
     const core::CreatureSet rules = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active());
     const adv::Knock how = adv::KnockOf(rules.knock, false);
     if (!adventure::On()) {
@@ -2270,6 +2271,21 @@ bool HazardHit(float fromX, float fromY, float fromZ) {
     adventure::Absorb(nullptr, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock, 1);
     if (knock) StartKnock(feet, from, how);
     return knock;
+}
+
+SwingView Swing() {
+    if (g_atk < 1 || g_atk > 4) return {};
+    const double t = SwingTime();
+    return { t >= adv::HitFrom(g_atk) && t <= adv::HitTo(g_atk), adv::Reach(g_atk, AdvSack()) };
+}
+void HazardReward(float x, float y, float z) {
+    g_hazardSafeUntil = Now() + 1.0;
+    g_airDashUsed = false;
+    const game::Vec3 at{ x, y, z };
+    for (int i = 0; i < 4; ++i) game::SpawnPresentSparkle({ x + std::cos(1.57f * float(i)) * 0.5f, y + 0.5f, z + std::sin(1.57f * float(i)) * 0.5f }, i % 3);
+    audio::music::ArmPitch(1.6f);
+    game::PlaySound("Jumper_Action", &at, 0.9f);
+    audio::music::DisarmPitch();
 }
 
 } // namespace scit::gameplay::moves

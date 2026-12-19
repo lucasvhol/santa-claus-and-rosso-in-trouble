@@ -4,6 +4,10 @@
 // calls icicles down where he stands and a raven lets one fall (leave the mark); a hedgehog leaves spines where it
 // rolls; a little yeti's landing sends a small ring out. A hit is a creature's hit: a heart in Adventure, a throw back
 // otherwise. Off unless "Own attacks" is on and creatures fight; never in Blizzard or in co-op.
+// v74: a yeti also rolls a snowball along the ground (jump it, or break it with a dash or a swing), a walking snowman
+// throws three in a row, the big troll and the bears set the ground alight. Stopping one with the swing or the dash gives
+// a second without harm and the air dash back. Nothing starts while he rides a moving platform or stands on something
+// narrow, and no more large ones run at once than creatures may attack at once.
 #include "shooter/shooter.hpp"
 
 namespace scit::gameplay::hazards {

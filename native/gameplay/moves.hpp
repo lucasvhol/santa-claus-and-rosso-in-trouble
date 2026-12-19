@@ -41,6 +41,9 @@ AnimRequest GetAnimRequest();
 struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; };   // sprint: x the run speed
 Motion GetMotion();
 bool HazardHit(float fromX, float fromY, float fromZ);      // v73: hit by a creature's attack on the ground: a heart, or a throw back. False: nothing happened
+struct SwingView { bool open = false; float reach = 0.f; };
+SwingView Swing();                           // v74: the sack swing's hit window is open now, and how far it reaches
+void HazardReward(float x, float y, float z);   // v74: he stopped a creature's attack there: a second without harm, the air dash back
 void BallFrom(uint8_t* ball, uint8_t* thrower);   // v26: who threw this snowball
 int Noise();                                // v24: 0 stands, 1 walks slowly, 2 runs, 3 dashes, sprints, lands or swings
 bool LedgeWall(float& x, float& z);          // v19.1 Adventure: on a ledge, the direction of its wall
