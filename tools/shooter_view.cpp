@@ -58,9 +58,16 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     vm::Build(gun, a, lk, d);
     if (std::getenv("SCIT_FX")) {   // v72: the things of a fight instead, in two rows (shooter.hpp Item::fx 1 .. 10)
         d.v.clear(); d.ix.clear(); d.batches.clear();
-        static constexpr float kS[10] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.16f, 0.26f, 0.13f };
-        for (int i = 0; i < 10; ++i)
-            vm::BuildFx(i + 1, vm::Mul(vm::Move(-0.92f + 0.46f * float(i % 5), i < 5 ? 0.24f : -0.26f, 2.4f), vm::Scale(kS[i], kS[i], kS[i])), a.time + 0.37f * float(i), d);
+        static constexpr float kS[16] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.20f, 0.26f, 0.13f, 0.20f, 0.16f, 0.17f, 0.17f, 0.20f, 0.20f };
+        const bool more = std::atoi(std::getenv("SCIT_FX")) == 2;   // v77: 2 = the new ones (8, 11 .. 16), tilted so that what lies is seen
+        static constexpr int kNew[7] = { 8, 11, 12, 13, 14, 15, 16 };
+        for (int i = 0; i < (more ? 7 : 10); ++i) {
+            const int kind = more ? kNew[i] : i + 1;
+            const float x = more ? -0.9f + 0.6f * float(i % 4) : -0.92f + 0.46f * float(i % 5), y = more ? (i < 4 ? 0.28f : -0.32f) : i < 5 ? 0.24f : -0.26f;
+            const float s = kS[kind - 1] * (more ? 1.25f : 1.f);
+            const vm::M34 tilt = more ? vm::RotX(-24.f) : vm::M34{};
+            vm::BuildFx(kind, vm::Mul(vm::Move(x, y, 2.4f), vm::Mul(tilt, vm::Scale(s, s, s))), a.time + 0.37f * float(i), d, 35.f);
+        }
         vm::Finish(d);
     }
     if (g_orbit) {   // for looking at a weapon from elsewhere: turned about its own middle and set in front of the eye

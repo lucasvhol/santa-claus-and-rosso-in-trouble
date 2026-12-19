@@ -1653,10 +1653,10 @@ void BuildLoose(math::Gun g, const M34& at, Drawn& out) {
     }
 }
 namespace {
-Model g_fx[11];
-bool g_fxBuilt[11] = {};
+Model g_fx[kFxKinds + 1];
+bool g_fxBuilt[kFxKinds + 1] = {};
 const Model& FxModel(int kind) {
-    const int i = std::clamp(kind, 1, 10);
+    const int i = std::clamp(kind, 1, kFxKinds);
     if (!g_fxBuilt[i]) {
         g_fxBuilt[i] = true;
         Model mo;
@@ -1686,8 +1686,43 @@ const Model& FxModel(int kind) {
         case 7:   // three tongues: solid, so they show on snow too (a light alone is lost on white)
             lac.Bar(0.f, 0.f, 0.f, 1.5f, 0.30f, 0.01f, 0xFFE8501A, 10); lac.Bar(0.26f, 0.10f, 0.f, 0.95f, 0.20f, 0.01f, 0xFFF39A22, 8); lac.Bar(-0.22f, -0.14f, 0.f, 0.75f, 0.18f, 0.01f, 0xFFF8C840, 8);
             lac.Bar(0.02f, -0.22f, 0.f, 0.6f, 0.16f, 0.01f, 0xFFFFE27A, 8); glow.Ball(0.f, 0.f, 0.15f, 0.7f, 0.7f, 0.3f, 0xFF3A1404, 10, 6); break;
-        case 8: snow.Ball(0.f, 0.f, 0.f, 1.f, 0.7f, 1.f, 0xFFF4F8FF, 10, 8); snow.Ball(0.5f, 0.35f, 0.2f, 0.5f, 0.45f, 0.5f, 0xFFE3ECF6, 8, 6); break;
+        // v77: a piece of the wave that runs out from a slam: a low ridge of snow along z with a red crest (red: get away,
+        // here: jump it). Pieces stand side by side round the ring.
+        case 8:
+            snow.Ball(0.f, 0.f, 0.f, 0.42f, 0.55f, 1.05f, 0xFFF4F8FF, 10, 8);
+            snow.Ball(0.10f, 0.20f, 0.45f, 0.30f, 0.34f, 0.5f, 0xFFDCE8F4, 8, 6);
+            lac.Bar(0.f, 0.52f, -0.95f, 0.95f, 0.07f, 0.07f, 0xFFE2401C, 6);
+            glow.Bar(0.f, 0.52f, -0.95f, 0.95f, 0.16f, 0.16f, 0xFF4A1206, 6);
+            break;
         case 9: lac.Bar(0.f, 0.f, 0.f, 0.9f, 0.30f, 0.01f, 0xFFD42A18, 8); glow.Bar(0.f, 0.f, 0.f, 1.2f, 0.5f, 0.02f, 0xFF8A1C0C, 8); break;
+        // v77: a warp. 11: the ring on the ground where it will come out (it closes); 12: the column of snow that turns
+        // where it leaves and rises where it arrives. Pale blue with a light of its own: nothing else in a fight is.
+        case 11:
+            ice.Ring(0.f, 0.f, 0.f, 1.f, 0.035f, 0xFF9FE0F8, 28, 6);
+            for (int n = 0; n < 6; ++n) { const float a = float(n) * 1.0472f; ice.Ball(std::cos(a), std::sin(a), 0.f, 0.09f, 0.09f, 0.09f, 0xFFD8F4FF, 6, 4); }
+            glow.Ring(0.f, 0.f, 0.f, 1.f, 0.10f, 0xFF123E52, 28, 6);
+            break;
+        case 12:
+            for (int n = 0; n < 16; ++n) {
+                const float a = float(n) * 0.95f, z = 0.05f + 0.15f * float(n), r = 0.46f - 0.022f * float(n), s = 0.13f - 0.004f * float(n);
+                (n % 3 == 2 ? ice : snow).Ball(std::cos(a) * r, std::sin(a) * r, z, s, s, s, n % 3 == 2 ? 0xFFA9D8F2 : 0xFFF4F8FF, 8, 6);
+                if (n % 2 == 0) snow.Ball(-std::cos(a) * r * 0.9f, -std::sin(a) * r * 0.9f, z + 0.07f, s * 0.7f, s * 0.7f, s * 0.7f, 0xFFE6F0FA, 6, 4);
+            }
+            glow.Bar(0.f, 0.f, 0.f, 2.5f, 0.30f, 0.05f, 0xFF0A2632, 10);
+            break;
+        // v77: what stands over a creature about to act. 13 blue, a diamond: it can be answered with the parry.
+        // 14 red, a point down: get away from it (the shape tells them apart too).
+        case 13:
+            ice.Bar(0.f, 0.f, -0.5f, 0.f, 0.012f, 0.30f, 0xFF4CA8FF, 4); ice.Bar(0.f, 0.f, 0.f, 0.5f, 0.30f, 0.012f, 0xFF7CC4FF, 4);
+            glow.Ball(0.f, 0.f, 0.f, 0.55f, 0.55f, 0.55f, 0xFF0A2C5A, 8, 6);
+            break;
+        case 14:
+            lac.Bar(0.f, 0.f, -0.6f, 0.3f, 0.012f, 0.40f, 0xFFE8361C, 3); lac.Bar(0.f, 0.f, 0.3f, 0.42f, 0.40f, 0.20f, 0xFFF06A2A, 3);
+            glow.Ball(0.f, 0.f, 0.f, 0.6f, 0.6f, 0.6f, 0xFF5A1006, 8, 6);
+            break;
+        // v77: 15 the shadow of what falls (it grows as it comes down); 16 the red rim of a place to get out of.
+        case 15: lac.Bar(0.f, 0.f, 0.f, 0.02f, 1.f, 1.f, 0xFF27303E, 24); lac.Ring(0.f, 0.f, 0.02f, 1.f, 0.03f, 0xFFD42A18, 24, 4); break;
+        case 16: lac.Ring(0.f, 0.f, 0.f, 1.f, 0.045f, 0xFFD42A18, 32, 5); glow.Ring(0.f, 0.f, 0.f, 1.f, 0.10f, 0xFF5A140A, 32, 5); break;
         default: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFE8C860, 12, 8); glow.Ball(0.f, 0.f, 0.f, 1.6f, 1.6f, 1.6f, 0xFF5A4410, 10, 8); break;
         }
         Shade(mo);
@@ -1696,14 +1731,19 @@ const Model& FxModel(int kind) {
     return g_fx[i];
 }
 }
-void BuildFx(int kind, const M34& at, float t, Drawn& out) {
+void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn) {
     M34 m = at;
     switch (kind) {
     case 4: m = Mul(at, RotX(t * 230.f)); break;                                             // it rolls
     case 5: m = Mul(at, RotX(90.f)); break;                                                  // its point down
     case 6: case 9: m = Mul(at, RotX(90.f)); break;                                          // standing in the snow
     case 7: m = Mul(at, Mul(RotX(90.f), Scale(1.f + 0.12f * std::sin(t * 23.f), 1.f + 0.12f * std::cos(t * 19.f), 0.82f + 0.22f * std::sin(t * 17.f)))); break;   // it flickers
-    case 1: case 8: m = Mul(at, RotY(t * 90.f)); break;
+    case 1: m = Mul(at, RotY(t * 90.f)); break;
+    case 8: m = Mul(at, RotY(turn)); break;                                                  // v77: along the ring
+    case 11: m = Mul(at, Mul(RotY(t * 140.f), RotX(90.f))); break;                           // lying, turning
+    case 12: m = Mul(at, Mul(RotY(t * 420.f), RotX(90.f))); break;                           // standing, whirling
+    case 13: case 14: m = Mul(at, Mul(RotY(t * 200.f), RotX(90.f))); break;
+    case 15: case 16: m = Mul(at, RotX(90.f)); break;
     default: break;
     }
     for (const Part& p : FxModel(kind).parts) AddPart(p, m, out);

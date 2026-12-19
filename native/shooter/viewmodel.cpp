@@ -255,7 +255,7 @@ void Draw(IDirect3DDevice9* dev) {
         const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
         const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
         if (it.fx) {   // v72: a thing of a fight: where it is, as large as it is, no bobbing and no light of its own
-            vm::BuildFx(it.fx, vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Scale(size, size, size))), it.age, g_world);
+            vm::BuildFx(it.fx, vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Scale(size, size, size))), it.age, g_world, it.turn);
             continue;
         }
         const float pulse = 0.75f + 0.25f * std::sin(it.age * 3.f);

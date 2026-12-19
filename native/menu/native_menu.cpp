@@ -2277,7 +2277,59 @@ bool RunPadTest() {
     return true;
 }
 
+// v77 developer check: SCIT_CHECK="<chapter id> <level>" starts that level of one of the mod's chapters in Blizzard by
+// itself from the main menu and photographs the start, a warp and the attacks on the ground (scit-shots\check-*.png).
+void RunCheck() {
+    static int state = 0, id = 0, level = 1, step = 0;
+    static double since = 0, asked = 0;
+    if (state == 0) {
+        char b[40]{};
+        state = GetEnvironmentVariableA("SCIT_CHECK", b, sizeof b) && sscanf_s(b, "%d %d", &id, &level) == 2 ? 1 : -1;
+    }
+    if (state < 0) return;
+    namespace rc = gameplay::random_chapter;
+    const double now = Now();
+    if (state == 1) {
+        if (g_open || !game::WindowVisible(game::kDeskMainMenu) || game::InLevel()) { since = 0; return; }
+        if (since == 0) since = now;
+        if (now - since < 3.0 || now - asked < 2.0) return;
+        asked = now;
+        if (!rc::StartHard(id) || !Open(false)) return;
+        // Through the Play Blizzard page's own Start, pressed with the self-test's pad: a level only comes when it is
+        // asked for inside the game's handling of a press.
+        g_playSet = id > 30 ? 4 : id > 20 ? 3 : id > 10 ? 1 : 2;
+        g_playChapter = id % 10 - 1;
+        g_playLevel = level - 1;
+        SetCursorPos(4, 4);   // the pointer off the rows: where it rests it holds the focus
+        ShowPageButton(kPlayGroup, L"Start");
+        Log("check: %s ready, level %s: pressing Start", rc::IdText(id).c_str(), std::to_string(level).c_str());
+        state = 10;
+        since = now;
+        return;
+    }
+    if (state >= 10) {   // Down, Down, Down (to the Start button), A: each held 0.12 s, 0.3 s apart
+        static const WORD kKeys[4] = { XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_A };
+        const int press = (state - 10) / 2;
+        if (press >= 4) { if (now - since > 0.5) { g_testPad = -1; state = 2; since = 0; } return; }
+        if ((state - 10) % 2 == 0) { if (now - since > 0.3) { g_testPad = kKeys[press]; ++state; since = now; } else g_testPad = 0; }
+        else if (now - since > 0.12) { g_testPad = 0; ++state; since = now; }
+        return;
+    }
+    if (!shooter::Active() || tour::Pending()) return;
+    if (since == 0) since = now;
+    struct Step { double at; int demo; const wchar_t* shot; };
+    static const Step kSteps[] = { { 3.0, 0, L"check-1-start" }, { 5.0, 1, nullptr }, { 5.7, -1, L"check-2-warp-ring" }, { 6.25, -1, L"check-3-warp-leaving" },
+                                   { 6.5, -1, L"check-4-warp-column" }, { 8.0, 2, nullptr }, { 8.5, -1, L"check-5-attacks" }, { 9.6, -1, L"check-6-attacks" },
+                                   { 10.6, -1, L"check-7-attacks" } };
+    if (step >= int(std::size(kSteps))) { if (state == 2) { state = 3; Log("check: done"); } return; }
+    if (now - since < kSteps[step].at) return;
+    if (kSteps[step].demo >= 0) shooter::Demo(kSteps[step].demo);
+    if (kSteps[step].shot) tour::Request(kSteps[step].shot);
+    ++step;
+}
+
 void RunTour() {
+    RunCheck();
     if (RunPadTest()) return;
     static bool wasF9 = false;
     const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;

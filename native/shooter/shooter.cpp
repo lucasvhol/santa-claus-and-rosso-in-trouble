@@ -113,7 +113,9 @@ struct Post { uint8_t* elem; float wait; bool here; };
 struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; bool seen = true; };
 bool g_flat = false;
 std::vector<Zone> g_zones;
-struct Act { uint8_t* elem; float wait; V3 last; bool air, here; };
+struct Act { uint8_t* elem; float wait; V3 last; bool air, here; float tell = 0.f; int told = 0; };   // v77 tell: s until what it began happens
+struct Tell { V3 at; bool red; };               // v77: over a creature about to act: blue = parry it, red = get away
+std::vector<Tell> g_tells;
 std::vector<Act> g_acts;
 struct Later { float in; gameplay::creature_ai::TossEvent e; int volley; };
 std::vector<Later> g_later;
@@ -158,7 +160,7 @@ struct ShotHit { uint8_t* elem; enemy::Role role; int damage; };
 std::vector<ShotHit> g_shotHits;
 float g_knock = 0.7f;                            // m the one that goes down now is thrown back
 // Those about to strike, for the marks around the crosshair (gathered a few times a second).
-struct Threat { V3 at; bool striking; };
+struct Threat { V3 at; bool striking; float top = 1.f; };
 Threat g_threats[4];
 int g_threatCount = 0;
 float g_threatWait = 0.f;
@@ -539,7 +541,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
 
 // v67: a creature that could not get to him warps. It is seen and heard before it happens: snow whirls up where it
 // stands and where it will come out, over the whole of the warning, and a rising sound; then a burst at both ends.
-struct WarpSeen { V3 from, to; float t, len, next; bool landed; };
+struct WarpSeen { V3 from, to; float t, len, next; bool landed; bool seenFrom = true, seenTo = true; };
 std::vector<WarpSeen> g_warpsSeen;
 void WarpShow(float dt) {
     gameplay::creature_ai::WarpEvent e{};
@@ -556,19 +558,24 @@ void WarpShow(float dt) {
         WarpSeen& w = g_warpsSeen[i];
         w.t += dt;
         w.next -= dt;
-        if (w.next <= 0.f && !w.landed) {     // the whirl, at both ends
+        if (w.next <= 0.f) {                  // v77: its signs are models now (Items); here only whether each end is in sight
             w.next = 0.16f;
-            const float a = w.t * 9.f, r = 0.7f * (1.f - 0.6f * std::min(1.f, w.t / w.len));
-            Burst({ w.to.x + std::cos(a) * r, w.to.y + 0.3f + 1.2f * w.t / w.len, w.to.z + std::sin(a) * r }, 1);
-            Burst({ w.from.x - std::cos(a) * r, w.from.y + 0.3f, w.from.z - std::sin(a) * r }, 1);
+            const V3 eye = Eye();
+            const auto seen = [&](V3 p) {
+                const V3 d = math::Sub({ p.x, p.y + 0.8f, p.z }, eye);
+                const float l = math::Len(d);
+                game::ray::Hit hit;
+                return l < 1.5f || !g_ctl || !game::ray::Usable() || game::ray::Cast(g_ctl, eye.x, eye.y, eye.z, d.x / l, d.y / l, d.z / l, l - 0.6f, hit) != 1;
+            };
+            w.seenFrom = seen(w.from);
+            w.seenTo = seen(w.to);
         }
         if (!w.landed && w.t >= w.len * 0.82f) {
             w.landed = true;
-            Burst({ w.to.x, w.to.y + 0.6f, w.to.z }, 5);
-            Burst({ w.from.x, w.from.y + 0.4f, w.from.z }, 3);
+            Burst({ w.to.x, w.to.y + 0.6f, w.to.z }, 2);
             sfx::Play(sfx::Id::WarpIn, loud(w.to));
         }
-        if (w.t >= w.len + 0.2f) { g_warpsSeen[i] = g_warpsSeen.back(); g_warpsSeen.pop_back(); } else ++i;
+        if (w.t >= w.len + 0.35f) { g_warpsSeen[i] = g_warpsSeen.back(); g_warpsSeen.pop_back(); } else ++i;
     }
 }
 
@@ -1073,9 +1080,11 @@ void StepZones(float dt) {
 // v71: what each kind does by itself, at its own pace: the troll's slam, the hedgehog's trail, the raven's icicle, the
 // little yeti's landing.
 void StepActs(const std::vector<Target>& targets, float dt) {
+    g_tells.clear();
     if (dt <= 0.f || !Alive()) return;
     const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3);
     static constexpr float kWait[4] = { 11.f, 8.5f, 7.f, 5.5f };
+    static constexpr float kTell[4] = { 0.8f, 0.6f, 0.45f, 0.35f };   // v77: the slam is announced: a red mark over the troll
     game::Vec3 feet{};
     if (!game::GetPos(feet)) return;
     const auto chance = [] { return std::clamp(float(g_rng.Next()), 0.f, 1.f); };
@@ -1092,9 +1101,15 @@ void StepActs(const std::vector<Target>& targets, float dt) {
         a->wait = std::max(0.f, a->wait - dt);
         const V3 at = t.ball[0];
         const float hd = std::sqrt((feet.x - at.x) * (feet.x - at.x) + (feet.z - at.z) * (feet.z - at.z)), up = at.y - feet.y;
+        const bool due = a->tell > 0.f && (a->tell -= dt) <= 0.f;
+        if (a->tell > 0.f && g_tells.size() < 8) g_tells.push_back({ { at.x, at.y + t.radius[0] + 0.55f, at.z }, true });
         switch (t.role) {
         case enemy::Role::Rusher:                       // off its path and near: it slams the ground, a ring runs out, he jumps it
-            if (a->wait <= 0.f && gameplay::creature_ai::Managed(t.elem) && hd > 3.f && hd < 11.f && std::fabs(up) < 2.f) {
+            if (a->wait <= 0.f && a->tell <= 0.f && !due && gameplay::creature_ai::Managed(t.elem) && hd > 3.f && hd < 11.f && std::fabs(up) < 2.f) {
+                a->tell = kTell[level];
+                sfx::Play(sfx::Id::WarpOut, std::clamp(1.0f - hd / 20.f, 0.3f, 0.7f), 1.9f);
+            }
+            if (due) {
                 a->wait = kWait[level] * (0.8f + 0.4f * chance());
                 AddZone(at, 12.f, 0.f, 3.f, 2, 14, 7.5f);
                 Burst(at, 4);
@@ -1117,6 +1132,7 @@ void StepActs(const std::vector<Target>& targets, float dt) {
             if (a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f) {
                 a->wait = kWait[level] * (0.6f + 0.3f * chance());
                 AddZone({ feet.x, feet.y, feet.z }, 1.4f, 1.0f, 1.5f, 4, 16);
+                a->tell = 1.0f;                         // (only the mark: the icicle is on its way)
                 sfx::Play(sfx::Id::WarpOut, 0.5f, 1.6f);
                 if (++g_actLogs <= 24) Log("a raven lets an icicle fall from %.0f m above", double(up));
             }
@@ -1171,7 +1187,7 @@ void StepThrown(void* controller, float dt) {
         if (g_parries <= 30) Log("%s (parry %u, grade %d, %d rounds)", what, g_parries, grade, got);
     };
     StepZones(dt);
-    if (!gameplay::creature_ai::Quiet()) StepActs(targets, dt);
+    if (!gameplay::creature_ai::Quiet()) StepActs(targets, dt); else g_tells.clear();
     // v71: a parry that meets a penguin or a little yeti before him (on its slide, in its leap) throws it on its back.
     {
         static double flipped = -1.0;
@@ -1421,6 +1437,38 @@ bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
 math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
+std::vector<Tell> g_demoTells;
+float g_demoTellsLeft = 0.f;
+void Demo(int what) {
+    game::Vec3 f{};
+    if (!Active() || !game::GetPos(f)) return;
+    math::View flat = g_view;
+    flat.pitch = 0.f;
+    const V3 a = math::Ahead(flat), r = math::Right(flat), feet{ f.x, f.y, f.z };
+    const auto at = [&](float ahead, float right) { V3 p{ feet.x + a.x * ahead + r.x * right, feet.y, feet.z + a.z * ahead + r.z * right }; float y = p.y; if (GroundY(p, y)) p.y = y; return p; };
+    if (what == 0) {
+        Log("check: he stands at %.1f %.1f %.1f, looking %.0f degrees", double(f.x), double(f.y), double(f.z), double(g_view.yaw));
+        int n = 0;
+        game::ForEachElement([&](const game::Element& e) {
+            const float d = std::hypot(e.pos.x - f.x, e.pos.z - f.z);
+            if (d < 14.f && d > 1.5f && e.behaviour != 0 && n < 14) { ++n; Log("check: behaviour %u at %.1f %.1f %.1f, %.1f m away", unsigned(e.behaviour), double(e.pos.x), double(e.pos.y), double(e.pos.z), double(d)); }
+            return true;
+        });
+    } else if (what == 1) {
+        if (g_warpsSeen.size() < 8) g_warpsSeen.push_back({ at(9.f, 3.f), at(5.f, -0.5f), 0.f, 1.6f, 0.f, false });
+        sfx::Play(sfx::Id::WarpOut, 0.8f, 1.f / 1.6f);
+    } else {
+        AddZone(at(6.f, -3.f), 1.6f, 2.5f, 3.f, 0, 0);
+        AddZone(at(9.f, 0.f), 6.f, 0.f, 3.f, 2, 0, 1.6f);
+        AddZone(at(5.f, 3.f), 1.8f, 0.f, 4.f, 1, 0);
+        AddZone(at(3.5f, 0.5f), 0.75f, 0.f, 4.f, 3, 0);
+        g_demoTells.clear();
+        V3 p = at(7.f, -1.2f); p.y += 1.7f; g_demoTells.push_back({ p, true });
+        p = at(7.f, 1.2f); p.y += 1.7f; g_demoTells.push_back({ p, false });
+        g_demoTellsLeft = 4.f;
+    }
+}
+
 void Begin(int episode, int level, int countsAs) {
     g_countsAs = std::clamp(countsAs, 0, 5);
     episode = std::clamp(episode, 1, 6);   // v75: 6 is a chapter of the mod, put in place before this is called
@@ -1565,6 +1613,7 @@ void Frame(double dtIn) {
     g_raise = std::clamp(g_raise + (up ? dt / drawTime : -dt / (drawTime * 0.6f)), 0.f, 1.f);
     ReloadSounds();
     WarpShow(dt);
+    g_demoTellsLeft = std::max(0.f, g_demoTellsLeft - dt);
     if (g_raise <= 0.f && g_wantGun != g_gun) {
         sfx::Play(sfx::Id::Draw);
         g_gun = g_wantGun;
@@ -1676,7 +1725,7 @@ void Frame(double dtIn) {
         for (const Target& t : all) {
             if (g_threatCount >= 4) break;
             if (!gameplay::creature_ai::Danger(t.elem)) continue;
-            g_threats[g_threatCount++] = { t.ball[0], gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem) };
+            g_threats[g_threatCount++] = { t.ball[0], gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem), t.radius[0] + 0.55f };
         }
     } else if (!playing) g_threatCount = 0;
     // v58: the level doesn't stay empty behind him. A creature shot is back on its path after a while, when he is far.
@@ -1712,7 +1761,7 @@ void Frame(double dtIn) {
                     g_hp[d.elem] = 1;
                     gameplay::creature_ai::SetShade(d.elem);
                     sfx::Play(sfx::Id::WarpIn, 0.6f, 0.7f);
-                    Burst({ d.at.x, d.at.y + 0.5f, d.at.z }, 4);
+                    if (g_warpsSeen.size() < 8) g_warpsSeen.push_back({ d.at, d.at, 0.f, 0.5f, 0.f, false });   // v77: it comes as a warp does
                     if (g_shades.size() <= 10) Log("a creature is back as a frost shade (%u so far)", unsigned(g_shades.size()));
                 } else if (++g_returns <= 10) Log("a creature is back on its path (%u so far)", g_returns);
             }
@@ -2287,11 +2336,36 @@ int Items(Item* out, int most) {
     for (const Box& b : g_boxes)
         if (b.seen && (b.age < kBoxLife - 5.f || std::fmod(b.age, 0.4f) < 0.25f)) put(b.at, math::Gun::Count, b.kind, b.age);   // it blinks before it goes
     // v72: what flies and what lies or runs on the ground, as things in the world.
-    const auto fx = [&](V3 at, int kind, float size, float age) {
+    const auto fx = [&](V3 at, int kind, float size, float age, float turn = 0.f) {
         const int was = n;
         put(at, math::Gun::Count, math::Ammo::None, age);
-        if (n > was) { out[was].fx = kind; out[was].size = size; }
+        if (n > was) { out[was].fx = kind; out[was].size = size; out[was].turn = turn; }
     };
+    // v77: a warp. Where it leaves: the column of snow thins and lifts over the warning. Where it comes out: a ring on
+    // the ground closes first, then the column rises out of it.
+    for (const WarpSeen& w : g_warpsSeen) {
+        const float k = std::clamp(w.t / (w.len * 0.82f), 0.f, 1.f), since = w.t - w.len * 0.82f;
+        if (w.seenFrom && !w.landed && math::Len(math::Sub(w.from, w.to)) > 0.5f) {
+            fx({ w.from.x, w.from.y + 0.05f, w.from.z }, 11, 0.9f * (1.f - 0.5f * k), w.t);
+            fx({ w.from.x, w.from.y + 1.3f * k, w.from.z }, 12, 0.9f * (1.f - 0.65f * k), w.t);
+        }
+        if (w.seenTo) {
+            if (!w.landed) fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 2.4f - 1.9f * k, w.t);
+            else {
+                const float s = std::clamp(since / 0.45f, 0.f, 1.f);
+                fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 0.5f + 1.4f * s, w.t);
+                if (s < 1.f) fx({ w.to.x, w.to.y + 0.9f * s, w.to.z }, 12, 0.5f + 0.9f * std::sin(s * 3.14159f), w.t);
+            }
+        }
+    }
+    // v77: over those about to act. Blue: what they do can be met with the parry. Red: get out of its way.
+    for (const Tell& m : g_tells) fx(m.at, 14, 0.36f, g_time);
+    if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, m.red ? 0.36f : 0.34f, g_time);
+    for (int i = 0; i < g_threatCount; ++i) {
+        bool red = false;
+        for (const Tell& m : g_tells) red = red || (std::fabs(m.at.x - g_threats[i].at.x) < 0.5f && std::fabs(m.at.z - g_threats[i].at.z) < 0.5f);
+        if (!red) fx({ g_threats[i].at.x, g_threats[i].at.y + g_threats[i].top, g_threats[i].at.z }, 13, 0.34f, g_time);
+    }
     for (const Thrown& p : g_thrown)
         if (p.seen) fx(p.pos, p.back ? 10 : p.kind == 1 ? 2 : p.kind == 2 ? 3 : p.kind == 6 ? 4 : 1, p.radius, p.age);
     for (const Zone& z : g_zones) {
@@ -2306,21 +2380,30 @@ int Items(Item* out, int most) {
         case 0: case 4: {
             if (z.hit) break;
             const float k = std::clamp(z.age / z.warn, 0.f, 1.f);
-            around(z.radius, z.kind == 0 ? 12 : 8, 0.f, 9, 0.30f, 0.f);
-            around(z.radius * (1.f - 0.85f * k), 6, z.age, 9, 0.18f, 0.f);
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age);                       // v77: how far it will reach
+            fx({ z.at.x, z.at.y + 0.03f, z.at.z }, 15, z.radius * (0.15f + 0.85f * k), z.age);   // and its shadow, growing as it falls
             fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 0.9f, z.at.z }, 5, z.kind == 0 ? 1.f : 0.7f, z.age);
             if (z.kind == 0) around(z.radius * 0.5f, 3, 1.f, 5, 0.7f, 16.f * (1.f - k) * (1.f - k) + 0.7f);
             break;
         }
         case 1:
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age);                       // v77: the patch has a rim
             around(z.radius * 0.75f, 5, z.age * 0.3f, 7, z.age > z.life - 0.8f ? 0.55f * (z.life - z.age) / 0.8f : 0.55f, 0.f);
             around(z.radius * 0.3f, 3, -z.age * 0.4f, 7, z.age > z.life - 0.8f ? 0.75f * (z.life - z.age) / 0.8f : 0.75f, 0.f);
             break;
-        case 2:
-            around(z.grow * z.age, std::clamp(int(z.grow * z.age * 2.2f) + 8, 8, 26), z.age * 0.2f, 8, 0.42f, 0.12f);
+        case 2: {                                    // v77: a low wave: ridges side by side, each along the ring
+            const float r = z.grow * z.age;
+            const int count = std::clamp(int(r * 6.2832f / 1.5f) + 1, 6, 40);
+            const float piece = std::clamp(r * 6.2832f / float(count) / 2.0f, 0.35f, 1.0f);
+            for (int k = 0; k < count; ++k) {
+                const float a = float(k) * 6.2832f / float(count);
+                fx({ z.at.x + std::cos(a) * r, z.at.y + 0.05f, z.at.z + std::sin(a) * r }, 8, piece, z.age, -a / math::kDeg);
+            }
             break;
+        }
         default:
             fx(z.at, 6, z.radius, 0.f);
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age);                       // v77: and how near is too near
             break;
         }
     }

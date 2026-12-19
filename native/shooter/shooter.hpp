@@ -22,7 +22,10 @@ namespace scit::shooter {
 bool On();                    // the mode was started and not left yet (also while a level loads)
 bool Active();                // ... and a level is being played right now
 bool Playing();               // ... and nothing is over it: not paused, alive
-void Begin(int episode = 1, int level = 1, int countsAs = 0);   // v68: in any level. v75: countsAs = the chapter (1..5) a chapter of the mod stands for
+void Begin(int episode = 1, int level = 1, int countsAs = 0);
+// v77 (developer check, SCIT_CHECK): 0 writes what stands near him into the log; 1 shows a warp before him; 2 one of
+// every attack on the ground and both marks (they do no harm).
+void Demo(int what);   // v68: in any level. v75: countsAs = the chapter (1..5) a chapter of the mod stands for
 //                // the main menu's button: starts the first level in this mode
 void Frame(double dt);        // once a picture, after Present
 
@@ -124,7 +127,7 @@ float Fov(float base);
 // v72 fx: not a weapon or a box but a thing of a fight, a model of its own `size` m large (view_mesh.hpp BuildFx):
 // 1 a snowball, 2 an ember, 3 the heavy red ball, 4 the rolling snowball, 5 an icicle falling, 6 spines in the snow,
 // 7 a flame, 8 a lump of the snow ring, 9 a red stud of a mark on the ground, 10 a ball on its way back.
-struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; math::V3 world; int fx = 0; float size = 1.f; };   // gun == Count: a box of `kind`
+struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; math::V3 world; int fx = 0; float size = 1.f; float turn = 0.f; };   // gun == Count: a box of `kind`
 void WorldFailed();   // the world's things can't be drawn on this device: the flat signs are drawn instead
 int Items(Item* out, int most);
 vm::Anim WeaponAnim();
