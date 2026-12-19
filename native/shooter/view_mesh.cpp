@@ -386,6 +386,7 @@ void LeftArm(Part& part, float y, float z, int which = 1, float rod = 0.0190f) {
     }
     pose.rod = rod;
     pose.seat = 0.85f;                                                   // the fore-end lies in his palm
+    pose.open = 1.35f;                                                   // cupped under it: no fingertips over its top
     pose.thumb1 = { -0.50f, -0.62f, 0.60f }; pose.thumb2 = { -0.15f, -0.90f, 0.40f };   // up the near side
     const float c[3] = { 0.f + g_try[20], y + g_try[21], z + g_try[22] };
     const M34 base = Axes(0.f, 0.f, 1.f, 0.f, -1.f, 0.f, 1.f, 0.f, 0.f);
@@ -1098,6 +1099,10 @@ M34 LeftHand(math::Gun g, const Anim& a) {
     if (a.inspect >= 0.f && a.inspect < 1.f) {
         const float away = Sm(0.f, 0.12f, a.inspect) - Sm(0.86f, 1.f, a.inspect);
         x += -0.07f * away; y += -0.32f * away; z += -0.06f * away;
+    }
+    if (g == math::Gun::Pistol) {   // v66: the pistol is held in one hand; the other comes up only to change the clip
+        const float here = a.reload >= 0.f && a.reload < 1.f ? Sm(0.f, 0.10f, a.reload) - Sm(0.88f, 1.f, a.reload) : 0.f;
+        x += -0.08f * (1.f - here); y += -0.36f * (1.f - here); z += -0.08f * (1.f - here);
     }
     const float late = 1.f - Sm(0.35f, 0.90f, Clamp01(a.raise));
     x += -0.05f * late; y += -0.16f * late;

@@ -182,7 +182,7 @@ double Now() {
 
 template <class F> F Fn(uint32_t rva) { return reinterpret_cast<F>(game::Rva(rva)); }
 void* Names() { return g_win + 0x50; }
-core::ModConfig& Cfg() { return core::PluginMain::Instance().GetConfig(); }
+core::ModConfig& Cfg() { return core::PluginMain::Instance().UserConfig(); }   // v66: never a mode's working copy
 
 void Log(const char* fmt, const char* a = "", const char* b = "") {
     diagnostics::Logger::Instance().Log(LogLevel::Info, "menu", fmt, a, b);

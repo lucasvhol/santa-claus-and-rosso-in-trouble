@@ -20,6 +20,10 @@ public:
     // v54: while the Blizzard mode is played, everything but the mode itself sees a plain copy of the settings (the
     // original game's rules, the player's own screen, sound and controls). The player's settings are never changed by it.
     ModConfig& GetConfig() { return shooter_ ? shooter_config_ : config_; }
+    // v66: the player's own settings, whatever mode is played: what Mod Options shows and changes. (Its pages are built
+    // once and keep the settings they were built on: built in a Blizzard level they kept that mode's working copy, and
+    // every change made there was lost when the menu closed.)
+    ModConfig& UserConfig() { return config_; }
     const ModConfig& GetConfig() const { return shooter_ ? shooter_config_ : config_; }
     void SetShooterMode(bool on);
     bool ShooterMode() const { return shooter_; }

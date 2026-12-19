@@ -32,6 +32,7 @@ struct Pose {
     float index = 1.f;         // the index finger wraps a rod this many times thicker: 1 closed like the others, 2.2 half open (at a trigger)
     V3 thumb1{ -0.50f, -0.50f, 0.70f }, thumb2{ -0.10f, -0.62f, 0.78f };   // the way the thumb's two bones point
     float spread = 0.f;        // degrees the fingers fan out
+    float open = 1.f;          // all four fingers wrap a rod this many times thicker: above 1 a cupped hand, the tips short of the top
     float seat = 0.45f;        // where the rod lies along the palm: 0 under the knuckles, 1 in the middle of the palm
 };
 // Where the rod's middle is, in the hand's frame: against the palm's skin.
@@ -108,7 +109,7 @@ inline Mesh Make(const Pose& pose) {
     // straight over the palm as far as the rod and then goes around it, whatever the rod's thickness and place.
     for (int f = 0; f < 4; ++f) {
         const float scale = kFingerLen[f], r0 = kFingerR * (f == 3 ? 0.90f : 1.f);
-        const float ro = (pose.rod * (f == 0 ? pose.index : 1.f)) + r0;
+        const float ro = (pose.rod * (f == 0 ? std::max(pose.index, pose.open) : pose.open)) + r0;
         const float fan = (float(f) - 1.5f) * pose.spread * kRad;
         V3 at{ kFingerX[f], 0.f, kKnuckleZ - (f == 3 ? 0.004f : 0.f) };
         const float cz = rod.z, cy = rod.y - (ro - pose.rod - r0);       // a larger circle (the open index finger) touches the palm at the same place

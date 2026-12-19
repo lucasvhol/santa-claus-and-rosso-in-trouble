@@ -192,7 +192,7 @@ Model Rifle() {
     lac.Ball(-0.0122f, 0.0220f, 0.036f, 0.0020f, 0.0050f, 0.0090f, kGD, 8, 5);
     for (float z : { 0.026f, 0.032f }) lac.Ball(-0.0130f, 0.0300f, z, 0.0026f, 0.0026f, 0.0026f, kR, 6, 4);
     RightArm(fixed, lean);
-    LeftArm(fixed, 0.012f, 0.292f);
+    LeftArm(fixed, 0.012f, 0.292f, 1, 0.0235f);
     Maker b = k(paint::kMetal, kSlide);                                                        // the handle, on his side
     b.RBox(-0.0150f, 0.0370f, 0.110f, 0.0055f, 0.0026f, 0.0036f, 0.0012f, kAg, 0.03f);
     b.Ball(-0.0215f, 0.0370f, 0.110f, 0.0048f, 0.0048f, 0.0058f, kAg, 8, 5);
@@ -310,7 +310,7 @@ Model Icicle() {
     met.RBox(0.f, -0.0060f, 0.275f, 0.0040f, 0.0040f, 0.0060f, 0.0015f, kStD, 0.03f);          // a stud under the front
     Guard(mo, 0.045f, kStD);
     RightArm(fixed, lean);
-    LeftArm(fixed, -0.005f, 0.215f);
+    LeftArm(fixed, -0.005f, 0.215f, 1, 0.0255f);
     Maker b = k(paint::kMetal, kSlide);                                                        // the bolt's handle, on his side
     b.RBox(-0.0200f, 0.0370f, -0.030f, 0.0080f, 0.0028f, 0.0030f, 0.0014f, kAg, 0.03f);
     b.Ball(-0.0300f, 0.0330f, -0.030f, 0.0072f, 0.0072f, 0.0072f, kAu, 10, 6);
