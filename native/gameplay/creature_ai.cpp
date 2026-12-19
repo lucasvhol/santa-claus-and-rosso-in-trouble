@@ -153,17 +153,24 @@ float Walk(const Slot& s) {
 }
 // v62: in the first-person mode every kind has its own job (shooter/enemy_brain.hpp); everywhere else one set for all.
 constexpr float kThrowAfter = 1.2f;       // s of getting nowhere
-constexpr float kWarpAfter[3] = { 5.5f, 4.0f, 2.8f }, kWarpTime[3] = { 1.5f, 1.2f, 1.0f }, kWarpRest[3] = { 14.f, 10.f, 7.f };   // by the mode's level
+constexpr float kTossRest[3] = { 3.4f, 2.5f, 1.8f };   // v68: s between two throws of one of them
+std::vector<TossEvent> g_tossEvents;
+constexpr float kWarpAfter[3] = { 4.5f, 3.2f, 2.4f }, kWarpTime[3] = { 1.5f, 1.2f, 1.0f }, kWarpRest[3] = { 14.f, 10.f, 7.f };   // by the mode's level
 std::vector<WarpEvent> g_warpEvents;
 int g_warps = 0;
 brain::Rules RulesOf(const Slot& s) {
     brain::Rules r = g_rules;
     if (shooter::Active()) shooter::enemy::RoleRules(shooter::enemy::RoleOf(s.id, false), r);
-    if (shooter::Active() && s.b.stuck > kThrowAfter) {   // v67: it cannot get to him: whatever its job, it throws
+    if (shooter::Active()) {
+        // v68: in Blizzard every one of them throws, and often: from 6 m on whenever it sees him, sooner again while
+        // it cannot get to him. (v67 only let a stuck one throw.)
+        const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
+        const bool stuck = s.b.stuck > kThrowAfter;
         r.toss = true;
-        r.tossAfter = 0.2f;
-        r.tossFrom = std::max(r.tossFrom, 30.f);
-        if (r.tossRest <= 0.f) r.tossRest = 2.4f;
+        if (r.tossNear <= 0.f || r.tossNear > 6.f) r.tossNear = 6.f;
+        r.tossFrom = std::max(r.tossFrom, 32.f);
+        r.tossRest = kTossRest[level] * (stuck ? 0.6f : 1.f);
+        if (stuck) r.tossAfter = 0.2f;
     }
     if (s.roused > 0.f) {                 // v66
         r.roused = true;
@@ -249,8 +256,14 @@ void Write(Slot& s, const brain::Out& o) {
             const float lead = g_rules.run > 0.f ? std::min(1.f, brain::HDist(s.b.pos, g_santa) / g_rules.ball) * 0.85f : 0.f;   // v39
             return game::Vec3{ g_santa.x + g_santaVel.x * lead, g_santa.y + 0.9f, g_santa.z + g_santaVel.z * lead };
         }();
-        uint8_t* ball = game::ThrowSnowball(from, to, g_rules.ball);
-        if (ball) { moves::BallFrom(ball, s.elem); game::PlaySound("Shoot_01", &from, 1.0f); }
+        uint8_t* ball = nullptr;
+        if (shooter::Active()) {              // v68: the mode's own projectile
+            if (g_tossEvents.size() < 16) g_tossEvents.push_back({ s.elem, { from.x, from.y, from.z }, { to.x, to.y, to.z } });
+            ball = s.elem;
+        } else {
+            ball = game::ThrowSnowball(from, to, g_rules.ball);
+            if (ball) { moves::BallFrom(ball, s.elem); game::PlaySound("Shoot_01", &from, 1.0f); }
+        }
         Log("%u throws from %.1f m, %+.1f m%s", s.id, double(brain::HDist(s.b.pos, g_santa)), double(g_santa.y - s.b.pos.y), ball ? "" : ": no snowball");
     }
     s.sent = o.drive && o.speed > 0.f && s.b.st == brain::St::Chase;
@@ -439,6 +452,7 @@ template <class Ray> bool TryWarp(Slot& s, Ray&& ray) {
     if (!shooter::Active() || s.held || !s.b.engaged || s.b.flying || s.warpRest > 0.f || !s.b.floorKnown || s.b.noFloor) return false;
     const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
     if (s.b.stuck < kWarpAfter[level] || brain::Danger(s.b) || s.b.st == brain::St::Stagger) return false;
+    if (s.b.los && brain::HDist(s.b.pos, g_santa) < 10.f) return false;   // v68: near and with a free line: it throws, a warp of 4 m is no help
     const int t = s.warpTry++;
     if (t >= 36) { s.warpTry = 0; s.warpRest = 3.f; s.b.stuck = kThrowAfter + 0.1f; return false; }   // nowhere to go: it keeps throwing, and looks again later
     const float ang = float(t) * 2.39996f + float(s.id % 7), rad = 4.5f + float(t % 4) * 1.15f;
@@ -470,6 +484,12 @@ bool TakeWarp(WarpEvent& e) {
     return true;
 }
 int Warps() { return g_warps; }
+bool TakeToss(TossEvent& e) {
+    if (g_tossEvents.empty()) return false;
+    e = g_tossEvents.front();
+    g_tossEvents.erase(g_tossEvents.begin());
+    return true;
+}
 
 void Probe(void* controller) {
     if (g_slots.empty() || !game::ray::Usable()) return;

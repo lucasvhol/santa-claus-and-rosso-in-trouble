@@ -24,6 +24,28 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v68: Blizzard: any level, sound in balance, creatures that throw, a parry
+
+- **Any level.** The main menu's Blizzard button opens Play Blizzard: Chapter, Level, Start. Every level is open.
+  A level further on starts with the weapons the levels before it hold, loaded.
+- **Loudness.** The mode's sounds were far louder than the game's. They are now set against the game's own 263
+  sound files, measured the same way (the loudest fifth of a second), and they follow the game's Sound volume.
+  MIDI music plays at 4 times the game's music volume instead of 2.2 (it was still too quiet at 100%).
+- **Softer sounds.** Bells and clicks an octave lower, the harsh top taken off, a soft echo on most. The warp
+  warning, a throw, a hit taken and the dry click stay bright and dry so they are noticed.
+- **Creatures throw, and often.** Every creature the mod steers throws whenever it sees Santa from 6 m on, sooner
+  again while it cannot get to him. Blue-white snowballs (trolls, a yeti's lob) can be sent back; red ones cannot:
+  a hedgehog's fan of three spines, a big one's ball that bursts where it lands. A snowman's own snowball glows
+  blue if it walks and red if it stands.
+- **Parry key** (E by default, pad B; Mod Options > Blizzard > Parry key): a swat with whatever is in hand. A blue
+  snowball within about 3 m in front flies back at its thrower for heavy damage and gives 6 health. 0.3 s to
+  catch one, 0.8 s before the next swat.
+- **Stuck creatures.** "Getting nowhere" is now counted by progress in every state (before, only in the chase, and
+  it ran down again: a hedgehog that rushed, was stopped and went back never reached it). Warps come sooner
+  (4.5 / 3.2 / 2.4 s), and never when it is within 10 m with a free line: then it throws.
+- **Snowmen.** One that stands takes half from shots beyond 10 m unless hit in the head; one that walks takes two
+  thirds while it walks and all of it while it stands to throw.
+
 ### v67: Blizzard: a preview beside the settings, its own sounds, Effects, creatures that warp
 
 - **Preview panel.** On Blizzard's settings pages the weapon is drawn in a framed panel to the right of the settings

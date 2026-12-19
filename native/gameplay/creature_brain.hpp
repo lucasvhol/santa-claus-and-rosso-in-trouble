@@ -193,7 +193,7 @@ struct Body {
     float noWay = 0.f;                       // s it still knows that it can't get to him from here
     // v67: s it has been after him without getting nearer (no way, no landing, something in the way, out of sight);
     // and a warp: the "flight" is no arc, it stays where it is and then is at the other place.
-    float stuck = 0.f;
+    float stuck = 0.f, nearest = 1e9f;       // (v68) the nearest it has been to him on this try
     bool warp = false;
     int warps = 0;
     bool noLanding = false;                  // ... and found no place to leap to either
@@ -332,6 +332,7 @@ inline void Warp(Body& b, V to, float seconds) {
     b.warp = true;
     ++b.warps;
     b.stuck = b.cant = b.noWay = b.blocked = 0.f;
+    b.nearest = 1e9f;
     b.noLanding = b.leapAsk = b.hasWant = b.going = false;
 }
 inline V Arc(V a, V c, float u) {
@@ -389,9 +390,17 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         o.rate = std::min(2.f, v / std::max(walk, 0.5f));
     };
     // v67: how long it has been after him and got nowhere.
-    if (b.engaged && r.on && b.st == St::Chase && !b.flying && d > reach + 2.5f &&
-        (b.cant > 0.3f || b.noWay > 0.f || b.blocked > 0.6f || b.unseen > 1.2f || dy >= 2.5f)) b.stuck += dt;
-    else if (b.st != St::Throw && b.st != St::Leap) b.stuck = std::max(0.f, b.stuck - 2.f * dt);
+    // v68: by progress, whatever it is doing. The first count only ran in the chase and fell again in every other
+    // state: a hedgehog that noticed him, rushed, was stopped by an edge, went back and noticed him again never got
+    // there. Now: it knows of him and is not near him; each metre nearer than it has yet been takes time off, all
+    // other time counts.
+    if (!r.on || b.flying || b.st == St::Stagger) {
+    } else if (d <= reach + 2.5f) { b.stuck = 0.f; b.nearest = d; }
+    else if (b.engaged || b.st != St::Patrol) {
+        if (d > b.nearest + 3.f) b.nearest = d;                      // he went away: from here
+        if (d < b.nearest - 1.f) { b.nearest = d; b.stuck = std::max(0.f, b.stuck - 1.5f); }
+        else b.stuck += dt;
+    } else { b.stuck = std::max(0.f, b.stuck - 0.5f * dt); b.nearest = d; }
     const auto onLeash = [&](V p) { return SegDist(p, b.prev, b.target) <= r.Leash() + (b.rushing ? kRushLeash : 0.f); };
 
     const bool tries = r.jump || r.toss;     // v26

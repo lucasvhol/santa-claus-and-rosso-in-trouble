@@ -1194,6 +1194,12 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
         yaw += (heavy ? -8.f : -8.f) * down;
         }
     }
+    if (a.parry >= 0.f && a.parry < 1.f) {
+        // v68: a swat: whatever he holds is swung across before him, fast out and slower back.
+        const float snap = Sm(0.f, 0.22f, a.parry) - Sm(0.40f, 1.f, a.parry);
+        x += -0.10f * snap; y += 0.030f * snap; z += 0.04f * snap;
+        yaw += -30.f * snap; roll += 32.f * snap; pitch += 8.f * snap;
+    }
     if (a.inspect >= 0.f && a.inspect < 1.f) {
         // v64: he looks it over because he was asked to. His left hand lets go; the weapon is brought up before him and
         // turned in his hand so that its left side is seen, held, turned the other way round so that its right side is

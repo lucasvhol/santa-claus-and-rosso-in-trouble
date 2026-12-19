@@ -89,6 +89,7 @@ struct Anim {
     // v64
     float inspect = -1.f;     // 0 .. 1 through a look at the weapon he asked for; -1: none
     bool stab = false;        // the knife: the last attack was the hard one
+    float parry = -1.f;       // v68: 0 .. 1 through a swat at a snowball; -1: none
 };
 // v61: how long each takes to come up (s); put away in a little over half of that. The heavy ones are slow to change to.
 float DrawTime(math::Gun g);

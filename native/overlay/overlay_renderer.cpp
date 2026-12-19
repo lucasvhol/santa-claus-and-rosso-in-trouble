@@ -1784,6 +1784,26 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             px = std::clamp(std::fabs(y - ty), 2.f, H * 0.6f);
             return true;
         };
+        // v68: what creatures throw. Blue-white: the parry key sends it back. Red: step aside. Gold: on its way back.
+        for (int i = 0; i < h.nThrown; ++i) {
+            const shooter::ThrownView& p = h.thrown[i];
+            float x = 0.f, y = 0.f, px = 0.f;
+            if (!size(p.at, p.size, x, y, px)) continue;
+            const bool red = p.kind == 1 || p.kind == 2 || p.kind == 4, own = p.kind <= 2;
+            const int r = p.back ? 255 : red ? 255 : 150, g = p.back ? 215 : red ? 70 : 205, b = p.back ? 110 : red ? 30 : 255;
+            for (int k = 3; k >= 1; --k) {                       // where it has just been
+                float tx = 0.f, ty = 0.f, tp = 0.f;
+                const float back = 0.035f * float(k);
+                if (!size({ p.at.x - p.vel.x * back, p.at.y - p.vel.y * back, p.at.z - p.vel.z * back }, p.size, tx, ty, tp)) continue;
+                Circle(tx, ty, tp * (1.f - 0.2f * float(k)), Argb(int((red ? 110.f : 70.f) / float(k)), r, g, b));
+            }
+            Circle(x, y, px * 1.9f + 2.f, Argb(70, r, g, b));
+            if (own) {
+                Circle(x, y, px + 1.5f, red ? Argb(255, 90, 14, 8) : Argb(255, 60, 100, 150));
+                Circle(x, y, px, red ? Argb(255, 250, 96, 30) : p.back ? Argb(255, 255, 226, 140) : Argb(255, 226, 242, 255));
+                Circle(x - px * 0.28f, y - px * 0.30f, px * 0.36f, red ? Argb(230, 255, 214, 150) : Argb(235, 255, 255, 255));
+            } else Circle(x, y, px * 1.35f, Argb(90, r, g, b));
+        }
         for (int i = 0; i < h.flying; ++i) {
             float x = 0.f, y = 0.f, px = 0.f;
             if (!size(h.fly[i].at, h.fly[i].gun == shooter::math::Gun::Star ? 0.30f : 0.16f, x, y, px)) continue;

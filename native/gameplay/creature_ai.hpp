@@ -29,6 +29,9 @@ void Rouse(uint8_t* elem, float seconds, float around);
 // has just begun, once: where it leaves and where it will be `seconds` later. False: none.
 struct WarpEvent { float from[3], to[3], seconds; };
 bool TakeWarp(WarpEvent& e);
+// v68 (Blizzard): a throw of one of them, once: the mode makes its own projectile of it. False: none.
+struct TossEvent { uint8_t* elem; float from[3], to[3]; };
+bool TakeToss(TossEvent& e);
 int Warps();
 // v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is
 // floor. Also in the middle of its own attack. False = not a walker.

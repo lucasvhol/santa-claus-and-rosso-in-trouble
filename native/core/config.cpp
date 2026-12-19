@@ -325,6 +325,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "blizzard_gun_y") res.config.blizzard_gun_y = std::clamp(ParseFloat(val, &ok), -6.f, 6.f);
             else if (key == "blizzard_gun_z") res.config.blizzard_gun_z = std::clamp(ParseFloat(val, &ok), -12.f, 12.f);
             else if (key == "blizzard_left") res.config.blizzard_left = ParseBool(val, &ok);
+            else if (key == "blizzard_parry_key") res.config.blizzard_parry_key = std::clamp(ParseInt(val, &ok), 0, 5);
             else if (key == "blizzard_effects") res.config.blizzard_effects = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_snd_all") res.config.blizzard_snd_all = std::clamp(ParseFloat(val, &ok), 0.f, 1.f);
             else if (key == "blizzard_snd_weapons") res.config.blizzard_snd_weapons = std::clamp(ParseFloat(val, &ok), 0.f, 1.f);
@@ -540,6 +541,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_gun_z = " << cfg.blizzard_gun_z << "\n";
     out << "blizzard_left = " << (cfg.blizzard_left ? "true" : "false") << "\n";
     out << "blizzard_effects = " << cfg.blizzard_effects << "\n";
+    out << "blizzard_parry_key = " << cfg.blizzard_parry_key << "\n";
     out << "blizzard_snd_all = " << cfg.blizzard_snd_all << "\n";
     out << "blizzard_snd_weapons = " << cfg.blizzard_snd_weapons << "\n";
     out << "blizzard_snd_hits = " << cfg.blizzard_snd_hits << "\n";

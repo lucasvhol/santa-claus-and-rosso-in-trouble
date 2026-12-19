@@ -47,10 +47,17 @@ int Touch(uint8_t* type, const float* pos);
 struct Tracer { math::V3 from, to; float age = 0.f; };
 struct Flying { math::V3 at; math::Gun gun = math::Gun::Bauble; float age = 0.f; };
 struct Blast { math::V3 at; float reach = 0.f, age = 10.f; };
+// v68: what creatures throw. kind 0 blue-white (a parry sends it back), 1 red (a spine: step aside), 2 red and heavy
+// (bursts), 3 / 4: the game's own snowball of a snowman, blue / red (only its glow is drawn: the ball is the game's).
+struct ThrownView { math::V3 at, vel; int kind = 0; bool back = false; float size = 0.2f; };
 struct Hud {
     bool show = false;
     bool menu = false;        // v66: a menu is open: only the weapon is drawn
     float fx = 1.f;           // v67: how much show (1 full .. 0.25 minimal)
+    ThrownView thrown[32];    // v68
+    int nThrown = 0;
+    float parry = -1.f;       // 0 .. 1 through a swat; -1: none
+    float parryRest = 0.f;    // 1 just used .. 0 ready again
     int health = 0, armour = 0;
     math::Gun gun = math::Gun::Pistol;
     int ammo = -1;            // -1: endless

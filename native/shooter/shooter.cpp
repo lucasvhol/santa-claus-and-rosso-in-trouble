@@ -100,6 +100,15 @@ struct Downed { uint8_t* elem; V3 at; double when; };
 std::vector<Downed> g_downed;                    // v58: shot, and when: they come back
 struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; };
 std::vector<Shot> g_flying;
+// v68: what creatures throw (see StepThrown)
+struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; uint8_t* from; bool back, seen; float burst; };
+std::vector<Thrown> g_thrown;
+struct GameBall { uint8_t* elem; uint8_t* thrower; bool red; V3 pos, vel; bool here; };
+std::vector<GameBall> g_gameBalls;
+double g_parryAt = -10.0, g_deathAskAt = -1.0;
+float g_killHeightWas = 0.f;
+unsigned g_throwLogs = 0, g_parries = 0;
+constexpr float kParryWindow = 0.30f, kParryRest = 0.80f, kParryReach = 3.2f;
 Blast g_blasts[6];
 int g_blastAt = 0;
 int g_presentsSeen = -1;
@@ -286,6 +295,9 @@ void ResetForLevel() {
     g_lvl.shots = g_shots; g_lvl.hits = g_hits; g_lvl.kills = g_kills;   // where the mode's counts stood
     g_summary = {};
     g_flying.clear();
+    g_thrown.clear();
+    g_gameBalls.clear();
+    g_parryAt = -10.0;
     for (auto& b : g_blasts) b.age = 10.f;
     g_shotsQueued = 0;
     g_health = std::max(g_health, math::kHealth);
@@ -417,6 +429,15 @@ void EndDives() {
 // A creature takes `damage` at `at`. True: that was its last.
 bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
     if (head) { damage = int(float(damage) * math::FeelOf(g_gun).head + 0.5f); ++g_heads; }
+    // v68: a snowman is packed snow. One that stands shrugs off half of what comes from beyond 10 m (go in, or aim
+    // for its head); one that walks shrugs off a third while it walks, and nothing while it stands to throw.
+    if (t.role == enemy::Role::Thrower && !head) {
+        float sp = 0.f;
+        game::ReadF(t.elem + game::kElemSpeed, sp);
+        const bool walks = sp > 0.05f;                  // (a walker that has stopped reads as standing: near it, all of it counts)
+        if (walks) damage = std::max(1, damage * 2 / 3);
+        else if (dist > 10.f) damage = std::max(1, damage / 2);
+    }
     // v63: a hedgehog rolling at him is all spines.
     if (t.role == enemy::Role::Roller && (gameplay::creature_ai::Charging(t.elem) || gameplay::creature_ai::Rushing(t.elem))) damage = enemy::Rolled(damage);
     g_lastHitHead = head;
@@ -738,6 +759,204 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
     const game::Vec3 gat{ at.x, at.y, at.z };
     (void)gat;
     sfx::Play(sfx::Id::Blast, std::clamp(1.2f - math::Len(math::Sub(at, V3{ feet.x, feet.y, feet.z })) / 40.f, 0.25f, 1.f));
+}
+
+
+// ---- v68: what creatures throw, and the swat that sends it back ----
+// Blue-white can be sent back with the parry key, red cannot and has to be stepped out of. The mode's own (drawn by
+// the HUD where they are in the world, hidden behind walls by a ray): trolls and their like throw blue snowballs, a
+// yeti lobs one, a hedgehog shoots a fan of three red spines, a big one a red ball that bursts. A snowman's snowball
+// is the game's own: blue from one that walks, red from one that stands.
+
+// What is not the game's own touch hurts him here. At nothing left the game takes the life in its own way: for a
+// moment everything counts as "fallen out of the world".
+bool HurtBy(int damage, V3 from, const char* what) {
+    const double now = Now();
+    if (!Alive() || now < g_protectUntil || gameplay::creature_ai::Sheltered()) return false;
+    damage = enemy::TouchAt(damage, core::PluginMain::Instance().GetConfig().blizzard_level);
+    math::Hurt(g_health, g_armour, damage);
+    g_protectUntil = now + math::kProtect;
+    g_hurtAt = now;
+    sfx::Play(sfx::Id::Hurt);
+    game::Vec3 feet{};
+    game::GetPos(feet);
+    g_hurtYaw = std::atan2(from.x - feet.x, from.z - feet.z) / math::kDeg;
+    if (g_health <= 0) {
+        g_health = 0;
+        Log("out of health (%s)", what);
+        auto* w = static_cast<uint8_t*>(game::World());
+        if (w && g_deathAskAt < 0.0 && game::ReadF(w + game::kWorldKillHeight, g_killHeightWas)) {
+            game::WriteF(w + game::kWorldKillHeight, feet.y + 500.f);
+            g_deathAskAt = now;
+        }
+        return true;
+    }
+    game::PlaySound("Player_Hurt", &feet, 1.0f);
+    return true;
+}
+void DeathAskFrame() {
+    if (g_deathAskAt < 0.0) return;
+    if (Now() - g_deathAskAt < 0.35 && Alive() && g_health <= 0) return;
+    if (auto* w = static_cast<uint8_t*>(game::World())) game::WriteF(w + game::kWorldKillHeight, g_killHeightWas);
+    g_deathAskAt = -1.0;
+}
+
+void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>& targets) {
+    enemy::Role role = enemy::Role::Rusher;
+    for (const Target& t : targets) if (t.elem == e.elem) role = t.role;
+    if (role == enemy::Role::Flyer) return;
+    const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
+    static constexpr float kFast[3] = { 0.85f, 1.f, 1.15f }, kLead[3] = { 0.f, 0.5f, 0.85f };
+    const V3 from{ e.from[0], e.from[1], e.from[2] };
+    game::Vec3 feet{}, sv{};
+    game::GetPos(feet);
+    game::GetVelocity(sv);
+    struct Kind { float speed, grav, radius; int kind, damage, count; float burst; };
+    const Kind k = role == enemy::Role::Roller ? Kind{ 17.f, 1.5f, 0.14f, 1, 12, 3, 0.f }
+                 : role == enemy::Role::Brute ? Kind{ 11.f, 7.f, 0.36f, 2, 30, 1, 2.4f }
+                 : role == enemy::Role::Leaper ? Kind{ 11.f, 9.f, 0.20f, 0, 14, 1, 0.f }
+                 : Kind{ 15.f, 3.f, 0.22f, 0, 16, 1, 0.f };
+    const float speed = k.speed * kFast[level];
+    V3 to{ feet.x, feet.y + 0.9f, feet.z };
+    const float flat0 = std::sqrt((to.x - from.x) * (to.x - from.x) + (to.z - from.z) * (to.z - from.z));
+    const float t0 = flat0 / speed;
+    to.x += sv.x * t0 * kLead[level];
+    to.z += sv.z * t0 * kLead[level];
+    const float dx = to.x - from.x, dz = to.z - from.z, flat = std::max(0.5f, std::sqrt(dx * dx + dz * dz)), t = flat / speed;
+    for (int i = 0; i < k.count; ++i) {
+        const float turn = k.count > 1 ? (float(i) - float(k.count - 1) * 0.5f) * 9.f * math::kDeg : 0.f;
+        const float c = std::cos(turn), sn = std::sin(turn), ux = (dx * c - dz * sn) / flat, uz = (dx * sn + dz * c) / flat;
+        Thrown p{ from, { ux * speed, (to.y - from.y) / t + 0.5f * k.grav * t, uz * speed }, 0.f, 5.f, k.grav, k.radius, k.kind, k.damage, e.elem, false, true, k.burst };
+        if (g_thrown.size() < 24) g_thrown.push_back(p);
+    }
+    const float loud = std::clamp(1.2f - flat0 / 36.f, 0.3f, 1.f);
+    sfx::Play(sfx::Id::Spine, loud, k.kind == 0 ? 0.72f : k.kind == 2 ? 0.55f : 1.f);   // each its own voice: the red ones are heard as such
+    if (++g_throwLogs <= 16) Log("a %s throws %s from %.1f m (%.1f s away)", enemy::kRoleName[int(role)], k.kind == 0 ? "a blue snowball" : k.kind == 1 ? "three red spines" : "a red ball that bursts", double(flat0), double(t));
+}
+
+void SendBack(V3 from, const uint8_t* thrower, const std::vector<Target>& targets) {
+    V3 dir = math::Ahead(g_view);
+    for (const Target& t : targets) if (t.elem == thrower) dir = math::Unit(math::Sub(t.ball[0], from));
+    Thrown p{ from, math::Mul(dir, 28.f), 0.f, 2.5f, 0.f, 0.24f, 0, 90, nullptr, true, true, 0.f };
+    if (g_thrown.size() < 28) g_thrown.push_back(p);
+}
+
+void StepThrown(void* controller, float dt) {
+    DeathAskFrame();
+    std::vector<Target> targets;
+    Targets(targets);
+    gameplay::creature_ai::TossEvent e{};
+    while (gameplay::creature_ai::TakeToss(e)) Throw(e, targets);
+    game::Vec3 feet{};
+    const bool have = game::GetPos(feet);
+    const V3 eye = Eye(), ahead = math::Ahead(g_view);
+    const float sinceParry = float(Now() - g_parryAt);
+    const bool parrying = sinceParry >= 0.f && sinceParry < kParryWindow && Alive();
+    const auto inReach = [&](V3 p) {
+        const V3 d = math::Sub(p, eye);
+        const float l = math::Len(d);
+        return l < kParryReach && (l < 0.8f || (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l > 0.1f);
+    };
+    const auto parried = [&](V3 at) {
+        ++g_parries;
+        g_health = std::min(math::kHealth, g_health + 6);
+        Burst(at, 3);
+        sfx::Play(sfx::Id::Head, 1.f, 0.9f);
+        Note(false, "Sent back");
+        if (g_parries <= 12) Log("a snowball sent back (%u so far)", g_parries);
+    };
+    // The game's own snowballs: a snowman's. Which is whose is seen once, by who stands where it came from.
+    for (GameBall& b : g_gameBalls) b.here = false;
+    game::ForEachElement([&](const game::Element& el) {
+        if (el.behaviour != game::kBehaviourBullet || (el.flags & 3u)) return true;
+        GameBall* b = nullptr;
+        for (GameBall& g : g_gameBalls) if (g.elem == el.elem) b = &g;
+        const V3 at{ el.pos.x, el.pos.y, el.pos.z };
+        if (!b) {
+            if (g_gameBalls.size() >= 24) return true;
+            GameBall n{ el.elem, nullptr, false, at, {}, true };
+            float best = 7.f * 7.f;
+            for (const Target& t : targets) {
+                if (t.role != enemy::Role::Thrower) continue;
+                const V3 d = math::Sub(t.ball[0], at);
+                const float dd = d.x * d.x + d.y * d.y + d.z * d.z;
+                float sp = 0.f;
+                if (dd < best) { best = dd; n.thrower = t.elem; game::ReadF(t.elem + game::kElemSpeed, sp); n.red = sp < 0.05f; }   // one that stands: red
+            }
+            g_gameBalls.push_back(n);
+            b = &g_gameBalls.back();
+        }
+        if (dt > 0.f) b->vel = math::Mul(math::Sub(at, b->pos), 1.f / dt);
+        b->pos = at;
+        b->here = true;
+        if (parrying && !b->red && inReach(at)) {
+            game::WriteF(el.elem + game::kElemLife, 0.01f);      // the game's ball is over; ours flies back
+            SendBack(at, b->thrower, targets);
+            parried(at);
+            b->here = false;
+        }
+        return true;
+    });
+    for (size_t i = 0; i < g_gameBalls.size();) if (!g_gameBalls[i].here) { g_gameBalls[i] = g_gameBalls.back(); g_gameBalls.pop_back(); } else ++i;
+
+    static unsigned look = 0;
+    for (size_t i = 0; i < g_thrown.size();) {
+        Thrown& p = g_thrown[i];
+        p.vel.y -= p.grav * dt;
+        p.age += dt;
+        const float len = math::Len(p.vel) * dt;
+        const V3 dir = math::Unit(p.vel);
+        bool gone = p.age > p.life, burst = false;
+        game::ray::Hit hit;
+        if (!gone && game::ray::Usable() && game::ray::Cast(controller, p.pos.x, p.pos.y, p.pos.z, dir.x, dir.y, dir.z, len + 0.1f, hit) == 1 && hit.dist <= len + 0.05f) gone = burst = true;
+        if (!gone && p.back) {                    // on its way back: the first of them it meets
+            for (Target& t : targets) {
+                if (!t.elem) continue;
+                const float d = math::HitBall(p.pos, dir, t.ball[0], t.radius[0] + 0.35f);
+                if (d < 0.f || d > len + 0.1f) continue;
+                if (Damage(t, p.damage, t.ball[0], 3.f)) t.elem = nullptr;
+                React(1.f, 0.6f, 2.f);
+                gone = burst = true;
+                break;
+            }
+        } else if (!gone && have && Alive()) {
+            if (p.kind == 0 && parrying && inReach(p.pos)) {
+                const V3 at = p.pos;
+                const uint8_t* who = p.from;
+                g_thrown.erase(g_thrown.begin() + i);
+                SendBack(at, who, targets);
+                parried(at);
+                continue;
+            }
+            for (float h : { 0.45f, 1.2f }) {     // his body: two balls
+                const float d = math::HitBall(p.pos, dir, V3{ feet.x, feet.y + h, feet.z }, 0.42f + p.radius);
+                if (d < 0.f || d > len + 0.05f) continue;
+                HurtBy(p.damage, p.pos, p.kind == 0 ? "a snowball" : p.kind == 1 ? "a spine" : "a ball that burst");
+                gone = burst = true;
+                break;
+            }
+        }
+        if (gone) {
+            const V3 at = p.pos;
+            if (burst) Burst(at, p.kind == 2 ? 5 : 1);
+            if (burst && p.burst > 0.f && have) {   // the heavy one: whoever stands near where it lands
+                const float d = math::Len(math::Sub(V3{ feet.x, feet.y + 0.8f, feet.z }, at));
+                if (d < p.burst) HurtBy(p.damage * 6 / 10, at, "a ball that burst");
+                g_blasts[g_blastAt] = { at, p.burst, 0.f };
+                g_blastAt = (g_blastAt + 1) % int(std::size(g_blasts));
+                sfx::Play(sfx::Id::Blast, std::clamp(1.f - d / 30.f, 0.2f, 0.8f), 1.25f);
+            }
+            g_thrown.erase(g_thrown.begin() + i);
+            continue;
+        }
+        p.pos = math::Add(p.pos, math::Mul(p.vel, dt));
+        if ((look++ & 3u) == (unsigned(i) & 3u) && game::ray::Usable()) {   // seen, or behind something: one in four a frame
+            const V3 d = math::Sub(p.pos, eye);
+            const float l = math::Len(d);
+            p.seen = l < 0.7f || game::ray::Cast(controller, eye.x, eye.y, eye.z, d.x / l, d.y / l, d.z / l, l - 0.3f, hit) != 1;
+        }
+        ++i;
+    }
 }
 
 void StepFlying(void* controller, float dt) {
@@ -1223,6 +1442,19 @@ void Input(uint32_t* out) {
             g_aimPrev = aimNow;
             if (g_gun != math::Gun::Icicle) g_zoomWant = 0;
         }
+        // v68: the parry key (pad: B): a swat with whatever he holds. Short, and not again at once.
+        {
+            static bool prev = false;
+            static constexpr int kKeys[6] = { 'E', 'Q', 'V', VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
+            const int which = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_parry_key, 0, 5);
+            const bool ask = (focused && Key(kKeys[which])) || (pad.wButtons & XINPUT_GAMEPAD_B) != 0;
+            if (ask && !prev && now - g_parryAt >= double(kParryRest) && g_raise >= 0.5f) {
+                g_parryAt = now;
+                g_inspectAt = -1.0;
+                sfx::Play(sfx::Id::Swing, 0.9f, 1.15f);
+            }
+            prev = ask;
+        }
         // v64: F or Y: he looks his weapon over. Anything else he does ends it.
         {
             static bool prev = false;
@@ -1349,6 +1581,7 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
         if (!g_boxes.empty()) { Box& b = g_boxes[g_boxLook++ % g_boxes.size()]; b.seen = sees(b.at); }
     }
     StepFlying(controller, dt);
+    StepThrown(controller, dt);
 }
 
 void StepAfter(float doneX, float doneY, float doneZ, float dt, bool blocked, bool onBoard) {
@@ -1500,6 +1733,10 @@ Hud GetHud() {
         return h;
     }
     h.fx = Fx();
+    h.nThrown = 0;
+    for (const Thrown& p : g_thrown) if (p.seen && h.nThrown < 32) h.thrown[h.nThrown++] = { p.pos, p.vel, p.kind, p.back, p.radius };
+    for (const GameBall& b : g_gameBalls) if (h.nThrown < 32) h.thrown[h.nThrown++] = { b.pos, b.vel, b.red ? 4 : 3, false, 0.24f };
+    { const float k = float((Now() - g_parryAt) / double(kParryRest)); h.parry = k >= 0.f && k < kParryWindow / kParryRest ? k : -1.f; h.parryRest = k >= 0.f && k < 1.f ? 1.f - k : 0.f; }
     h.menu = game::Paused() || menu::IsOpen();   // v66: nothing of the mode over a menu, but the weapon behind its own settings
     h.show = Active() && (!menu::IsOpen() || menu::BlizzardPage() > 0) && !Finished();
     if (!h.show) return h;
@@ -1585,6 +1822,7 @@ vm::Anim WeaponAnim() {
     a.dry = float(std::min(10.0, Now() - g_dryAt));
     a.struck = g_struck;
     a.stab = g_stab;
+    { const float k = float((Now() - g_parryAt) / 0.34); a.parry = k >= 0.f && k < 1.f ? k : -1.f; }   // v68
     a.inspect = g_inspectAt >= 0.0 ? std::clamp(float((Now() - g_inspectAt) / double(vm::InspectTime(g_gun))), 0.f, 0.999f) : -1.f;
     a.reload = g_reloadAt >= 0.0 ? std::clamp(float((Now() - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 0.999f) : -1.f;
     return a;

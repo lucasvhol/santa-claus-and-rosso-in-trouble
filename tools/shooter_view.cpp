@@ -326,6 +326,7 @@ int main(int argc, char** argv) {
             else if (!strcmp(w, "inspect")) a[i].inspect = k;
             else if (!strcmp(w, "draw")) a[i].raise = k;
             else if (!strcmp(w, "reload")) a[i].reload = k;
+            else if (!strcmp(w, "parry")) a[i].parry = k;
             else a[i].shot = 0.30f * k;
         }
     }
