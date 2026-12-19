@@ -24,6 +24,18 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v73: the creatures' own attacks in the platform game (a first step)
+
+- **Creatures > Own attacks** (off by default, needs creatures that fight; never in co-op): what began in Blizzard,
+  for a Santa without a gun. A troll off its path slams the ground and a ring of snow runs out: jump it. A snowman or
+  a yeti calls icicles down where Santa stands, a raven lets one fall: leave the red mark. A hedgehog leaves spines
+  where it rolls. A little yeti's landing sends a small ring out.
+- Slower and with longer warnings than in Blizzard. A hit is a creature's hit: a heart in Adventure, a throw back
+  otherwise (as far as Knockback says).
+- Snowballs were already batted back by the swing. Not yet here: the rolling snowball, the three in a row, the
+  burning patch, and the models (the marks are drawn flat).
+- Classic resets it to off.
+
 ### v72: Blizzard: a parry that feeds the weapon, and things of a fight as things in the world
 
 - **Parry on creatures.** The parry key stops a creature's own strike inside the same short window: a troll's swing,

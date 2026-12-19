@@ -98,6 +98,7 @@ struct ModConfig {
     int creature_sight = 1;        // 0 near, 1 normal, 2 far
     int creature_attackers = 1;    // at once: 1, 2, 0 = all
     int creature_tough = 0;        // more hits to defeat one, 0 .. 2
+    int creature_attacks = 0;      // v73: each kind's own attack on the ground (gameplay/hazards.hpp): 0 off, 1 on
     int creature_knock = 0;        // v37: their hits throw Santa back: 0 never off an edge, 1 off ledges too, 2 far
     int creature_quick = 0;        // v37: shorter warnings and rests, 0 .. 2
     int creature_damage = 1;       // v37: hearts a hit costs in Adventure, 1 .. 2

@@ -138,6 +138,7 @@ void Apply(ModConfig& c, int i) {
     c.creature_sight = c.creature_attackers = 1;
     c.creature_tough = 0;
     c.creature_knock = c.creature_quick = c.creature_rush = 0;
+    c.creature_attacks = 0;
     c.creature_damage = 1;
     c.ranks = i > kClassicPlus;   // v37: the original game has none
     if (i <= kClassicPlus) {   // the original game in everything else too
@@ -167,7 +168,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
        c.exp_glide == s.glide && c.exp_low_gravity == s.lowGravity && c.exp_slide == s.slide && c.exp_wall_run == s.wallRun, L"Extra moves");
     is(c.stomp_kills == s.stomp, L"Bounce kills");
     is(c.creature_fight == Fight(i) && c.creature_reach == 3 && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0 &&
-       c.creature_knock == 0 && c.creature_quick == 0 && c.creature_rush == 0 && c.creature_damage == 1, L"Creatures");
+       c.creature_knock == 0 && c.creature_quick == 0 && c.creature_rush == 0 && c.creature_damage == 1 && c.creature_attacks == 0, L"Creatures");
     is(c.ranks == (i > kClassicPlus), L"Ranks");
     is(c.gift_finder == (s.finder > 0) && (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)), L"Gift finder");
     is(c.checkpoint_travel == s.travel, L"Checkpoint travel");

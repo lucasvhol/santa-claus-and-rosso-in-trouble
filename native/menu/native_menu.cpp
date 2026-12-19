@@ -735,6 +735,8 @@ std::vector<Page> BuildPages() {
                    (SackNow(c) ? L"parry: swing (X / F) at the bright flash." : L"parry. That needs the Sack: turn it on under Santa > Moves.");
         });
         pg.rows.push_back(Needs(rush, fights, why));
+        pg.rows.push_back(Needs(Help(Choice(L"Own attacks", { L"Off", L"On" }, [&c] { return c.creature_attacks; }, [&c](int i) { c.creature_attacks = i; }),
+                               L"Each kind attacks in its own way: a troll's ring of snow to jump, icicles and spines to step away from. Marked on the ground first."), fights, why));
         pg.rows.push_back(HelpEach(Choice(L"Knockback", { L"Stops at edges", L"Off ledges", L"Far" }, [&c] { return c.creature_knock; }, [&c](int i) { c.creature_knock = i; }),
                                    [&c] { return c.creature_knock; },
                                    { L"In Adventure a hit pushes Santa back, but never over an edge.",

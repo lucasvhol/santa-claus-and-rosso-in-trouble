@@ -309,6 +309,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_sight") res.config.creature_sight = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_attackers") res.config.creature_attackers = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_tough") res.config.creature_tough = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "creature_attacks") res.config.creature_attacks = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "creature_knock") res.config.creature_knock = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_quick") res.config.creature_quick = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "creature_damage") res.config.creature_damage = std::clamp(ParseInt(val, &ok), 1, 2);
@@ -525,6 +526,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "creature_attackers = " << cfg.creature_attackers << "\n";
     out << "creature_tough = " << cfg.creature_tough << "\n";
     out << "creature_knock = " << cfg.creature_knock << "\n";
+    out << "creature_attacks = " << cfg.creature_attacks << "\n";
     out << "creature_quick = " << cfg.creature_quick << "\n";
     out << "creature_damage = " << cfg.creature_damage << "\n";
     out << "creature_rush = " << cfg.creature_rush << "\n";

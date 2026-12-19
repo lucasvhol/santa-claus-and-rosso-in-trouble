@@ -89,6 +89,7 @@ private:
     void HudNumber(hudart::Style style, std::string_view s, float x, float y, float hk);
     void HudRow(float W, float H, int row, hudart::Icon icon, int count, bool done);
     void DrawCombo(float W, float H);
+    void DrawHazards(float W, float H);   // v73
     void DrawLockOn(float W, float H);
     void Bubble(float cx, float cy, float r);
     void DrawTeam(float W, float H);

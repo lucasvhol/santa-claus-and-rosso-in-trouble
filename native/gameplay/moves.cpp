@@ -2252,4 +2252,24 @@ WORD HiddenPadButtons() {
     return adv::HiddenJumpButtons(m.dash != 0, m.exp_ground_pound || m.exp_slide || OnLedge(), Cfg().gameplay_enabled && Cfg().gift_finder);
 }
 
+// v73: what a creature's attack on the ground does to him (hazards.cpp): as its touch would, without the creature.
+bool HazardHit(float fromX, float fromY, float fromZ) {
+    const game::Vec3 from{ fromX, fromY, fromZ };
+    game::Vec3 feet{};
+    if (!Playing() || !game::GetPos(feet)) return false;
+    const core::CreatureSet rules = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active());
+    const adv::Knock how = adv::KnockOf(rules.knock, false);
+    if (!adventure::On()) {
+        if (Now() < g_knockSafeUntil) return false;
+        g_knockSafeUntil = Now() + adv::kProtect;
+        StartKnock(feet, from, how);
+        game::PlaySound("Player_Hurt", &feet, 1.0f);
+        return true;
+    }
+    bool knock = false;
+    adventure::Absorb(nullptr, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock, 1);
+    if (knock) StartKnock(feet, from, how);
+    return knock;
+}
+
 } // namespace scit::gameplay::moves
