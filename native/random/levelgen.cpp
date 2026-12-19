@@ -1622,6 +1622,11 @@ bool TryReverse(Chapter& ch, int number, const Elements& el, const levelwalk::Li
     for (Path& p : lv.paths) for (Vec3& q : p.points) q = Add(q, d);
     for (Record& r : lv.records)
         if (r.kind == 1 && IsArrowSign(el.Get(r.element).name) && !el.Get(r.element).randomRotation) r.rotation = uint8_t((r.rotation + 2) & 3);
+    // v77: a mover that travels once (Mover_*_Auto) waits at its first end. Played backwards Santa comes to its other end:
+    // there it has to wait now, or it stands a whole journey away (Remix 1-3: 30 m from the start, the level could not be begun).
+    int turned = 0;
+    for (Record& r : lv.records)
+        if (r.kind == 1 && el.Get(r.element).oneWay && (r.a.x != r.b.x || r.a.y != r.b.y || r.a.z != r.b.z)) { std::swap(r.a, r.b); ++turned; }
     // The walk, start -> every checkpoint and the exit.
     levelwalk::Graph g;
     g.Build(lv.records, el, lim);
@@ -1701,7 +1706,7 @@ bool TryReverse(Chapter& ch, int number, const Elements& el, const levelwalk::Li
     rep.records = int(lv.records.size());
     links = fwd.links;
     char buf[96];
-    snprintf(buf, sizeof buf, "moved %.0f %.0f %.0f, facing %.0f", d.x, d.y, d.z, yaw);
+    snprintf(buf, sizeof buf, "moved %.0f %.0f %.0f, facing %.0f, %d one-way movers turned", d.x, d.y, d.z, yaw, turned);
     why = buf;
     return true;
 }

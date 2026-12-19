@@ -7,7 +7,7 @@
 #include <string>
 
 namespace scit::random {
-constexpr int kHardVersion = 2;   // Remix: bump whenever BuildHardChapter's output changes (v12)
+constexpr int kHardVersion = 3;   // Remix: bump whenever BuildHardChapter's output changes (v12). 3 (v77): one-way movers of a level played backwards
 constexpr int kPlanBuilder = 3;   // New: bump when BuildBlueprints or its light changes; a changed plan shows by itself
 
 constexpr int kPlanBuilder2 = 2;  // the same for Hard 2: its look is made by blueprint_dress.inc

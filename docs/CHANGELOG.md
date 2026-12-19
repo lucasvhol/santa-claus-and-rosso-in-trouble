@@ -24,6 +24,13 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v77: a Remix level that could not be begun; (more below as it is built)
+
+- **Remix chapter 1, level 3** is the original level played backwards. Its round wooden platforms that travel once
+  ("Auto" movers) still waited at their old first end: the one at the start stood a whole journey (30 m) away and never
+  came. Played backwards they now wait at the end Santa reaches first (three in that level). The same in the platform
+  game. The Remix chapters are built again by themselves at the next start (about half a minute each, in the background).
+
 ### v76: Blizzard: weapons in the mod's chapters, and creatures that do not eat whole clips
 
 - **Weapons in Towers, Remix, Journeys and Homeward.** The first six levels of a set each hold a weapon (SMG, shotgun,

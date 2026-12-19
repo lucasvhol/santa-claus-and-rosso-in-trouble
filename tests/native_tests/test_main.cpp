@@ -2611,13 +2611,16 @@ int TestRemix() {   // apart from TestRandomV9, for the time it takes
         levelgen::Chapter a, b;
         CHECK(levelgen::BuildHardChapter(lib, 1, a, err) && levelgen::BuildHardChapter(lib, 1, b, err));
         CHECK(a.files == b.files && a.levels.size() == 4);
-        int detours = 0, thinned = 0;
+        int detours = 0, thinned = 0, backwards = 0;
         for (const auto& l : a.levels) {
             CHECK(l.routeOk && l.overlaps == 0);
             CHECK(int(l.origin.size()) == l.records && l.slotOf.size() == l.origin.size());
             detours += !l.detour.empty();
             thinned += l.hard.find("checkpoints taken out") != std::string::npos;
+            // v77: a level played backwards has its one-way movers turned (1-3 has two; the one at the start stood 30 m away)
+            if (l.detour.find("reversed") != std::string::npos) { ++backwards; CHECK(l.detour.find(" 0 one-way movers turned") == std::string::npos && l.detour.find("one-way movers turned") != std::string::npos); }
         }
+        CHECK(backwards == 1);
         CHECK(detours >= 2 && thinned >= 3);
         std::printf("  hard: chapter 1 the same twice, %d of 4 levels with a detour, %d with fewer checkpoints\n", detours, thinned);
     }

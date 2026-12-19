@@ -30,6 +30,7 @@ struct ElementInfo {
     Box visual;                  // mesh bounds (resource .crf x scaling); valid if hasVisual
     bool hasVisual = false;
     bool randomRotation = false;
+    bool oneWay = false;         // v77: DisableLooping: a mover that waits at its first end and travels once to the other
     bool meshCollision = false;  // no physics body: boxes come from Radius / the mesh bounds
     bool Phys() const { return !boxes.empty(); }
     // Pieces that travel between the record's two positions (for spinning ones b means something else).

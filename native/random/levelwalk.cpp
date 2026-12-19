@@ -130,6 +130,7 @@ Elements LoadElements(const std::string& text, const std::string& physicsText, c
         else if (cls == "Exit") k = kExit;
         info.kind = k;
         info.randomRotation = bodyText.find("RandomRotation") != std::string::npos;
+        info.oneWay = bodyText.find("DisableLooping") != std::string::npos;
         std::smatch sm;
         if (std::regex_search(bodyText, sm, phys)) {
             info.physic = sm[1];
