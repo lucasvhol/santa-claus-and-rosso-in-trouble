@@ -99,6 +99,10 @@ math::Kit g_kit;
 constexpr int kLastGun = int(math::Gun::Star);
 uint32_t g_met[int(enemy::Role::Count)] = {}, g_flinches = 0, g_blastJumps = 0, g_returns = 0;
 struct Downed { uint8_t* elem; V3 at; double when; };
+int g_extraMade = 0;                             // v77 Extra creatures: set down in this level so far
+float g_extraWait = 10.f;                        // s until the next look for one
+struct Extra { uint8_t* elem; double since; V3 home; };
+std::vector<Extra> g_extraAlive;                 // those of them still about
 std::vector<uint8_t*> g_shades;                  // v69 Nightmare: those that came back once
 std::vector<Downed> g_downed;                    // v58: shot, and when: they come back
 struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; };
@@ -315,6 +319,7 @@ void ResetForLevel() {
     g_presentsSeen = -1;
     g_hp.clear();
     g_downed.clear();
+    g_extraMade = 0; g_extraWait = 10.f; g_extraAlive.clear();
     g_shades.clear();
     gameplay::creature_ai::ClearShades();
     g_fall.clear();
@@ -1437,6 +1442,107 @@ bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
 math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
+// v77 "Extra creatures": one of those shot is set down again ahead of him: where presents still lie (that is where he has
+// not been), 15 to 45 m away, on ground, and not where he can see it. The further he is in the level the more there
+// have been and the stronger the one chosen. They are the level's own creatures: they count and drop as before.
+bool g_demoExtra = false;                        // the developer check: as if "Many" were chosen
+void StepExtra(float dt, bool playing) {
+    core::ModConfig c = core::PluginMain::Instance().GetConfig();
+    if (g_demoExtra) c.blizzard_extra = 2;
+    if (c.blizzard_extra <= 0 || !playing || !g_ctl || !game::ray::Usable()) return;
+    if ((g_extraWait -= dt) > 0.f) return;
+    g_extraWait = 2.5f;                                   // nothing to do now: looked at again soon
+    game::Vec3 f{};
+    if (g_downed.empty() || !game::GetPos(f)) return;
+    const int level = std::clamp(c.blizzard_level, 0, 3);
+    for (size_t i = 0; i < g_extraAlive.size();) {
+        const Extra x = g_extraAlive[i];
+        uint32_t flags = 0;
+        bool gone = !game::ReadU32(x.elem + game::kElemFlags, flags) || (flags & 3u);
+        if (!gone && Now() - x.since > 5.0 && !gameplay::creature_ai::Managed(x.elem)) {
+            // It lost him and is back on its own path: taken out again as it was, to come back somewhere else later.
+            game::WriteU32(x.elem + game::kElemFlags, flags | 1u);
+            g_downed.push_back({ x.elem, x.home, Now() });
+            --g_extraMade;
+            if (++g_returns <= 10) Log("an extra creature lost him: taken out again (%u so far)", g_returns);
+            gone = true;
+        }
+        if (gone) { g_extraAlive[i] = g_extraAlive.back(); g_extraAlive.pop_back(); } else ++i;
+    }
+    if (int(g_extraAlive.size()) >= enemy::ExtraAtOnce(c.blizzard_extra, level)) return;
+    const V3 feet{ f.x, f.y, f.z }, eye = Eye(), look = math::Ahead(g_view);
+    int all = 0, taken = 0;
+    struct Spot { V3 at; float d; };
+    std::vector<Spot> spots;
+    game::ForEachElement([&](const game::Element& e) {
+        if (e.behaviour != game::kBehaviourPresent) return true;
+        ++all;
+        if (e.flags & 1u) { ++taken; return true; }
+        const float d = std::hypot(e.pos.x - feet.x, e.pos.z - feet.z);
+        if (d >= enemy::kExtraNear && d <= enemy::kExtraFar && std::fabs(e.pos.y - feet.y) < 12.f && spots.size() < 200) spots.push_back({ { e.pos.x, e.pos.y, e.pos.z }, d });
+        return true;
+    });
+    const float progress = all > 0 ? float(taken) / float(all) : 0.f;
+    if (g_extraMade >= enemy::ExtraByNow(c.blizzard_extra, Chapter(), level, progress) || spots.empty()) return;
+    const auto hidden = [&](V3 p) {                       // behind him, or something stands between
+        const V3 d = math::Sub({ p.x, p.y + 1.f, p.z }, eye);
+        const float l = math::Len(d);
+        if (l < 1.f) return false;
+        if ((d.x * look.x + d.y * look.y + d.z * look.z) / l < 0.25f) return true;
+        game::ray::Hit hit;
+        return game::ray::Cast(g_ctl, eye.x, eye.y, eye.z, d.x / l, d.y / l, d.z / l, l - 0.6f, hit) == 1;
+    };
+    std::sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.d < b.d; });
+    V3 to{};
+    bool found = false;
+    int tried = 0;
+    for (const Spot& s : spots) {
+        if (++tried > 10) break;
+        float y = 0.f;
+        if (!GroundY(s.at, y) || s.at.y - y > 3.5f) continue;
+        const V3 p{ s.at.x, y, s.at.z };
+        if (!hidden(p)) continue;
+        to = p;
+        found = true;
+        break;
+    }
+    if (!found) return;
+    // Which: those shot far from him and out of his sight, from weak to strong.
+    struct Cand { size_t at; int health; };
+    std::vector<Cand> cands;
+    for (size_t i = 0; i < g_downed.size(); ++i) {
+        const Downed& d = g_downed[i];
+        game::Element e{};
+        void* next = nullptr;
+        uint32_t id = 0;
+        if (math::Len(math::Sub(d.at, feet)) < enemy::kExtraNear || !hidden(d.at) || !game::ReadElement(d.elem, e, next) || !game::ReadU32(e.type + game::kTypeId, id)) continue;
+        if (e.behaviour != 9 && e.behaviour != 13) continue;
+        cands.push_back({ i, enemy::HealthAt(enemy::RoleOf(id, false), Chapter(), level) });
+    }
+    if (cands.empty()) return;
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.health < b.health; });
+    const Cand pick = cands[size_t(enemy::ExtraPick(int(cands.size()), progress, std::clamp(float(g_rng.Next()), 0.f, 1.f)))];
+    const Downed d = g_downed[pick.at];
+    uint32_t flags = 0;
+    const float at[3] = { to.x, to.y, to.z };
+    if (!game::ReadU32(d.elem + game::kElemFlags, flags) || !(flags & 1u)) { g_downed.erase(g_downed.begin() + pick.at); return; }
+    game::WriteU32(d.elem + game::kElemFlags, flags & ~1u);
+    float off = 0.f, groundY = 0.f;
+    V3 stands{};
+    if (ReadPos(d.elem + game::kElemPos, stands) && GroundY(stands, groundY)) off = stands.y - groundY;
+    if (!gameplay::creature_ai::SetDown(d.elem, at, 1.2f, off)) {   // not one that can leave its path: it stays down
+        game::WriteU32(d.elem + game::kElemFlags, flags);
+        g_downed.erase(g_downed.begin() + pick.at);
+        return;
+    }
+    g_hp.erase(d.elem);
+    g_downed.erase(g_downed.begin() + pick.at);
+    g_extraAlive.push_back({ d.elem, Now(), d.at });
+    ++g_extraMade;
+    g_extraWait = enemy::ExtraGap(c.blizzard_extra, level);
+    if (g_extraMade <= 12) Log("an extra creature (%d so far, health %d, %.0f %% of the presents taken): %.0f m ahead, out of sight", g_extraMade, pick.health, double(progress * 100.f), double(math::Len(math::Sub(to, feet))));
+}
+
 std::vector<Tell> g_demoTells;
 float g_demoTellsLeft = 0.f;
 void Demo(int what) {
@@ -1454,6 +1560,27 @@ void Demo(int what) {
             if (d < 14.f && d > 1.5f && e.behaviour != 0 && n < 14) { ++n; Log("check: behaviour %u at %.1f %.1f %.1f, %.1f m away", unsigned(e.behaviour), double(e.pos.x), double(e.pos.y), double(e.pos.z), double(d)); }
             return true;
         });
+    } else if (what == 3) {   // Extra creatures: three walkers far off are taken as shot, he looks the other way, one is to come back ahead
+        int n = 0;
+        game::ForEachElement([&](const game::Element& e) {
+            const float d = std::hypot(e.pos.x - f.x, e.pos.z - f.z);
+            if (n >= 3 || (e.flags & 3u) || (e.behaviour != 9 && e.behaviour != 13) || d < 18.f) return true;
+            game::WriteU32(e.elem + game::kElemFlags, e.flags | 1u);
+            g_downed.push_back({ e.elem, { e.pos.x, e.pos.y, e.pos.z }, Now() });
+            Log("check: a creature %.0f m away is taken as shot", double(d));
+            ++n;
+            return true;
+        });
+        g_view.yaw += 180.f;
+        g_demoExtra = true;
+        g_extraWait = 0.f;
+    } else if (what == 4) {
+        g_view.yaw -= 180.f;
+        Log("check: %d extra creatures set down, %d of them about", g_extraMade, int(g_extraAlive.size()));
+        for (const Extra& x : g_extraAlive) {
+            V3 p{};
+            if (ReadPos(x.elem + game::kElemPos, p)) Log("check: one of them is at %.1f %.1f %.1f, %.0f m from him", double(p.x), double(p.y), double(p.z), double(std::hypot(p.x - f.x, p.z - f.z)));
+        }
     } else if (what == 1) {
         if (g_warpsSeen.size() < 8) g_warpsSeen.push_back({ at(9.f, 3.f), at(5.f, -0.5f), 0.f, 1.6f, 0.f, false });
         sfx::Play(sfx::Id::WarpOut, 0.8f, 1.f / 1.6f);
@@ -1729,6 +1856,7 @@ void Frame(double dtIn) {
         }
     } else if (!playing) g_threatCount = 0;
     // v58: the level doesn't stay empty behind him. A creature shot is back on its path after a while, when he is far.
+    StepExtra(dt, playing);
     // v77: only with "Creatures return" (off as it comes). Without it a creature shot stays down, also when the game
     // brings its creatures back at a new start from a checkpoint.
     if (!core::PluginMain::Instance().GetConfig().blizzard_returns) {

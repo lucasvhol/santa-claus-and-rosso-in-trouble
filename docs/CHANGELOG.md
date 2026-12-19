@@ -24,12 +24,31 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
-### v77: a Remix level that could not be begun; (more below as it is built)
+### v77: a Remix level that could not be begun; Blizzard: soft hit sounds, new looks for warps and attacks, creatures stay down, extra creatures
 
 - **Remix chapter 1, level 3** is the original level played backwards. Its round wooden platforms that travel once
   ("Auto" movers) still waited at their old first end: the one at the start stood a whole journey (30 m) away and never
   came. Played backwards they now wait at the end Santa reaches first (three in that level). The same in the platform
   game. The Remix chapters are built again by themselves at the next start (about half a minute each, in the background).
+
+- **Blizzard: "Creatures return"** (Mod Options > Blizzard > Blizzard creatures), off as it comes: a creature shot stays
+  down, also after a new start from a checkpoint (the game brings its creatures back there; the mod takes those shot out
+  again). On: as before (back on their path after a while; in Nightmare once, as a frost shade).
+- **Blizzard: "Extra creatures"** (same page; Off / Some / Many, off as it comes). The mod cannot make new creatures in
+  the game, so creatures already shot are used: one is set down again ahead of Santa (where presents still lie), 15 to
+  45 m away, on ground and out of his sight, and hunts him from there. How many at once, how many a level and how soon
+  go by the setting, the chapter and the difficulty; how many so far and how strong the one chosen go by the share of
+  the level's presents he has. One that loses him is taken out again and can come back elsewhere.
+- **Blizzard: hit, head hit, kill and parry sounds** are a soft glass voice now, more than an octave lower (notes of
+  about 420 to 540 Hz, next to nothing above 2 kHz), all equally loud, the kill a touch higher than the hit; the parry
+  has a sound of its own. A test holds them there.
+- **Blizzard: warps and attacks look new.** A warp: a pale blue ring on the ground closes where the creature will come
+  out, then a column of snow rises from it; where it leaves, the column thins and lifts. Attacks on the ground: a red
+  rim shows how far each reaches, what falls throws a shadow that grows, a troll's slam runs out as a low wave of snow
+  with a red crest. Over a creature about to act stands a mark: a blue diamond (parry it) or a red point (get away).
+  The troll's slam is announced by that red mark for 0.35 to 0.8 s (by difficulty); before, it came without warning.
+- For the developer: SCIT_CHECK="<chapter id> <level>" starts a level of the mod's chapters in Blizzard by itself and
+  photographs the start, a warp, the attacks and an extra creature; the menu self-test's pad works with no pad plugged in.
 
 ### v76: Blizzard: weapons in the mod's chapters, and creatures that do not eat whole clips
 

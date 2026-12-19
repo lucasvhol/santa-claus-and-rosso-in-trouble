@@ -40,6 +40,10 @@ bool Quiet();
 void RouseAround(const float* at, float around, float seconds);
 // v69 (Blizzard, Nightmare): this one came back as a frost shade: faster, and it knows where he is.
 void SetShade(uint8_t* elem);
+// v77 (Blizzard, Extra creatures): this walker, just brought back, is to stand at `to` (a place on the ground): it is
+// roused, taken off its path and warps there in `seconds`, shown as any warp. `floorOff`: how far above the ground it
+// stands where it is now (the caller can measure, this file cannot from afar). False: not a walker.
+bool SetDown(uint8_t* elem, const float* to, float seconds, float floorOff);
 void ClearShades();
 int Warps();
 // v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is

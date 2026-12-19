@@ -124,6 +124,7 @@ struct Slot {
     V last;
     bool held = false;                    // v61: going down, moved by the mode that shot it
     float roused = 0.f;                   // v66: s it still knows where he is, from however far
+    bool extra = false;                   // v77: set down far from its own path (SetDown): that path is no leash for it
     int warpTry = 0;                      // v67: places tried for a warp
     float close = 0.f, turret = 0.f;       // v69: s he has been near it while it has not left its path; s until it throws from there again
     float warpRest = 0.f;                 // s until it may warp again
@@ -183,6 +184,7 @@ brain::Rules RulesOf(const Slot& s) {
         r.noticeUp = std::max(r.noticeUp, 30.f);
         if (r.toss) r.tossFrom += 25.f;
     }
+    if (s.extra) { r.roam += 400.f; r.sight += 60.f; }   // v77: it hunts him where it was put, however far that is from its path
     return r;
 }
 void Write(Slot& s, const brain::Out& o) {
@@ -338,10 +340,14 @@ bool Follows(Slot& s, V pos, float dt) {
 
 } // namespace
 
+void StepSets(float dt);
+void ClearSets();
+const uint8_t* g_traceElem = nullptr;   // v77 (developer check): the one just set down is followed in the log for a few seconds
+float g_traceFor = 0.f, g_traceNext = 0.f;
 void Frame(bool newLevel, bool paused, double dtReal) {
     const auto& c = Cfg();
     const bool together = coop::Active();
-    if (newLevel) { Clear(); g_wasDead = false; g_logs = 0; Shelter(); }   // the old creatures are gone
+    if (newLevel) { Clear(); ClearSets(); g_wasDead = false; g_logs = 0; Shelter(); }   // the old creatures are gone
     g_speedWait -= dtReal;
     const core::CreatureSet set = core::ResolveCreatures(c, together);   // v38
     ApplySpeed(std::clamp(set.speed, 1.f, 1.75f), newLevel);
@@ -406,6 +412,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     }
     g_scanWait -= dt;
     if (g_rules.on && g_scanWait <= 0.0) { g_scanWait = 0.4; Scan(); }
+    StepSets(float(dt));
     bool outOfReach = false, struckAt = false;   // v49
     for (size_t i = 0; i < g_slots.size();) {
         Slot& s = g_slots[i];
@@ -415,10 +422,19 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         float speed = 0.f;
         if (!game::ReadElement(s.elem, e, next) || e.type != s.type || !ReadV(s.elem + game::kElemPos, pos) || !ReadV(s.elem + game::kElemPrev, prev) ||
             !ReadV(s.elem + game::kElemTarget, target) || !game::ReadF(s.elem + game::kElemSpeed, speed)) { Drop(i); continue; }
+        if (s.elem == g_traceElem && g_traceFor > 0.f) {
+            g_traceFor -= float(dt);
+            if ((g_traceNext -= float(dt)) <= 0.f || (e.flags & 3) || (s.b.engaged && brain::HDist(pos, s.last) > 3.f)) {
+                g_traceNext = 1.0f;
+                Log("trace %u: at %.1f %.1f %.1f (last %.1f %.1f %.1f), flags %u, engaged %d, flying %d, warp %d, state %d, roused %.0f, speed %.2f", s.id, double(pos.x), double(pos.y), double(pos.z),
+                    double(s.last.x), double(s.last.y), double(s.last.z), unsigned(e.flags), int(s.b.engaged), int(s.b.flying), int(s.b.warp), int(s.b.st), double(s.roused), double(speed));
+            }
+        }
         if (e.flags & 3) { Write(s, brain::Home(s.b, g_active)); Drop(i); continue; }   // defeated: its own path again for when it comes back
         if (s.b.engaged && brain::HDist(pos, s.last) > 3.f) { Drop(i); continue; }      // the game put it back itself
         if (s.held) { ++i; continue; }                                                  // v61: until it is marked defeated
         s.roused = std::max(0.f, s.roused - dt);
+        if (s.extra && s.b.engaged) s.roused = std::max(s.roused, 30.f);   // v77: while it is out there it stays after him
         s.warpRest = std::max(0.f, s.warpRest - dt);
         if (shooter::Active()) {
             // v69: the user's log had 8 warps in 8 levels: most of those that "stood stuck" had never left their path.
@@ -444,7 +460,16 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
         brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
+        if (s.elem == g_traceElem && g_traceFor > 0.f && (o.restore || !follows || s.b.st == brain::St::Return))
+            Log("trace %u: restore %d, place %d, follows %d, state %d, cue %d, crumbs %d, t %.1f, hunt %.1f, unseen %.1f, blocked %.1f", s.id, int(o.restore), int(o.place), int(follows), int(s.b.st), int(o.cue),
+                int(s.b.nCrumbs), double(s.b.t), double(s.b.hunt), double(s.b.unseen), double(s.b.blocked));
         if (!follows) { o = brain::Home(s.b, g_active); s.b.noFloor = true; }
+        // v77: one that was set down far from its path has no way back worth taking (it would warp home at once):
+        // when it would give up it goes on hunting; stuck, it throws and warps nearer like any other.
+        if (s.extra && s.b.engaged && s.b.st == brain::St::Return && g_rules.on && !g_wasDead) {
+            brain::Set(s.b, brain::St::Chase, g_active);
+            s.b.hunt = s.b.unseen = s.b.blocked = 0.f;
+        }
         Write(s, o);
         outOfReach = outOfReach || brain::OutOfReach(s.b, g_santa);
         struckAt = struckAt || s.b.st == brain::St::Lunge || s.b.st == brain::St::Charge;
@@ -469,6 +494,7 @@ bool Sheltered() { return g_rules.on && g_safe.On(); }
 
 void Leave() {
     if (!g_slots.empty()) Clear();
+    ClearSets();
 }
 
 // v67 (Blizzard): one that has got nowhere for long enough looks for a place near him: floor at about his height,
@@ -503,6 +529,64 @@ template <class Ray> bool TryWarp(Slot& s, Ray&& ray) {
     s.roused = std::max(s.roused, 20.f);     // far from its own path: it stays after him
     return true;
 }
+// v77: see SetDown.
+struct Set { uint8_t* elem; V to; float seconds, age, floorOff; };
+std::vector<Set> g_sets;
+bool SetDown(uint8_t* elem, const float* to, float seconds, float floorOff) {
+    game::Element e{};
+    void* next = nullptr;
+    if (!elem || !to || !g_rules.on || g_sets.size() >= 4 || !game::ReadElement(elem, e, next)) return false;
+    if ((e.behaviour != 9 && e.behaviour != 13) || !brain::Walker(IdOf(e.type)) || !Animated(e.type)) return false;
+    g_sets.push_back({ elem, V{ to[0], to[1], to[2] }, seconds, 0.f, std::clamp(floorOff, -0.6f, 0.6f) });
+    return true;
+}
+void ClearSets() { g_sets.clear(); }
+void StepSets(float dt) {
+    for (size_t i = 0; i < g_sets.size();) {
+        Set& q = g_sets[i];
+        q.age += dt;
+        bool done = false;
+        Slot* s = Find(q.elem);
+        if (!s) {
+            V at;
+            if (i == 0 && !g_rouseAsk && ReadV(q.elem + game::kElemPos, at)) {   // taken up at the next look round, wherever it is
+                g_rouseAsk = true;
+                g_rouseAt = at;
+                g_rouseAround = 0.5f;
+                g_rouseFor = 90.f;
+                g_scanWait = 0.0;
+            }
+        } else {
+            s->roused = std::max(s->roused, 90.f);
+            if (!s->held && !s->b.engaged) {              // off its path now, as the brain does it when it notices him
+                V prev, target;
+                float speed = 0.f;
+                if (ReadV(s->elem + game::kElemPrev, prev) && ReadV(s->elem + game::kElemTarget, target) && game::ReadF(s->elem + game::kElemSpeed, speed)) {
+                    if (!s->b.floorKnown) { s->b.floorOff = q.floorOff; s->b.floorKnown = true; }
+                    s->b.noFloor = false;
+                    brain::Engage(s->b, prev, target, speed);
+                }
+            }
+            if (!s->held && s->b.engaged && !s->b.flying && s->b.floorKnown && !s->b.noFloor) {
+                const V to{ q.to.x, q.to.y + s->b.floorOff, q.to.z };
+                if (g_warpEvents.size() < 8) g_warpEvents.push_back({ { to.x, to.y - s->b.floorOff, to.z }, { to.x, to.y - s->b.floorOff, to.z }, q.seconds });
+                Log("%u is set down %.0f m from him (an extra creature)", s->id, double(brain::HDist(to, g_santa)));
+                brain::Warp(s->b, to, q.seconds);
+                if (std::getenv("SCIT_CHECK")) { g_traceElem = s->elem; g_traceFor = 9.f; g_traceNext = 0.f; }   // only in the developer check
+                s->extra = true;
+                s->checked = true;                        // (not the "does it go where it is sent" test: it may stand and throw first)
+                s->warpTry = 0;
+                s->warpRest = 6.f;
+                done = true;
+            }
+        }
+        if (done || q.age > 8.f) {
+            if (!done) Log("an extra creature stays on its own path (it did not leave it in 8 s)");
+            g_sets.erase(g_sets.begin() + i);
+        } else ++i;
+    }
+}
+
 bool TakeWarp(WarpEvent& e) {
     if (g_warpEvents.empty()) return false;
     e = g_warpEvents.front();

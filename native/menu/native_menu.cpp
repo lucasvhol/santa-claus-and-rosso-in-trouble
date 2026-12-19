@@ -630,6 +630,11 @@ std::vector<Page> BuildPages() {
                                          [&c] { return c.blizzard_returns ? 1 : 0; },
                                          { L"A creature shot stays down, also after Santa starts again from a checkpoint.",
                                            L"A creature shot is back on its path after a while, once Santa is far from it. In Nightmare: once, as a frost shade." }));
+            more.rows.push_back(HelpEach(Choice(L"Extra creatures", { L"Off", L"Some", L"Many" }, [&c] { return c.blizzard_extra; }, [&c](int i) { c.blizzard_extra = i; }),
+                                         [&c] { return c.blizzard_extra; },
+                                         { L"Only the creatures the level has, each once.",
+                                           L"Creatures you shot come back ahead of you, out of sight: more and stronger the further you are.",
+                                           L"The same, more of them and sooner. Difficulty and chapter add to their number." }));
             p.push_back(std::move(more));
         }
         Page fine{ L"Fine tune", {} };
@@ -2320,7 +2325,8 @@ void RunCheck() {
     struct Step { double at; int demo; const wchar_t* shot; };
     static const Step kSteps[] = { { 3.0, 0, L"check-1-start" }, { 5.0, 1, nullptr }, { 5.7, -1, L"check-2-warp-ring" }, { 6.25, -1, L"check-3-warp-leaving" },
                                    { 6.5, -1, L"check-4-warp-column" }, { 8.0, 2, nullptr }, { 8.5, -1, L"check-5-attacks" }, { 9.6, -1, L"check-6-attacks" },
-                                   { 10.6, -1, L"check-7-attacks" } };
+                                   { 10.6, -1, L"check-7-attacks" },
+                                   { 12.0, 3, nullptr }, { 20.0, 4, nullptr }, { 20.6, -1, L"check-8-extra" } };
     if (step >= int(std::size(kSteps))) { if (state == 2) { state = 3; Log("check: done"); } return; }
     if (now - since < kSteps[step].at) return;
     if (kSteps[step].demo >= 0) shooter::Demo(kSteps[step].demo);

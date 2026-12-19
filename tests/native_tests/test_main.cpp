@@ -2396,6 +2396,16 @@ int TestCreatures() {
             const float loud = sfx::Loudest(x) * 32768.f;
             CHECK(loud > 600.f && loud < 5600.f);
             CHECK(std::abs(int(pcm.back())) < 200);
+            if (i == 0) {   // v77 Extra creatures: none when off; more with "Many", the chapter, the difficulty and his progress
+                namespace en2 = scit::shooter::enemy;
+                CHECK(en2::ExtraAtOnce(0, 3) == 0 && en2::ExtraInAll(0, 5, 3) == 0 && en2::ExtraByNow(0, 5, 3, 1.f) == 0);
+                CHECK(en2::ExtraAtOnce(1, 1) == 2 && en2::ExtraAtOnce(2, 1) == 3 && en2::ExtraAtOnce(2, 3) == 4);
+                CHECK(en2::ExtraInAll(1, 1, 0) == 6 && en2::ExtraInAll(2, 5, 3) == 21 && en2::ExtraInAll(2, 1, 1) > en2::ExtraInAll(1, 1, 1));
+                CHECK(en2::ExtraByNow(1, 1, 1, 0.f) == 1 && en2::ExtraByNow(1, 1, 1, 0.5f) == 5 && en2::ExtraByNow(1, 1, 1, 1.f) == en2::ExtraInAll(1, 1, 1));
+                CHECK(en2::ExtraGap(2, 1) < en2::ExtraGap(1, 1) && en2::ExtraGap(1, 3) < en2::ExtraGap(1, 0));
+                CHECK(en2::ExtraPick(1, 1.f, 1.f) == 0 && en2::ExtraPick(6, 0.f, 0.5f) == 0 && en2::ExtraPick(6, 1.f, 0.5f) == 5 && en2::ExtraPick(6, 0.5f, 0.f) < en2::ExtraPick(6, 0.5f, 1.f));
+                CHECK(en2::kExtraNear >= 15.f);
+            }
             // v77: a hit, a head hit, a kill and a parry are low and soft: equally loud, their note below 800 Hz
             // (counted by how often the wave crosses zero while it is loudest), and little of them above 2 kHz
             const sfx::Id id = sfx::Id(i);

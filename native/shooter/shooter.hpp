@@ -24,7 +24,7 @@ bool Active();                // ... and a level is being played right now
 bool Playing();               // ... and nothing is over it: not paused, alive
 void Begin(int episode = 1, int level = 1, int countsAs = 0);
 // v77 (developer check, SCIT_CHECK): 0 writes what stands near him into the log; 1 shows a warp before him; 2 one of
-// every attack on the ground and both marks (they do no harm).
+// every attack on the ground and both marks (they do no harm); 3 and 4: Extra creatures (see Demo).
 void Demo(int what);   // v68: in any level. v75: countsAs = the chapter (1..5) a chapter of the mod stands for
 //                // the main menu's button: starts the first level in this mode
 void Frame(double dt);        // once a picture, after Present

@@ -149,6 +149,26 @@ inline math::V3 DiveAt(math::V3 from, math::V3 to, float u) {
 inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : level == 2 ? 30.f : 12.f; }   // v69 Nightmare: soon, once, as a frost shade
 constexpr float kBackFrom = 18.f;
 
+// v77 "Extra creatures" (0 off, 1 some, 2 many): creatures that were shot are set down again ahead of him. How many may
+// be about at once, how many a level gets in all, how many of those by now (`progress` 0 .. 1: the share of the level's
+// presents he has), how long between two, and which of `n` shot ones sorted from weak to strong: the stronger the
+// further he is.
+constexpr float kExtraNear = 15.f, kExtraFar = 45.f;     // m from him: never nearer, never further
+inline int ExtraAtOnce(int extra, int level) { return extra <= 0 ? 0 : (extra >= 2 ? 3 : 2) + (level >= 2 ? 1 : 0); }
+inline int ExtraInAll(int extra, int chapter, int level) { return extra <= 0 ? 0 : (extra >= 2 ? 10 : 5) + std::clamp(chapter, 1, 5) + 2 * std::clamp(level, 0, 3); }
+inline int ExtraByNow(int extra, int chapter, int level, float progress) {
+    return extra <= 0 ? 0 : std::min(ExtraInAll(extra, chapter, level), 1 + int(std::clamp(progress, 0.f, 1.f) * float(ExtraInAll(extra, chapter, level))));
+}
+inline float ExtraGap(int extra, int level) {
+    static constexpr float kBy[4] = { 1.25f, 1.f, 0.85f, 0.7f };
+    return (extra >= 2 ? 14.f : 24.f) * kBy[std::clamp(level, 0, 3)];
+}
+inline int ExtraPick(int n, float progress, float roll) {   // roll 0 .. 1: a little chance around the place progress points at
+    if (n <= 1) return 0;
+    const float at = std::clamp(progress, 0.f, 1.f) * float(n - 1) + (std::clamp(roll, 0.f, 1.f) - 0.5f) * 1.5f;
+    return std::clamp(int(std::lround(at)), 0, n - 1);
+}
+
 // Does this hit make it flinch? A hit that would take a quarter of a full life always shows on the small ones.
 inline bool Pain(Role r, int damage, math::Rng& rng) {
     const float chance = Of(r).pain * float(damage) / 25.f;
