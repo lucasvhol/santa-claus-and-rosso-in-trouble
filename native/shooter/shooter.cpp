@@ -109,7 +109,8 @@ struct GameBall { uint8_t* elem; uint8_t* thrower; bool red; V3 pos, vel; bool h
 std::vector<GameBall> g_gameBalls;
 struct Post { uint8_t* elem; float wait; bool here; };
 // v71: every kind has an attack of its own beside the snowball, and each asks for one thing: the parry or his feet.
-struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; };
+struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; bool seen = true; };
+bool g_flat = false;
 std::vector<Zone> g_zones;
 struct Act { uint8_t* elem; float wait; V3 last; bool air, here; };
 std::vector<Act> g_acts;
@@ -905,6 +906,7 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
         if (role == enemy::Role::Thrower && !walking && (++g_alt & 1u)) {            // the snowman that stands: icicles fall where he is
             AddZone({ feet.x + sv.x * 0.4f, feet.y, feet.z + sv.z * 0.4f }, 2.3f, level >= 2 ? 0.95f : 1.2f, 1.7f, 0, 22);
             sfx::Play(sfx::Id::WarpOut, 0.7f, 1.3f);
+            Burst({ from.x, from.y + 0.8f, from.z }, 2);   // v72: the one that calls them shows it
             if (++g_actLogs <= 24) Log("a snowman calls icicles down where he stands");
             return;
         }
@@ -1027,6 +1029,15 @@ void StepZones(float dt) {
     for (size_t i = 0; i < g_zones.size();) {
         Zone& z = g_zones[i];
         z.age += dt;
+        {   // v72: seen, or behind something: one in four a frame
+            static unsigned look = 0;
+            if ((look++ & 3u) == (unsigned(i) & 3u) && g_ctl && game::ray::Usable()) {
+                const V3 eye = Eye(), d = math::Sub(V3{ z.at.x, z.at.y + 0.5f, z.at.z }, eye);
+                const float l = math::Len(d);
+                game::ray::Hit hit;
+                z.seen = l < 1.5f || z.kind == 2 || game::ray::Cast(g_ctl, eye.x, eye.y, eye.z, d.x / l, d.y / l, d.z / l, l - 0.6f, hit) != 1;
+            }
+        }
         const float hd = std::sqrt((feet.x - z.at.x) * (feet.x - z.at.x) + (feet.z - z.at.z) * (feet.z - z.at.z)), up = feet.y - z.at.y;
         bool gone = z.age > z.life;
         switch (z.kind) {
@@ -2108,8 +2119,10 @@ Hud GetHud() {
         for (const Target& t : all)
             if (h.nThrown < 32 && std::find(g_shades.begin(), g_shades.end(), t.elem) != g_shades.end()) h.thrown[h.nThrown++] = { t.ball[0], {}, 5, false, t.radius[0] * 0.8f };
     }
+    h.flat = g_flat;
     for (const Zone& z : g_zones) {
         if (h.nZones >= 28) break;
+        if (!z.seen) continue;
         const bool falls = z.kind == 0 || z.kind == 4;
         if (falls && z.hit) continue;
         h.zone[h.nZones++] = { z.at, z.kind == 2 ? z.grow * z.age : z.radius, z.kind, falls ? std::clamp(z.age / z.warn, 0.f, 1.f) : std::clamp(z.age / z.life, 0.f, 1.f) };
@@ -2224,8 +2237,18 @@ float Fov(float base) {
     if (!Active() || g_zoomK >= 0.999f) return base;
     return 4.f * std::atan(std::tan(base * 0.25f * math::kDeg) * g_zoomK) / math::kDeg;
 }
+void WorldFailed() { g_flat = true; }
 int Items(Item* out, int most) {
     int n = 0;
+    if (Preview() && std::getenv("SCIT_FX") && most >= 10) {    // for the pictures: every thing of a fight in two rows
+        static constexpr float kSizes[10] = { 0.22f, 0.14f, 0.36f, 1.0f, 1.0f, 0.75f, 0.55f, 0.4f, 1.f, 0.4f };
+        for (int i = 0; i < 10; ++i) {
+            out[i] = { { -3.2f + 1.6f * float(i % 5), i < 5 ? 0.4f : -1.3f, 6.f }, math::Gun::Count, math::Ammo::None, 0.7f, 0.f, 0.f, {} };
+            out[i].fx = i + 1;
+            out[i].size = kSizes[i];
+        }
+        return 10;
+    }
     if (Preview() && std::getenv("SCIT_ITEMS") && most >= 3) {   // for the pictures: a weapon and two boxes lying ahead
         out[0] = { { -1.6f, -0.9f, 9.f }, math::Gun::Smg, math::Ammo::None, 1.3f, 0.f, 0.f, {} };
         out[1] = { { 0.9f, -1.0f, 5.f }, math::Gun::Count, math::Ammo::Pellets, 0.4f, 0.f, 0.f, {} };
@@ -2244,6 +2267,44 @@ int Items(Item* out, int most) {
     if (g_pick.on && !g_pick.taken && g_pick.seen) put(g_pick.at, g_pick.gun, math::Ammo::None, g_time);
     for (const Box& b : g_boxes)
         if (b.seen && (b.age < kBoxLife - 5.f || std::fmod(b.age, 0.4f) < 0.25f)) put(b.at, math::Gun::Count, b.kind, b.age);   // it blinks before it goes
+    // v72: what flies and what lies or runs on the ground, as things in the world.
+    const auto fx = [&](V3 at, int kind, float size, float age) {
+        const int was = n;
+        put(at, math::Gun::Count, math::Ammo::None, age);
+        if (n > was) { out[was].fx = kind; out[was].size = size; }
+    };
+    for (const Thrown& p : g_thrown)
+        if (p.seen) fx(p.pos, p.back ? 10 : p.kind == 1 ? 2 : p.kind == 2 ? 3 : p.kind == 6 ? 4 : 1, p.radius, p.age);
+    for (const Zone& z : g_zones) {
+        if (!z.seen) continue;
+        const auto around = [&](float radius, int count, float turn, int kind, float size, float lift) {
+            for (int k = 0; k < count; ++k) {
+                const float a = turn + float(k) * 6.2832f / float(count);
+                fx({ z.at.x + std::cos(a) * radius, z.at.y + lift, z.at.z + std::sin(a) * radius }, kind, size, z.age + float(k));
+            }
+        };
+        switch (z.kind) {
+        case 0: case 4: {
+            if (z.hit) break;
+            const float k = std::clamp(z.age / z.warn, 0.f, 1.f);
+            around(z.radius, z.kind == 0 ? 12 : 8, 0.f, 9, 0.30f, 0.f);
+            around(z.radius * (1.f - 0.85f * k), 6, z.age, 9, 0.18f, 0.f);
+            fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 0.9f, z.at.z }, 5, z.kind == 0 ? 1.f : 0.7f, z.age);
+            if (z.kind == 0) around(z.radius * 0.5f, 3, 1.f, 5, 0.7f, 16.f * (1.f - k) * (1.f - k) + 0.7f);
+            break;
+        }
+        case 1:
+            around(z.radius * 0.75f, 5, z.age * 0.3f, 7, z.age > z.life - 0.8f ? 0.55f * (z.life - z.age) / 0.8f : 0.55f, 0.f);
+            around(z.radius * 0.3f, 3, -z.age * 0.4f, 7, z.age > z.life - 0.8f ? 0.75f * (z.life - z.age) / 0.8f : 0.75f, 0.f);
+            break;
+        case 2:
+            around(z.grow * z.age, std::clamp(int(z.grow * z.age * 2.2f) + 8, 8, 26), z.age * 0.2f, 8, 0.42f, 0.12f);
+            break;
+        default:
+            fx(z.at, 6, z.radius, 0.f);
+            break;
+        }
+    }
     return n;
 }
 

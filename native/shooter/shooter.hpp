@@ -54,6 +54,7 @@ struct ThrownView { math::V3 at, vel; int kind = 0; bool back = false; float siz
 // of snow running outward (radius: where it is now), 3 spines left lying, 4 a raven's icicle (as 0, smaller).
 struct ZoneView { math::V3 at; float radius = 1.f; int kind = 0; float k = 0.f; };
 struct Hud {
+    bool flat = false;        // v72: draw what flies and lies flat (the models can't be drawn)
     ZoneView zone[28];        // v71
     int nZones = 0;
     bool show = false;
@@ -120,7 +121,11 @@ int Preview();
 // v62: the view's angle with the scope up (`base` and the result as the game counts it).
 float Fov(float base);
 // v62: what lies in the world and can be seen: the level's weapon and boxes of ammo, in view space (x right, y up, z ahead).
-struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; math::V3 world; };   // gun == Count: a box of `kind`
+// v72 fx: not a weapon or a box but a thing of a fight, a model of its own `size` m large (view_mesh.hpp BuildFx):
+// 1 a snowball, 2 an ember, 3 the heavy red ball, 4 the rolling snowball, 5 an icicle falling, 6 spines in the snow,
+// 7 a flame, 8 a lump of the snow ring, 9 a red stud of a mark on the ground, 10 a ball on its way back.
+struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; math::V3 world; int fx = 0; float size = 1.f; };   // gun == Count: a box of `kind`
+void WorldFailed();   // the world's things can't be drawn on this device: the flat signs are drawn instead
 int Items(Item* out, int most);
 vm::Anim WeaponAnim();
 vm::Look WeaponLook();

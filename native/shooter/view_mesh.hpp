@@ -133,6 +133,8 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
 // its middle at `at` (which also turns and sizes it); added to `out` (cleared by the caller), with a soft glow behind it.
 void BuildLoose(math::Gun g, const M34& at, Drawn& out);
 void BuildBox(math::Ammo kind, const M34& at, Drawn& out);
+// v72: a thing of a fight (shooter.hpp Item::fx), 1 m large before `at` sizes it; `t` s it has been there.
+void BuildFx(int kind, const M34& at, float t, Drawn& out);
 void BuildGlow(const float centre[3], float radius, uint32_t colour, Drawn& out);
 void BuildBeam(const float foot[3], const float up[3], float height, float width, uint32_t colour, Drawn& out);   // v63
 // Closes `out` after several of the above: the batches by surface, what glows last.

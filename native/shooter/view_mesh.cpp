@@ -1652,6 +1652,62 @@ void BuildLoose(math::Gun g, const M34& at, Drawn& out) {
         AddPart(p, Mul(m, Slimmed(g, p.id, PartMove(g, p.id, rest))), out);
     }
 }
+namespace {
+Model g_fx[11];
+bool g_fxBuilt[11] = {};
+const Model& FxModel(int kind) {
+    const int i = std::clamp(kind, 1, 10);
+    if (!g_fxBuilt[i]) {
+        g_fxBuilt[i] = true;
+        Model mo;
+        mo.parts.reserve(8);
+        const Kit k{ mo };
+        Maker snow = k(paint::kFur), lac = k(paint::kLacquer), ice = k(paint::kIce), met = k(paint::kMetal);
+        Maker glow{ On(mo, kFixed, paint::kPlain, true), M34{} };
+        switch (i) {
+        case 1: snow.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFF4F8FF, 14, 10); ice.Ball(0.3f, 0.35f, -0.5f, 0.55f, 0.5f, 0.55f, 0xFFBFE0F6, 10, 8); break;
+        case 2: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFE2401C, 12, 8); glow.Ball(0.f, 0.f, 0.f, 1.7f, 1.7f, 1.7f, 0xFF6A1A08, 10, 8); break;
+        case 3: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFA8201A, 16, 12); met.Bar(0.f, 0.f, -0.16f, 0.16f, 1.03f, 1.03f, kGold, 18); glow.Ball(0.f, 0.f, 0.f, 1.5f, 1.5f, 1.5f, 0xFF581408, 12, 8); break;
+        case 4:
+            snow.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFF0F5FC, 18, 14);
+            for (int n = 0; n < 7; ++n) {
+                const float a = float(n) * 2.4f, b = -0.9f + 0.3f * float(n);
+                snow.Ball(std::cos(a) * std::cos(b) * 0.88f, std::sin(b) * 0.88f, std::sin(a) * std::cos(b) * 0.88f, 0.26f, 0.22f, 0.26f, 0xFFCFDDEC, 8, 6);
+            }
+            break;
+        case 5: ice.Bar(0.f, 0.f, -0.9f, 0.9f, 0.012f, 0.17f, 0xFFA9D2EA, 10); ice.Bar(0.07f, 0.03f, -0.2f, 0.9f, 0.008f, 0.09f, 0xFFC8E6F6, 8); glow.Bar(0.f, 0.f, -0.9f, 0.9f, 0.02f, 0.26f, 0xFF18303E, 8); break;
+        case 6:
+            for (int n = 0; n < 6; ++n) {
+                const float a = float(n) * 1.0472f, r = n ? 0.55f : 0.f;
+                met.Bar(std::cos(a) * r, std::sin(a) * r, 0.f, 0.42f + 0.1f * float(n % 2), 0.075f, 0.004f, 0xFF4A2A20, 8);
+            }
+            glow.Bar(0.f, 0.f, 0.f, 0.05f, 0.9f, 0.9f, 0xFF3A0C06, 12);
+            break;
+        case 7:   // three tongues: solid, so they show on snow too (a light alone is lost on white)
+            lac.Bar(0.f, 0.f, 0.f, 1.5f, 0.30f, 0.01f, 0xFFE8501A, 10); lac.Bar(0.26f, 0.10f, 0.f, 0.95f, 0.20f, 0.01f, 0xFFF39A22, 8); lac.Bar(-0.22f, -0.14f, 0.f, 0.75f, 0.18f, 0.01f, 0xFFF8C840, 8);
+            lac.Bar(0.02f, -0.22f, 0.f, 0.6f, 0.16f, 0.01f, 0xFFFFE27A, 8); glow.Ball(0.f, 0.f, 0.15f, 0.7f, 0.7f, 0.3f, 0xFF3A1404, 10, 6); break;
+        case 8: snow.Ball(0.f, 0.f, 0.f, 1.f, 0.7f, 1.f, 0xFFF4F8FF, 10, 8); snow.Ball(0.5f, 0.35f, 0.2f, 0.5f, 0.45f, 0.5f, 0xFFE3ECF6, 8, 6); break;
+        case 9: lac.Bar(0.f, 0.f, 0.f, 0.9f, 0.30f, 0.01f, 0xFFD42A18, 8); glow.Bar(0.f, 0.f, 0.f, 1.2f, 0.5f, 0.02f, 0xFF8A1C0C, 8); break;
+        default: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFE8C860, 12, 8); glow.Ball(0.f, 0.f, 0.f, 1.6f, 1.6f, 1.6f, 0xFF5A4410, 10, 8); break;
+        }
+        Shade(mo);
+        g_fx[i] = std::move(mo);
+    }
+    return g_fx[i];
+}
+}
+void BuildFx(int kind, const M34& at, float t, Drawn& out) {
+    M34 m = at;
+    switch (kind) {
+    case 4: m = Mul(at, RotX(t * 230.f)); break;                                             // it rolls
+    case 5: m = Mul(at, RotX(90.f)); break;                                                  // its point down
+    case 6: case 9: m = Mul(at, RotX(90.f)); break;                                          // standing in the snow
+    case 7: m = Mul(at, Mul(RotX(90.f), Scale(1.f + 0.12f * std::sin(t * 23.f), 1.f + 0.12f * std::cos(t * 19.f), 0.82f + 0.22f * std::sin(t * 17.f)))); break;   // it flickers
+    case 1: case 8: m = Mul(at, RotY(t * 90.f)); break;
+    default: break;
+    }
+    for (const Part& p : FxModel(kind).parts) AddPart(p, m, out);
+}
 void BuildBox(math::Ammo kind, const M34& at, Drawn& out) {
     for (const Part& p : BoxModel(kind).parts) AddPart(p, at, out);
 }

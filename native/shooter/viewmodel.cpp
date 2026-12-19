@@ -230,8 +230,8 @@ void Draw(IDirect3DDevice9* dev) {
     }
     // v62: first what lies in the world (the level's weapon, boxes of ammo), through the world's own lens; then the
     // weapon in his hand over it, through its own.
-    shooter::Item items[26];
-    const int count = hud.menu ? 0 : shooter::Items(items, 26);   // v66: nothing of the world over a menu
+    static shooter::Item items[160];   // v72: with what flies and lies in a fight
+    const int count = hud.menu ? 0 : shooter::Items(items, 160);   // v66: nothing of the world over a menu
     g_world.v.clear();
     const float worldFov = std::clamp(hud.fov, 5.f, 120.f), tanHalf = std::tan(worldFov * 0.5f * math::kDeg);
     D3DVIEWPORT9 seenVp{};
@@ -241,7 +241,7 @@ void Draw(IDirect3DDevice9* dev) {
         shooter::Item it = items[i];
         const bool gun = it.gun != math::Gun::Count;
         const float bob = 0.10f * std::sin(it.age * 2.2f);
-        float size = gun ? 2.4f : 3.0f;
+        float size = it.fx ? it.size : gun ? 2.4f : 3.0f;
         // v63: where the game's own camera puts this place on the picture, and how large a metre is there: the item is
         // drawn exactly there, whatever the game's lens is. (Without the camera: by the mode's own count of the view.)
         float sx = 0.f, sy = 0.f, tx = 0.f, ty = 0.f;
@@ -254,6 +254,10 @@ void Draw(IDirect3DDevice9* dev) {
         }
         const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
         const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
+        if (it.fx) {   // v72: a thing of a fight: where it is, as large as it is, no bobbing and no light of its own
+            vm::BuildFx(it.fx, vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Scale(size, size, size))), it.age, g_world);
+            continue;
+        }
         const float pulse = 0.75f + 0.25f * std::sin(it.age * 3.f);
         const int g8 = int((gun ? 110.f : 70.f) * pulse);
         const float centre[3] = { it.at.x, it.at.y + bob * 0.5f, it.at.z + 0.3f };
@@ -279,6 +283,7 @@ void Draw(IDirect3DDevice9* dev) {
     if (!g_state && FAILED(dev->CreateStateBlock(D3DSBT_ALL, &g_state))) g_state = nullptr;
     if (!g_state || !Depth(dev, desc)) {
         g_failed = true;
+        shooter::WorldFailed();
         Log("the weapon can't be drawn on this device (no state block or depth buffer)");
         back->Release();
         return;

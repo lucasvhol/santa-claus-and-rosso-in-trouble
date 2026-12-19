@@ -1806,7 +1806,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
                     Tri(px[k + 1] + nx, py[k + 1] + ny, px[k] - nx, py[k] - ny, px[k + 1] - nx, py[k + 1] - ny, col);
                 }
             };
-            for (int i = 0; i < h.nZones; ++i) {
+            for (int i = 0; i < (h.flat ? h.nZones : 0); ++i) {   // v72: only where the models can't be drawn
                 const shooter::ZoneView& z = h.zone[i];
                 float x = 0.f, y = 0.f, px = 0.f;
                 switch (z.kind) {
@@ -1866,6 +1866,10 @@ void OverlayRenderer::DrawShooter(float W, float H) {
                 Circle(tx, ty, tp * (1.f - 0.2f * float(k)), Argb(int((red ? 110.f : 70.f) / float(k)), r, g, b));
             }
             Circle(x, y, px * 1.9f + 2.f, Argb(70, r, g, b));
+            if (!h.flat && own) {                                // v72: the model is there: only a soft light about it
+                Circle(x, y, px * 1.6f + 2.f, Argb(red ? 46 : 30, r, g, b));
+                continue;
+            }
             if (p.kind == 6) {                                   // v71: the rolling snowball: white, a red rim (not to be parried)
                 Circle(x, y, px + 3.f, Argb(255, 220, 60, 34));
                 Circle(x, y, px, Argb(255, 232, 240, 250));

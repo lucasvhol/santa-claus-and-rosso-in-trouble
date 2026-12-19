@@ -56,6 +56,13 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     vm::Look lk = look;
     if (const char* e = std::getenv("SCIT_NOARMS")) lk.noArms = std::atoi(e) == 2 ? 2 : 1;
     vm::Build(gun, a, lk, d);
+    if (std::getenv("SCIT_FX")) {   // v72: the things of a fight instead, in two rows (shooter.hpp Item::fx 1 .. 10)
+        d.v.clear(); d.ix.clear(); d.batches.clear();
+        static constexpr float kS[10] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.16f, 0.26f, 0.13f };
+        for (int i = 0; i < 10; ++i)
+            vm::BuildFx(i + 1, vm::Mul(vm::Move(-0.92f + 0.46f * float(i % 5), i < 5 ? 0.24f : -0.26f, 2.4f), vm::Scale(kS[i], kS[i], kS[i])), a.time + 0.37f * float(i), d);
+        vm::Finish(d);
+    }
     if (g_orbit) {   // for looking at a weapon from elsewhere: turned about its own middle and set in front of the eye
         float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
         for (const auto& b : d.batches)

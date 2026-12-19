@@ -24,6 +24,22 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v72: Blizzard: a parry that feeds the weapon, and things of a fight as things in the world
+
+- **Parry on creatures.** The parry key stops a creature's own strike inside the same short window: a troll's swing,
+  a charge, a hedgehog rolling in, a raven's dive. It staggers, the next hit on it counts double, and it lets a box
+  fall.
+- **Ammunition from a parry.** Every parry loads the weapon in his hand (6 pellets, 2 shells, 1 of the rare kinds);
+  a perfect one (the key within a tenth of a second before it met him) twice that; all three sent back, a creature
+  knocked down or a red ball three times. With the knife in hand: health instead. A kill with the knife always
+  leaves a box.
+- **The red ball that bursts** can be sent back by a perfect parry only. Everything else red, and what is marked on
+  the ground, is still to be left.
+- **Models instead of flat signs.** What creatures throw and what lies or runs on the ground is drawn as lit models
+  in the world, made like the weapons: snowballs, embers, the heavy ball, the rolling snowball that turns, icicles,
+  spines standing in the snow, flames, lumps of snow for the ring, red studs for a mark. Hidden when scenery is
+  between (as a whole, by a line from his eye). The flat signs remain where the models cannot be drawn.
+
 ### v71: Blizzard: an attack of its own for every creature
 
 Beside the snowball each kind now has one thing only it does, and each asks for either the parry or his feet. Blue
