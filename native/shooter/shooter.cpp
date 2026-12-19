@@ -131,6 +131,8 @@ void AddZone(V3 at, float radius, float warn, float life, int kind, int damage, 
 }
 std::vector<Post> g_posts;
 double g_parryAt = -10.0, g_deathAskAt = -1.0;
+uint8_t* g_openElem = nullptr;   // v72: parried: the next hit on it counts double, until g_openUntil
+double g_openUntil = 0.0;
 float g_killHeightWas = 0.f;
 unsigned g_throwLogs = 0, g_parries = 0;
 constexpr float kParryWindow = 0.30f, kParryRest = 0.80f, kParryReach = 3.2f;
@@ -462,6 +464,7 @@ void EndDives() {
 // A creature takes `damage` at `at`. True: that was its last.
 bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
     if (head) { damage = int(float(damage) * math::FeelOf(g_gun).head + 0.5f); ++g_heads; }
+    if (t.elem == g_openElem && Now() < g_openUntil) { damage *= 2; g_openElem = nullptr; }   // v72
     // v68: a snowman is packed snow. One that stands shrugs off half of what comes from beyond 10 m (go in, or aim
     // for its head); one that walks shrugs off a third while it walks, and nothing while it stands to throw.
     if (t.role == enemy::Role::Thrower && !head) {
@@ -515,7 +518,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
         sfx::Play(sfx::Id::Kill);
         if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m%s", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back), head ? ", in the head" : "");
         // v62: what it leaves: a box of what he is shortest of.
-        if (const math::Dropped d = math::Drop(g_kit, g_rng.Next(), g_rng.Next(), t.role == enemy::Role::Brute); d.kind != math::Ammo::None && g_boxes.size() < 24)
+        if (const math::Dropped d = math::Drop(g_kit, g_gun == math::Gun::Sack ? 0.f : g_rng.Next(), g_rng.Next(), t.role == enemy::Role::Brute); d.kind   /* v72: the knife always gets something */ != math::Ammo::None && g_boxes.size() < 24)
             g_boxes.push_back({ { f.from.x, f.from.y + 0.45f, f.from.z }, d.kind, core::PluginMain::Instance().GetConfig().blizzard_level >= 3 ? std::max(1, d.count / 2) : d.count, 0.f, false });
         return true;
     }
@@ -1005,6 +1008,19 @@ void StepPosts(void* controller, const std::vector<Target>& targets, float dt) {
     }
 }
 
+// v72: a parry feeds the weapon in his hand. grade 1 a parry, 2 a perfect one (the key just before it met him), 3 a
+// feat (all three sent back, a red ball, a creature knocked down). The knife has nothing to load: health instead.
+int Refill(int grade) {
+    static constexpr int kParryAmmo[int(math::Ammo::Count)] = { 0, 6, 2, 1, 1, 1 };
+    const math::Ammo a = math::Def(g_gun).ammo;
+    if (a == math::Ammo::None) { g_health = std::min(math::kHealth, g_health + 4 * grade); return 0; }
+    const int before = g_kit.ammo[int(a)];
+    math::AddAmmo(g_kit, a, kParryAmmo[int(a)] * grade);
+    const int got = g_kit.ammo[int(a)] - before;
+    if (got > 0) sfx::Play(sfx::Id::Ammo, 0.7f, 1.25f);
+    return got;
+}
+
 void StepZones(float dt) {
     game::Vec3 feet{};
     const bool have = game::GetPos(feet) && Alive();
@@ -1130,13 +1146,15 @@ void StepThrown(void* controller, float dt) {
         const float l = math::Len(d);
         return l < kParryReach && (l < 0.8f || (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l > 0.1f);
     };
-    const auto parried = [&](V3 at) {
+    const bool perfect = sinceParry < 0.10f;   // v72: the key just before it met him
+    const auto parried = [&](V3 at, int grade, const char* what) {
         ++g_parries;
         g_health = std::min(math::kHealth, g_health + 6);
         Burst(at, 3);
         sfx::Play(sfx::Id::Head, 1.f, 0.9f);
-        Note(false, "Sent back");
-        if (g_parries <= 12) Log("a snowball sent back (%u so far)", g_parries);
+        const int got = Refill(grade);
+        if (got > 0) Note(false, "%s  +%d", what, got); else Note(false, "%s", what);
+        if (g_parries <= 30) Log("%s (parry %u, grade %d, %d rounds)", what, g_parries, grade, got);
     };
     StepZones(dt);
     if (!gameplay::creature_ai::Quiet()) StepActs(targets, dt);
@@ -1151,10 +1169,32 @@ void StepThrown(void* controller, float dt) {
                 if (l > 2.9f || (l > 0.8f && (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l < 0.2f)) continue;
                 if (!gameplay::creature_ai::Shove(t.elem, 2.6f, 1.4f)) continue;
                 flipped = g_parryAt;
-                Burst(t.ball[0], 3);
-                sfx::Play(sfx::Id::Head, 1.f, 0.8f);
-                Note(false, "Knocked down");
-                if (++g_actLogs <= 24) Log("a parry knocks a leaper down at %.1f m", double(l));
+                g_openElem = t.elem; g_openUntil = Now() + 2.6;
+                parried(t.ball[0], 3, "Knocked down");
+                break;
+            }
+        // v72: and one that meets a creature's own strike (a troll's swing, a charge, a hedgehog rolling in, a raven's
+        // dive) stops it: it staggers, the next hit on it counts double, and it lets something fall.
+        static double struck = -1.0;
+        if (parrying && struck != g_parryAt && flipped != g_parryAt)
+            for (Target& t : targets) {
+                if (!t.elem) continue;
+                const V3 d = math::Sub(t.ball[0], eye);
+                const float l = math::Len(d);
+                if (l > 3.0f + t.radius[0] || (l > 0.8f && (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l < 0.2f)) continue;
+                bool ok = false;
+                const V3 at = t.ball[0];
+                const uint8_t* who = t.elem;
+                if (t.role == enemy::Role::Flyer) {
+                    for (const Bird& b : g_birds) ok = ok || b.elem == t.elem;      // on its dive
+                    if (ok && Damage(t, 45, at, l)) t.elem = nullptr;
+                } else ok = gameplay::creature_ai::Parry(t.elem);
+                if (!ok) continue;
+                struck = g_parryAt;
+                if (t.elem) { g_openElem = t.elem; g_openUntil = Now() + 2.5; }
+                if (const math::Dropped dr = math::Drop(g_kit, 0.f, g_rng.Next(), false); dr.kind != math::Ammo::None && g_boxes.size() < 24 && who)
+                    g_boxes.push_back({ { at.x, at.y + 0.3f, at.z }, dr.kind, std::max(1, dr.count / 2), 0.f, false });
+                parried(at, perfect ? 2 : 1, perfect ? "Perfect parry" : "Parried");
                 break;
             }
     }
@@ -1185,7 +1225,7 @@ void StepThrown(void* controller, float dt) {
         if (parrying && !b->red && inReach(at)) {
             game::WriteF(el.elem + game::kElemLife, 0.01f);      // the game's ball is over; ours flies back
             SendBack(at, b->thrower, targets);
-            parried(at);
+            parried(at, perfect ? 2 : 1, perfect ? "Perfect" : "Sent back");
             b->here = false;
         }
         return true;
@@ -1219,16 +1259,16 @@ void StepThrown(void* controller, float dt) {
                 break;
             }
         } else if (!gone && have && Alive()) {
-            if (p.kind == 0 && parrying && inReach(p.pos)) {
+            if ((p.kind == 0 || (p.kind == 2 && perfect)) && parrying && inReach(p.pos)) {   // v72: the red ball that bursts, by a perfect parry only
                 const V3 at = p.pos;
                 const uint8_t* who = p.from;
                 const int vol = p.volley;
+                const bool redBall = p.kind == 2;
                 g_thrown.erase(g_thrown.begin() + i);
                 bool big = false;
                 if (vol) { if (g_volleyOf != vol) { g_volleyOf = vol; g_volleyN = 0; } big = ++g_volleyN == 3; }
-                SendBack(at, who, targets, big);
-                if (big) Note(false, "All three sent back");
-                parried(at);
+                SendBack(at, who, targets, big || redBall);
+                parried(at, big || redBall ? 3 : perfect ? 2 : 1, redBall ? "Red ball sent back" : big ? "All three sent back" : perfect ? "Perfect" : "Sent back");
                 continue;
             }
             for (float h : { 0.45f, 1.2f }) {     // his body: two balls
