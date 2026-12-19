@@ -5,6 +5,10 @@
 #include "shooter/santa_arms.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <cmath>
 
 namespace scit::shooter::vm {
@@ -381,9 +385,23 @@ void Shade(Model& mo) {
         }
     }
     constexpr float kReach = 0.022f;
+    // v82: the middles sorted into boxes one reach wide, so a corner asks only the boxes around it (the same answer
+    // as asking them all, in a small part of the time: the Festive weapons have many more corners).
+    const auto boxOf = [](float x) { return int(std::floor(x / kReach)); };
+    const auto keyOf = [](int x, int y, int z) { return (uint64_t(uint32_t(x) & 0x1FFFFF) << 42) | (uint64_t(uint32_t(y) & 0x1FFFFF) << 21) | uint64_t(uint32_t(z) & 0x1FFFFF); };
+    std::unordered_map<uint64_t, std::vector<P>> boxes;
+    for (const P& q : all) boxes[keyOf(boxOf(q.p[0]), boxOf(q.p[1]), boxOf(q.p[2]))].push_back(q);
+    std::vector<P> near;
     for (Part& part : mo.parts) {
         if (part.glow || part.arm) continue;
         for (Vtx& v : part.v) {
+            near.clear();
+            for (int bx = -2; bx <= 2; ++bx)
+                for (int by = -2; by <= 2; ++by)
+                    for (int bz = -2; bz <= 2; ++bz) {
+                        const auto it = boxes.find(keyOf(boxOf(v.p[0]) + bx, boxOf(v.p[1]) + by, boxOf(v.p[2]) + bz));
+                        if (it != boxes.end()) near.insert(near.end(), it->second.begin(), it->second.end());
+                    }
             // Eight directions around the corner's own; how many of them have something close.
             float open = 0.f, total = 0.f;
             float t1[3] = { v.n[1], -v.n[0], 0.f };
@@ -392,7 +410,7 @@ void Shade(Model& mo) {
             for (float& k : t1) k /= std::max(l1, 1e-6f);
             const float t2[3] = { v.n[1] * t1[2] - v.n[2] * t1[1], v.n[2] * t1[0] - v.n[0] * t1[2], v.n[0] * t1[1] - v.n[1] * t1[0] };
             float hit[9] = {};
-            for (const P& q : all) {
+            for (const P& q : near) {
                 const float d[3] = { q.p[0] - v.p[0], q.p[1] - v.p[1], q.p[2] - v.p[2] };
                 const float dn = d[0] * v.n[0] + d[1] * v.n[1] + d[2] * v.n[2];
                 if (dn < 0.0035f || dn > kReach) continue;
@@ -1040,14 +1058,22 @@ M34 RotZ(float deg) {   // a positive angle rolls the top (+y) to the left (-x)
 namespace {
 Model g_modelSets[3][int(math::Gun::Count)];
 bool g_builtSets[3][int(math::Gun::Count)] = {};
+// v82: the models are also made ahead on a second thread (Prepare), so the first sight of a weapon in a level does
+// not hold a picture up. One at a time, whoever makes it.
+std::recursive_mutex g_buildLock;
+std::atomic<bool> g_ready[3][int(math::Gun::Count)] = {};
+std::atomic<bool> g_ahead[3] = {};
 int g_look = 1;   // v64; v65: the second look is the one in the game (approved from the sheet); 0 is kept for comparing
 }
 void SetLook(int look) { g_look = std::clamp(look, 0, 2); }   // v81: 2 Festive (a weapon without its Festive model yet: as in 1, "Minimal")
 int LookNow() { return g_look; }
-const Model& Weapon(math::Gun g) {
+namespace {
+const Model& WeaponOf(int look, math::Gun g) {
     const int i = std::clamp(int(g), 0, int(math::Gun::Count) - 1);
-    Model* const g_models = g_modelSets[g_look];
-    bool* const g_built = g_builtSets[g_look];
+    Model* const g_models = g_modelSets[look];
+    if (g_ready[look][i].load(std::memory_order_acquire)) return g_models[i];
+    const std::lock_guard<std::recursive_mutex> hold(g_buildLock);
+    bool* const g_built = g_builtSets[look];
     if (!g_built[i]) {   // each when it is first wanted: the corner shading takes a moment
         g_built[i] = true;
         Model (*const make[3][int(math::Gun::Count)])() = {
@@ -1056,7 +1082,7 @@ const Model& Weapon(math::Gun g) {
             { look3::Knife, look3::Pistol, look3::Smg, look3::Rifle, look3::Shotgun, look3::Icicle, look3::Bauble, look3::Star },
         };
         g_asks.clear();
-        g_models[i] = make[g_look][i]();
+        g_models[i] = make[look][i]();
         if (g == math::Gun::Sack) g_models[i].slim[0] = g_models[i].slim[1] = 1.f;
         Shade(g_models[i]);
         // v63: slimmer. The first weapons were built as stout toys; each is made narrower and lower and a little longer
@@ -1078,13 +1104,24 @@ const Model& Weapon(math::Gun g) {
         }
         AddArms(g_models[i]);
     }
+    g_ready[look][i].store(true, std::memory_order_release);
     return g_models[i];
 }
+}
+const Model& Weapon(math::Gun g) { return WeaponOf(g_look, g); }
+void Prepare() {
+    const int look = g_look;
+    if (g_ahead[look].exchange(true)) return;
+    std::thread([look] { for (int i = 0; i < int(math::Gun::Count); ++i) WeaponOf(look, math::Gun(i)); }).detach();
+}
 void UseArms(const arms::Arm* right, const arms::Arm* left, const arms::Arm* under) {
+    const std::lock_guard<std::recursive_mutex> hold(g_buildLock);
     g_arm[0] = right;
     g_arm[1] = left;
     g_arm[2] = under;
+    for (auto& set : g_ready) for (auto& b : set) b.store(false);
     for (auto& set : g_builtSets) for (bool& b : set) b = false;
+    for (auto& a : g_ahead) a.store(false);
 }
 bool RealArms() { return g_arm[0] != nullptr; }
 // The right hand closes around a grip and the arm goes back, down and out to the right, to where his shoulder would be.

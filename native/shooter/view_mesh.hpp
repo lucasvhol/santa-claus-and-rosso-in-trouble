@@ -65,6 +65,7 @@ const Model& Weapon(math::Gun g);                     // built once
 // v64: which set of models: 0 the ones in the game, 1 the second look (real outlines, the game's colours), which is
 // only shown in pictures until it is agreed.
 void SetLook(int look);
+void Prepare();   // v82: makes the current look's weapons ahead, on a second thread; call it every picture
 int LookNow();
 
 // What moves it.

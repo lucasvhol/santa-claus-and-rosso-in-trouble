@@ -219,6 +219,9 @@ void Draw(IDirect3DDevice9* dev) {
     // v61: everything is made in the level's first picture, while the weapon is still down. Each model and each surface
     // used to be made when it was first shown, and every new weapon stopped the picture for 40 to 70 ms.
     LoadArmsOnce();
+    (void)shooter::WeaponLook();   // v82: sets the weapon style first, so the right set is made ahead (v81 made the other one,
+                                   // and each Festive weapon then stopped the picture when it was first seen in a level)
+    vm::Prepare();                 // ... and a style chosen later in the menu is made on a second thread
     if (!g_prepared) {
         g_prepared = true;
         const ULONGLONG t0 = GetTickCount64();

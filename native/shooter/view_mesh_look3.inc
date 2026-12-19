@@ -73,30 +73,26 @@ Model Pistol() {
     constexpr uint32_t kPaper = 0xFFF6EFE0, kPaperD = 0xFFE2D6BE, kFoil = 0xFFE8B43A, kFoilL = 0xFFF6D46A, kRib = 0xFF1F8A44, kRibD = 0xFF146030, kRed = 0xFFD2281E, kRedD = 0xFFA81C16;
     const Kit k{ mo };
     Maker met = k(paint::kMetal), lac = k(paint::kLacquer), plain = k(paint::kPlain);
-    // The tube inside, and the two ends: tied in, then opening into a frill.
+    // v82, made again: a pistol first, a cracker second. The barrel inside is gold; at its front the cracker's one
+    // twist: tied in with a green ribbon and a bow, then opening into a cream frill with a red edge. Nothing frilly
+    // at the back, where his eye is: the tube ends there in a clean red cap.
     {
-        static constexpr Maker::Turned kTube[] = { { -0.060f, 0.0135f, kPaper, 0.f }, { 0.128f, 0.0135f, kPaper, 0.f } };
-        lac.Lathe(0.f, by, kTube, 2, 28, 0, false, false);
+        static constexpr Maker::Turned kBarrel[] = { { -0.040f, 0.0112f, kFoil, 0.f }, { 0.130f, 0.0112f, kFoil, 0.f } };
+        met.Lathe(0.f, by, kBarrel, 2, 28, 0, false, false);
         static constexpr Maker::Turned kFront[] = {
-            { 0.118f, 0.0150f, kPaper, 0.f }, { 0.128f, 0.0128f, kPaper, 0.f }, { 0.136f, 0.0082f, kPaper, 0.02f }, { 0.142f, 0.0074f, kPaper, 0.03f },
-            { 0.150f, 0.0100f, kPaper, 0.06f }, { 0.160f, 0.0150f, kPaperD, 0.10f }, { 0.170f, 0.0192f, kRed, 0.13f }, { 0.176f, 0.0206f, kRed, 0.14f } };
-        lac.Lathe(0.f, by, kFront, 8, 40, 10, false, false);
-        static constexpr Maker::Turned kBack[] = {
-            { -0.094f, 0.0140f, kRed, 0.14f }, { -0.091f, 0.0132f, kPaperD, 0.13f }, { -0.086f, 0.0112f, kPaper, 0.10f }, { -0.080f, 0.0088f, kPaper, 0.06f },   // smaller than the front one: it is the one nearest his eye
-            { -0.074f, 0.0072f, kPaper, 0.03f }, { -0.068f, 0.0080f, kPaper, 0.02f }, { -0.060f, 0.0126f, kPaper, 0.f }, { -0.052f, 0.0150f, kPaper, 0.f } };
-        lac.Lathe(0.f, by, kBack, 8, 40, 10, false, false);
-        // Inside the front frill: dark, the mouth.
-        static constexpr Maker::Turned kMouth[] = { { 0.150f, 0.0068f, 0xFF14161C, 0.f }, { 0.1505f, 0.0001f, 0xFF14161C, 0.f } };
+            { 0.116f, 0.0178f, kPaper, 0.f }, { 0.124f, 0.0170f, kPaper, 0.f }, { 0.134f, 0.0100f, kPaper, 0.02f }, { 0.141f, 0.0086f, kPaper, 0.03f },
+            { 0.149f, 0.0110f, kPaper, 0.05f }, { 0.160f, 0.0162f, kPaper, 0.08f }, { 0.171f, 0.0204f, kRed, 0.10f }, { 0.178f, 0.0220f, kRed, 0.11f } };
+        lac.Lathe(0.f, by, kFront, 8, 48, 8, true, false);
+        static constexpr Maker::Turned kMouth[] = { { 0.152f, 0.0080f, 0xFF14161C, 0.f }, { 0.1525f, 0.0001f, 0xFF14161C, 0.f } };
         plain.Lathe(0.f, by, kMouth, 2, 16, 0, false, false);
-        // The ribbons that tie it, each with a bow on top.
-        for (float z : { 0.142f, -0.074f }) {
-            lac.Ring(0.f, by, z, 0.0084f, 0.0026f, kRib, 24, 10);
-            for (float side : { -1.f, 1.f }) {
-                lac.Ball(side * 0.0115f, by + 0.0125f, z, 0.0100f, 0.0058f, 0.0040f, kRib, 14, 8);
-                lac.Ball(side * 0.0070f, by + 0.0020f, z + 0.0020f, 0.0030f, 0.0100f, 0.0024f, kRibD, 10, 6);
-            }
-            lac.Ball(0.f, by + 0.0110f, z, 0.0048f, 0.0046f, 0.0048f, kRibD, 12, 8);
+        lac.Ring(0.f, by, 0.141f, 0.0094f, 0.0028f, kRib, 28, 10);
+        for (float side : { -1.f, 1.f }) {
+            lac.Ball(side * 0.0125f, by + 0.0135f, 0.141f, 0.0110f, 0.0062f, 0.0044f, kRib, 16, 10);
+            lac.Ball(side * 0.0075f, by + 0.0030f, 0.146f, 0.0032f, 0.0105f, 0.0026f, kRibD, 10, 8);
         }
+        lac.Ball(0.f, by + 0.0120f, 0.141f, 0.0052f, 0.0050f, 0.0052f, kRibD, 12, 8);
+        met.Ball(0.f, by - 0.0170f, 0.141f, 0.0062f, 0.0066f, 0.0062f, kFoilL, 14, 10);          // a small gold bell under the ribbon
+        met.Ball(0.f, by - 0.0238f, 0.141f, 0.0022f, 0.0022f, 0.0022f, kFoil, 8, 6);
     }
     // The frame under it and the grip: round, red, with a gold ring for a guard and a gold trigger.
     lac.RBox(0.f, 0.0100f, 0.030f, 0.0108f, 0.0092f, 0.0620f, 0.0080f, kRedD, 0.003f);
@@ -114,30 +110,28 @@ Model Pistol() {
             st.Star(0.f, 0.f, 0.f, 0.0100f, 0.0044f, 5, kFoilL, kFoil, kPi * 0.5f);
         }
     }
-    met.Ball(0.f, 0.0245f, -0.0600f, 0.0036f, 0.0060f, 0.0040f, kFoil, 10, 8);                  // the hammer: a gold bead
+    met.Ball(0.f, by, -0.0640f, 0.0052f, 0.0052f, 0.0040f, kFoilL, 12, 8);                      // a gold button in the middle of the cap
     // The magazine in the grip: its plate is seen; in a reload all of it.
     { Maker mg = k(paint::kMetal, kClip, RotX(lean)); mg.RBox(0.f, -0.064f, 0.001f, 0.0080f, 0.0520f, 0.0150f, 0.0040f, kAg, 0.004f); mg.RBox(0.f, -0.1175f, 0.002f, 0.0122f, 0.0035f, 0.0205f, 0.0030f, kFoilL, 0.004f); }
     RightArm(fixed, lean);
     LeftArm(fixed, -0.072f, 0.004f, 2);
-    // The sleeve: red, a wide gold foil band with a row of green lozenges, a thin gold line near each end. It slides.
+    // The slide is the cracker's tube: cream paper, a wide red band round its middle with gold stars on it and a
+    // gold line each side, a round red cap at the back. It slides on the gold barrel.
     {
         Maker sl = k(paint::kLacquer, kSlide), sm = k(paint::kMetal, kSlide);
-        static constexpr Maker::Turned kSleeve[] = {
-            { -0.050f, 0.0150f, kRedD, 0.f }, { -0.046f, 0.0176f, kRed, 0.f }, { -0.036f, 0.0182f, kRed, 0.f }, { 0.000f, 0.0186f, kRed, 0.f }, { 0.050f, 0.0186f, kRed, 0.f },
-            { 0.100f, 0.0182f, kRed, 0.f }, { 0.112f, 0.0176f, kRedD, 0.f }, { 0.116f, 0.0150f, kRedD, 0.f } };
-        sl.Lathe(0.f, by, kSleeve, 8, 40);
-        static constexpr Maker::Turned kBand[] = { { 0.012f, 0.0186f, kFoil, 0.f }, { 0.014f, 0.0194f, kFoilL, 0.f }, { 0.052f, 0.0194f, kFoil, 0.f }, { 0.054f, 0.0186f, kFoil, 0.f } };
-        sm.Lathe(0.f, by, kBand, 4, 40, 0, false, false);
-        for (float z : { -0.030f, 0.096f }) sm.Ring(0.f, by, z, 0.0182f, 0.0011f, kFoilL, 40, 6);
-        for (int n = 0; n < 8; ++n) {   // lozenges round the foil band
-            const float a = 2.f * kPi * (float(n) + 0.5f) / 8.f;
-            Maker lz{ sl.part, Mul(Move(std::cos(a) * 0.0194f, by + std::sin(a) * 0.0194f, 0.033f), RotZ(a / kPi * 180.f)) };
-            lz.Ball(0.f, 0.f, 0.f, 0.0012f, 0.0032f, 0.0090f, n % 2 ? kRib : kRedD, 8, 6);
+        static constexpr Maker::Turned kTube[] = {
+            { -0.062f, 0.0060f, kRedD, 0.f }, { -0.059f, 0.0120f, kRed, 0.f }, { -0.053f, 0.0164f, kRed, 0.f }, { -0.044f, 0.0186f, kRed, 0.f }, { -0.036f, 0.0188f, kRed, 0.f },
+            { -0.0355f, 0.0188f, kPaper, 0.f }, { 0.004f, 0.0188f, kPaper, 0.f }, { 0.0045f, 0.0194f, kRed, 0.f }, { 0.066f, 0.0194f, kRed, 0.f }, { 0.0665f, 0.0188f, kPaper, 0.f },
+            { 0.106f, 0.0188f, kPaper, 0.f }, { 0.114f, 0.0178f, kPaperD, 0.f }, { 0.117f, 0.0150f, kPaperD, 0.f } };
+        sl.Lathe(0.f, by, kTube, 13, 48);
+        for (float z : { -0.036f, 0.004f, 0.066f }) sm.Ring(0.f, by, z, 0.0190f, 0.0014f, kFoilL, 48, 8);
+        for (int n = 0; n < 5; ++n) {   // stars round the band; one of them looks at him from the left side
+            const float a = (180.f + 72.f * float(n)) * kPi / 180.f;
+            Maker st{ sm.part, Mul(Move(std::cos(a) * 0.0198f, by + std::sin(a) * 0.0198f, 0.035f), Mul(RotZ(a * 180.f / kPi - 180.f), RotY(90.f))) };
+            st.Star(0.f, 0.f, 0.f, 0.0125f, 0.0054f, 5, kFoilL, kFoil, kPi * 0.5f);
         }
-        sm.Ball(0.f, by + 0.0196f, 0.104f, 0.0016f, 0.0034f, 0.0030f, kFoilL, 8, 6);            // sights: a bead, two beads
-        for (float side : { -1.f, 1.f }) sm.Ball(side * 0.0050f, by + 0.0190f, -0.040f, 0.0018f, 0.0032f, 0.0026f, kFoilL, 8, 6);
-        Maker sn = k(paint::kFur, kSlide);
-        sn.Ball(0.f, by + 0.0180f, 0.074f, 0.0090f, 0.0030f, 0.0200f, kSn, 14, 6);
+        sm.Ball(0.f, by + 0.0192f, 0.100f, 0.0018f, 0.0036f, 0.0032f, kFoilL, 10, 8);            // sights: a bead, two beads
+        for (float side : { -1.f, 1.f }) sm.Ball(side * 0.0052f, by + 0.0188f, -0.042f, 0.0020f, 0.0034f, 0.0028f, kFoilL, 10, 8);
     }
     Flash(mo.parts[2], 6, 0.9f);
     mo.muzzle[0] = 0.f; mo.muzzle[1] = by; mo.muzzle[2] = 0.182f;

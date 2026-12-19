@@ -24,6 +24,14 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v82 Blizzard: no more pause when a Festive weapon is first seen, the Cracker Pistol made again
+
+- Fixed: one long pause (0.3 to 0.7 s) in every level. The weapons were made ahead for the Minimal style only, so
+  each Festive weapon was made when it first came into the picture. Now the chosen style is made ahead; a style
+  chosen later in the menu is made on a second thread; and the corner shading is many times faster.
+- The Festive Cracker Pistol made again: a cream cracker tube for a slide with a red band and gold stars, a clean
+  red cap at the back, one twist with a green bow and a small gold bell at the front, a gold barrel under the slide.
+
 ### v81 Blizzard: Festive weapons, a choice of weapon style, four knife tricks
 
 - New weapon style "Festive" (the default): every weapon is a Christmas thing, round and rich, with a drawn dark rim.
