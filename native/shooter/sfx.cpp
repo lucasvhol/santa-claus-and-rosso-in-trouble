@@ -1,5 +1,6 @@
 #include "shooter/sfx.hpp"
 
+#include "audio/audio_config.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 
@@ -7,6 +8,7 @@
 #include <xaudio2.h>
 
 #include <array>
+#include <cstdio>
 
 namespace scit::shooter::sfx {
 namespace {
@@ -54,6 +56,13 @@ bool Init() {
     for (int i = 0; i < int(Id::Count); ++i) g_pcm[size_t(i)] = Make(Id(i));
     g_state = 1;
     Log("the mode's own sounds are ready");
+    {
+        const auto& m = audio::AudioMixer::Instance();
+        char b[160];
+        std::snprintf(b, sizeof b, "sound: the game's volumes now: effects %.2f, music %.2f (x the mod's: %.2f, %.2f)", double(m.GameVolume(1)), double(m.GameVolume(3)),
+                      double(m.Effective(1)), double(m.Effective(3)));
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "blizzard", "%s", b);
+    }
     return true;
 }
 bool Free(IXAudio2SourceVoice* v) {
@@ -64,7 +73,8 @@ bool Free(IXAudio2SourceVoice* v) {
 
 float GroupVolume(Id id) {
     const core::ModConfig& c = core::PluginMain::Instance().GetConfig();
-    const float all = std::clamp(c.blizzard_snd_all, 0.f, 1.f);
+    // v68: under the game's own Sound volume (and the mod's FX volume on top of it), like every other effect.
+    const float all = std::clamp(c.blizzard_snd_all, 0.f, 1.f) * std::clamp(audio::AudioMixer::Instance().Effective(1), 0.f, 1.f);
     switch (GroupOf(id)) {
     case Group::Hits: return all * std::clamp(c.blizzard_snd_hits, 0.f, 1.f);
     case Group::Pickups: return all * std::clamp(c.blizzard_snd_pickups, 0.f, 1.f);

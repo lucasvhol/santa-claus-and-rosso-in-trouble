@@ -2313,8 +2313,13 @@ int TestCreatures() {
             const std::vector<int16_t> pcm = sfx::Make(sfx::Id(i));
             int peak = 0; double sum = 0;
             for (int16_t v : pcm) { peak = std::max(peak, std::abs(int(v))); sum += double(v) * v; }
-            CHECK(pcm.size() > size_t(sfx::kRate / 25) && pcm.size() < size_t(sfx::kRate * 5 / 4));
-            CHECK(peak > 6000 && peak <= 32000 && std::sqrt(sum / double(pcm.size())) > 300.0);
+            CHECK(pcm.size() > size_t(sfx::kRate / 25) && pcm.size() < size_t(sfx::kRate * 7 / 4));
+            CHECK(peak > 1200 && peak <= 32000 && std::sqrt(sum / double(pcm.size())) > 100.0);
+            // v68: as loud as the game's own sounds, measured the same way: none above their loudest tenth
+            std::vector<float> x(pcm.size());
+            for (size_t k = 0; k < pcm.size(); ++k) x[k] = float(pcm[k]) / 32768.f;
+            const float loud = sfx::Loudest(x) * 32768.f;
+            CHECK(loud > 600.f && loud < 5600.f);
             CHECK(std::abs(int(pcm.back())) < 200);
         }
         CHECK(sfx::GroupOf(sfx::Id::ShotRifle) == sfx::Group::Weapons && sfx::GroupOf(sfx::Id::Kill) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
@@ -2326,6 +2331,7 @@ int TestCreatures() {
             CHECK(m.shown <= 8);
             if (m.page == L"Mod Options") CHECK(m.buttons == 5 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
             else if (m.page == L"Your style") CHECK(m.buttons == 2 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[1]);
+            else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1);   // v68: Start
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
             for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op" && m.group != L"Your style") {

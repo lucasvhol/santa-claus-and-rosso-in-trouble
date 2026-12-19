@@ -840,7 +840,9 @@ bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
 math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
-void Begin() {
+void Begin(int episode, int level) {
+    episode = std::clamp(episode, 1, 5);
+    level = std::clamp(level, 1, 4);
     if (g_on || !game::CallsReady()) return;
     g_on = true;
     g_armed = false;
@@ -856,7 +858,7 @@ void Begin() {
     core::score_guard::Note(true);   // nothing made here goes to the public leaderboards
     const bool lookAt = !std::memcmp(game::Rva<uint8_t>(kRvaLookAt), kLookAtSig, sizeof kLookAtSig);
     Log("Blizzard starts%s", lookAt ? "" : " (the camera's look-at differs: the view stays the game's)");
-    if (!menu::StartLevel(1, 1)) { g_on = false; Log("the first level could not be started"); }
+    if (!menu::StartLevel(episode, level)) { g_on = false; Log("level %d-%d could not be started", episode, level); }
 }
 
 void Frame(double dtIn) {

@@ -135,6 +135,8 @@ void AudioMixer::Apply(const core::ModConfig& cfg) {
 
 void* AudioMixer::PlaylistGroup() const { return g_playlist; }
 
+float AudioMixer::GameVolume(int category) const { return category >= 0 && category < kCategories ? g_gameVolume[category] : 1.f; }
+float AudioMixer::Effective(int category) const { return category >= 0 && category < kCategories ? g_gameVolume[category] * Scale(category) : 1.f; }
 bool AudioMixer::GroupCaptured(int category) const {
     return category >= 0 && category < kCategories && g_groups[category] != nullptr;
 }

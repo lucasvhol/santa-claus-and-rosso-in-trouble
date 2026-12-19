@@ -22,7 +22,8 @@ namespace scit::shooter {
 bool On();                    // the mode was started and not left yet (also while a level loads)
 bool Active();                // ... and a level is being played right now
 bool Playing();               // ... and nothing is over it: not paused, alive
-void Begin();                 // the main menu's button: starts the first level in this mode
+void Begin(int episode = 1, int level = 1);   // v68: in any level
+//                // the main menu's button: starts the first level in this mode
 void Frame(double dt);        // once a picture, after Present
 
 // Input. The keyboard scheme reads the mouse itself; Before / After hide it from that one call.

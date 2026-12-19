@@ -148,12 +148,14 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
+bool     g_playAsk = false;                    // v68: "Start" on Play Blizzard was pressed
+int      g_playChapter = 0, g_playLevel = 0;   // ... for this level (from 0)
 bool     g_tryAsk = false;                     // v66: "Try it" was pressed
 int      g_tryStage = 0, g_tryCat = 0, g_tryPage = 0, g_tryRow = 0;   // 1 playing, 2 the pause menu was asked for
 double   g_tryUntil = 0.0;
 enum class View { Hub, Page, Sets, Styles, Ask, Leave };   // v48: the play styles, the five questions, "keep the changes?"
 View     g_view = View::Hub;          // v12: the list under All settings or one page; v41: "Choose your levels"
-constexpr int kAllGroups = 8, kBlizzardGroup = 7, kMainGroup = 8, kCoopGroup = 9, kSummaryGroup = 10;   // Categories(): the list under All settings, then the first page, Co-op and the summary
+constexpr int kAllGroups = 8, kBlizzardGroup = 7, kMainGroup = 8, kCoopGroup = 9, kSummaryGroup = 10, kPlayGroup = 11;   // Categories(): the list under All settings, then the first page, Co-op and the summary
 int      g_ask = 0;                   // v48: the question on screen
 core::ModConfig g_askBefore;          // what was set before the first one
 int      g_cat = kMainGroup;                   // v12: the category the page belongs to
@@ -553,6 +555,17 @@ std::vector<Page> BuildPages() {
         fine.rows.push_back(Help(reset, L"Puts the weapon back where it came: position, lens and hand."));
         p.push_back(std::move(fine));
 
+        {   // v68: which level Blizzard starts in (the main menu's Blizzard button). Every level is open.
+            Page play{ L"Play Blizzard", {} };
+            play.rows.push_back(Help(Choice(L"Chapter", { L"1", L"2", L"3", L"4", L"5" }, [] { return g_playChapter; }, [](int i) { g_playChapter = i; }),
+                                     L"The chapter to start in. Every level is open."));
+            play.rows.push_back(Help(Choice(L"Level", { L"1", L"2", L"3", L"4" }, [] { return g_playLevel; }, [](int i) { g_playLevel = i; }),
+                                     L"The level of that chapter. Further on you start with the weapons the levels before it hold, loaded."));
+            Row go{ L"Start", [] { return std::wstring(); }, [](int) { g_playAsk = true; } };
+            go.button = true;
+            play.rows.push_back(Help(std::move(go), L"Starts that level in the first-person mode. After it the game goes on with the next one."));
+            p.push_back(std::move(play));
+        }
         Page snd{ L"Blizzard sound", {} };
         const auto vol = [](const wchar_t* label, float& v, const wchar_t* text) { return Help(Number(label, v, 0.f, 1.f, 0.1f, L"%.0f%%", 100.f), text); };
         snd.rows.push_back(vol(L"All of it", c.blizzard_snd_all, L"The mode's own sounds together: shots, reloads, hits and finds. The game's own sounds and music are under Sound."));
@@ -1047,10 +1060,11 @@ std::vector<Category>& Categories() {
             { L"Mod Options", L"Every setting applies at once and is saved when you leave.", {}, {} },        // kMainGroup
             { L"Co-op", L"Beta: play together with a Steam friend who has the game and this mod.", {}, {} },   // kCoopGroup
             { L"Your style", L"What is set now.", {}, {} },   // kSummaryGroup
+            { L"Play Blizzard", L"Choose the level to start in.", {}, {} },   // kPlayGroup (v68)
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Game mode" }, { L"Look", L"Moves", L"Extra moves" }, { L"Behaviour", L"Strength" }, { L"Helpers" }, { L"Camera", L"Controls" }, { L"Display", L"On-screen info" }, { L"Sound" },
-            { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" } };
+            { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Co-op", L"Co-op style", L"Together" }, { L"Your style" }, { L"Play Blizzard" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1894,6 +1908,7 @@ bool AskChanged() { return core::SerializeConfigToml(g_askBefore) != core::Seria
 void GoBack() {
     if (g_view == View::Sets) { Close(false); return; }
     if (g_view == View::Page && g_cat == kMainGroup) { Close(true); return; }
+    if (g_view == View::Page && g_cat == kPlayGroup) { Close(true); return; }   // v68: back to the main menu
     if (g_view == View::Hub) ShowFirst(L"All settings");
     else if (g_view == View::Styles) ShowFirst(L"Play style");
     else if (g_view == View::Leave) ShowList(View::Ask);
@@ -1940,7 +1955,8 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
     }
     if (cmd == kCmdBlizzard) {   // v54: the shooter mode, from the main menu
         Log("Blizzard chosen in the main menu");
-        shooter::Begin();
+        if (g_available && Open(false)) OpenGroup(kPlayGroup);   // v68: which level first
+        else shooter::Begin();
         return true;
     }
     // v41: Start Game asks which levels first, and the chapters' Cancel comes back to that.
@@ -2319,6 +2335,14 @@ void OnFrame() {
         was = now;
     }
     NameLevel();   // v40
+    if (g_playAsk) {   // v68
+        g_playAsk = false;
+        if (g_open && !game::InLevel()) {
+            Close(true);
+            { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
+            shooter::Begin(g_playChapter + 1, g_playLevel + 1);
+        }
+    }
     // v66 "Try it": the window and the pause menu close, five seconds of play, then both come back to the same row.
     if (g_tryAsk) {
         g_tryAsk = false;

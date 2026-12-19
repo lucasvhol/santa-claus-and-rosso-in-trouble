@@ -103,7 +103,8 @@ unsigned g_lastMs = 0, g_lengthMs = 0;   // how far the current track is, and it
 unsigned g_diedAt = ~0u;         // where the current track stopped without the game or us asking
 float g_volume = 1.f;            // the volume the game gave its music channel: our next one gets the same
 // v53: FMOD's MIDI player (Windows' gm.dls) is far quieter than an mp3, so MIDI files play this much louder.
-constexpr float kMidiGain = 2.2f;
+// v68: still "way too low at 100%" for the user at 2.2: 4 (another 5 dB).
+constexpr float kMidiGain = 4.0f;
 float g_given = -1.f;            // what the mod last gave the channel, to tell its own volume from one the game set
 float GainOf(const std::wstring& path) {
     const size_t n = path.size();
