@@ -193,6 +193,17 @@ void ConvertOldMoves(const OldMoves& o, ModConfig& c) {
     if (set) c.gameplay_enabled = true;
 }
 
+// v83: the newest [Gameplay] keys are read here: the long chain below is as deep as the compiler takes.
+bool LaterKey(const std::string& key, const std::string& val, ModConfig& cfg, bool* ok) {
+    if (key == "blizzard_gun_light") cfg.blizzard_gun_light = std::clamp(ParseInt(val, ok), 50, 120);
+    else if (key == "blizzard_in_world") cfg.blizzard_in_world = ParseBool(val, ok);
+    else if (key == "blizzard_style") cfg.blizzard_style = std::clamp(ParseInt(val, ok), 0, 1);
+    else if (key == "blizzard_rim") cfg.blizzard_rim = ParseBool(val, ok);
+    else return false;
+    return true;
+}
+
+
 } // namespace
 
 ConfigLoadResult ParseConfigToml(const std::string& text) {
@@ -275,7 +286,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "gamepad_button_remaps") res.config.gamepad_button_remaps = ParseU16Pairs(uval);
             else res.warnings.push_back("Unknown key [Controls]." + key);
         } else if (section == "Gameplay") {
-            if (key == "enabled") res.config.gameplay_enabled = ParseBool(val, &ok);
+            if (LaterKey(key, val, res.config, &ok)) {}
+            else if (key == "enabled") res.config.gameplay_enabled = ParseBool(val, &ok);
             else if (key == "jump_buffering") res.config.jump_buffering = ParseBool(val, &ok);
             else if (key == "jump_buffer_ms") res.config.jump_buffer_ms = std::clamp(ParseInt(val, &ok), 0, 300);
             else if (key == "coyote_time_override") res.config.coyote_time_override = ParseBool(val, &ok);
@@ -333,8 +345,6 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
                 res.config.blizzard_keys.v[bkeys::kParry] = bkeys::FromOldParry(res.config.blizzard_parry_key);
             }
             else if (key == "blizzard_flourish") res.config.blizzard_flourish = std::clamp(ParseInt(val, &ok), 0, 2);
-            else if (key == "blizzard_style") res.config.blizzard_style = std::clamp(ParseInt(val, &ok), 0, 1);
-            else if (key == "blizzard_rim") res.config.blizzard_rim = ParseBool(val, &ok);
             else if (key == "blizzard_finder") res.config.blizzard_finder = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key.rfind("blizzard_key_", 0) == 0) {
                 const std::string name = key.substr(13);
@@ -558,6 +568,8 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_reload = " << (cfg.blizzard_reload ? "true" : "false") << "\n";
     out << "blizzard_fov = " << cfg.blizzard_fov << "\n";
     out << "blizzard_gun_fov = " << cfg.blizzard_gun_fov << "\n";
+    out << "blizzard_gun_light = " << cfg.blizzard_gun_light << "\n";
+    out << "blizzard_in_world = " << (cfg.blizzard_in_world ? "true" : "false") << "\n";
     out << "blizzard_gun_x = " << cfg.blizzard_gun_x << "\n";
     out << "blizzard_gun_y = " << cfg.blizzard_gun_y << "\n";
     out << "blizzard_gun_z = " << cfg.blizzard_gun_z << "\n";

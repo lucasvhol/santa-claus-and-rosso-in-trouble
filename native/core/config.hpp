@@ -117,6 +117,8 @@ struct ModConfig {
     // v65: the weapon's own picture. Its lens in degrees from top to bottom (smaller: the weapon looks longer and nearer),
     // where it is held beside its usual place in centimetres (right, up, away), and the hand it is held in.
     float blizzard_gun_fov = 54.f;
+    int blizzard_gun_light = 80;   // v83: how bright the weapons are drawn, per cent (100: as before v83)
+    bool blizzard_in_world = true; // v83: effects and things lying in the level are hidden by walls and floors (the game's depth buffer)
     float blizzard_gun_x = 0.f, blizzard_gun_y = 0.f, blizzard_gun_z = 0.f;
     bool blizzard_left = false;
     // v66: the crosshair. style 0 cross, 1 cross with a point, 2 point, 3 circle, 4 none; size, thickness and gap in
@@ -248,7 +250,7 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
     to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_fov = from.blizzard_fov;
-    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
+    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;

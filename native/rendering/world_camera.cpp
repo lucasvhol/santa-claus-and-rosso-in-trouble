@@ -4,6 +4,7 @@
 #include "game/game_api.hpp"
 #include "rendering/camera_math.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -13,6 +14,7 @@ namespace {
 using cammath::Mat;
 
 bool g_have = false;
+Mat g_proj{};                    // v83: its projection alone
 Mat g_vp{};                      // from the game, of the frame being drawn
 bool g_seen = false;             // the hook ran since the last frame end
 int g_unseen = 1000;             // frames without it
@@ -34,6 +36,7 @@ void __fastcall HookSetCamera(uint8_t* renderer, void*, const float* place, floa
     const Mat vp = cammath::Mul(cammath::View(place), proj);
     for (float f : vp.m) if (!std::isfinite(f)) return;
     g_vp = vp;
+    g_proj = proj;
     g_have = g_seen = true;
 }
 
@@ -83,6 +86,21 @@ bool Project(const game::Vec3& p, float W, float H, float& x, float& y, bool* on
     if (!Ready() || H <= 0.f) return false;
     const float at[3] = { p.x, p.y, p.z };
     return cammath::ToScreen(g_have ? g_vp : cammath::Mul(cammath::View(g_place), cammath::Projection(g_fov, W / H)), at, W, H, x, y, onScreen);
+}
+
+bool DepthTerms(float& a, float& b) {
+    const float* m = g_proj.m;
+    if (!g_have || std::fabs(m[15]) > 1e-4f || std::fabs(m[11]) < 1e-4f) return false;
+    a = m[10] / m[11];
+    b = m[14] / std::fabs(m[11]);
+    return std::isfinite(a) && std::isfinite(b) && b != 0.f;
+}
+bool Ahead(const game::Vec3& p, float& ahead) {
+    float a, b;
+    if (!DepthTerms(a, b)) return false;
+    const float w = p.x * g_vp.m[3] + p.y * g_vp.m[7] + p.z * g_vp.m[11] + g_vp.m[15];
+    ahead = w / std::fabs(g_proj.m[11]);
+    return std::isfinite(ahead);
 }
 
 } // namespace scit::rendering::world_camera

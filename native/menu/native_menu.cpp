@@ -672,6 +672,13 @@ std::vector<Page> BuildPages() {
                                    { L"Every weapon is a Christmas thing: a cracker, a cane, a chimney. Round, rich, with a drawn dark rim.",
                                      L"The weapons on the outlines of real ones, plain and clean, in Christmas colours." }));
         pg.rows.push_back(Needs(Help(Toggle(L"Dark rim", c.blizzard_rim), L"The drawn dark line round the Festive weapons."), [&c] { return c.blizzard_style == 0; }, L"Only the Festive weapons have it."));
+        pg.rows.push_back(Help(Choice(L"Weapon brightness", { L"60%", L"70%", L"80%", L"90%", L"100%", L"110%" },
+                                      [&c] { return std::clamp((c.blizzard_gun_light - 55) / 10, 0, 5); }, [&c](int i) { c.blizzard_gun_light = 60 + 10 * i; }),
+                               L"How bright the weapons are. They also take the tone of the level: dark at night, warm at sunset."));
+        pg.rows.push_back(HelpEach(Choice(L"Things in the level", { L"Over it", L"Inside it" }, [&c] { return c.blizzard_in_world ? 1 : 0; }, [&c](int i) { c.blizzard_in_world = i == 1; }),
+                                   [&c] { return c.blizzard_in_world ? 1 : 0; },
+                                   { L"Weapons, boxes, marks and effects are drawn over the level, as before: seen through walls.",
+                                     L"Weapons, boxes, marks and effects are hidden by walls and floors, and take the level's fog." }));
         pg.rows.push_back(tryIt());
         p.push_back(std::move(pg));
 

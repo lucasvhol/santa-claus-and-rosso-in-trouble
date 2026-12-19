@@ -3,6 +3,7 @@
 #include "shooter/sfx.hpp"
 #include "shooter/viewmodel.hpp"
 
+#include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "rendering/partner_santa.hpp"
@@ -133,6 +134,129 @@ D3DMATRIX Projection(float aspect, float fovY = vm::kFovY, float zn = vm::kNear,
     m._43 = -zn * zf / (zf - zn);
     return m;
 }
+// v83: the game's own picture, as it was when it drew Santa in its main pass: its depth buffer (so that what lies in
+// the world is hidden by walls and floors), how it compares depths, its fog. Taken each picture, let go after use.
+struct Scene {
+    IDirect3DSurface9* depth = nullptr;
+    DWORD zfunc = D3DCMP_LESSEQUAL;
+    float minZ = 0.f, maxZ = 1.f;
+    DWORD fog[8] = {};   // enable, colour, table mode, vertex mode, start, end, density, range
+    bool have = false;
+} g_scene;
+constexpr D3DRENDERSTATETYPE kFogStates[8] = { D3DRS_FOGENABLE, D3DRS_FOGCOLOR, D3DRS_FOGTABLEMODE, D3DRS_FOGVERTEXMODE, D3DRS_FOGSTART, D3DRS_FOGEND, D3DRS_FOGDENSITY, D3DRS_RANGEFOGENABLE };
+int g_inWorld = -1;   // for the log: 1 the game's depth buffer is used, 0 not (and why was said)
+void DropScene() {
+    if (g_scene.depth) g_scene.depth->Release();
+    g_scene = Scene{};
+}
+void TakeScene(IDirect3DDevice9* dev) {
+    DropScene();
+    if (FAILED(dev->GetDepthStencilSurface(&g_scene.depth))) g_scene.depth = nullptr;
+    if (!g_scene.depth) return;
+    dev->GetRenderState(D3DRS_ZFUNC, &g_scene.zfunc);
+    D3DVIEWPORT9 vp{};
+    if (SUCCEEDED(dev->GetViewport(&vp))) { g_scene.minZ = vp.MinZ; g_scene.maxZ = vp.MaxZ; }
+    for (int i = 0; i < 8; ++i) dev->GetRenderState(kFogStates[i], &g_scene.fog[i]);
+    g_scene.have = true;
+}
+
+// v83: the tone of the picture. The game's finished picture is made small in four steps (64, 16, 4, 2 across) and
+// its mean is mixed, a little each picture, into one dot; the weapons and the things in the world are drawn half in
+// their own colour and half in theirs times that dot, so they are dark and blue at night and warm at sunset. All of
+// it on the graphics card: nothing is read back.
+IDirect3DTexture9* g_small[4] = {};
+IDirect3DTexture9* g_tone = nullptr;
+bool g_toneTried = false, g_toneOk = false;
+void DropTone() {
+    for (auto& t : g_small) if (t) { t->Release(); t = nullptr; }
+    if (g_tone) { g_tone->Release(); g_tone = nullptr; }
+    g_toneTried = g_toneOk = false;
+}
+bool MakeTone(IDirect3DDevice9* dev) {
+    if (g_toneTried) return g_toneOk;
+    g_toneTried = true;
+    D3DCAPS9 caps{};
+    if (FAILED(dev->GetDeviceCaps(&caps)) || !(caps.TextureOpCaps & D3DTEXOPCAPS_LERP) || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_TSSARGTEMP) || caps.MaxTextureBlendStages < 3 || caps.MaxSimultaneousTextures < 2) {
+        Log("the picture's tone is not put on the weapons: this device can't mix it");
+        return false;
+    }
+    static constexpr UINT kAcross[4] = { 64, 16, 4, 2 };
+    for (int i = 0; i < 4; ++i)
+        if (FAILED(dev->CreateTexture(kAcross[i], kAcross[i], 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_small[i], nullptr)) || !g_small[i]) { DropTone(); g_toneTried = true; return false; }
+    if (FAILED(dev->CreateTexture(1, 1, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &g_tone, nullptr)) || !g_tone) { DropTone(); g_toneTried = true; return false; }
+    IDirect3DSurface9* s = nullptr;
+    if (SUCCEEDED(g_tone->GetSurfaceLevel(0, &s)) && s) { dev->ColorFill(s, nullptr, D3DCOLOR_XRGB(200, 204, 214)); s->Release(); }
+    return g_toneOk = true;
+}
+// The game's picture into the dot. Outside a scene; changes the target, which the caller sets again.
+void UpdateTone(IDirect3DDevice9* dev, IDirect3DSurface9* back) {
+    if (!MakeTone(dev)) return;
+    IDirect3DSurface9* from = back;
+    from->AddRef();
+    bool ok = true;
+    for (int i = 0; i < 4 && ok; ++i) {
+        IDirect3DSurface9* to = nullptr;
+        ok = SUCCEEDED(g_small[i]->GetSurfaceLevel(0, &to)) && to && SUCCEEDED(dev->StretchRect(from, nullptr, to, nullptr, D3DTEXF_LINEAR));
+        from->Release();
+        from = to;
+        if (!to) break;
+    }
+    if (from) from->Release();
+    if (!ok) {
+        if (g_toneOk) Log("the picture's tone can't be taken on this device: the weapons keep their own colours");
+        g_toneOk = false;
+        return;
+    }
+    IDirect3DSurface9* dot = nullptr;
+    if (FAILED(g_tone->GetSurfaceLevel(0, &dot)) || !dot) return;
+    dev->SetRenderTarget(0, dot);
+    dev->SetDepthStencilSurface(nullptr);
+    const D3DVIEWPORT9 vp{ 0, 0, 1, 1, 0.f, 1.f };
+    dev->SetViewport(&vp);
+    dev->SetVertexShader(nullptr);
+    dev->SetPixelShader(nullptr);
+    dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+    dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    dev->SetTexture(0, g_small[3]);
+    dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    dev->SetTextureStageState(0, D3DTSS_RESULTARG, D3DTA_CURRENT);
+    dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    struct Q { float x, y, z, w; DWORD c; float u, v; };
+    const DWORD little = 0x0CFFFFFF;   // about a twentieth each picture: it follows the view in a third of a second at 144 pictures
+    const Q q[4] = { { -0.5f, -0.5f, 0.f, 1.f, little, 0.5f, 0.5f }, { 0.5f, -0.5f, 0.f, 1.f, little, 0.5f, 0.5f }, { -0.5f, 0.5f, 0.f, 1.f, little, 0.5f, 0.5f }, { 0.5f, 0.5f, 0.f, 1.f, little, 0.5f, 0.5f } };
+    if (SUCCEEDED(dev->BeginScene())) {
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(Q));
+        dev->EndScene();
+    }
+    dev->SetTexture(0, nullptr);
+    dot->Release();
+}
 vm::Drawn g_world;   // v62: what lies in the world
 vm::Drawn g_world2;  // v79: and a second lot when the first is full (a lot holds 60000 corners: a big fight needed more)
 D3DMATRIX Identity() {
@@ -163,6 +287,8 @@ const std::vector<uint8_t>& SantaPicture(uint32_t& w, uint32_t& h) { w = g_santa
 void OnDeviceLost() {
     if (g_state) { g_state->Release(); g_state = nullptr; }
     if (g_depth) { g_depth->Release(); g_depth = nullptr; }
+    DropScene();   // v83: the game's depth buffer, and the small pictures for the tone
+    DropTone();
     // The pictures are managed ones: they come through a reset by themselves.
 }
 
@@ -182,6 +308,7 @@ bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
         }
         t->Release();
     }
+    if (colour) TakeScene(dev);   // v83: this is the game's main pass
     ++(colour ? g_hidden : g_kept);
     if (!g_loggedHide && g_hidden + g_kept >= 600) {
         g_loggedHide = true;
@@ -212,9 +339,13 @@ bool PanelRect(float W, float H, Panel& p) {
 }
 
 void Draw(IDirect3DDevice9* dev) {
+    struct LetGo { ~LetGo() { DropScene(); } } letGo;   // v83: the game's depth buffer is ours for this picture only
     if (!dev || g_failed || !(shooter::Active() || shooter::Preview())) return;
     const Hud hud = shooter::GetHud();
     if (!hud.show) return;
+    const auto& cfg = core::PluginMain::Instance().GetConfig();
+    float depthA = 0.f, depthB = 0.f;
+    const bool terms = rendering::world_camera::DepthTerms(depthA, depthB);
     const vm::Anim anim = shooter::WeaponAnim();
     // v61: everything is made in the level's first picture, while the weapon is still down. Each model and each surface
     // used to be made when it was first shown, and every new weapon stopped the picture for 40 to 70 ms.
@@ -245,6 +376,11 @@ void Draw(IDirect3DDevice9* dev) {
     const float pw = float(seenVp.Width ? seenVp.Width : 1), ph = float(seenVp.Height ? seenVp.Height : 1);
     for (int i = 0; i < count; ++i) {
         shooter::Item it = items[i];
+        if (terms) {   // v83: as far ahead as the game's own camera has it, so its depth is the game's
+            float ahead = 0.f;
+            if (!rendering::world_camera::Ahead({ it.world.x, it.world.y, it.world.z }, ahead) || ahead < 0.15f) continue;
+            it.at.z = ahead;
+        }
         if (!second && g_world.v.size() > 40000) { vm::Finish(g_world); second = true; }   // v79: the rest goes into the second lot
         vm::Drawn& world = second ? g_world2 : g_world;
         const bool gun = it.gun != math::Gun::Count;
@@ -300,8 +436,24 @@ void Draw(IDirect3DDevice9* dev) {
     IDirect3DSurface9 *prevRt = nullptr, *prevDs = nullptr;
     dev->GetRenderTarget(0, &prevRt);
     dev->GetDepthStencilSurface(&prevDs);
+    UpdateTone(dev, back);   // v83: before anything of ours is in the picture
+    // v83: can the game's depth buffer be used for what lies in the world?
+    bool inWorld = false;
+    const char* whyNot = "";
+    if (!cfg.blizzard_in_world) whyNot = "switched off";
+    else if (g_world.ix.empty()) whyNot = nullptr;   // nothing to draw: nothing to say
+    else if (!g_scene.have) whyNot = "the game's main pass was not seen";
+    else if (!terms) whyNot = "the game's camera is not known";
+    else {
+        D3DSURFACE_DESC dd{};
+        g_scene.depth->GetDesc(&dd);
+        if (dd.Width != desc.Width || dd.Height != desc.Height) whyNot = "the game's depth buffer has another size than the picture";
+        else if (dd.MultiSampleType != desc.MultiSampleType || dd.MultiSampleQuality != desc.MultiSampleQuality) whyNot = "the game's depth buffer is smoothed in another way than the picture";
+        else inWorld = true;
+    }
     dev->SetRenderTarget(0, back);
     dev->SetDepthStencilSurface(g_depth);
+    dev->SetTexture(0, nullptr);
     D3DVIEWPORT9 vp{ 0, 0, desc.Width, desc.Height, 0.f, 1.f };
     Panel panel{};
     const bool inPanel = PanelRect(float(desc.Width), float(desc.Height), panel);   // v67: beside the settings window, not over it
@@ -361,17 +513,19 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetRenderState(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
     dev->SetRenderState(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_MATERIAL);
     dev->SetRenderState(D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_MATERIAL);
-    dev->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(74, 78, 88));    // the snow's light from everywhere, a little cold
+    const float bright = float(std::clamp(cfg.blizzard_gun_light, 50, 120)) / 100.f;   // v83
+    const auto lightOf = [bright](float v) { return int(std::clamp(v * bright, 0.f, 255.f)); };
+    dev->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(lightOf(74.f), lightOf(78.f), lightOf(88.f)));    // the snow's light from everywhere, a little cold
     D3DLIGHT9 light{};
     light.Type = D3DLIGHT_DIRECTIONAL;
-    light.Diffuse = { 0.82f, 0.78f, 0.70f, 1.f };                         // the sun: warm
+    light.Diffuse = { 0.82f * bright, 0.78f * bright, 0.70f * bright, 1.f };   // the sun: warm
     light.Specular = { 1.f, 0.97f, 0.9f, 1.f };
     light.Direction = { 0.33f, -0.72f, 0.61f };                           // the way the light travels
     dev->SetLight(0, &light);
     dev->LightEnable(0, TRUE);
     D3DLIGHT9 rim{};                                                      // a cold edge of light from behind and the left
     rim.Type = D3DLIGHT_DIRECTIONAL;
-    rim.Diffuse = { 0.16f, 0.20f, 0.28f, 1.f };
+    rim.Diffuse = { 0.16f * bright, 0.20f * bright, 0.28f * bright, 1.f };
     rim.Specular = { 0.25f, 0.3f, 0.4f, 1.f };
     rim.Direction = { 0.75f, 0.25f, -0.6f };
     dev->SetLight(1, &rim);
@@ -398,6 +552,38 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, 0);
     dev->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0);
 
+    // v83: the picture's tone on all that is lit: a second step (its colour times the dot) and a third (half of each).
+    const bool toned = g_toneOk && g_tone;
+    if (toned) {
+        dev->SetTexture(1, g_tone);
+        dev->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        dev->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        dev->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        dev->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(1, D3DSAMP_SRGBTEXTURE, FALSE);
+        dev->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 0);
+        dev->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        dev->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_CURRENT);
+        dev->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_TEXTURE);
+        dev->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+        dev->SetTextureStageState(2, D3DTSS_COLORARG0, D3DTA_TFACTOR);
+        dev->SetTextureStageState(2, D3DTSS_COLORARG1, D3DTA_TEMP);
+        dev->SetTextureStageState(2, D3DTSS_COLORARG2, D3DTA_CURRENT);
+        dev->SetTextureStageState(2, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+        dev->SetTextureStageState(2, D3DTSS_RESULTARG, D3DTA_CURRENT);
+        dev->SetTextureStageState(3, D3DTSS_COLOROP, D3DTOP_DISABLE);
+        dev->SetTextureStageState(3, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        dev->SetRenderState(D3DRS_TEXTUREFACTOR, 0xFF8C8C8C);   // a little more than half
+    }
+    const auto tone = [&](bool on) {
+        if (!toned) return;
+        dev->SetTextureStageState(1, D3DTSS_COLOROP, on ? D3DTOP_MODULATE : D3DTOP_DISABLE);
+        dev->SetTextureStageState(1, D3DTSS_ALPHAOP, on ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE);
+        dev->SetTextureStageState(1, D3DTSS_RESULTARG, on ? D3DTA_TEMP : D3DTA_CURRENT);
+        dev->SetTextureStageState(2, D3DTSS_COLOROP, on ? D3DTOP_LERP : D3DTOP_DISABLE);
+        dev->SetTextureStageState(2, D3DTSS_ALPHAOP, on ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE);
+    };
     const bool scene = SUCCEEDED(dev->BeginScene());
     UINT nv = 0, lit = 0, glow = 0;
     HRESULT hr = D3D_OK;
@@ -414,6 +600,7 @@ void Draw(IDirect3DDevice9* dev) {
                 dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
                 dev->SetTexture(0, nullptr);
                 dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+                tone(false);
                 glow += UINT(b.count / 3);
             } else {
                 dev->SetRenderState(D3DRS_LIGHTING, TRUE);
@@ -429,6 +616,7 @@ void Draw(IDirect3DDevice9* dev) {
                 IDirect3DTexture9* t = Texture(dev, b.mat);
                 dev->SetTexture(0, t);
                 dev->SetTextureStageState(0, D3DTSS_COLOROP, t ? D3DTOP_MODULATE2X : D3DTOP_SELECTARG2);
+                tone(true);
                 lit += UINT(b.count / 3);
             }
             const HRESULT r = dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, nv, UINT(b.count / 3), drawn.ix.data() + b.first, D3DFMT_INDEX16, drawn.v.data(), sizeof(vm::Vtx));
@@ -437,10 +625,46 @@ void Draw(IDirect3DDevice9* dev) {
     };
     const float aspect = float(desc.Width) / float(desc.Height ? desc.Height : 1);
     if (!g_world.ix.empty()) {
-        const D3DMATRIX far_ = Projection(aspect, std::clamp(hud.fov, 5.f, 120.f), 0.2f, 120.f);
+        D3DMATRIX far_ = Projection(aspect, std::clamp(hud.fov, 5.f, 120.f), 0.2f, 120.f);
+        // v83: in the game's own depth buffer, with the game's own depths, so that walls, floors and creatures hide
+        // what is behind them; the game's fog over it; a hair nearer than the ground, for the marks that lie on it.
+        if (inWorld && FAILED(dev->SetDepthStencilSurface(g_scene.depth))) {
+            inWorld = false;
+            whyNot = "the game's depth buffer can't be put under the picture";
+            dev->SetDepthStencilSurface(g_depth);
+        }
+        if (inWorld) {
+            far_._33 = depthA;
+            far_._43 = depthB;
+            D3DVIEWPORT9 wv = vp;
+            wv.MinZ = g_scene.minZ; wv.MaxZ = g_scene.maxZ;
+            dev->SetViewport(&wv);
+            dev->SetRenderState(D3DRS_ZFUNC, g_scene.zfunc);
+            const bool nearIsLess = g_scene.zfunc == D3DCMP_LESS || g_scene.zfunc == D3DCMP_LESSEQUAL;
+            const float bias = nearIsLess ? -0.00003f : 0.00003f;
+            DWORD biasBits = 0;
+            std::memcpy(&biasBits, &bias, sizeof biasBits);
+            dev->SetRenderState(D3DRS_DEPTHBIAS, biasBits);
+            if (g_scene.fog[0]) for (int i = 0; i < 8; ++i) dev->SetRenderState(kFogStates[i], g_scene.fog[i]);
+        }
         dev->SetTransform(D3DTS_PROJECTION, &far_);
         pass(g_world);
         if (!g_world2.ix.empty()) pass(g_world2);
+        if (inWorld) {
+            dev->SetDepthStencilSurface(g_depth);
+            dev->SetViewport(&vp);
+            dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+            dev->SetRenderState(D3DRS_DEPTHBIAS, 0);
+            dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+        }
+        if (whyNot && g_inWorld != (inWorld ? 1 : 0)) {
+            g_inWorld = inWorld ? 1 : 0;
+            char b[240];
+            if (inWorld) std::snprintf(b, sizeof b, "the world's things are drawn inside the game's picture: its depth buffer %ux%u, compare %lu, depth %.4f %+.4f / ahead, fog %s",
+                                       desc.Width, desc.Height, static_cast<unsigned long>(g_scene.zfunc), double(depthA), double(depthB), g_scene.fog[0] ? "as the game's" : "none in the game");
+            else std::snprintf(b, sizeof b, "the world's things are drawn over the game's picture, not inside it: %s", whyNot);
+            Log(b);
+        }
         dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.f, 0);
         dev->SetTransform(D3DTS_PROJECTION, &proj);
     }
