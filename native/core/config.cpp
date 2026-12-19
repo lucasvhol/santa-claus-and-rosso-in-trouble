@@ -392,7 +392,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "interface_volume") res.config.interface_volume = ParseFloat(val, &ok);
             else if (key == "ambient_volume") res.config.ambient_volume = ParseFloat(val, &ok);
             else if (key == "voices_volume") res.config.voices_volume = ParseFloat(val, &ok);
-            else if (key == "music_source") res.config.music_source = std::clamp(ParseInt(val, &ok), 0, 6);
+            else if (key == "music_source") res.config.music_source = std::clamp(ParseInt(val, &ok), 0, 7);
             else if (key == "music_shuffle") res.config.music_shuffle = ParseBool(val, &ok);
             else res.warnings.push_back("Unknown key [Audio]." + key);
         } else if (section == "Interface") {

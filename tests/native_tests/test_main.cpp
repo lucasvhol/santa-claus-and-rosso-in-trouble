@@ -530,7 +530,7 @@ int TestSkinAndConfigV5() {
         const DWORD ps[] = { 0xFFFF0300, 0x0002FFFE, 0x0000FFFF, 1, 0x02000001, 0x800F0800, 0x90E40000, 0x0000FFFF, 7 };
         CHECK(sa::CodeLength(ps, 9) == 8 && sa::CodeLength(ps, 7) == 0 && sa::CodeLength(ps + 1, 8) == 0);
     }
-    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 6);
+    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 7);
     return 0;
 }
 
@@ -3176,6 +3176,19 @@ static int TestMusic() {
         CHECK(std::wstring(mu::CarolFile({ true, false, true, 5, 4 })) == L"Homeward 20 - Silent Night.mid");
         for (const std::wstring& n : shipped) fake::g_len[std::string(n.begin(), n.end())] = 20;
 
+        {   // v69 Winter carols: every level its own, all in the installer, none of them the menu's or the results'
+            std::set<std::wstring> w;
+            for (int home = 0; home < 2; ++home)
+                for (int c = 1; c <= 5; ++c)
+                    for (int l = 1; l <= 4; ++l) {
+                        const mu::CarolPlace at{ true, false, home != 0, c, l };
+                        CHECK(shipped.count(mu::CarolFile(at, true)) && std::wstring(mu::CarolFile(at, true)).rfind(L"Winter ", 0) == 0);
+                        if (!home) CHECK(w.insert(mu::CarolFile(at, true)).second);
+                        else CHECK(std::wstring(mu::CarolFile(at, true)) != mu::CarolFile({ true, false, false, c, l }, true));
+                    }
+            CHECK(w.size() == 20 && !w.count(mu::kWinterMenu) && !w.count(mu::kWinterComplete) && shipped.count(mu::kWinterMenu) && shipped.count(mu::kWinterComplete) && shipped.count(mu::kWinterTheEnd));
+            CHECK(std::wstring(mu::CarolFile({}, true)) == mu::kWinterMenu && std::wstring(mu::CarolFile({ true, true, true, 5, 4 }, true)) == mu::kWinterTheEnd);
+        }
         static mu::CarolPlace where;
         h.place = [] { return where; };
         cfg.music_source = mu::kCarols;

@@ -4,7 +4,7 @@ seventh a half step lower), a music box or celesta high above long low strings a
 quiet echo, a slow harp, a single bell. No drums. Every piece has its own key, pace, voices and manner, so two places
 do not sound alike.
 
-Run it from the repository's root: python tools/make_laments.py [folder]   (default assets/carols-winter)
+Run it from the repository's root: python tools/make_laments.py [folder]   (default assets/carols, beside the others)
 """
 import struct
 import sys
@@ -163,7 +163,7 @@ def midi(piece):
 
 
 def main():
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/carols-winter")
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/carols")
     only = sys.argv[2:]
     out.mkdir(parents=True, exist_ok=True)
     for piece in PIECES:

@@ -31,6 +31,7 @@ enum Source : int {
     kEverything = 4,     // all of the above
     kCustom = 5,         // any mp3 / ogg / wav / flac / mid in the custom folder
     kCarols = 6,         // v52: the mod's own carols, one for the menus and one for every level (carol_places.hpp)
+    kWinter = 7,         // v69: the same carols, slow and sad (carol_places.hpp)
     kSourceCount
 };
 
