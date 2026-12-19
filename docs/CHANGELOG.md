@@ -24,6 +24,23 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v71: Blizzard: an attack of its own for every creature
+
+Beside the snowball each kind now has one thing only it does, and each asks for either the parry or his feet. Blue
+can be sent back; red and whatever is marked on the ground has to be left.
+
+- **Winter troll** (off its path, 3 to 11 m): slams the ground; a white ring runs outward along the floor. Jump it.
+- **Big troll, polar bear**: where their red ball bursts the ground burns for four seconds.
+- **Snowman that stands**: turn about with its throw, a red ring where Santa is; a second later icicles fall into it.
+- **Snowman that walks**: three blue snowballs in a row. One parry at the right moment sends all three back as one
+  large ball.
+- **Yeti**: turn about with its ball, a snowball rolled along the ground that grows as it comes. Step aside, or shoot
+  it apart.
+- **Penguin, little yeti**: a parry that meets one before him throws it on its back for a while. Where the little
+  yeti lands from a leap, a small ring runs out.
+- **Hedgehog**: where it rolls it leaves spines lying for a few seconds.
+- **Raven**: above him, it lets an icicle fall; its mark is on the ground first.
+
 ### v70: Blizzard: every creature fights, round the fence, reloads that load something
 
 - **Creatures that did nothing.** Only ten kinds had the fighting brain. Every snowman, the yetis, the sliding

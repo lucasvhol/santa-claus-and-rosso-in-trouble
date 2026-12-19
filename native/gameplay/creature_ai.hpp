@@ -34,6 +34,7 @@ struct TossEvent { uint8_t* elem; float from[3], to[3]; };
 bool TakeToss(TossEvent& e);
 // v70 (Blizzard): this one has a brain of its own (it leaves its path, throws, warps); and: nobody may attack yet.
 bool Has(const uint8_t* elem);
+bool Airborne(const uint8_t* elem);                   // v71: in a leap right now
 bool Quiet();
 // v69 (Blizzard): a shot is heard: all of them within `around` m of `at` know where he is for `seconds`.
 void RouseAround(const float* at, float around, float seconds);

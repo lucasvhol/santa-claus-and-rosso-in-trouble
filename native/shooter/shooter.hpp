@@ -50,7 +50,12 @@ struct Blast { math::V3 at; float reach = 0.f, age = 10.f; };
 // v68: what creatures throw. kind 0 blue-white (a parry sends it back), 1 red (a spine: step aside), 2 red and heavy
 // (bursts), 3 / 4: the game's own snowball of a snowman, blue / red (only its glow is drawn: the ball is the game's).
 struct ThrownView { math::V3 at, vel; int kind = 0; bool back = false; float size = 0.2f; };
+// v71: what lies or runs on the ground. kind 0 icicles about to fall here (k: how soon), 1 a burning patch, 2 a ring
+// of snow running outward (radius: where it is now), 3 spines left lying, 4 a raven's icicle (as 0, smaller).
+struct ZoneView { math::V3 at; float radius = 1.f; int kind = 0; float k = 0.f; };
 struct Hud {
+    ZoneView zone[28];        // v71
+    int nZones = 0;
     bool show = false;
     bool menu = false;        // v66: a menu is open: only the weapon is drawn
     float fx = 1.f;           // v67: how much show (1 full .. 0.25 minimal)

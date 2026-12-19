@@ -103,11 +103,32 @@ std::vector<Downed> g_downed;                    // v58: shot, and when: they co
 struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; };
 std::vector<Shot> g_flying;
 // v68: what creatures throw (see StepThrown)
-struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; uint8_t* from; bool back, seen; float burst; };
+struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; uint8_t* from; bool back, seen; float burst; int volley = 0; bool roll = false; int hp = 0; };   // v71: one of three; a snowball that rolls and can be shot apart
 std::vector<Thrown> g_thrown;
 struct GameBall { uint8_t* elem; uint8_t* thrower; bool red; V3 pos, vel; bool here; };
 std::vector<GameBall> g_gameBalls;
 struct Post { uint8_t* elem; float wait; bool here; };
+// v71: every kind has an attack of its own beside the snowball, and each asks for one thing: the parry or his feet.
+struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; };
+std::vector<Zone> g_zones;
+struct Act { uint8_t* elem; float wait; V3 last; bool air, here; };
+std::vector<Act> g_acts;
+struct Later { float in; gameplay::creature_ai::TossEvent e; int volley; };
+std::vector<Later> g_later;
+int g_volleyId = 0, g_volleyOf = 0, g_volleyN = 0;
+unsigned g_alt = 0, g_actLogs = 0;
+void* g_ctl = nullptr;
+bool GroundY(V3 p, float& y) {
+    game::ray::Hit hit;
+    if (!g_ctl || !game::ray::Usable() || game::ray::Cast(g_ctl, p.x, p.y + 0.8f, p.z, 0.f, -1.f, 0.f, 10.f, hit) != 1) return false;
+    y = p.y + 0.8f - hit.dist;
+    return true;
+}
+void AddZone(V3 at, float radius, float warn, float life, int kind, int damage, float grow = 0.f) {
+    float y = at.y;
+    if (GroundY(at, y)) at.y = y;
+    if (g_zones.size() < 28) g_zones.push_back({ at, radius, 0.f, warn, life, kind, damage, false, grow, 0.f });
+}
 std::vector<Post> g_posts;
 double g_parryAt = -10.0, g_deathAskAt = -1.0;
 float g_killHeightWas = 0.f;
@@ -307,6 +328,7 @@ void ResetForLevel() {
     g_flying.clear();
     g_thrown.clear();
     g_posts.clear();
+    g_zones.clear(); g_acts.clear(); g_later.clear();
     g_gameBalls.clear();
     g_parryAt = -10.0;
     for (auto& b : g_blasts) b.age = 10.f;
@@ -735,6 +757,17 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
     float wall = def.range;
     game::ray::Hit hit;
     if (game::ray::Usable() && game::ray::Cast(controller, from.x, from.y, from.z, dir.x, dir.y, dir.z, def.range, hit) == 1) wall = hit.dist;
+    for (size_t i = 0; i < g_thrown.size(); ++i) {   // v71: a rolling snowball is shot apart
+        Thrown& p = g_thrown[i];
+        if (!p.roll) continue;
+        const float d = math::HitBall(from, dir, p.pos, p.radius);
+        if (d < 0.f || d >= wall) continue;
+        p.hp -= math::AtRange(def, d);
+        Burst(math::Add(from, math::Mul(dir, d)), 2);
+        if (!def.through) wall = d;
+        if (p.hp <= 0) { Burst(p.pos, 6); sfx::Play(sfx::Id::Break, 0.8f, 0.7f); g_thrown.erase(g_thrown.begin() + i); Note(false, "Shot apart"); }
+        break;
+    }
     bool any = false;
     float last = wall;
     for (int pass = 0; pass < (def.through ? 8 : 1); ++pass) {
@@ -849,7 +882,7 @@ void DeathAskFrame() {
     g_deathAskAt = -1.0;
 }
 
-void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>& targets) {
+void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>& targets, int volley = 0) {
     enemy::Role role = enemy::Role::Rusher;
     for (const Target& t : targets) if (t.elem == e.elem) role = t.role;
     if (role == enemy::Role::Flyer) return;
@@ -861,6 +894,36 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
     game::Vec3 feet{}, sv{};
     game::GetPos(feet);
     game::GetVelocity(sv);
+    if (volley == 0) {
+        // v71: its own attack, turn about with the plain throw.
+        float sp = 0.f;
+        game::ReadF(e.elem + game::kElemSpeed, sp);
+        const bool brained = gameplay::creature_ai::Has(e.elem), walking = brained || sp >= 0.05f;
+        if (role == enemy::Role::Thrower && !walking && (++g_alt & 1u)) {            // the snowman that stands: icicles fall where he is
+            AddZone({ feet.x + sv.x * 0.4f, feet.y, feet.z + sv.z * 0.4f }, 2.3f, level >= 2 ? 0.95f : 1.2f, 1.7f, 0, 22);
+            sfx::Play(sfx::Id::WarpOut, 0.7f, 1.3f);
+            if (++g_actLogs <= 24) Log("a snowman calls icicles down where he stands");
+            return;
+        }
+        if (role == enemy::Role::Brute && !brained && (++g_alt & 1u)) {             // the yeti: a snowball rolled along the ground, growing
+            V3 at = from;
+            float gy = from.y;
+            if (GroundY({ from.x, from.y - 0.5f, from.z }, gy)) at.y = gy + 0.45f;
+            const float dx = feet.x - at.x, dz = feet.z - at.z, l = std::max(0.5f, std::sqrt(dx * dx + dz * dz)), v = 6.5f * kFast[level];
+            Thrown r{ at, { dx / l * v, 0.f, dz / l * v }, 0.f, 6.f, 0.f, 0.45f, 6, 26, e.elem, false, true, 0.f };
+            r.roll = true;
+            r.hp = 60;
+            if (g_thrown.size() < 24) g_thrown.push_back(r);
+            sfx::Play(sfx::Id::Spine, 0.8f, 0.5f);
+            if (++g_actLogs <= 24) Log("a yeti rolls a snowball from %.0f m", double(l));
+            return;
+        }
+        if (role == enemy::Role::Thrower && walking) {                               // the snowman that walks: three in a row; one parry in time sends all back
+            volley = ++g_volleyId;
+            g_later.push_back({ 0.13f, e, volley });
+            g_later.push_back({ 0.26f, e, volley });
+        }
+    }
     struct Kind { float speed, grav, radius; int kind, damage, count; float burst; };
     const Kind k = role == enemy::Role::Roller ? Kind{ 17.f, 1.5f, 0.14f, 1, 12, 3, 0.f }
                  : role == enemy::Role::Brute ? Kind{ 11.f, 7.f, 0.36f, 2, 30, 1, 2.4f }
@@ -878,6 +941,7 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
         const float turn = k.count > 1 ? (float(i) - float(k.count - 1) * 0.5f) * 9.f * math::kDeg : 0.f;
         const float c = std::cos(turn), sn = std::sin(turn), ux = (dx * c - dz * sn) / flat, uz = (dx * sn + dz * c) / flat;
         Thrown p{ from, { ux * speed, (to.y - from.y) / t + 0.5f * k.grav * t, uz * speed }, 0.f, 5.f, k.grav, k.radius, kind, k.damage, e.elem, false, true, k.burst };
+        p.volley = volley;
         if (g_thrown.size() < 24) g_thrown.push_back(p);
     }
     const float loud = std::clamp(1.2f - flat0 / 36.f, 0.3f, 1.f);
@@ -885,10 +949,10 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
     if (++g_throwLogs <= 16) Log("a %s throws %s from %.1f m (%.1f s away)", enemy::kRoleName[int(role)], k.kind == 0 ? "a blue snowball" : k.kind == 1 ? "three red spines" : "a red ball that bursts", double(flat0), double(t));
 }
 
-void SendBack(V3 from, const uint8_t* thrower, const std::vector<Target>& targets) {
+void SendBack(V3 from, const uint8_t* thrower, const std::vector<Target>& targets, bool big = false) {
     V3 dir = math::Ahead(g_view);
     for (const Target& t : targets) if (t.elem == thrower) dir = math::Unit(math::Sub(t.ball[0], from));
-    Thrown p{ from, math::Mul(dir, 28.f), 0.f, 2.5f, 0.f, 0.24f, 0, 90, nullptr, true, true, 0.f };
+    Thrown p{ from, math::Mul(dir, 28.f), 0.f, 2.5f, 0.f, big ? 0.55f : 0.24f, 0, big ? 400 : 90, nullptr, true, true, 0.f };
     if (g_thrown.size() < 28) g_thrown.push_back(p);
 }
 
@@ -941,11 +1005,119 @@ void StepPosts(void* controller, const std::vector<Target>& targets, float dt) {
     }
 }
 
+void StepZones(float dt) {
+    game::Vec3 feet{};
+    const bool have = game::GetPos(feet) && Alive();
+    for (size_t i = 0; i < g_zones.size();) {
+        Zone& z = g_zones[i];
+        z.age += dt;
+        const float hd = std::sqrt((feet.x - z.at.x) * (feet.x - z.at.x) + (feet.z - z.at.z) * (feet.z - z.at.z)), up = feet.y - z.at.y;
+        bool gone = z.age > z.life;
+        switch (z.kind) {
+        case 0: case 4:
+            if (!z.hit && z.age >= z.warn) {
+                z.hit = true;
+                Burst({ z.at.x, z.at.y + 0.3f, z.at.z }, 4);
+                sfx::Play(sfx::Id::Break, std::clamp(1.1f - hd / 25.f, 0.2f, 1.f), 0.8f);
+                if (have && hd < z.radius && up > -2.f && up < 3.f) HurtBy(z.damage, { z.at.x, z.at.y + 3.f, z.at.z }, "falling icicles");
+            }
+            break;
+        case 1:
+            z.tick -= dt;
+            if (have && hd < z.radius && up > -0.8f && up < 1.2f && z.tick <= 0.f) { z.tick = 0.6f; HurtBy(z.damage, z.at, "a burning patch"); }
+            break;
+        case 2: {
+            const float r = z.grow * z.age;
+            if (have && !z.hit && std::fabs(hd - r) < 0.7f && up > -1.5f && up < 0.55f) { z.hit = true; HurtBy(z.damage, z.at, "a ring of snow"); }
+            if (r > z.radius) gone = true;
+            break;
+        }
+        default:
+            if (have && hd < z.radius && std::fabs(up) < 0.5f) { HurtBy(z.damage, z.at, "spines on the ground"); gone = true; }
+            break;
+        }
+        if (gone) { g_zones[i] = g_zones.back(); g_zones.pop_back(); } else ++i;
+    }
+}
+
+// v71: what each kind does by itself, at its own pace: the troll's slam, the hedgehog's trail, the raven's icicle, the
+// little yeti's landing.
+void StepActs(const std::vector<Target>& targets, float dt) {
+    if (dt <= 0.f || !Alive()) return;
+    const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3);
+    static constexpr float kWait[4] = { 11.f, 8.5f, 7.f, 5.5f };
+    game::Vec3 feet{};
+    if (!game::GetPos(feet)) return;
+    const auto chance = [] { return std::clamp(float(g_rng.Next()), 0.f, 1.f); };
+    for (Act& a : g_acts) a.here = false;
+    for (const Target& t : targets) {
+        if (t.role == enemy::Role::Thrower || t.role == enemy::Role::Brute) continue;
+        Act* a = nullptr;
+        for (Act& q : g_acts) if (q.elem == t.elem) a = &q;
+        if (!a) {
+            if (g_acts.size() < 96) g_acts.push_back({ t.elem, 2.f + 4.f * chance(), t.ball[0], false, true });
+            continue;
+        }
+        a->here = true;
+        a->wait = std::max(0.f, a->wait - dt);
+        const V3 at = t.ball[0];
+        const float hd = std::sqrt((feet.x - at.x) * (feet.x - at.x) + (feet.z - at.z) * (feet.z - at.z)), up = at.y - feet.y;
+        switch (t.role) {
+        case enemy::Role::Rusher:                       // off its path and near: it slams the ground, a ring runs out, he jumps it
+            if (a->wait <= 0.f && gameplay::creature_ai::Managed(t.elem) && hd > 3.f && hd < 11.f && std::fabs(up) < 2.f) {
+                a->wait = kWait[level] * (0.8f + 0.4f * chance());
+                AddZone(at, 12.f, 0.f, 3.f, 2, 14, 7.5f);
+                Burst(at, 4);
+                sfx::Play(sfx::Id::Blast, std::clamp(1.1f - hd / 20.f, 0.3f, 0.9f), 0.7f);
+                if (++g_actLogs <= 24) Log("a troll slams the ground %.0f m away", double(hd));
+            }
+            break;
+        case enemy::Role::Roller: {                     // where it rolls it leaves spines lying
+            const float moved = math::Len(math::Sub(at, a->last));
+            if (moved > 30.f) a->last = at;
+            else if (moved > 2.2f && gameplay::creature_ai::Managed(t.elem)) {
+                a->last = at;
+                int lying = 0;
+                for (const Zone& z : g_zones) lying += z.kind == 3;
+                if (lying < 12) AddZone(at, 0.75f, 0.f, 7.f, 3, 6);
+            }
+            break;
+        }
+        case enemy::Role::Flyer:                        // above him: an icicle let fall, its mark on the ground first
+            if (a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f) {
+                a->wait = kWait[level] * (0.6f + 0.3f * chance());
+                AddZone({ feet.x, feet.y, feet.z }, 1.4f, 1.0f, 1.5f, 4, 16);
+                sfx::Play(sfx::Id::WarpOut, 0.5f, 1.6f);
+                if (++g_actLogs <= 24) Log("a raven lets an icicle fall from %.0f m above", double(up));
+            }
+            break;
+        case enemy::Role::Leaper: {                     // where it lands a small ring runs out
+            const bool air = gameplay::creature_ai::Airborne(t.elem);
+            if (a->air && !air && hd < 9.f) {
+                AddZone(at, 5.f, 0.f, 1.5f, 2, 10, 7.f);
+                sfx::Play(sfx::Id::Blast, 0.4f, 1.1f);
+            }
+            a->air = air;
+            break;
+        }
+        default: break;
+        }
+    }
+    for (size_t i = 0; i < g_acts.size();) if (!g_acts[i].here) { g_acts[i] = g_acts.back(); g_acts.pop_back(); } else ++i;
+}
+
 void StepThrown(void* controller, float dt) {
     DeathAskFrame();
     std::vector<Target> targets;
     Targets(targets);
+    g_ctl = controller;
     StepPosts(controller, targets, dt);
+    for (size_t i = 0; i < g_later.size();) {
+        if ((g_later[i].in -= dt) > 0.f) { ++i; continue; }
+        const Later l = g_later[i];
+        g_later.erase(g_later.begin() + i);
+        Throw(l.e, targets, l.volley);
+    }
     gameplay::creature_ai::TossEvent e{};
     while (gameplay::creature_ai::TakeToss(e)) Throw(e, targets);
     game::Vec3 feet{};
@@ -966,6 +1138,26 @@ void StepThrown(void* controller, float dt) {
         Note(false, "Sent back");
         if (g_parries <= 12) Log("a snowball sent back (%u so far)", g_parries);
     };
+    StepZones(dt);
+    if (!gameplay::creature_ai::Quiet()) StepActs(targets, dt);
+    // v71: a parry that meets a penguin or a little yeti before him (on its slide, in its leap) throws it on its back.
+    {
+        static double flipped = -1.0;
+        if (parrying && flipped != g_parryAt)
+            for (Target& t : targets) {
+                if (t.role != enemy::Role::Leaper) continue;
+                const V3 d = math::Sub(t.ball[0], eye);
+                const float l = math::Len(d);
+                if (l > 2.9f || (l > 0.8f && (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l < 0.2f)) continue;
+                if (!gameplay::creature_ai::Shove(t.elem, 2.6f, 1.4f)) continue;
+                flipped = g_parryAt;
+                Burst(t.ball[0], 3);
+                sfx::Play(sfx::Id::Head, 1.f, 0.8f);
+                Note(false, "Knocked down");
+                if (++g_actLogs <= 24) Log("a parry knocks a leaper down at %.1f m", double(l));
+                break;
+            }
+    }
     // The game's own snowballs: a snowman's. Which is whose is seen once, by who stands where it came from.
     for (GameBall& b : g_gameBalls) b.here = false;
     game::ForEachElement([&](const game::Element& el) {
@@ -1005,6 +1197,12 @@ void StepThrown(void* controller, float dt) {
         Thrown& p = g_thrown[i];
         p.vel.y -= p.grav * dt;
         p.age += dt;
+        if (p.roll) {                             // v71: it stays on the ground and grows; over an edge it is gone
+            p.radius = std::min(1.5f, 0.45f + 0.30f * p.age);
+            float gy = 0.f;
+            if (GroundY({ p.pos.x, p.pos.y - p.radius + 0.3f, p.pos.z }, gy) && std::fabs(gy + p.radius - p.pos.y) < 1.6f) p.pos.y = gy + p.radius;
+            else p.life = 0.f;
+        }
         const float len = math::Len(p.vel) * dt;
         const V3 dir = math::Unit(p.vel);
         bool gone = p.age > p.life, burst = false;
@@ -1024,22 +1222,27 @@ void StepThrown(void* controller, float dt) {
             if (p.kind == 0 && parrying && inReach(p.pos)) {
                 const V3 at = p.pos;
                 const uint8_t* who = p.from;
+                const int vol = p.volley;
                 g_thrown.erase(g_thrown.begin() + i);
-                SendBack(at, who, targets);
+                bool big = false;
+                if (vol) { if (g_volleyOf != vol) { g_volleyOf = vol; g_volleyN = 0; } big = ++g_volleyN == 3; }
+                SendBack(at, who, targets, big);
+                if (big) Note(false, "All three sent back");
                 parried(at);
                 continue;
             }
             for (float h : { 0.45f, 1.2f }) {     // his body: two balls
                 const float d = math::HitBall(p.pos, dir, V3{ feet.x, feet.y + h, feet.z }, 0.42f + p.radius);
                 if (d < 0.f || d > len + 0.05f) continue;
-                HurtBy(p.damage, p.pos, p.kind == 0 ? "a snowball" : p.kind == 1 ? "a spine" : "a ball that burst");
+                HurtBy(p.damage, p.pos, p.kind == 0 ? "a snowball" : p.kind == 1 ? "a spine" : p.kind == 6 ? "a rolling snowball" : "a ball that burst");
                 gone = burst = true;
                 break;
             }
         }
         if (gone) {
             const V3 at = p.pos;
-            if (burst) Burst(at, p.kind == 2 ? 5 : 1);
+            if (burst) Burst(at, p.kind == 2 || p.kind == 6 ? 5 : 1);
+            if (burst && p.burst > 0.f) AddZone(at, 2.4f, 0.f, 4.5f, 1, 8);   // v71: where the heavy one lands it burns for a while
             if (burst && p.burst > 0.f && have) {   // the heavy one: whoever stands near where it lands
                 const float d = math::Len(math::Sub(V3{ feet.x, feet.y + 0.8f, feet.z }, at));
                 if (d < p.burst) HurtBy(p.damage * 6 / 10, at, "a ball that burst");
@@ -1864,6 +2067,12 @@ Hud GetHud() {
         Targets(all);
         for (const Target& t : all)
             if (h.nThrown < 32 && std::find(g_shades.begin(), g_shades.end(), t.elem) != g_shades.end()) h.thrown[h.nThrown++] = { t.ball[0], {}, 5, false, t.radius[0] * 0.8f };
+    }
+    for (const Zone& z : g_zones) {
+        if (h.nZones >= 28) break;
+        const bool falls = z.kind == 0 || z.kind == 4;
+        if (falls && z.hit) continue;
+        h.zone[h.nZones++] = { z.at, z.kind == 2 ? z.grow * z.age : z.radius, z.kind, falls ? std::clamp(z.age / z.warn, 0.f, 1.f) : std::clamp(z.age / z.life, 0.f, 1.f) };
     }
     for (const GameBall& b : g_gameBalls) if (h.nThrown < 32) h.thrown[h.nThrown++] = { b.pos, b.vel, b.red ? 4 : 3, false, 0.24f };
     { const float k = float((Now() - g_parryAt) / double(kParryRest)); h.parry = k >= 0.f && k < kParryWindow / kParryRest ? k : -1.f; h.parryRest = k >= 0.f && k < 1.f ? 1.f - k : 0.f; }

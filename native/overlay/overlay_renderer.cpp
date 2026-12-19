@@ -1784,6 +1784,69 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             px = std::clamp(std::fabs(y - ty), 2.f, H * 0.6f);
             return true;
         };
+        // v71: what lies or runs on the ground, drawn flat on it: a ring of points round its middle, joined.
+        {
+            const auto ring = [&](const shooter::math::V3& c, float radius, float widthM, D3DCOLOR col) {
+                float px[25], py[25];
+                bool ok[25];
+                for (int k = 0; k <= 24; ++k) {
+                    const float a = float(k) * 0.2618f;
+                    bool on = false;
+                    ok[k] = rendering::world_camera::Project({ c.x + std::cos(a) * radius, c.y + 0.06f, c.z + std::sin(a) * radius }, W, H, px[k], py[k], &on) && on;
+                }
+                float cx = 0.f, cy = 0.f, tx = 0.f, ty = 0.f;
+                if (!rendering::world_camera::Project({ c.x, c.y, c.z }, W, H, cx, cy) || !rendering::world_camera::Project({ c.x, c.y + widthM, c.z }, W, H, tx, ty)) return;
+                const float w = std::clamp(std::fabs(cy - ty), 1.5f, 10.f * hk);
+                for (int k = 0; k < 24; ++k) {
+                    if (!ok[k] || !ok[k + 1]) continue;
+                    const float dx = px[k + 1] - px[k], dy = py[k + 1] - py[k], l = std::sqrt(dx * dx + dy * dy);
+                    if (l < 0.5f || l > W * 0.5f) continue;
+                    const float nx = -dy / l * w, ny = dx / l * w;
+                    Tri(px[k] + nx, py[k] + ny, px[k] - nx, py[k] - ny, px[k + 1] + nx, py[k + 1] + ny, col);
+                    Tri(px[k + 1] + nx, py[k + 1] + ny, px[k] - nx, py[k] - ny, px[k + 1] - nx, py[k + 1] - ny, col);
+                }
+            };
+            for (int i = 0; i < h.nZones; ++i) {
+                const shooter::ZoneView& z = h.zone[i];
+                float x = 0.f, y = 0.f, px = 0.f;
+                switch (z.kind) {
+                case 0: case 4: {                                  // a red ring, a second one closing in on it; the icicle on its way down
+                    ring(z.at, z.radius, 0.10f, Argb(210, 255, 70, 40));
+                    ring(z.at, z.radius * (1.f - 0.85f * z.k), 0.06f, Argb(170, 255, 190, 120));
+                    const float high = 16.f * (1.f - z.k) * (1.f - z.k);
+                    if (size({ z.at.x, z.at.y + high + 0.2f, z.at.z }, 0.5f, x, y, px)) {
+                        Tri(x - px * 0.35f, y - px * 2.2f, x + px * 0.35f, y - px * 2.2f, x, y, Argb(235, 190, 228, 255));
+                        Tri(x - px * 0.15f, y - px * 2.2f, x + px * 0.15f, y - px * 2.2f, x, y - px * 0.4f, Argb(235, 240, 250, 255));
+                    }
+                    break;
+                }
+                case 1: {                                          // it burns: rings that flicker, and flames
+                    const float fade = z.k > 0.8f ? (1.f - z.k) / 0.2f : 1.f, fl = 0.85f + 0.15f * std::sin(z.k * 140.f);
+                    ring(z.at, z.radius, 0.10f, Argb(int(200.f * fade), 255, 90, 20));
+                    ring(z.at, z.radius * 0.62f * fl, 0.08f, Argb(int(170.f * fade), 255, 160, 40));
+                    for (int k = 0; k < 6; ++k) {
+                        const float a = float(k) * 1.047f + z.k * 3.f, r = z.radius * (0.25f + 0.5f * float(k % 3) / 2.f);
+                        if (!size({ z.at.x + std::cos(a) * r, z.at.y + 0.1f, z.at.z + std::sin(a) * r }, 0.55f * fl, x, y, px)) continue;
+                        Tri(x - px * 0.45f, y, x + px * 0.45f, y, x, y - px * 1.6f, Argb(int(200.f * fade), 255, 120, 24));
+                        Tri(x - px * 0.22f, y, x + px * 0.22f, y, x, y - px * 0.9f, Argb(int(220.f * fade), 255, 226, 120));
+                    }
+                    break;
+                }
+                case 2:                                            // the ring that runs out: white, a blue edge before it
+                    ring(z.at, z.radius + 0.25f, 0.10f, Argb(150, 150, 205, 255));
+                    ring(z.at, z.radius, 0.20f, Argb(225, 240, 248, 255));
+                    break;
+                default:                                           // spines: a small dark red ring and its points
+                    ring(z.at, z.radius, 0.05f, Argb(170, 200, 50, 30));
+                    for (int k = 0; k < 5; ++k) {
+                        const float a = float(k) * 1.2566f + float(i);
+                        if (!size({ z.at.x + std::cos(a) * z.radius * 0.5f, z.at.y, z.at.z + std::sin(a) * z.radius * 0.5f }, 0.28f, x, y, px)) continue;
+                        Tri(x - px * 0.2f, y, x + px * 0.2f, y, x, y - px, Argb(235, 120, 40, 26));
+                    }
+                    break;
+                }
+            }
+        }
         // v68: what creatures throw. Blue-white: the parry key sends it back. Red: step aside. Gold: on its way back.
         for (int i = 0; i < h.nThrown; ++i) {
             const shooter::ThrownView& p = h.thrown[i];
@@ -1794,7 +1857,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
                 Circle(x, y, px * 1.1f, Argb(40, 225, 245, 255));
                 continue;
             }
-            const bool red = p.kind == 1 || p.kind == 2 || p.kind == 4, own = p.kind <= 2;
+            const bool red = p.kind == 1 || p.kind == 2 || p.kind == 4 || p.kind == 6, own = p.kind <= 2 || p.kind == 6;
             const int r = p.back ? 255 : red ? 255 : 150, g = p.back ? 215 : red ? 70 : 205, b = p.back ? 110 : red ? 30 : 255;
             for (int k = 3; k >= 1; --k) {                       // where it has just been
                 float tx = 0.f, ty = 0.f, tp = 0.f;
@@ -1803,7 +1866,11 @@ void OverlayRenderer::DrawShooter(float W, float H) {
                 Circle(tx, ty, tp * (1.f - 0.2f * float(k)), Argb(int((red ? 110.f : 70.f) / float(k)), r, g, b));
             }
             Circle(x, y, px * 1.9f + 2.f, Argb(70, r, g, b));
-            if (own) {
+            if (p.kind == 6) {                                   // v71: the rolling snowball: white, a red rim (not to be parried)
+                Circle(x, y, px + 3.f, Argb(255, 220, 60, 34));
+                Circle(x, y, px, Argb(255, 232, 240, 250));
+                Circle(x - px * 0.3f, y - px * 0.3f, px * 0.4f, Argb(255, 255, 255, 255));
+            } else if (own) {
                 Circle(x, y, px + 1.5f, red ? Argb(255, 90, 14, 8) : Argb(255, 60, 100, 150));
                 Circle(x, y, px, red ? Argb(255, 250, 96, 30) : p.back ? Argb(255, 255, 226, 140) : Argb(255, 226, 242, 255));
                 Circle(x - px * 0.28f, y - px * 0.30f, px * 0.36f, red ? Argb(230, 255, 214, 150) : Argb(235, 255, 255, 255));
