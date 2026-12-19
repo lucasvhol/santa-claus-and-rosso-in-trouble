@@ -24,6 +24,27 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v83 Blizzard: effects inside the level, a parry for every attack, dodge dash, slide and ledge help
+
+- Weapons lying in the level, ammo boxes, marks and all effects of a fight are drawn inside the game's picture: with
+  the game's own depth buffer, so walls, floors and creatures hide them, and with the game's fog. Weapon view >
+  "Things in the level" (Inside it / Over it) goes back to the old way. The log says which is in use and why.
+- The weapons take the tone of the picture (dark and blue at night, warm at sunset) and are drawn at 80% of their
+  former brightness. Weapon view > "Weapon brightness" (60% to 110%).
+- Every attack can be answered with the parry. Blue: at any time in the window, as before. Gold (what was red): only
+  by a key just before it hits (0.16 s). New answers: red spines and a standing snowman's red ball are sent back, a
+  rolling snowball is struck apart, a wave of snow breaks, falling icicles shatter over your head, spines on the
+  ground are swept away, and a troll winding up for its slam is stopped and staggers.
+- Easier to read: the mark over a creature about to act is gold (it was red); a short ring and a gold star say "now"
+  when a gold thing is one parry away; thrown things have a shadow on the ground; the wave has a bright top edge;
+  no more than the three nearest marks show at once.
+- New moves (Blizzard > Moves, each with its switch and key): dodge dash (Left Shift; pad: B twice): a short quick
+  step, also once in the air, nothing hurts in its first 0.2 s, 1 s rest. Slide (Left Ctrl from a run; pad: D-pad
+  down): low and fast for 0.6 s, thrown things and waves pass over. Ledge help: a jump that just misses an edge
+  carries Santa onto it.
+- In scit-hd-enhanced.toml: `blizzard_in_world`, `blizzard_gun_light`, `blizzard_dash`, `blizzard_slide`,
+  `blizzard_ledge`, `blizzard_key_dash`, `blizzard_key_slide`.
+
 ### v82 Blizzard: no more pause when a Festive weapon is first seen, the Cracker Pistol made again
 
 - Fixed: one long pause (0.3 to 0.7 s) in every level. The weapons were made ahead for the Minimal style only, so

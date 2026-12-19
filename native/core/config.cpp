@@ -197,6 +197,9 @@ void ConvertOldMoves(const OldMoves& o, ModConfig& c) {
 bool LaterKey(const std::string& key, const std::string& val, ModConfig& cfg, bool* ok) {
     if (key == "blizzard_gun_light") cfg.blizzard_gun_light = std::clamp(ParseInt(val, ok), 50, 120);
     else if (key == "blizzard_in_world") cfg.blizzard_in_world = ParseBool(val, ok);
+    else if (key == "blizzard_dash") cfg.blizzard_dash = ParseBool(val, ok);
+    else if (key == "blizzard_slide") cfg.blizzard_slide = ParseBool(val, ok);
+    else if (key == "blizzard_ledge") cfg.blizzard_ledge = ParseBool(val, ok);
     else if (key == "blizzard_style") cfg.blizzard_style = std::clamp(ParseInt(val, ok), 0, 1);
     else if (key == "blizzard_rim") cfg.blizzard_rim = ParseBool(val, ok);
     else return false;
@@ -569,6 +572,9 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_fov = " << cfg.blizzard_fov << "\n";
     out << "blizzard_gun_fov = " << cfg.blizzard_gun_fov << "\n";
     out << "blizzard_gun_light = " << cfg.blizzard_gun_light << "\n";
+    out << "blizzard_dash = " << (cfg.blizzard_dash ? "true" : "false") << "\n";
+    out << "blizzard_slide = " << (cfg.blizzard_slide ? "true" : "false") << "\n";
+    out << "blizzard_ledge = " << (cfg.blizzard_ledge ? "true" : "false") << "\n";
     out << "blizzard_in_world = " << (cfg.blizzard_in_world ? "true" : "false") << "\n";
     out << "blizzard_gun_x = " << cfg.blizzard_gun_x << "\n";
     out << "blizzard_gun_y = " << cfg.blizzard_gun_y << "\n";

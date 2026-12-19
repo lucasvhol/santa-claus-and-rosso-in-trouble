@@ -19,6 +19,7 @@
 #include <Xinput.h>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -89,6 +90,9 @@ math::View g_view;
 V2 g_vel, g_wish, g_meant;
 bool g_jumpHeld = false, g_jumpPad = false, g_fireHeld = false, g_firePrev = false;
 bool g_grounded = false, g_wasGrounded = false;
+math::Moves g_moves;                       // v83: the dodge dash and the slide
+bool g_dashAsk = false, g_slideAsk = false, g_ledgeUsed = false;
+unsigned g_moveLogs = 0;
 float g_groundTime = 0.f;
 float g_vy = 0.f;
 V2 g_carry;                                      // v58: what the platform under him adds (m/s)
@@ -119,13 +123,13 @@ std::vector<Downed> g_downed;                    // v58: shot, and when: they co
 struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; };
 std::vector<Shot> g_flying;
 // v68: what creatures throw (see StepThrown)
-struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; uint8_t* from; bool back, seen; float burst; int volley = 0; bool roll = false; int hp = 0; };   // v71: one of three; a snowball that rolls and can be shot apart
+struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; uint8_t* from; bool back, seen; float burst; int volley = 0; bool roll = false; int hp = 0; float floorY = 0.f; bool floor = false, cued = false; };   // v83: the ground under it (its shadow), and whether its moment was rung   // v71: one of three; a snowball that rolls and can be shot apart
 std::vector<Thrown> g_thrown;
 struct GameBall { uint8_t* elem; uint8_t* thrower; bool red; V3 pos, vel; bool here; };
 std::vector<GameBall> g_gameBalls;
 struct Post { uint8_t* elem; float wait; bool here; };
 // v71: every kind has an attack of its own beside the snowball, and each asks for one thing: the parry or his feet.
-struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; bool seen = true; };
+struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; bool seen = true; bool cued = false; };
 bool g_flat = false;
 std::vector<Zone> g_zones;
 struct Act { uint8_t* elem; float wait; V3 last; bool air, here; float tell = 0.f; int told = 0; };   // v77 tell: s until what it began happens
@@ -154,7 +158,9 @@ uint8_t* g_openElem = nullptr;   // v72: parried: the next hit on it counts doub
 double g_openUntil = 0.0;
 float g_killHeightWas = 0.f;
 unsigned g_throwLogs = 0, g_parries = 0;
-constexpr float kParryWindow = 0.30f, kParryRest = 0.80f, kParryReach = 3.2f;
+constexpr float kParryWindow = math::kParryWindow, kParryRest = 0.80f, kParryReach = 3.2f;
+// v83: "now": rung once when a gold thing is as far from him as the tight parry is long.
+void Cue() { sfx::Play(sfx::Id::Ammo, 0.55f, 1.9f); }
 Blast g_blasts[6];
 int g_blastAt = 0;
 int g_presentsSeen = -1;
@@ -402,7 +408,7 @@ void AddTracer(V3 from, V3 to) {
 V3 Eye() {
     game::Vec3 f{};
     game::GetPos(f);
-    return { f.x, f.y + math::kEyeHeight, f.z };
+    return { f.x, f.y + math::kEyeHeight - math::kSlideDuck * math::Duck(g_moves), f.z };   // v83: low in a slide
 }
 
 // v62: where the weapon really points: the view, lifted and turned by the shots, and wandering a little behind a scope.
@@ -915,6 +921,10 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
 bool HurtBy(int damage, V3 from, const char* what) {
     const double now = Now();
     if (!Alive() || now < g_protectUntil || gameplay::creature_ai::Sheltered()) return false;
+    if (g_moves.safe > 0.f) {   // v83: the first moment of a dodge dash: it goes through him
+        if (++g_moveLogs <= 12) Log("dodged %s in a dash", what);
+        return false;
+    }
     damage = enemy::TouchAt(damage, core::PluginMain::Instance().GetConfig().blizzard_level);
     math::Hurt(g_health, g_armour, damage);
     g_protectUntil = now + math::kProtect;
@@ -1080,9 +1090,12 @@ int Refill(int grade) {
     return got;
 }
 
-void StepZones(float dt) {
+// v83: sinceParry: s since the parry key (large: not parrying); met(where, what): a parry met something here.
+void StepZones(float dt, float sinceParry, const std::function<void(V3, const char*)>& met) {
     game::Vec3 feet{};
     const bool have = game::GetPos(feet) && Alive();
+    const bool tight = math::ParryGrade(sinceParry, true) > 0 && Alive(), any = math::ParryGrade(sinceParry, false) > 0 && Alive();
+    bool swept = false;
     for (size_t i = 0; i < g_zones.size();) {
         Zone& z = g_zones[i];
         z.age += dt;
@@ -1103,8 +1116,11 @@ void StepZones(float dt) {
                 z.hit = true;
                 Burst({ z.at.x, z.at.y + 0.3f, z.at.z }, 4);
                 sfx::Play(sfx::Id::Break, std::clamp(1.1f - hd / 25.f, 0.2f, 1.f), 0.8f);
-                if (have && hd < z.radius && up > -2.f && up < 3.f) HurtBy(z.damage, { z.at.x, z.at.y + 3.f, z.at.z }, "falling icicles");
-            }
+                if (have && hd < z.radius && up > -2.f && up < 3.f) {
+                    if (tight) met(V3{ feet.x, feet.y + 1.8f, feet.z }, "Icicle shattered");   // v83: struck out of the air over his head
+                    else HurtBy(z.damage, { z.at.x, z.at.y + 3.f, z.at.z }, "falling icicles");
+                }
+            } else if (!z.hit && !z.cued && z.warn - z.age < math::kParryTight && have && hd < z.radius) { z.cued = true; Cue(); }
             break;
         case 1:
             z.tick -= dt;
@@ -1112,11 +1128,33 @@ void StepZones(float dt) {
             break;
         case 2: {
             const float r = z.grow * z.age;
-            if (have && !z.hit && std::fabs(hd - r) < 0.7f && up > -1.5f && up < 0.55f) { z.hit = true; HurtBy(z.damage, z.at, "a ring of snow"); }
+            const bool level = up > -1.5f && up < 0.55f;
+            // v83: a parry just before it reaches him breaks the wave (all of it: it falls apart where it runs).
+            if (have && !z.hit && tight && level && hd - r > -0.7f && hd - r < z.grow * math::kParryTight + 0.9f) {
+                const float l = std::max(0.1f, hd);
+                const V3 front{ z.at.x + (feet.x - z.at.x) / l * r, z.at.y + 0.4f, z.at.z + (feet.z - z.at.z) / l * r };
+                for (int k = 0; k < 6; ++k) Burst({ z.at.x + std::cos(float(k) * 1.047f) * r, z.at.y + 0.3f, z.at.z + std::sin(float(k) * 1.047f) * r }, 1);
+                met(front, "Wave broken");
+                gone = true;
+                break;
+            }
+            if (have && !z.hit && !z.cued && level && hd > r && hd - r < z.grow * math::kParryTight + 0.3f) { z.cued = true; Cue(); }
+            if (have && !z.hit && std::fabs(hd - r) < 0.7f && level && !math::Sliding(g_moves)) { z.hit = true;   // v83: a slide goes under it
+                HurtBy(z.damage, z.at, "a ring of snow"); }
             if (r > z.radius) gone = true;
             break;
         }
         default:
+            // v83: a parry sweeps away the spines lying before him (all within reach, one answer for them all).
+            if (have && any && hd < 2.6f && std::fabs(up) < 1.2f) {
+                const V3 a = math::Ahead(g_view);
+                if (hd < 0.9f || ((z.at.x - feet.x) * a.x + (z.at.z - feet.z) * a.z) / hd > 0.1f) {
+                    Burst({ z.at.x, z.at.y + 0.2f, z.at.z }, 1);
+                    if (!swept) { swept = true; met(V3{ z.at.x, z.at.y + 0.3f, z.at.z }, "Spines swept away"); }
+                    gone = true;
+                    break;
+                }
+            }
             if (have && hd < z.radius && std::fabs(up) < 0.5f) { HurtBy(z.damage, z.at, "spines on the ground"); gone = true; }
             break;
         }
@@ -1265,7 +1303,8 @@ void StepThrown(void* controller, float dt) {
         const float l = math::Len(d);
         return l < kParryReach && (l < 0.8f || (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l > 0.1f);
     };
-    const bool perfect = sinceParry < 0.10f;   // v72: the key just before it met him
+    const bool perfect = math::ParryGrade(sinceParry, false) == 2;   // v72: the key just before it met him
+    const bool tight = parrying && math::ParryGrade(sinceParry, true) > 0;   // v83: what the gold things ask for
     const auto parried = [&](V3 at, int grade, const char* what) {
         ++g_parries;
         g_health = std::min(math::kHealth, g_health + 6);
@@ -1275,7 +1314,14 @@ void StepThrown(void* controller, float dt) {
         if (got > 0) Note(false, "%s  +%d", what, got); else Note(false, "%s", what);
         if (g_parries <= 30) Log("%s (parry %u, grade %d, %d rounds)", what, g_parries, grade, got);
     };
-    StepZones(dt);
+    {
+        static double metAt = -1.0;   // one answer for one press, however much it met on the ground
+        StepZones(dt, Alive() ? sinceParry : 99.f, [&](V3 at, const char* what) {
+            if (metAt == g_parryAt) { Burst(at, 3); return; }
+            metAt = g_parryAt;
+            parried(at, 2, what);
+        });
+    }
     if (!gameplay::creature_ai::Quiet()) StepActs(targets, dt); else g_tells.clear();
     // v71: a parry that meets a penguin or a little yeti before him (on its slide, in its leap) throws it on its back.
     {
@@ -1308,6 +1354,14 @@ void StepThrown(void* controller, float dt) {
                     for (const Bird& b : g_birds) ok = ok || b.elem == t.elem;      // on its dive
                     if (ok && Damage(t, 45, at, l)) t.elem = nullptr;
                 } else ok = gameplay::creature_ai::Parry(t.elem);
+                if (!ok && t.role == enemy::Role::Rusher)   // v83: a troll winding up for its slam: the slam does not come
+                    for (Act& a : g_acts)
+                        if (a.elem == t.elem && a.tell > 0.f) {
+                            a.tell = 0.f;
+                            a.wait = 6.f;
+                            gameplay::creature_ai::Shove(t.elem, 1.5f, 0.8f);
+                            ok = true;
+                        }
                 if (!ok) continue;
                 struck = g_parryAt;
                 if (t.elem) { g_openElem = t.elem; g_openUntil = Now() + 2.5; }
@@ -1341,7 +1395,7 @@ void StepThrown(void* controller, float dt) {
         if (dt > 0.f) b->vel = math::Mul(math::Sub(at, b->pos), 1.f / dt);
         b->pos = at;
         b->here = true;
-        if (parrying && !b->red && inReach(at)) {
+        if ((b->red ? tight : parrying) && inReach(at)) {   // v83: the red one too, by a parry just before it
             game::WriteF(el.elem + game::kElemLife, 0.01f);      // the game's ball is over; ours flies back
             SendBack(at, b->thrower, targets);
             parried(at, perfect ? 2 : 1, perfect ? "Perfect" : "Sent back");
@@ -1378,19 +1432,33 @@ void StepThrown(void* controller, float dt) {
                 break;
             }
         } else if (!gone && have && Alive()) {
-            if ((p.kind == 0 || (p.kind == 2 && perfect)) && parrying && inReach(p.pos)) {   // v72: the red ball that bursts, by a perfect parry only
+            const V3 chestNow{ feet.x, feet.y + 0.9f, feet.z };
+            if (p.kind != 0 && !p.cued) {   // v83: a gold one: "now" when it is one tight parry away
+                const V3 d = math::Sub(chestNow, p.pos);
+                const float l = math::Len(d), closing = l > 0.01f ? math::Dot(p.vel, d) / l : 0.f;
+                if (closing > 1.f && (l - p.radius - 0.4f) / closing < math::kParryTight) { p.cued = true; Cue(); }
+            }
+            if (p.kind == 6 && tight && math::Len(math::Sub(p.pos, eye)) < kParryReach + p.radius) {   // v83: the rolling snowball: struck apart
+                const V3 at = p.pos;
+                g_thrown.erase(g_thrown.begin() + i);
+                Burst(at, 5);
+                parried(at, 3, "Snowball broken");
+                continue;
+            }
+            if ((p.kind == 0 ? parrying : (p.kind == 1 || p.kind == 2) && tight) && inReach(p.pos)) {   // v72: the red ball too; v83: and the spines, all by a parry just before
                 const V3 at = p.pos;
                 const uint8_t* who = p.from;
                 const int vol = p.volley;
-                const bool redBall = p.kind == 2;
+                const bool redBall = p.kind == 2, spine = p.kind == 1;
                 g_thrown.erase(g_thrown.begin() + i);
                 bool big = false;
                 if (vol) { if (g_volleyOf != vol) { g_volleyOf = vol; g_volleyN = 0; } big = ++g_volleyN == 3; }
                 SendBack(at, who, targets, big || redBall);
-                parried(at, big || redBall ? 3 : perfect ? 2 : 1, redBall ? "Red ball sent back" : big ? "All three sent back" : perfect ? "Perfect" : "Sent back");
+                parried(at, big || redBall ? 3 : perfect ? 2 : 1, redBall ? "Red ball sent back" : spine ? "Spine sent back" : big ? "All three sent back" : perfect ? "Perfect" : "Sent back");
                 continue;
             }
             for (float h : { 0.45f, 1.2f }) {     // his body: two balls
+                if (math::Sliding(g_moves) && (h > 1.f || p.pos.y > feet.y + 0.85f)) continue;   // v83: in a slide he is low: what flies goes over him
                 const float d = math::HitBall(p.pos, dir, V3{ feet.x, feet.y + h, feet.z }, 0.42f + p.radius);
                 if (d < 0.f || d > len + 0.05f) continue;
                 HurtBy(p.damage, p.pos, p.kind == 0 ? "a snowball" : p.kind == 1 ? "a spine" : p.kind == 6 ? "a rolling snowball" : "a ball that burst");
@@ -1417,6 +1485,9 @@ void StepThrown(void* controller, float dt) {
             const V3 d = math::Sub(p.pos, eye);
             const float l = math::Len(d);
             p.seen = l < 0.7f || game::ray::Cast(controller, eye.x, eye.y, eye.z, d.x / l, d.y / l, d.z / l, l - 0.3f, hit) != 1;
+            // v83: and the ground under it, for its shadow (as far as 10 m down)
+            p.floor = !p.roll && game::ray::Cast(controller, p.pos.x, p.pos.y, p.pos.z, 0.f, -1.f, 0.f, 10.f, hit) == 1;
+            if (p.floor) p.floorY = p.pos.y - hit.dist;
         }
         ++i;
     }
@@ -2097,6 +2168,17 @@ void Input(uint32_t* out) {
             if (key && !prev && KeyOf(bk::kJump) != VK_SPACE) gameplay::GameplayQol::Instance().PressJump(false);   // v80: space is the game's own
             prev = key;
             g_jumpHeld = g_jumpPad || key;
+            // v83: the dodge dash (its key; pad: B twice quickly) and the slide (its key; pad: D-pad down).
+            static bool prevDash = false, prevSlide = false, prevB = false;
+            static double lastB = -1.0;
+            const bool padB = (pad.wButtons & XINPUT_GAMEPAD_B) != 0, dashKey = focused && Bound(bk::kDash);
+            bool dashAsk = dashKey && !prevDash;
+            if (padB && !prevB) { if (now - lastB < 0.30) dashAsk = true; lastB = now; }
+            prevDash = dashKey; prevB = padB;
+            const bool slideKey = (focused && Bound(bk::kSlide)) || (pad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0;
+            if (dashAsk && cfg.blizzard_dash) g_dashAsk = true;
+            if (slideKey && !prevSlide && cfg.blizzard_slide) g_slideAsk = true;
+            prevSlide = slideKey;
         }
         // Another weapon: its number, the wheel, or the shoulder buttons.
         {
@@ -2237,7 +2319,7 @@ void Input(uint32_t* out) {
 }
 
 uint16_t HiddenPadButtons() {
-    return Playing() ? uint16_t(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB) : uint16_t(0);
+    return Playing() ? uint16_t(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB | XINPUT_GAMEPAD_DPAD_DOWN) : uint16_t(0);
 }
 bool HidesTriggers() { return Playing(); }
 int Noise() {
@@ -2267,6 +2349,46 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
     tune.run *= math::FeelOf(g_gun).weight * (ZoomNow() > 0 ? 0.6f : 1.f);   // v62: a touch slower with the heavy ones; a walk behind the scope
     if (!hops) tune.most = tune.run;   // no more than a run, however he turns in the air
     math::Step(g_vel, alive ? g_wish : V2{}, grounded, hop, run, tune, dt);
+    // v83: the dodge dash and the slide have the say over his speed while they last.
+    if (alive && Playing()) {
+        if (g_dashAsk && math::StartDash(g_moves, g_wish, math::Wish(g_view.yaw, 1.f, 0.f), grounded)) {
+            sfx::Play(sfx::Id::Spine, 0.6f, 1.5f);
+            game::Vec3 v{};
+            if (!grounded && game::GetVelocity(v)) { v.y = std::max(v.y, 1.5f); game::SetVelocity(v); }   // in the air it carries him level for its moment
+            if (++g_moveLogs <= 12) Log("dodge dash %s", grounded ? "on the ground" : "in the air");
+        }
+        if (g_slideAsk && math::StartSlide(g_moves, g_vel, grounded, run)) {
+            sfx::Play(sfx::Id::Spine, 0.45f, 0.8f);
+            if (++g_moveLogs <= 12) Log("slide");
+        }
+    } else g_moves = math::Moves{};
+    g_dashAsk = g_slideAsk = false;
+    math::StepMoves(g_moves, g_vel, grounded, run, dt);
+    // v83: the ledge help. In the air, going at a wall whose top is within reach: once a jump he is carried onto it.
+    if (grounded) g_ledgeUsed = false;
+    else if (alive && Playing() && !g_ledgeUsed && core::PluginMain::Instance().GetConfig().blizzard_ledge && game::ray::Usable() && (g_wish.x != 0.f || g_wish.z != 0.f)) {
+        game::Vec3 f{}, v{};
+        const float wl = std::sqrt(g_wish.x * g_wish.x + g_wish.z * g_wish.z);
+        if (game::GetPos(f) && game::GetVelocity(v) && v.y < 2.5f && wl > 0.1f) {
+            const float dx = g_wish.x / wl, dz = g_wish.z / wl;
+            constexpr float kBody = 0.35f;
+            game::ray::Hit wall, over, top;
+            if (game::ray::Cast(controller, f.x, f.y + 0.9f, f.z, dx, 0.f, dz, math::kLedgeReach + kBody, wall) == 1) {
+                const float high = f.y + math::kLedgeHigh + 0.1f;
+                const bool freeAbove = game::ray::Cast(controller, f.x, high, f.z, dx, 0.f, dz, wall.dist + 0.55f, over) != 1;
+                const float px = f.x + dx * (wall.dist + 0.30f), pz = f.z + dz * (wall.dist + 0.30f);
+                if (freeAbove && game::ray::Cast(controller, px, high, pz, 0.f, -1.f, 0.f, math::kLedgeHigh + 0.1f - math::kLedgeLow, top) == 1) {
+                    const float topAbove = high - top.dist - f.y;
+                    if (math::LedgeFits(wall.dist - kBody, freeAbove, topAbove)) {
+                        v.y = std::max(v.y, math::LedgeLift(topAbove, 9.2f));
+                        game::SetVelocity(v);
+                        g_ledgeUsed = true;
+                        if (++g_moveLogs <= 12) Log("ledge help: carried onto an edge %.2f m over his feet", double(topAbove));
+                    }
+                }
+            }
+        }
+    }
     d[0] = g_vel.x * dt;
     d[2] = g_vel.z * dt;
     g_meant = { d[0], d[2] };
@@ -2347,6 +2469,7 @@ void Camera(uint8_t* cam) {
     if (!g_grounded) eye.y += g_vy * ahead;
     const float sinceLand = float(now - g_landAt);
     if (sinceLand >= 0.f && sinceLand < 0.25f) eye.y -= 0.06f * std::sin(sinceLand / 0.25f * 3.14159f);   // the knees give
+    eye.y -= math::kSlideDuck * math::Duck(g_moves);   // v83: low in a slide
     // v61: a hit taken throws the view (down, and away from where it came from); the sack meeting something jolts it; and
     // without health he goes down on his back: the eye sinks to the snow and the view tips up to the sky.
     math::View look = Aim();   // v62: the shots lift it, the scope lets it wander
@@ -2647,15 +2770,30 @@ int Items(Item* out, int most) {
     // v77: over those about to act. Blue: what they do can be met with the parry. Red: get out of its way.
     // v78: a third larger, and each swells once in the last quarter second before it happens.
     const auto swell = [](float in) { const float k = std::clamp(1.f - in / 0.25f, 0.f, 1.f); return 1.f + 0.45f * std::sin(k * 3.14159f); };
-    for (const Tell& m : g_tells) fx(m.at, 14, 0.42f * swell(m.in), g_time);
-    if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, (m.red ? 0.42f : 0.46f) * swell(g_demoTellsLeft - 1.f), g_time);
-    for (int i = 0; i < g_threatCount; ++i) {
-        bool red = false;
-        for (const Tell& m : g_tells) red = red || (std::fabs(m.at.x - g_threats[i].at.x) < 0.5f && std::fabs(m.at.z - g_threats[i].at.z) < 0.5f);
-        if (!red) fx({ g_threats[i].at.x, g_threats[i].at.y + g_threats[i].top + 0.1f, g_threats[i].at.z }, 13, 0.46f, g_time);
+    // v83: no more than the three nearest marks at once, so the one that matters is seen.
+    {
+        struct Mark { V3 at; int kind; float size, far_; };
+        Mark marks[16];
+        int count = 0;
+        const auto mark = [&](V3 at, int kind, float size) { if (count < 16) marks[count++] = { at, kind, size, math::Len(math::Sub(at, g_camEye)) }; };
+        for (const Tell& m : g_tells) mark(m.at, 14, 0.42f * swell(m.in));
+        for (int i = 0; i < g_threatCount; ++i) {
+            bool red = false;
+            for (const Tell& m : g_tells) red = red || (std::fabs(m.at.x - g_threats[i].at.x) < 0.5f && std::fabs(m.at.z - g_threats[i].at.z) < 0.5f);
+            if (!red) mark({ g_threats[i].at.x, g_threats[i].at.y + g_threats[i].top + 0.1f, g_threats[i].at.z }, 13, 0.46f);
+        }
+        std::sort(marks, marks + count, [](const Mark& a, const Mark& b) { return a.far_ < b.far_; });
+        for (int i = 0; i < std::min(count, 3); ++i) fx(marks[i].at, marks[i].kind, marks[i].size, g_time);
     }
-    for (const Thrown& p : g_thrown)
-        if (p.seen) fx(p.pos, p.back ? 10 : p.kind == 1 ? 2 : p.kind == 2 ? 3 : p.kind == 6 ? 4 : 1, p.radius, p.age);
+    if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, (m.red ? 0.42f : 0.46f) * swell(g_demoTellsLeft - 1.f), g_time);
+    for (const Thrown& p : g_thrown) {
+        if (!p.seen) continue;
+        fx(p.pos, p.back ? 10 : p.kind == 1 ? 2 : p.kind == 2 ? 3 : p.kind == 6 ? 4 : 1, p.radius, p.age);
+        // v83: its shadow on the ground under it, larger as it comes down; and while its moment lasts (the sound was
+        // rung) a gold star on it: now.
+        if (!p.back && p.floor && p.pos.y - p.floorY < 10.f) fx({ p.pos.x, p.floorY + 0.05f, p.pos.z }, 15, p.radius * (1.2f + 1.6f * std::clamp(1.f - (p.pos.y - p.floorY) / 6.f, 0.f, 1.f)), p.age);
+        if (!p.back && p.cued) fx(p.pos, 19, p.radius * 2.2f + 0.25f, p.age * 3.f);
+    }
     for (const Zone& z : g_zones) {
         if (!z.seen) continue;
         const auto around = [&](float radius, int count, float turn, int kind, float size, float lift) {
@@ -2671,6 +2809,7 @@ int Items(Item* out, int most) {
             fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius * (1.25f - 0.25f * k), z.age);   // v78: the rope tightens to how far it will reach
             fx({ z.at.x, z.at.y + 0.06f, z.at.z }, 15, z.radius * (0.15f + 0.8f * k), z.age);   // and its shadow, growing as it falls
             fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 0.9f, z.at.z }, 5, z.kind == 0 ? 1.f : 0.7f, z.age);
+            if (z.cued) fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 1.0f, z.at.z }, 19, 0.7f, z.age * 3.f);   // v83: now
             if (z.kind == 0) around(z.radius * 0.5f, 3, 1.f, 5, 0.7f, 16.f * (1.f - k) * (1.f - k) + 0.7f);
             break;
         }
@@ -2686,6 +2825,11 @@ int Items(Item* out, int most) {
             for (int k = 0; k < count; ++k) {
                 const float a = float(k) * 6.2832f / float(count);
                 fx({ z.at.x + std::cos(a) * r, z.at.y + 0.05f, z.at.z + std::sin(a) * r }, 8, piece, z.age, -a / math::kDeg);
+            }
+            if (z.cued && !z.hit) {   // v83: now: a gold star on the wave where it comes at him
+                const V3 d{ g_camEye.x - z.at.x, 0.f, g_camEye.z - z.at.z };
+                const float l = std::max(0.1f, std::sqrt(d.x * d.x + d.z * d.z));
+                fx({ z.at.x + d.x / l * r, z.at.y + 0.75f, z.at.z + d.z / l * r }, 19, 0.6f, z.age * 3.f);
             }
             break;
         }

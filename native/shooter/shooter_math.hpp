@@ -451,6 +451,78 @@ inline float HitBall(V3 from, V3 dir, V3 centre, float radius) {
 
 // ---- health -------------------------------------------------------------------------------------------
 constexpr int kHealthPerKill = 5;             // a creature down gives a little back, up to kHealth
+// v83: two quick moves. The dodge dash: a short fast step the way he wants to go (straight ahead if he wants none),
+// on the ground and once in the air; nothing hurts him in its first fifth of a second; then a rest. The slide: from a
+// run, low and fast, slowing; it goes under what is thrown and under a wave of snow. Times since each began, s; below
+// 0: not going on.
+constexpr float kDashTime = 0.18f, kDashSpeed = 3.1f /* x run */, kDashSafe = 0.20f, kDashRest = 1.0f;
+constexpr float kSlideTime = 0.60f, kSlideSpeed = 1.55f /* x run */, kSlideRest = 0.8f, kSlideDuck = 0.62f /* m the eye goes down */;
+struct Moves {
+    float dash = -1.f, dashRest = 0.f, slide = -1.f, slideRest = 0.f, safe = 0.f;
+    V2 dashDir{}, slideDir{};
+    bool airUsed = false;
+};
+inline bool StartDash(Moves& m, V2 wish, V2 ahead, bool grounded) {
+    if (m.dash >= 0.f || m.dashRest > 0.f || (!grounded && m.airUsed)) return false;
+    const float l = std::sqrt(wish.x * wish.x + wish.z * wish.z);
+    m.dashDir = l > 0.1f ? V2{ wish.x / l, wish.z / l } : ahead;
+    m.dash = 0.f;
+    m.safe = kDashSafe;
+    m.dashRest = kDashRest;
+    m.slide = -1.f;
+    if (!grounded) m.airUsed = true;
+    return true;
+}
+inline bool StartSlide(Moves& m, V2 vel, bool grounded, float run) {
+    const float l = std::sqrt(vel.x * vel.x + vel.z * vel.z);
+    if (!grounded || m.slide >= 0.f || m.dash >= 0.f || m.slideRest > 0.f || l < 0.6f * run) return false;
+    m.slideDir = { vel.x / l, vel.z / l };
+    m.slide = 0.f;
+    m.slideRest = kSlideTime + kSlideRest;
+    return true;
+}
+// Once an update, after the walk has been worked out: a move going on has the say over his speed along the ground.
+inline void StepMoves(Moves& m, V2& vel, bool grounded, float run, float dt) {
+    m.dashRest = std::max(0.f, m.dashRest - dt);
+    m.slideRest = std::max(0.f, m.slideRest - dt);
+    m.safe = std::max(0.f, m.safe - dt);
+    if (grounded) m.airUsed = false;
+    if (m.dash >= 0.f) {
+        const float k = m.dash / kDashTime, speed = run * (kDashSpeed - (kDashSpeed - 1.f) * k * k);   // fast at once, a run at its end
+        vel.x = m.dashDir.x * speed;
+        vel.z = m.dashDir.z * speed;
+        if ((m.dash += dt) >= kDashTime) m.dash = -1.f;
+    } else if (m.slide >= 0.f) {
+        const float k = m.slide / kSlideTime, speed = run * (kSlideSpeed - 0.75f * k);
+        vel.x = m.slideDir.x * speed;
+        vel.z = m.slideDir.z * speed;
+        if ((m.slide += dt) >= kSlideTime || !grounded) m.slide = -1.f;
+    }
+}
+inline bool Sliding(const Moves& m) { return m.slide >= 0.f; }
+// How far down he is (0 .. 1): down quickly, up at the end.
+inline float Duck(const Moves& m) {
+    if (m.slide < 0.f) return 0.f;
+    const float in = std::min(1.f, m.slide / 0.10f), out = std::min(1.f, (kSlideTime - m.slide) / 0.16f);
+    return std::max(0.f, std::min(in, out));
+}
+// The ledge help: he is in the air, the wall before his chest is within reach, the air over it is free and there is
+// floor on top between his knees and a little over his head. The speed upward that carries him onto it (gravity g).
+constexpr float kLedgeReach = 0.75f, kLedgeLow = 0.35f, kLedgeHigh = 1.75f;
+inline bool LedgeFits(float wallAhead, bool freeAbove, float topAboveFeet) {
+    return wallAhead >= 0.f && wallAhead < kLedgeReach && freeAbove && topAboveFeet > kLedgeLow && topAboveFeet < kLedgeHigh;
+}
+inline float LedgeLift(float topAboveFeet, float g) { return std::sqrt(2.f * std::max(1.f, g) * (topAboveFeet + 0.30f)); }
+
+// v83: every attack can be answered with the parry. Blue things: any time in the window (a parry; in its first
+// tenth of a second a perfect one). Gold things (they were red, and could only be stepped out of): only by a key
+// pressed just before they meet him; that counts as a perfect one. 0 not parried, 1 parried, 2 perfect.
+constexpr float kParryWindow = 0.30f, kParryPerfect = 0.10f, kParryTight = 0.16f;
+constexpr int ParryGrade(float since, bool gold) {
+    if (since < 0.f) return 0;
+    if (gold) return since < kParryTight ? 2 : 0;
+    return since < kParryPerfect ? 2 : since < kParryWindow ? 1 : 0;
+}
 constexpr float kProtect = 0.7f;              // s after a hit in which nothing else hurts
 constexpr int kTrapDamage = 30, kBallDamage = 20;
 // What a hit takes: two thirds of it from the armour while there is some.

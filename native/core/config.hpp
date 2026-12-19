@@ -113,6 +113,9 @@ struct ModConfig {
     bool blizzard_returns = false; // v77: creatures shot come back after a while (and at a new start from a checkpoint)
     int blizzard_extra = 0;        // v77: creatures the mod adds ahead of him: 0 off, 1 some, 2 many
     bool blizzard_reload = true;   // v62: weapons have clips that are changed (R / X); off: one store, as before
+    bool blizzard_dash = true;     // v83: the dodge dash (Left Shift; pad: B twice)
+    bool blizzard_slide = true;    // v83: the slide (Left Ctrl while running; pad: D-pad down)
+    bool blizzard_ledge = true;    // v83: a jump that just misses an edge is helped up onto it
     bool blizzard_hop = true;      // jump held: the next hop at once, and speed gained in the air is kept
     // v65: the weapon's own picture. Its lens in degrees from top to bottom (smaller: the weapon looks longer and nearer),
     // where it is held beside its usual place in centimetres (right, up, away), and the hand it is held in.
@@ -249,7 +252,7 @@ inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
 inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
     to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
-    to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_fov = from.blizzard_fov;
+    to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_dash = from.blizzard_dash; to.blizzard_slide = from.blizzard_slide; to.blizzard_ledge = from.blizzard_ledge; to.blizzard_fov = from.blizzard_fov;
     to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;

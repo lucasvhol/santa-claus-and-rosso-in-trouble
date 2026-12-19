@@ -610,11 +610,12 @@ std::vector<Page> BuildPages() {
         static const wchar_t* const kHelpOf[bk::kCount] = {
             L"Walk forward.", L"Walk back.", L"Step left.", L"Step right.", L"Jump (pad: A).", L"Shoot, or slash with the knife (pad: right trigger).",
             L"The Icicle Rifle's scope, the knife's stab (pad: left trigger).", L"Change the clip (pad: X).",
-            L"A swat that sends a blue-white snowball back at its thrower (pad: B). Red ones cannot be sent back.",
+            L"A swat (pad: B). It answers every attack: blue ones at any time, gold ones only just before they hit.",
             L"Santa looks his weapon over (pad: Y).", L"Back to the weapon held before this one (pad: press the right stick, or Y twice quickly).",
             L"The next weapon (also the mouse wheel; pad: RB).", L"The weapon before in the row (also the mouse wheel; pad: LB).",
             L"Shows the way and the distance to a present not yet found (pad: press the left stick).",
             L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.",
+            L"A short quick step the way you move (pad: B twice quickly).", L"From a run: low and fast (pad: D-pad down).",
         };
         const auto keyRow = [&c](int action) {
             Row r{ bk::kLabel[action],
@@ -639,8 +640,16 @@ std::vector<Page> BuildPages() {
                                    [&c](int) { if (g_bindAction >= 0 || Now() - g_bindDone < 0.4) return; bk::SetDefaults(c.blizzard_keys.v); g_bindNote.clear(); } },
                               L"Every Blizzard key as it came: W A S D, Space, the mouse, R, E, F, Q, Tab and 1 to 8."));
         for (int i = bk::kGun1; i <= bk::kGun8; ++i) w.rows.push_back(keyRow(i));
+        // v83: Santa's quick moves, each with its switch and its key.
+        Page mv{ L"Moves", {} };
+        mv.rows.push_back(Help(Toggle(L"Dodge dash", c.blizzard_dash), L"A short quick step the way you move, on the ground and once in the air. Nothing hurts you at its start."));
+        mv.rows.push_back(keyRow(bk::kDash));
+        mv.rows.push_back(Help(Toggle(L"Slide", c.blizzard_slide), L"From a run: low and fast for a moment. Thrown things and waves of snow pass over you."));
+        mv.rows.push_back(keyRow(bk::kSlide));
+        mv.rows.push_back(Help(Toggle(L"Ledge help", c.blizzard_ledge), L"A jump that just misses an edge carries you up onto it."));
         p.push_back(std::move(a));
         p.push_back(std::move(b));
+        p.push_back(std::move(mv));
         p.push_back(std::move(w));
     }
     // -- v65: the weapon's own picture. v66: three short pages; the weapon stays up behind them and shows every change --

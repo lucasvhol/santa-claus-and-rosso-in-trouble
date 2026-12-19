@@ -1862,8 +1862,9 @@ const Model& FxModel(int kind) {
         Maker glow{ On(mo, kFixed, paint::kPlain, true), M34{} };
         switch (i) {
         case 1: snow.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFF4F8FF, 14, 10); ice.Ball(0.3f, 0.35f, -0.5f, 0.55f, 0.5f, 0.55f, 0xFFBFE0F6, 10, 8); break;
-        case 2: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFE2401C, 12, 8); glow.Ball(0.f, 0.f, 0.f, 1.7f, 1.7f, 1.7f, 0xFF6A1A08, 10, 8); break;
-        case 3: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFA8201A, 16, 12); met.Bar(0.f, 0.f, -0.16f, 0.16f, 1.03f, 1.03f, kGold, 18); glow.Ball(0.f, 0.f, 0.f, 1.5f, 1.5f, 1.5f, 0xFF581408, 12, 8); break;
+        // v83: what was red is gold round the edge: it can be parried, by a key just before it.
+        case 2: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFE2401C, 12, 8); met.Bar(0.f, 0.f, -0.22f, 0.22f, 1.04f, 1.04f, 0xFFF2C84A, 12); glow.Ball(0.f, 0.f, 0.f, 1.9f, 1.9f, 1.9f, 0xFF6A4A0C, 10, 8); break;
+        case 3: lac.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFA8201A, 16, 12); met.Bar(0.f, 0.f, -0.20f, 0.20f, 1.03f, 1.03f, 0xFFF2C84A, 18); glow.Ball(0.f, 0.f, 0.f, 1.6f, 1.6f, 1.6f, 0xFF6A4A0C, 12, 8); break;
         case 4:
             snow.Ball(0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 0xFFF0F5FC, 18, 14);
             for (int n = 0; n < 7; ++n) {
@@ -1893,6 +1894,9 @@ const Model& FxModel(int kind) {
             lac.Ball(0.05f, 0.28f, 0.18f, 0.075f, 0.075f, 0.075f, 0xFFD42A18, 6, 4);
             lac.Ball(-0.05f, 0.27f, 0.02f, 0.065f, 0.065f, 0.065f, 0xFFE2401C, 6, 4);
             lac.Ball(0.f, 0.26f, -0.16f, 0.07f, 0.03f, 0.16f, 0xFF1E6A34, 4, 2);
+            // v83: a bright edge along its top, with a light of its own: how high it is shows at once, on snow too.
+            ice.Ball(0.f, 0.30f, 0.f, 0.10f, 0.05f, 1.02f, 0xFFFFFFFF, 6, 4);
+            glow.Ball(0.f, 0.31f, 0.f, 0.16f, 0.09f, 1.08f, 0xFF5A4A1C, 6, 4);
             break;
         // v79: a star sparkle, as round the game's lanterns: four points, white in the middle and gold at the tips,
         // seen from every side, with a light of its own.
@@ -1949,11 +1953,13 @@ const Model& FxModel(int kind) {
             glow.Ball(0.f, 0.f, 0.f, 1.0f, 0.5f, 1.0f, 0xFF0A2C5A, 10, 6);
             break;
         case 14:
-            lac.Ball(0.f, 0.f, 0.f, 0.62f, 0.62f, 0.62f, 0xFFD42A18, 16, 12);
-            lac.Ball(-0.2f, -0.42f, 0.26f, 0.16f, 0.1f, 0.2f, 0xFFF4A090, 8, 6);     // the shine on it
+            // v83: gold (it was red: "get away"): a parry just before it answers this too. A red band keeps it apart
+            // from the blue snowflake at a glance.
+            met.Ball(0.f, 0.f, 0.f, 0.62f, 0.62f, 0.62f, 0xFFF2C84A, 16, 12);
+            met.Ball(-0.2f, -0.42f, 0.26f, 0.16f, 0.1f, 0.2f, 0xFFFFF4C8, 8, 6);     // the shine on it
             met.Bar(0.f, 0.f, 0.56f, 0.76f, 0.2f, 0.17f, kGold, 10);
-            met.Bar(0.f, 0.f, -0.1f, 0.1f, 0.635f, 0.635f, kGold, 18, false, false);  // a gold band round its middle
-            glow.Ball(0.f, 0.f, 0.f, 1.0f, 1.0f, 1.0f, 0xFF5A1006, 10, 6);
+            lac.Bar(0.f, 0.f, -0.1f, 0.1f, 0.635f, 0.635f, 0xFFD42A18, 18, false, false);  // a red band round its middle
+            glow.Ball(0.f, 0.f, 0.f, 1.05f, 1.05f, 1.05f, 0xFF6A4A0C, 10, 6);
             break;
         // v78: what lies on the ground. 15 the shadow of what falls: grey, trodden snow that grows as it comes down.
         // 16 a place to get out of: a candy cane rope laid in a ring (red and white: it shows on snow and on a dark

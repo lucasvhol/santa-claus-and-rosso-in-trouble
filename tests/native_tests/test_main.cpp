@@ -197,6 +197,44 @@ int TestConfigAndLeaderboard() {
             CHECK(vm::InspectTime(scit::shooter::math::Gun::Sack) > 3.f && vm::InspectTime(scit::shooter::math::Gun::Sack) <= 4.f);
             CHECK(vm::FlourishTime(1) > 0.5f && vm::FlourishTime(1) <= 0.9f && vm::FlourishTime(2) < vm::FlourishTime(1) && vm::FlourishTime(0) == 0.f);
         }
+        {   // v83: the dodge dash, the slide, the ledge help
+            namespace sm = scit::shooter::math;
+            sm::Moves m;
+            sm::V2 vel{};
+            const float run = 5.f, dt = 1.f / 120.f;
+            CHECK(sm::StartDash(m, { 0.f, 0.f }, { 0.f, 1.f }, true));              // no wish: straight ahead
+            CHECK(!sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, true));             // not twice
+            float went = 0.f, t = 0.f, safeFor = 0.f;
+            while (m.dash >= 0.f && t < 1.f) { sm::StepMoves(m, vel, true, run, dt); went += vel.z * dt; t += dt; if (m.safe > 0.f) safeFor = t; }
+            CHECK(t > 0.15f && t < 0.22f && went > 1.5f && went < 3.5f && std::fabs(vel.x) < 1e-4f);
+            CHECK(safeFor > 0.15f && safeFor < 0.23f);
+            CHECK(!sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, true));             // resting
+            for (int i = 0; i < 130; ++i) sm::StepMoves(m, vel, true, run, dt);
+            CHECK(sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, false) && m.dashDir.x > 0.99f);   // in the air, the way he wants
+            for (int i = 0; i < 200; ++i) sm::StepMoves(m, vel, false, run, dt);
+            CHECK(!sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, false));            // once in the air
+            sm::StepMoves(m, vel, true, run, dt);
+            CHECK(sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, false));             // landed in between: again
+            sm::Moves s;
+            CHECK(!sm::StartSlide(s, { 0.f, 1.f }, true, run));                // too slow
+            CHECK(!sm::StartSlide(s, { 0.f, 6.f }, false, run));               // not in the air
+            CHECK(sm::StartSlide(s, { 0.f, 6.f }, true, run) && sm::Sliding(s));
+            float far_ = 0.f, low = 0.f; t = 0.f;
+            while (sm::Sliding(s) && t < 2.f) { sm::StepMoves(s, vel, true, run, dt); far_ += vel.z * dt; low = std::max(low, sm::Duck(s)); t += dt; }
+            CHECK(t > 0.55f && t < 0.65f && far_ > 2.5f && far_ < 5.5f && low > 0.95f && sm::Duck(s) == 0.f);
+            CHECK(!sm::StartSlide(s, { 0.f, 6.f }, true, run));                // resting
+            CHECK(sm::LedgeFits(0.3f, true, 1.0f) && !sm::LedgeFits(0.3f, false, 1.0f) && !sm::LedgeFits(1.2f, true, 1.0f));
+            CHECK(!sm::LedgeFits(0.3f, true, 0.2f) && !sm::LedgeFits(0.3f, true, 2.0f));
+            const float lift = sm::LedgeLift(1.0f, 9.2f);
+            CHECK(lift * lift / (2.f * 9.2f) > 1.0f && lift < 6.f);                 // it reaches over the edge, and not far over
+        }
+        {   // v83: the parry answers everything: blue in the whole window, gold only by a key just before
+            namespace sm = scit::shooter::math;
+            CHECK(sm::ParryGrade(-0.01f, false) == 0 && sm::ParryGrade(-0.01f, true) == 0);
+            CHECK(sm::ParryGrade(0.05f, false) == 2 && sm::ParryGrade(0.2f, false) == 1 && sm::ParryGrade(0.31f, false) == 0);
+            CHECK(sm::ParryGrade(0.05f, true) == 2 && sm::ParryGrade(0.15f, true) == 2 && sm::ParryGrade(0.17f, true) == 0 && sm::ParryGrade(0.25f, true) == 0);
+            CHECK(sm::kParryTight > sm::kParryPerfect && sm::kParryTight < sm::kParryWindow);
+        }
         {   // v80: Blizzard's keys: defaults, kept in the file, the old parry choice, clashes, the weapon before
             namespace bk = scit::core::bkeys;
             scit::core::ModConfig k;
