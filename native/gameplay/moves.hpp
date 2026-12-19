@@ -64,6 +64,7 @@ struct FinderView {
     int variant = 0;          // the target present's kind (0 common .. 2 rare)
 };
 FinderView Finder();
+void FinderAsk(bool hiddenFirst);   // v80 Blizzard: its own key asks; shown as long as the platform mod's
 
 // v17.1 Adventure: the presents off the trails (its heart pieces); with fewer than four, the rare kind too.
 void OffTrailPresents(std::vector<uint8_t*>& out);

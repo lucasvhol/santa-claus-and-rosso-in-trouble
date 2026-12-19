@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/blizzard_keys.hpp"
+
 namespace scit::core {
 
 enum class WindowMode {
@@ -128,6 +130,9 @@ struct ModConfig {
     // v67: how much show there is around a shot and a hit (0 full, 1 soft, 2 minimal), and the mode's own sounds:
     // all of them, and its three groups on top (0 .. 1).
     int blizzard_effects = 0;
+    struct BlizzardKeys { int v[bkeys::kCount]; BlizzardKeys() { bkeys::SetDefaults(v); } };
+    BlizzardKeys blizzard_keys;   // v80: a key or mouse button for every action of Blizzard (core/blizzard_keys.hpp)
+    int blizzard_finder = 1;      // v80: the present finder in Blizzard: 0 off, 1 hidden presents first, 2 the nearest
     int blizzard_parry_key = 0;   // v68: 0 E, 1 Q, 2 V, 3 middle mouse, 4 mouse 4, 5 mouse 5 (the pad: B)
     float blizzard_snd_all = 1.f, blizzard_snd_weapons = 1.f, blizzard_snd_hits = 0.8f, blizzard_snd_pickups = 0.9f;
     float blizzard_fov = 140.f;    // the view, as the game counts it (twice the angle from top to bottom)
@@ -244,7 +249,7 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
-    to.blizzard_parry_key = from.blizzard_parry_key;
+    to.blizzard_parry_key = from.blizzard_parry_key; to.blizzard_keys = from.blizzard_keys; to.blizzard_finder = from.blizzard_finder;
     to.blizzard_effects = from.blizzard_effects; to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
     to.blizzard_snd_hits = from.blizzard_snd_hits; to.blizzard_snd_pickups = from.blizzard_snd_pickups;
     to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;

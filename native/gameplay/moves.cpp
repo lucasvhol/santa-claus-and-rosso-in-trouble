@@ -474,10 +474,12 @@ uint8_t* PickPresent(const game::Vec3& from, bool hiddenFirst) {
     return best;
 }
 
+bool g_finderForShooter = false, g_finderHiddenFirst = true;   // v80: asked by Blizzard, with its own setting
 void FinderPress() {
     game::Vec3 feet{};
     if (!game::GetPos(feet)) return;
-    g_finderTarget = PickPresent(feet, Cfg().gift_finder_mode == 0);
+    if (!g_finderForShooter) g_finderHiddenFirst = Cfg().gift_finder_mode == 0;
+    g_finderTarget = PickPresent(feet, g_finderHiddenFirst);
     g_finderNone = g_finderTarget == nullptr;
     g_finderUntil = Now() + (g_finderNone ? 2.0 : kFinderShowSec);
     if (!g_finderNone) game::PlaySound("Present_Collected", &feet, 0.35f);
@@ -488,7 +490,8 @@ void FinderUpdate() {
     const double now = Now();
     const auto& c = Cfg();
     game::Vec3 feet{};
-    if (!c.gameplay_enabled || !c.gift_finder || now >= g_finderUntil || !Playing() || !game::GetPos(feet)) {
+    if (g_finderForShooter && !shooter::On()) { g_finderForShooter = false; g_finderUntil = 0.0; }
+    if (!(g_finderForShooter || (c.gameplay_enabled && c.gift_finder)) || now >= g_finderUntil || !Playing() || !game::GetPos(feet)) {
         if (now >= g_finderUntil) g_finderTarget = nullptr;
         g_view = v;
         return;
@@ -504,7 +507,7 @@ void FinderUpdate() {
     game::Element e{};
     void* next = nullptr;
     if (!g_finderTarget || !game::ReadElement(g_finderTarget, e, next) || !PresentLive(e)) {
-        g_finderTarget = PickPresent(feet, c.gift_finder_mode == 0);
+        g_finderTarget = PickPresent(feet, g_finderHiddenFirst);
         if (!g_finderTarget) { g_finderNone = true; g_finderUntil = now + 2.0; g_view = v; return; }
         game::ReadElement(g_finderTarget, e, next);
     }
@@ -512,7 +515,7 @@ void FinderUpdate() {
     // Forward = (sin yaw, cos yaw); turning right raises the yaw, so right = (cos yaw, -sin yaw).
     float yaw = 0.f;
     uint8_t* pl = game::Player();
-    if (!analog::CameraYaw(yaw) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw))) yaw = 0.f;
+    if (!(!shooter::On() && analog::CameraYaw(yaw)) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw))) yaw = 0.f;   // v80: in Blizzard he looks where he faces
     const float fx = std::sin(yaw * kDeg), fz = std::cos(yaw * kDeg);
     const float dx = e.pos.x - feet.x, dz = e.pos.z - feet.z;
     const float fwd = dx * fx + dz * fz;
@@ -1875,6 +1878,7 @@ void OnSchemeInput(uint32_t* out) {
     if (shooter::On()) {   // v54 Blizzard: none of these moves, its own input
         ResetMoves();
         shooter::Input(out);
+        FinderUpdate();   // v80: its finder
         return;
     }
     if (night::On()) {   // v60 Long Night: the same
@@ -2215,6 +2219,11 @@ bool LedgeWall(float& x, float& z) {
 
 uint32_t PhysicsSteps() { return g_steps.load(); }
 bool StepCounterLive() { return g_numHooked > 0; }
+void FinderAsk(bool hiddenFirst) {
+    g_finderForShooter = true;
+    g_finderHiddenFirst = hiddenFirst;
+    FinderPress();
+}
 FinderView Finder() {
     // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=finder shows a sample finder.
     static const int preview = [] {

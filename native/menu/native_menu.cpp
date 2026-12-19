@@ -169,6 +169,11 @@ int      g_lastFocus = -1;            // v17: the button last focused or under t
 bool     g_usingPad = false, g_notePad = false;   // v17: what the hints are for, and what they show now
 bool     g_fromSets = false;          // v41: the chapters came after the choice of levels: Cancel goes back to it
 void PlayMenuSound(int which);
+// v80: a Blizzard key is being chosen (Blizzard > Keys): the next key or mouse button pressed is it.
+int      g_bindAction = -1, g_bindNoteFor = -1;
+bool     g_bindArmed = false;     // every key was up once since the row was pressed
+double   g_bindDone = -10.0;      // the press that chose it must not press the row again
+std::wstring g_bindNote;
 double   g_openedAt = 0;
 std::atomic<WORD> g_pad{ 0 };
 input::KeyHold g_holdKeys, g_holdPad;       // the key / button that closed the window isn't released yet
@@ -586,8 +591,6 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.blizzard_effects; },
                                    { L"Every flash, burst and sparkle, as the mode came.", L"Half the flash and bursts, a fainter red when hit, no white flash.",
                                      L"No muzzle flash, one small burst a hit, hardly any red: only what shows that a shot hit." }));
-        pg.rows.push_back(Help(Choice(L"Parry key", { L"E", L"Q", L"V", L"Middle mouse", L"Mouse 4", L"Mouse 5" }, [&c] { return c.blizzard_parry_key; }, [&c](int i) { c.blizzard_parry_key = i; }),
-                               L"A swat that sends a blue-white snowball back at whoever threw it, with any weapon in hand (pad: B). Red ones cannot be sent back: step aside."));
         // v65: in degrees, as shooters count it (from side to side on a 4:3 screen); the game keeps twice the angle from top to bottom.
         static const auto shown = [](float game) { return 2.f * std::atan(std::tan(game * 0.25f * 0.0174533f) * 4.f / 3.f) / 0.0174533f; };
         static const auto kept = [](float deg) { return 4.f * std::atan(std::tan(deg * 0.5f * 0.0174533f) * 0.75f) / 0.0174533f; };
@@ -596,6 +599,45 @@ std::vector<Page> BuildPages() {
                  [&c](int dir) { c.blizzard_fov = kept(std::clamp(std::round(shown(c.blizzard_fov) / 2.f) * 2.f + 2.f * float(dir), 70.f, 110.f)); } };
         pg.rows.push_back(Help(fov, L"How much of the world is seen, in degrees: 90 is the classic shooter view. The weapon keeps its size."));
         p.push_back(std::move(pg));
+    }
+    // -- v80: Blizzard's keys, three pages of eight --
+    {
+        namespace bk = core::bkeys;
+        static const wchar_t* const kHelpOf[bk::kCount] = {
+            L"Walk forward.", L"Walk back.", L"Step left.", L"Step right.", L"Jump (pad: A).", L"Shoot, or slash with the knife (pad: right trigger).",
+            L"The Icicle Rifle's scope, the knife's stab (pad: left trigger).", L"Change the clip (pad: X).",
+            L"A swat that sends a blue-white snowball back at its thrower (pad: B). Red ones cannot be sent back.",
+            L"Santa looks his weapon over (pad: Y).", L"Back to the weapon held before this one (pad: press the right stick, or Y twice quickly).",
+            L"The next weapon (also the mouse wheel; pad: RB).", L"The weapon before in the row (also the mouse wheel; pad: LB).",
+            L"Shows the way and the distance to a present not yet found (pad: press the left stick).",
+            L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.", L"Takes this weapon.",
+        };
+        const auto keyRow = [&c](int action) {
+            Row r{ bk::kLabel[action],
+                   [&c, action] { return g_bindAction == action ? std::wstring(L"Press a key...") : bk::Name(c.blizzard_keys.v[action]); },
+                   [action](int) {
+                       if (g_bindAction >= 0 || Now() - g_bindDone < 0.4) return;
+                       g_bindAction = action; g_bindArmed = false; g_bindNote.clear(); g_bindNoteFor = -1; g_helpFor = -2;
+                   } };
+            return HelpFn(std::move(r), [action]() -> std::wstring {
+                if (g_bindAction == action) return L"Press the key or mouse button for it. Backspace: no key. Esc: leave it as it is.";
+                if (g_bindNoteFor == action && !g_bindNote.empty()) return g_bindNote;
+                return std::wstring(kHelpOf[action]) + L"  Press to change.";
+            });
+        };
+        Page a{ L"Keys", {} }, b{ L"More keys", {} }, w{ L"Weapon keys", {} };
+        for (int i = bk::kForward; i <= bk::kReload; ++i) a.rows.push_back(keyRow(i));
+        for (int i = bk::kParry; i <= bk::kFinder; ++i) b.rows.push_back(keyRow(i));
+        b.rows.push_back(HelpEach(Choice(L"Finder points to", { L"Off", L"Hidden first", L"Nearest" }, [&c] { return c.blizzard_finder; }, [&c](int i) { c.blizzard_finder = i; }),
+                                  [&c] { return c.blizzard_finder; },
+                                  { L"Its key does nothing.", L"Its key points to a present off the trails first, then to the others.", L"Its key points to the nearest present not yet found." }));
+        b.rows.push_back(Help(Row{ L"All keys", [] { return std::wstring(L"Set back"); },
+                                   [&c](int) { if (g_bindAction >= 0 || Now() - g_bindDone < 0.4) return; bk::SetDefaults(c.blizzard_keys.v); g_bindNote.clear(); } },
+                              L"Every Blizzard key as it came: W A S D, Space, the mouse, R, E, F, Q, Tab and 1 to 8."));
+        for (int i = bk::kGun1; i <= bk::kGun8; ++i) w.rows.push_back(keyRow(i));
+        p.push_back(std::move(a));
+        p.push_back(std::move(b));
+        p.push_back(std::move(w));
     }
     // -- v65: the weapon's own picture. v66: three short pages; the weapon stays up behind them and shows every change --
     {
@@ -1149,7 +1191,7 @@ std::vector<Category>& Categories() {
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Look", L"Moves", L"Extra moves", L"Camera", L"Controls" }, { L"Behaviour", L"Strength" }, { L"Game mode", L"Helpers" }, { L"Display", L"On-screen info", L"Sound" },
-            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Blizzard creatures", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" } };
+            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Blizzard creatures", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound", L"Keys", L"More keys", L"Weapon keys" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -2461,7 +2503,40 @@ bool StartLevel(int episode, int level) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// v80: the key for a Blizzard action is taken here, straight from the keyboard and the mouse.
+void BindTick() {
+    if (g_bindAction < 0) return;
+    namespace bk = core::bkeys;
+    const auto end = [] { g_bindAction = -1; g_bindDone = Now(); g_helpFor = -2; Refresh(); };
+    if (!g_open || g_view != View::Page) { g_bindAction = -1; return; }
+    int down = 0;
+    for (int vk = 1; vk <= 0xFE && !down; ++vk) {
+        if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) continue;   // the sided ones come after them
+        if (GetAsyncKeyState(vk) & 0x8000) down = vk;
+    }
+    if (!g_bindArmed) { g_bindArmed = down == 0; return; }
+    if (!down) return;
+    int* keys = Cfg().blizzard_keys.v;
+    const int action = g_bindAction;
+    if (down == VK_ESCAPE) { end(); return; }
+    if (down == VK_BACK) { keys[action] = 0; end(); return; }
+    g_bindNoteFor = action;
+    if (!bk::Allowed(down)) {
+        g_bindNote = L"That key cannot be used here. Nothing changed.";
+        PlayMenuSound(4);
+    } else if (const int other = bk::Clash(keys, action, down); other >= 0) {
+        g_bindNote = bk::Name(down) + L" is already the key for \"" + bk::kLabel[other] + L"\". Give that one another key first.";
+        PlayMenuSound(4);
+    } else {
+        keys[action] = down;
+        g_bindNote.clear();
+    }
+    end();
+}
+bool Binding() { return g_bindAction >= 0 || Now() - g_bindDone < 0.3; }
+
 void OnFrame() {
+    BindTick();
     // v11: a live page (Co-op) shows changes as they happen.
     static double lastLive = 0;
     if (g_open && g_view == View::Sets && game::InLevel()) Close(false);   // v41: a co-op partner started a level

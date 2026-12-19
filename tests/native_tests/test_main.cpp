@@ -162,6 +162,52 @@ int TestConfigAndLeaderboard() {
         CHECK(std::fabs(back.config.camera_distance - 1.2f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_height - 0.8f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_smoothing - 0.33f) < 1e-4f);
+        {   // v80: Blizzard's keys: defaults, kept in the file, the old parry choice, clashes, the weapon before
+            namespace bk = scit::core::bkeys;
+            scit::core::ModConfig k;
+            CHECK(k.blizzard_keys.v[bk::kSwap] == 'Q');
+            CHECK(k.blizzard_keys.v[bk::kParry] == 'E');
+            CHECK(k.blizzard_keys.v[bk::kFinder] == 0x09);
+            CHECK(k.blizzard_finder == 1);
+            for (int i = 0; i < bk::kCount; ++i) CHECK(bk::Clash(k.blizzard_keys.v, i, k.blizzard_keys.v[i]) < 0);
+            k.blizzard_keys.v[bk::kSwap] = 'C';
+            k.blizzard_keys.v[bk::kNext] = 0x05;
+            k.blizzard_keys.v[bk::kJump] = 0xA2;
+            k.blizzard_finder = 2;
+            const auto kept = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k));
+            for (int i = 0; i < bk::kCount; ++i) CHECK(kept.config.blizzard_keys.v[i] == k.blizzard_keys.v[i]);
+            CHECK(kept.config.blizzard_finder == 2);
+            const auto old = scit::core::ParseConfigToml("[Gameplay]\nblizzard_parry_key = 1\n");   // Q was the parry: E now
+            CHECK(old.config.blizzard_keys.v[bk::kParry] == 'E');
+            CHECK(old.config.blizzard_keys.v[bk::kSwap] == 'Q');
+            const auto old2 = scit::core::ParseConfigToml("[Gameplay]\nblizzard_parry_key = 4\n");
+            CHECK(old2.config.blizzard_keys.v[bk::kParry] == 0x05);
+            const auto bad = scit::core::ParseConfigToml("[Gameplay]\nblizzard_key_fire = 27\nblizzard_key_reload = 999\n");   // Esc, nonsense: not taken
+            CHECK(bad.config.blizzard_keys.v[bk::kFire] == 0x01);
+            CHECK(bad.config.blizzard_keys.v[bk::kReload] == 'R');
+            CHECK(bk::Clash(k.blizzard_keys.v, bk::kReload, 'C') == bk::kSwap);
+            CHECK(bk::Clash(k.blizzard_keys.v, bk::kSwap, 'C') < 0);
+            CHECK(bk::Clash(k.blizzard_keys.v, bk::kReload, 0) < 0);
+            CHECK(!bk::Allowed(0x1B));
+            CHECK(!bk::Allowed(0x74));
+            CHECK(bk::Allowed(0x06));
+            CHECK(bk::Name('Q') == L"Q");
+            CHECK(bk::Name(0) == L"None");
+            CHECK(bk::Name(0x05) == L"Mouse 4");
+            bk::Swap sw;
+            bk::Took(sw, 1);
+            CHECK(sw.last == -1);
+            bk::Took(sw, 1);
+            CHECK(sw.last == -1);
+            bk::Took(sw, 5);
+            CHECK(sw.held == 5);
+            CHECK(sw.last == 1);
+            bk::Took(sw, 1);   // the swap itself: back and forth between the two
+            CHECK(sw.held == 1);
+            CHECK(sw.last == 5);
+            bk::Took(sw, 0);
+            CHECK(sw.last == 1);
+        }
         const auto clamped = scit::core::ParseConfigToml("[Gameplay]\nsanta_speed = 9\n[Camera]\ncamera_distance = 0.1\n");
         CHECK(std::fabs(clamped.config.santa_speed - 2.0f) < 1e-4f);
         CHECK(std::fabs(clamped.config.camera_distance - 0.5f) < 1e-4f);

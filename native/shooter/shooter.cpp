@@ -56,6 +56,15 @@ bool Focused() {
     return pid == GetCurrentProcessId();
 }
 bool Key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+// v80: the key the player gave an action (Blizzard > Keys).
+namespace bk = core::bkeys;
+int KeyOf(int action) { return core::PluginMain::Instance().GetConfig().blizzard_keys.v[action]; }
+bool Bound(int action) { const int vk = KeyOf(action); return vk != 0 && Key(vk); }
+// The arrow keys walk as well, unless the player gave that arrow to something.
+bool Arrow(int vk) { return bk::Clash(core::PluginMain::Instance().GetConfig().blizzard_keys.v, -1, vk) < 0 && Key(vk); }
+bk::Swap g_swap;                      // the weapon before this one
+int32_t g_savedJump = 0, g_savedJumpAlt = 0;
+bool g_hidJump = false;
 
 // The game's input manager ([scheme + 4]): one counter per mouse button from +0x1A4 (left, right, middle; > 0 = held),
 // the mouse's way since the last read at +0x1E8 (x) and +0x1EC (y), already times the game's own factor at +0x4BC, and
@@ -326,6 +335,7 @@ std::vector<Shy> g_birdShy;
 
 void ResetForLevel() {
     g_vel = g_wish = g_meant = {};
+    g_swap = {};
     g_presentsSeen = -1;
     g_hp.clear();
     g_downed.clear();
@@ -2002,6 +2012,13 @@ void BeforeKeyboard(uint8_t* m) {
     game::WriteI32(m + kMgrLeft, 0);
     game::WriteI32(m + kMgrRight, 0);
     g_hid = true;
+    // v80: the jump has another key: the game's own jump keys do nothing, the new one presses it (Input).
+    g_hidJump = false;
+    if (KeyOf(bk::kJump) != VK_SPACE && game::ReadI32(m + game::kMgrJump, g_savedJump) && game::ReadI32(m + game::kMgrJumpAlt, g_savedJumpAlt)) {
+        game::WriteI32(m + game::kMgrJump, 0);
+        game::WriteI32(m + game::kMgrJumpAlt, 0);
+        g_hidJump = true;
+    }
 }
 
 void AfterKeyboard(uint8_t* m) {
@@ -2010,6 +2027,11 @@ void AfterKeyboard(uint8_t* m) {
     game::WriteI32(m + kMgrMouseX, g_savedX);
     game::WriteI32(m + kMgrLeft, g_savedLeft);
     game::WriteI32(m + kMgrRight, g_savedRight);
+    if (g_hidJump) {
+        g_hidJump = false;
+        game::WriteI32(m + game::kMgrJump, g_savedJump);
+        game::WriteI32(m + game::kMgrJumpAlt, g_savedJumpAlt);
+    }
 }
 
 void Input(uint32_t* out) {
@@ -2036,10 +2058,10 @@ void Input(uint32_t* out) {
         const bool focused = Focused();
         if (focused) {
             float kx = 0.f, ky = 0.f;
-            if (Key('W') || Key(VK_UP)) ky += 1.f;
-            if (Key('S') || Key(VK_DOWN)) ky -= 1.f;
-            if (Key('D') || Key(VK_RIGHT)) kx += 1.f;
-            if (Key('A') || Key(VK_LEFT)) kx -= 1.f;
+            if (Bound(bk::kForward) || Arrow(VK_UP)) ky += 1.f;
+            if (Bound(bk::kBack) || Arrow(VK_DOWN)) ky -= 1.f;
+            if (Bound(bk::kRight) || Arrow(VK_RIGHT)) kx += 1.f;
+            if (Bound(bk::kLeft) || Arrow(VK_LEFT)) kx -= 1.f;
             if (kx != 0.f || ky != 0.f) { lx = kx; ly = ky; }
         }
         // The view.
@@ -2059,11 +2081,17 @@ void Input(uint32_t* out) {
         }
         g_wish = math::Wish(g_view.yaw, ly, lx);
         g_jumpPad = (pad.wButtons & XINPUT_GAMEPAD_A) != 0;
-        g_jumpHeld = g_jumpPad || (focused && Key(VK_SPACE));
+        {
+            static bool prev = false;
+            const bool key = focused && Bound(bk::kJump);
+            if (key && !prev && KeyOf(bk::kJump) != VK_SPACE) gameplay::GameplayQol::Instance().PressJump(false);   // v80: space is the game's own
+            prev = key;
+            g_jumpHeld = g_jumpPad || key;
+        }
         // Another weapon: its number, the wheel, or the shoulder buttons.
         {
             uint32_t keys = 0;
-            if (focused) for (int g = 0; g < int(math::Gun::Count); ++g) if (Key('1' + g)) keys |= 1u << g;
+            if (focused) for (int g = 0; g < int(math::Gun::Count); ++g) if (Bound(bk::kGun1 + g)) keys |= 1u << g;
             for (int g = 0; g < int(math::Gun::Count); ++g) if ((keys & ~g_keysPrev) & (1u << g)) Select(math::Gun(g));
             g_keysPrev = keys;
             const bool prev = (pad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0, next = (pad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
@@ -2071,11 +2099,42 @@ void Input(uint32_t* out) {
             g_padPrev = prev;
             g_padNext = next;
             if (g_wheel) { step += g_wheel > 0 ? -1 : 1; g_wheel = 0; }   // up: the one before
+            {   // v80: keys for the next one and the one before
+                static bool nextWas = false, prevWas = false;
+                const bool nk = focused && Bound(bk::kNext), pk = focused && Bound(bk::kPrev);
+                step += (nk && !nextWas ? 1 : 0) - (pk && !prevWas ? 1 : 0);
+                nextWas = nk;
+                prevWas = pk;
+            }
             if (step) Select(math::NextGun(g_kit, g_wantGun, step > 0 ? 1 : -1));
+            // v80: the weapon he held before: its key (Q), the right stick pressed, or Y twice quickly.
+            {
+                static bool was = false, yWas = false;
+                static double yAt = -10.0;
+                const bool y = (pad.wButtons & XINPUT_GAMEPAD_Y) != 0;
+                bool ask = (focused && Bound(bk::kSwap)) || (pad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+                bool twice = false;
+                if (y && !yWas) { twice = now - yAt < 0.35; yAt = twice ? -10.0 : now; }
+                yWas = y;
+                if ((ask && !was) || twice) {
+                    const int last = g_swap.last;
+                    if (last >= 0 && last < int(math::Gun::Count) && g_kit.have[last] && math::Gun(last) != g_wantGun) Select(math::Gun(last));
+                }
+                was = ask;
+            }
+            bk::Took(g_swap, int(g_wantGun));
+        }
+        // v80: the present finder (Tab, the left stick pressed).
+        {
+            static bool was = false;
+            const int mode = core::PluginMain::Instance().GetConfig().blizzard_finder;
+            const bool ask = (focused && Bound(bk::kFinder)) || (pad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) != 0;
+            if (ask && !was && mode > 0) gameplay::moves::FinderAsk(mode == 1);
+            was = ask;
         }
         // v62: the scope (the icicle rifle's): the right mouse button or the left trigger, near, far, down.
         {
-            const bool aimNow = (focused && g_savedRight > 0) || pad.bLeftTrigger > 60;
+            const bool aimNow = (focused && (KeyOf(bk::kAim) == VK_RBUTTON ? g_savedRight > 0 : Bound(bk::kAim))) || pad.bLeftTrigger > 60;
             if (aimNow && !g_aimPrev && g_gun == math::Gun::Icicle && g_wantGun == g_gun && g_reloadAt < 0.0) {
                 const int was = g_zoomWant;
                 g_zoomWant = (g_zoomWant + 1) % math::kZooms;
@@ -2097,9 +2156,7 @@ void Input(uint32_t* out) {
         // v68: the parry key (pad: B): a swat with whatever he holds. Short, and not again at once.
         {
             static bool prev = false;
-            static constexpr int kKeys[6] = { 'E', 'Q', 'V', VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
-            const int which = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_parry_key, 0, 5);
-            const bool ask = (focused && Key(kKeys[which])) || (pad.wButtons & XINPUT_GAMEPAD_B) != 0;
+            const bool ask = (focused && Bound(bk::kParry)) || (pad.wButtons & XINPUT_GAMEPAD_B) != 0;
             if (ask && !prev && now - g_parryAt >= double(kParryRest) && g_raise >= 0.5f) {
                 g_parryAt = now;
                 g_inspectAt = -1.0;
@@ -2110,7 +2167,7 @@ void Input(uint32_t* out) {
         // v64: F or Y: he looks his weapon over. Anything else he does ends it.
         {
             static bool prev = false;
-            const bool ask = (focused && Key('F')) || (pad.wButtons & XINPUT_GAMEPAD_Y) != 0;
+            const bool ask = (focused && Bound(bk::kInspect)) || (pad.wButtons & XINPUT_GAMEPAD_Y) != 0;
             if (ask && !prev && g_inspectAt < 0.0 && g_wantGun == g_gun && g_raise >= 1.f && g_reloadAt < 0.0 && g_zoomWant == 0 && now >= g_nextShot) g_inspectAt = now;
             prev = ask;
             if (g_inspectAt >= 0.0 && (now - g_inspectAt >= double(vm::InspectTime(g_gun)) || g_zoomWant != 0 || g_wantGun != g_gun)) g_inspectAt = -1.0;
@@ -2122,7 +2179,7 @@ void Input(uint32_t* out) {
         // The clip: R or X changes it; the change is done when its time is up.
         {
             static bool prev = false;
-            const bool ask = (focused && Key('R')) || (pad.wButtons & XINPUT_GAMEPAD_X) != 0;
+            const bool ask = (focused && Bound(bk::kReload)) || (pad.wButtons & XINPUT_GAMEPAD_X) != 0;
             if (ask && !prev) StartReload();
             prev = ask;
             if (g_reloadAt >= 0.0 && now - g_reloadAt >= double(math::FeelOf(g_gun).reload)) {
@@ -2132,7 +2189,7 @@ void Input(uint32_t* out) {
             }
         }
         // The trigger.
-        const bool fire = g_fireHeld || pad.bRightTrigger > 60;
+        const bool fire = (KeyOf(bk::kFire) == VK_LBUTTON ? g_fireHeld : focused && Bound(bk::kFire)) || pad.bRightTrigger > 60;
         const math::GunDef& def = math::Def(g_gun);
         if (fire && (def.automatic || !g_firePrev) && now >= g_nextShot && g_wantGun == g_gun && g_raise > 0.9f && g_reloadAt < 0.0) {
             const bool scoped = ZoomNow() > 0;
@@ -2170,7 +2227,7 @@ void Input(uint32_t* out) {
 }
 
 uint16_t HiddenPadButtons() {
-    return Playing() ? uint16_t(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER) : uint16_t(0);
+    return Playing() ? uint16_t(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB) : uint16_t(0);
 }
 bool HidesTriggers() { return Playing(); }
 int Noise() {
