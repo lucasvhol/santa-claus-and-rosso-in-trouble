@@ -38,7 +38,8 @@
   built yet plays as the original.
 - **Its own project.** `SCIT_BLIZZARD` builds the first-person mod alone (own settings file, log, version). The
   repository santa-claus-in-trouble-fps-mode starts from this source with that option on.
-- `tools/make_laments.py`: the carols as slow pieces in the minor (22 of them); not yet the game's soundtrack.
+- **Soundtrack: Winter carols.** The same old tunes, slow, in the minor and far away (`tools/make_laments.py`, 22
+  pieces: menus, results and one for every level). "Carols" stays as it was; both are on the Soundtrack row.
 
 ### v68: Blizzard: any level, sound in balance, creatures that throw, a parry
 
