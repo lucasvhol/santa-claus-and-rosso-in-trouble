@@ -93,7 +93,7 @@ struct Skin {
 inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff) {
     const Solved s = Solve(side, wrist, back);
     const V3 fore = Unit(s.elbow - s.wrist), upper = Unit(s.shoulder - s.elbow);
-    const V3 inner = Unit(upper - fore);             // the side of the elbow the arm folds toward
+    const V3 inner = Len(upper - fore) > 1e-4f ? Unit(upper - fore) : V3{ 0.f, -1.f, 0.f };             // the side of the elbow the arm folds toward
     const float bend = std::acos(std::clamp(Dot(fore, upper), -1.f, 1.f));   // 0 straight
     // The line through the middle: straight along the forearm, round the elbow, straight up the upper arm.
     constexpr int kA = 9, kB = 9, kC = 5, kRings = kA + kB + kC, kAround = 18;
@@ -110,7 +110,7 @@ inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff)
     along[0] = 0.f;
     for (int i = 1; i < kRings; ++i) along[i] = along[i - 1] + Len(mid[i] - mid[i - 1]);
     const float atElbow = along[kA + kB / 2], whole = along[kRings - 1];
-    const float r0 = std::max(r * 1.22f, 0.041f);    // the sleeve at the wrist, a little wider than the glove it ends on
+    const float r0 = std::max(r * 1.22f, 0.036f);    // the sleeve at the wrist, a little wider than the glove it ends on
     Skin sk;
     sk.rings = kRings; sk.around = kAround;
     sk.p.resize(size_t(kRings * kAround)); sk.shade.resize(sk.p.size()); sk.v.resize(size_t(kRings));
@@ -154,10 +154,10 @@ inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff)
     if (Len(c1) < 0.05f) c1 = Cross(fore, V3{ 1.f, 0.f, 0.f });
     c1 = Unit(c1);
     const V3 c2 = Cross(fore, c1);
-    const float half = r0 * 0.95f, thick = r0 * 0.62f;   // along the arm, and out from the sleeve
+    const float half = r0 * 0.95f, thick = r0 * 0.52f;   // along the arm, and out from the sleeve
     for (int i = 0; i < kProfile; ++i) {
         const float a = float(i) / float(kProfile - 1) * kPi;         // from the hand's side over the top to the arm's side
-        const float z = -std::cos(a) * half + half * 0.55f, up = std::pow(std::sin(a), 0.55f);
+        const float z = -std::cos(a) * half + half * 0.55f, up = std::pow(std::max(0.f, std::sin(a)), 0.55f);
         cf.v[size_t(i)] = float(i) / float(kProfile - 1) * 1.1f;
         for (int j = 0; j < kCuffAround; ++j) {
             const float th = float(j) / float(kCuffAround) * 2.f * kPi;

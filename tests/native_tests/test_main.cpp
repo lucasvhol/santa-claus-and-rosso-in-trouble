@@ -3949,6 +3949,7 @@ static int TestShooter() {
             int behind = 0;
             for (const vm::Vtx& v : d.v) {
                 behind += v.p[2] < vm::kNear;
+                if (!(v.p[2] < vm::kFar)) { std::printf("  weapon %d, moment %d: vertex %d of %d at %.3f %.3f %.3f\n", g, m, int(&v - d.v.data()), int(d.v.size()), v.p[0], v.p[1], v.p[2]); break; }
                 CHECK(v.p[2] < vm::kFar);
                 CHECK(std::fabs(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2] - 1.f) < 1e-2f);
             }

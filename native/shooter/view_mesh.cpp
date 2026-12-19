@@ -243,112 +243,76 @@ const arms::Arm* g_arm[3] = {};   // right; left under a fore-end; v64: left und
 // For the picture tool, to try a framing without building again: added to where the weapon is held (x, y, z, yaw, pitch),
 // and the arms' directions (right x y z, left x y z) when [5] is not 0; the hand's pose; the hand's place on the grip.
 float g_try[32] = {};
-struct ArmAsk { int id; int side; M34 at; bool around = false; };   // around (v65): the fist closes around the line x = 0, z = 0 (a round grip straight up)
+#include "shooter/view_mesh_hand.inc"
+// v66: a hand asked for while a weapon is built: which piece it rides on, which hand, where its own frame is in the
+// weapon (view_mesh_hand.inc; a left hand's includes the mirror), and how it is closed.
+struct ArmAsk { int id; int side; M34 at; hand::Pose pose; };
 std::vector<ArmAsk> g_asks;
 void AddArms(Model& mo) {
-    for (ArmAsk ask : g_asks) {
-        const arms::Arm* a = g_arm[ask.side];
-        if (!a) continue;
-        if (ask.around) {
-            // v65: a mitten's fist is a closed lump with no hole to see through. What it holds must run through the
-            // lump's middle and come out at the top and the bottom, or it shows through the knitting (the knife's grip
-            // lay along the back of his hand). The middle: of the corners of the fingers and the palm, not the wrist.
-            float c[3] = {}, n = 0.f;
-            for (const arms::ArmVert& v : a->v) {
-                if (v.glove != 1) continue;
-                float p[3];
-                Apply(ask.at, v.p, p);
-                for (int k = 0; k < 3; ++k) c[k] += p[k];
-                n += 1.f;
-            }
-            if (n > 0.f) { ask.at.r[0][3] -= c[0] / n; ask.at.r[2][3] -= c[2] / n; }
-            ask.at.r[0][3] += g_try[18]; ask.at.r[2][3] += g_try[19];
-        }
-        // v64: the sleeve and its fur are his own picture; the mitten is a white knitted glove, a shade darker where it
-        // goes under the cuff (the green one was a flat lump: on white the ribs, the folds and the shadows show).
-        Part part, glove;
-        part.id = glove.id = ask.id;
-        part.arm = glove.arm = true;
-        part.hand = glove.hand = ask.side != 0 ? 1 : 0;
-        if (ask.side != 0) { for (int k = 0; k < 3; ++k) mo.left[k] = ask.at.r[k][3]; mo.hasLeft = true; }
-        else {   // v64: where his fist is and which way his forearm goes from it: what the weapon is turned about in his hand
-            const arms::Pose pose = RightPose();
-            float e[3];
-            Turn(ask.at, pose.elbow, e);
-            const float l = std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
-            for (int k = 0; k < 3; ++k) { mo.fore[k] = l > 1e-6f ? e[k] / l : mo.fore[k]; mo.fist[k] = ask.at.r[k][3]; }
-        }
-        part.mat = paint::kSanta;
+    for (const ArmAsk& ask : g_asks) {
+        const int hd = ask.side != 0 ? 1 : 0;
+        const hand::Mesh mesh = hand::Make(ask.pose);
+        Part glove;
+        glove.id = ask.id;
+        glove.arm = true;
+        glove.hand = hd;
         glove.mat = paint::kGlove;
-        std::vector<int> inSleeve(a->v.size(), -1), inGlove(a->v.size(), -1);
-        const auto put = [&](size_t i, bool g) {
-            std::vector<int>& map = g ? inGlove : inSleeve;
-            Part& to = g ? glove : part;
-            if (map[i] < 0) {
-                const arms::ArmVert& v = a->v[i];
-                Vtx o{};
-                Apply(ask.at, v.p, o.p);
-                Turn(ask.at, v.n, o.n);
-                if (g) { o.c = v.glove == 2 ? 0xFFB9B2A4u : 0xFFE6E1D6u; o.u = v.u * 30.f; o.v = v.v * 30.f; }
-                else { o.c = 0xFF808080u; o.u = v.u; o.v = v.v; }   // drawn "times two": his picture as it is
-                map[i] = int(to.v.size());
-                to.v.push_back(o);
-            }
-            to.ix.push_back(uint16_t(map[i]));
-        };
-        for (size_t t = 0; t + 2 < a->ix.size(); t += 3) {
-            const bool g = a->v[a->ix[t]].glove && a->v[a->ix[t + 1]].glove && a->v[a->ix[t + 2]].glove;
-            for (int k = 0; k < 3; ++k) put(a->ix[t + size_t(k)], g);
+        glove.v.reserve(mesh.v.size());
+        for (const Vtx& v : mesh.v) {
+            Vtx o = v;
+            Apply(ask.at, v.p, o.p);
+            Turn(ask.at, v.n, o.n);
+            glove.v.push_back(o);
         }
-        // v65: only the glove belongs to the weapon. Where it ends (the corners furthest back along the arm), the sleeve
-        // begins: that, the way back along the arm and how thick the glove is there are kept for the arm built each frame.
-        if (!glove.ix.empty()) {
-            const int hand = ask.side != 0 ? 1 : 0;
-            const arms::Pose pose = ask.side == 0 ? RightPose() : ask.side == 2 ? UnderPose() : LeftPose();
-            float back[3];
-            Turn(ask.at, pose.elbow, back);
-            const float bl = std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
-            for (float& k : back) k /= std::max(bl, 1e-6f);
-            float most = -1e9f;
-            for (const Vtx& v : glove.v) most = std::max(most, v.p[0] * back[0] + v.p[1] * back[1] + v.p[2] * back[2]);
-            float c[3] = {}, n = 0.f;
-            for (const Vtx& v : glove.v)
-                if (v.p[0] * back[0] + v.p[1] * back[1] + v.p[2] * back[2] > most - 0.007f) { for (int k = 0; k < 3; ++k) c[k] += v.p[k]; n += 1.f; }
-            for (float& k : c) k /= std::max(n, 1.f);
-            float r = 0.f;
-            for (const Vtx& v : glove.v) {
-                const float t = v.p[0] * back[0] + v.p[1] * back[1] + v.p[2] * back[2];
-                if (t <= most - 0.007f) continue;
-                const float d[3] = { v.p[0] - c[0], v.p[1] - c[1], v.p[2] - c[2] }, al = d[0] * back[0] + d[1] * back[1] + d[2] * back[2];
-                r += std::sqrt(std::max(0.f, d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - al * al));
-            }
-            mo.armPart[hand] = ask.id;
-            mo.wristR[hand] = r / std::max(n, 1.f);
-            for (int k = 0; k < 3; ++k) { mo.wrist[hand][k] = c[k] - back[k] * 0.004f; mo.armBack[hand][k] = back[k]; }
-            mo.parts.push_back(std::move(glove));
-        }
+        glove.ix = mesh.ix;
+        if (hd == 1) for (size_t i = 0; i + 2 < glove.ix.size(); i += 3) std::swap(glove.ix[i + 1], glove.ix[i + 2]);   // a mirror image: the other way round
+        // Where the glove ends and the sleeve begins, the way back along the arm, and where its rod is.
+        const hand::V3 r = hand::RodAt(ask.pose);
+        const float wrist[3] = { 0.f, 0.f, -0.016f }, back[3] = { 0.f, 0.f, -1.f }, rod[3] = { r.x, r.y, r.z };
+        float w[3], b[3], c[3];
+        Apply(ask.at, wrist, w);
+        Turn(ask.at, back, b);
+        Apply(ask.at, rod, c);
+        mo.armPart[hd] = ask.id;
+        mo.wristR[hd] = hand::kWristR * 0.92f;
+        for (int k = 0; k < 3; ++k) { mo.wrist[hd][k] = w[k]; mo.armBack[hd][k] = b[k]; }
+        if (hd == 1) { for (int k = 0; k < 3; ++k) mo.left[k] = c[k]; mo.hasLeft = true; }
+        else for (int k = 0; k < 3; ++k) { mo.fist[k] = c[k]; mo.fore[k] = b[k]; }
+        mo.parts.push_back(std::move(glove));
     }
     g_asks.clear();
 }
+// A hand's frame set on a rod: `c` the rod's middle in the weapon, `base` how the hand's axes lie there, then turned
+// about the rod (`round`, degrees) and about the palm's own direction (`across`: the rod crosses the palm at a slant).
+M34 HandOn(const float c[3], const M34& base, const hand::Pose& pose, float round, float across, bool mirror) {
+    const hand::V3 r = hand::RodAt(pose);
+    M34 m = Mul(Move(c[0], c[1], c[2]), Mul(base, Mul(RotX(round), Mul(Move(0.f, r.y, 0.f), Mul(RotY(across), Move(0.f, -r.y, 0.f))))));
+    m = Mul(m, Move(-r.x, -r.y, -r.z));
+    if (mirror) m = Mul(m, Scale(-1.f, 1.f, 1.f));
+    return m;
+}
+M34 Axes(float xx, float xy, float xz, float yx, float yy, float yz, float zx, float zy, float zz) {   // where the hand's x, y and z point
+    M34 m;
+    m.r[0][0] = xx; m.r[1][0] = xy; m.r[2][0] = xz;
+    m.r[0][1] = yx; m.r[1][1] = yy; m.r[2][1] = yz;
+    m.r[0][2] = zx; m.r[1][2] = zy; m.r[2][2] = zz;
+    return m;
+}
 
-void RightArm(Part& fixed, float lean, bool around = false) {
-    if (g_arm[0] && around) { g_asks.push_back({ fixed.id, 0, Mul(RotX(lean), Move(-0.041f, -0.056f, -0.010f)), true }); return; }
-    if (g_arm[0]) {   // his palm on the grip's right side, the fingers around its front
-        // v63: the grip runs through the middle of his fist (it lay against the mitten's side, and from where he
-        // looks the hand was a lump beside the weapon).
-        g_asks.push_back({ fixed.id, 0, Mul(RotX(lean), Move(-0.041f + g_try[18], -0.056f, -0.010f + g_try[19])) });
-        return;
-    }
-    Maker m{ fixed, RotX(lean) };
-    // Mitten: the palm behind and around the grip, the fingers wrapped to the front, the thumb on the left side.
-    m.Ball(0.f, -0.046f, -0.006f, 0.034f, 0.042f, 0.040f, kGreen, 14, 10);
-    m.Ball(0.004f, -0.040f, 0.024f, 0.030f, 0.032f, 0.022f, kGreen, 12, 8);      // fingers over the front
-    m.Ball(-0.030f, -0.022f, 0.006f, 0.014f, 0.016f, 0.030f, kDarkGreen, 10, 6);  // thumb along the side
-    // The wrist turns the arm down and to the right, back toward the shoulder.
-    m.at = Mul(RotX(lean), Mul(Move(0.004f, -0.080f, -0.020f), Mul(RotY(-14.f), RotX(58.f))));
-    m.Ring(0.f, 0.f, -0.012f, 0.040f, 0.022f, kFur, 16, 8);                       // the fur cuff
-    m.Ring(0.f, 0.f, -0.040f, 0.043f, 0.020f, kWhite, 16, 8);
-    m.Bar(0.f, 0.f, -0.62f, -0.045f, 0.070f, 0.047f, kRed, 16, true, false);      // the sleeve
+// His right hand around a grip that leans by `lean`: the grip lies across his palm, the thumb's side up, the fingers
+// around its front, the wrist behind it and lower. `around`: a round grip straight up (the knife), held as a hammer is.
+void RightArm(Part& fixed, float lean, bool around = false, float rod = 0.0165f) {
+    hand::Pose pose;
+    pose.rod = around ? 0.0112f : rod;
+    pose.index = around ? 1.f : 1.9f;                                    // at the trigger: not closed like the others
+    pose.seat = around ? 0.30f : 0.50f;
+    if (around) { pose.thumb1 = { -0.10f, -0.72f, 0.68f }; pose.thumb2 = { 0.45f, -0.75f, 0.48f }; }   // over the fingers
+    else { pose.thumb1 = { -0.12f, -0.74f, 0.66f }; pose.thumb2 = { 0.22f, -0.50f, 0.84f }; }          // around to the other side, forward and down
+    const float mid[3] = { 0.f, around ? -0.046f : -0.048f, around ? 0.f : 0.002f };
+    float c[3];
+    Apply(RotX(lean), mid, c);
+    const M34 base = Mul(RotX(lean), Axes(0.f, -1.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f));
+    g_asks.push_back({ fixed.id, 0, HandOn(c, base, pose, (around ? 18.f : 24.f) + g_try[13], (around ? 14.f : -20.f) + g_try[14], false), pose });
 }
 
 void Flash(Part& flash, int points, float size);
@@ -407,20 +371,25 @@ void Shade(Model& mo) {
     }
 }
 
-void LeftArm(Part& part, float y, float z, int which = 1) {
-    if (g_arm[1]) {   // his palm under the fore-end, the fingers up its far side
-        const int side = which == 2 && g_arm[2] ? 2 : 1;
-        g_asks.push_back({ part.id, side, Move(-0.010f + g_try[20], y - 0.022f + (side == 1 ? 0.030f : 0.f) + g_try[21], z + g_try[22]) });   // v64: around it, not under it
+// His left hand. which 1: under a fore-end that runs forward through (0, y, z): the palm under it, the fingers up its
+// far side, the thumb up the near side, the wrist below and to the left. which 2: around his other fist on a pistol.
+void LeftArm(Part& part, float y, float z, int which = 1, float rod = 0.0190f) {
+    hand::Pose pose;
+    if (which == 2) {
+        pose.rod = 0.034f;
+        pose.seat = 0.55f;
+        pose.thumb1 = { -0.30f, -0.55f, 0.78f }; pose.thumb2 = { 0.05f, -0.50f, 0.86f };
+        const float c[3] = { 0.f, y + 0.012f, z };
+        const M34 base = Axes(0.f, 1.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+        g_asks.push_back({ part.id, 1, HandOn(c, base, pose, 20.f + g_try[23], 30.f + g_try[24], true), pose });
         return;
     }
-    Maker m{ part, Move(0.f, y, z) };
-    m.Ball(0.f, -0.012f, 0.f, 0.034f, 0.026f, 0.046f, kGreen, 14, 8);             // the palm under it
-    m.Ball(0.026f, 0.010f, 0.004f, 0.014f, 0.026f, 0.036f, kGreen, 10, 6);        // fingers up the far side
-    m.Ball(-0.028f, 0.012f, -0.006f, 0.013f, 0.020f, 0.024f, kDarkGreen, 10, 6);  // the thumb
-    m.at = Mul(Move(-0.004f, y - 0.030f, z - 0.012f), Mul(RotY(34.f), RotX(52.f)));
-    m.Ring(0.f, 0.f, -0.014f, 0.040f, 0.022f, kFur, 16, 8);
-    m.Ring(0.f, 0.f, -0.042f, 0.043f, 0.020f, kWhite, 16, 8);
-    m.Bar(0.f, 0.f, -0.70f, -0.047f, 0.072f, 0.047f, kRed, 16, true, false);
+    pose.rod = rod;
+    pose.seat = 0.85f;                                                   // the fore-end lies in his palm
+    pose.thumb1 = { -0.50f, -0.62f, 0.60f }; pose.thumb2 = { -0.15f, -0.90f, 0.40f };   // up the near side
+    const float c[3] = { 0.f + g_try[20], y + g_try[21], z + g_try[22] };
+    const M34 base = Axes(0.f, 0.f, 1.f, 0.f, -1.f, 0.f, 1.f, 0.f, 0.f);
+    g_asks.push_back({ part.id, 1, HandOn(c, base, pose, -38.f + g_try[23], 36.f + g_try[24], true), pose });
 }
 void Flash(Part& flash, int points, float size) {
     flash.id = kFlash;
@@ -795,7 +764,7 @@ Model MakeBaubleAs(bool arena) {
     Guard(mo, 0.045f, kGun);
     Grip(mo, lean, kWood, kDarkWood, kGun);
     RightArm(fixed, lean);
-    LeftArm(fixed, -0.006f, 0.290f);
+    LeftArm(fixed, -0.006f, 0.290f, 1, 0.034f);
     // The drum under the tube: six baubles of three colours around an axle; it turns one on with every shot.
     Maker d = k(paint::kMetal, kHammer), dg = k(paint::kIce, kHammer);
     d.Bar(0.f, 0.f, -0.030f, 0.030f, 0.0100f, 0.0100f, kGun, 12);
@@ -866,7 +835,7 @@ Model MakeStarAs(bool arena) {
     Guard(mo, 0.045f, kGold);
     Grip(mo, lean, kDarkWood, kWood, kGold);
     RightArm(fixed, lean);
-    LeftArm(fixed, -0.010f, 0.280f);
+    LeftArm(fixed, -0.010f, 0.280f, 1, 0.034f);
     // The star in the mouth: both sides, a little thick in the middle.
     Maker s = k(paint::kMetal, kHammer);
     s.Star(0.f, 0.f, -0.004f, star, star * 0.41f, 5, 0xFFF2D890, kStarGold, 1.5708f);
