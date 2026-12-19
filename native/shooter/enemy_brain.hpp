@@ -56,7 +56,7 @@ inline float TimeToKill(math::Gun g, int health) {
     return float((health + a_shot - 1) / a_shot - 1) * d.interval;
 }
 // The mode's own difficulty (0 easy, 1 normal, 2 hard): what a hit of theirs costs.
-inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : damage * 3 / 2; }
+inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : level == 2 ? damage * 3 / 2 : damage * 2; }   // v69: Nightmare twice
 
 // v58: how they hunt in this mode, on top of the creature brain's hunt (made for Nightmare). They see as far as a
 // shooter's fights are fought, hear a shot from nearly as far, leave their paths for good, run nearly as fast as he does,
@@ -75,12 +75,18 @@ inline void Rules(gameplay::brain::Rules& r, float santaRun, int level) {
     r.tossFrom = kFrom[l];
     r.tossRest = kRest[l];
     r.ball = kBall[l];
+    if (level >= 3) {                       // v69 Nightmare: further, faster, sooner
+        r.sight += 8.f;
+        r.run *= 1.2f;
+        r.tossRest *= 0.7f;
+        r.ball *= 1.2f;
+    }
 }
 // v62, Blizzard only (Long Night keeps the hunt above as it was): they take turns, two to four at once, the others come
 // round to his side meanwhile; and one that has left its path stays after him for a while, whatever is in its way.
 inline void Squad(gameplay::brain::Rules& r, int level) {
     static constexpr int kAtOnce[3] = { 2, 3, 4 };
-    r.attackers = kAtOnce[std::clamp(level, 0, 2)];
+    r.attackers = level >= 3 ? 6 : kAtOnce[std::clamp(level, 0, 2)];
     r.flank = 3.5f;
     r.commit = 6.f;
 }
@@ -123,7 +129,7 @@ inline int Rolled(int damage) { return std::max(1, damage * 3 / 10); }
 // climbs back to where it left its path. The place it makes for follows him for the first part of the way and then
 // stands, so a step aside is enough if it is taken late.
 constexpr float kDiveFrom = 20.f, kDiveAim = 0.40f, kDiveRest = 2.5f, kDiveSide = 2.2f;
-inline int DivesAtOnce(int level) { return level <= 0 ? 1 : level == 1 ? 2 : 3; }
+inline int DivesAtOnce(int level) { return level <= 0 ? 1 : level == 1 ? 2 : level == 2 ? 3 : 4; }
 inline float DiveTime(float dist) { return std::clamp(dist / 7.f, 1.4f, 3.2f); }
 // Where it is `u` (0 .. 1) of the way: down to `to` at the half, and back up to `from` on the other side of a loop.
 inline math::V3 DiveAt(math::V3 from, math::V3 to, float u) {
@@ -135,7 +141,7 @@ inline math::V3 DiveAt(math::V3 from, math::V3 to, float u) {
     return { from.x + d.x * k - d.z / l * side, from.y + d.y * k, from.z + d.z * k + d.x / l * side };
 }
 // A creature shot comes back after this long (s), once he is this far (m) from its place; 0: it stays down.
-inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : 30.f; }
+inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : level == 2 ? 30.f : 12.f; }   // v69 Nightmare: soon, once, as a frost shade
 constexpr float kBackFrom = 18.f;
 
 // Does this hit make it flinch? A hit that would take a quarter of a full life always shows on the small ones.

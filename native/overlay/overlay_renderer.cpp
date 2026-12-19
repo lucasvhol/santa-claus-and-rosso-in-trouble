@@ -1789,6 +1789,11 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             const shooter::ThrownView& p = h.thrown[i];
             float x = 0.f, y = 0.f, px = 0.f;
             if (!size(p.at, p.size, x, y, px)) continue;
+            if (p.kind == 5) {                                   // v69: a frost shade: a pale glow about it
+                Circle(x, y, px * 1.5f, Argb(46, 170, 220, 255));
+                Circle(x, y, px * 1.1f, Argb(40, 225, 245, 255));
+                continue;
+            }
             const bool red = p.kind == 1 || p.kind == 2 || p.kind == 4, own = p.kind <= 2;
             const int r = p.back ? 255 : red ? 255 : 150, g = p.back ? 215 : red ? 70 : 205, b = p.back ? 110 : red ? 30 : 255;
             for (int k = 3; k >= 1; --k) {                       // where it has just been

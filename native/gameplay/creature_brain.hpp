@@ -399,7 +399,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
     else if (b.engaged || b.st != St::Patrol) {
         if (d > b.nearest + 3.f) b.nearest = d;                      // he went away: from here
         if (d < b.nearest - 1.f) { b.nearest = d; b.stuck = std::max(0.f, b.stuck - 1.5f); }
-        else b.stuck += dt;
+        else b.stuck += dt * (b.blocked > 0.3f || b.noWay > 0.f || b.unseen > 1.f ? 1.6f : 1.f);   // v69: sooner where the scenery is in its way
     } else { b.stuck = std::max(0.f, b.stuck - 0.5f * dt); b.nearest = d; }
     const auto onLeash = [&](V p) { return SegDist(p, b.prev, b.target) <= r.Leash() + (b.rushing ? kRushLeash : 0.f); };
 

@@ -98,6 +98,7 @@ math::Kit g_kit;
 constexpr int kLastGun = int(math::Gun::Star);
 uint32_t g_met[int(enemy::Role::Count)] = {}, g_flinches = 0, g_blastJumps = 0, g_returns = 0;
 struct Downed { uint8_t* elem; V3 at; double when; };
+std::vector<uint8_t*> g_shades;                  // v69 Nightmare: those that came back once
 std::vector<Downed> g_downed;                    // v58: shot, and when: they come back
 struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; };
 std::vector<Shot> g_flying;
@@ -263,13 +264,17 @@ void Found() {
 
 // v64: `clear`: nothing stands between it and him right now (asked in his own move, where the rays are); `up` >= 0: it
 // has broken off and climbs back from `upFrom`.
-struct Bird { uint8_t* elem; V3 home, to; float speed, t, len; bool clear = true; float up = -1.f; V3 upFrom{}; };
+// v69: `over` 0 .. 1: on its way from its path (`real`) to a place above him with a free line (`home`); 2: there.
+struct Bird { uint8_t* elem; V3 home, to; float speed, t, len; bool clear = true; float up = -1.f; V3 upFrom{}; float over = -1.f; V3 real{}; };
+struct NoLine { uint8_t* elem; int count; };
+std::vector<NoLine> g_birdNoLine;
+unsigned g_birdLifts = 0;
 std::vector<Bird> g_birds;
 float g_birdRest = 0.f, g_birdLook = 0.f;
 uint32_t g_dives = 0, g_divesOff = 0, g_divesNot = 0;
 uint32_t g_walled = 0;
 // The one that would dive next: its line to him is looked at first. state: 0 none, 1 asked, 2 free, 3 not free.
-struct BirdAsk { uint8_t* elem = nullptr; V3 home; int state = 0; };
+struct BirdAsk { uint8_t* elem = nullptr; V3 home; int state = 0; bool lifted = false; };
 BirdAsk g_birdAsk;
 struct Shy { uint8_t* elem; float left; };   // found walled in: not asked again for a while
 std::vector<Shy> g_birdShy;
@@ -279,6 +284,8 @@ void ResetForLevel() {
     g_presentsSeen = -1;
     g_hp.clear();
     g_downed.clear();
+    g_shades.clear();
+    gameplay::creature_ai::ClearShades();
     g_fall.clear();
     g_boxes.clear();
     g_birds.clear();   // (another level: its things are gone with it)
@@ -475,7 +482,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
         gameplay::creature_ai::Hold(t.elem);
         g_fall.push_back(f);
         ++g_kills;
-        g_health = std::max(g_health, std::min(math::kHealth, g_health + math::kHealthPerKill));
+        if (core::PluginMain::Instance().GetConfig().blizzard_level < 3) g_health = std::max(g_health, std::min(math::kHealth, g_health + math::kHealthPerKill));   // v69 Nightmare: only a parry gives any back
         Burst(at, 4);
         audio::music::ArmPitch(0.8f);
         game::PlaySound("Jumper_Action", &gat, 1.0f);
@@ -484,7 +491,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false) {
         if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m%s", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back), head ? ", in the head" : "");
         // v62: what it leaves: a box of what he is shortest of.
         if (const math::Dropped d = math::Drop(g_kit, g_rng.Next(), g_rng.Next(), t.role == enemy::Role::Brute); d.kind != math::Ammo::None && g_boxes.size() < 24)
-            g_boxes.push_back({ { f.from.x, f.from.y + 0.45f, f.from.z }, d.kind, d.count, 0.f, false });
+            g_boxes.push_back({ { f.from.x, f.from.y + 0.45f, f.from.z }, d.kind, core::PluginMain::Instance().GetConfig().blizzard_level >= 3 ? std::max(1, d.count / 2) : d.count, 0.f, false });
         return true;
     }
     Burst(at, damage >= 60 ? 3 : 1);
@@ -611,14 +618,29 @@ void StepBirds(float dt, bool alive, V3 head) {
             }
             continue;
         }
+        if (b.over >= 0.f && b.over < 1.f) {   // v69: up and over to the place it dives from
+            b.over += dt / 1.1f;
+            const float k = std::min(1.f, b.over), s = k * k * (3.f - 2.f * k);
+            WritePos(b.elem + game::kElemPos, { b.real.x + (b.home.x - b.real.x) * s, b.real.y + (b.home.y - b.real.y) * s + 2.f * std::sin(k * 3.14159f), b.real.z + (b.home.z - b.real.z) * s });
+            if (k >= 1.f) { b.over = 2.f; b.to = head; }
+            ++i;
+            continue;
+        }
         if (!b.clear && b.t < 0.5f) {   // something has come between them on the way down
             b.up = 0.f;
             b.upFrom = enemy::DiveAt(b.home, b.to, b.t);
+            if (b.over >= 0.f) b.home = b.real;
             if (++g_divesOff <= 8) Log("a raven breaks its dive off: something in the way (%u so far)", g_divesOff);
             continue;
         }
         b.t += dt / b.len;
         if (b.t < enemy::kDiveAim) b.to = head;   // it still follows him
+        if (b.t >= 1.f && b.over >= 0.f) {     // v69: from above him back to its own path
+            b.up = 0.f;
+            b.upFrom = b.home;
+            b.home = b.real;
+            continue;
+        }
         if (b.t >= 1.f) {
             WritePos(b.elem + game::kElemPos, b.home);
             game::WriteF(b.elem + game::kElemSpeed, b.speed);
@@ -642,18 +664,40 @@ void StepBirds(float dt, bool alive, V3 head) {
         return;
     }
     if (g_birdAsk.state == 3) {
-        g_birdShy.push_back({ g_birdAsk.elem, 2.5f });
+        // v69: no free line from its path (a wall, a roof, a fence). The first time it waits; after that it looks for
+        // a place above him that has one, a new one each time, and goes there to dive.
+        NoLine* n = nullptr;
+        for (NoLine& k : g_birdNoLine) if (k.elem == g_birdAsk.elem) n = &k;
+        if (!n && g_birdNoLine.size() < 32) { g_birdNoLine.push_back({ g_birdAsk.elem, 0 }); n = &g_birdNoLine.back(); }
+        const int tries = n ? ++n->count : 1;
+        if (tries >= 2 && tries % 2 == 0 && !g_birdAsk.lifted) {
+            const float a = float(tries) * 1.3f;
+            g_birdAsk.home = { head.x + std::cos(a) * 5.f, head.y + 6.5f, head.z + std::sin(a) * 5.f };
+            g_birdAsk.lifted = true;
+            g_birdAsk.state = 1;
+            return;
+        }
+        g_birdShy.push_back({ g_birdAsk.elem, g_birdAsk.lifted ? 1.2f : 2.5f });
         if (++g_divesNot <= 8) Log("a raven stays on its path: no free line to him (%u so far)", g_divesNot);
         g_birdAsk = {};
     }
     if (g_birdAsk.state == 2) {
         const float d = math::Len(math::Sub(g_birdAsk.home, head));
         Bird b{ g_birdAsk.elem, {}, head, 0.f, 0.f, enemy::DiveTime(d) };
+        const bool lifted = g_birdAsk.lifted;
+        const V3 above = g_birdAsk.home;
         g_birdAsk = {};
         uint32_t flags = 0;
         if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u) || IsFalling(b.elem)) return;
         if (!ReadPos(b.elem + game::kElemPos, b.home) || !game::ReadF(b.elem + game::kElemSpeed, b.speed)) return;
         game::WriteF(b.elem + game::kElemSpeed, 0.f);
+        if (lifted) {                             // v69
+            b.real = b.home;
+            b.home = above;
+            b.over = 0.f;
+            b.len = enemy::DiveTime(8.f);
+            if (++g_birdLifts <= 10) Log("a raven has no line from its path: it goes over to above him and dives from there (%u so far)", g_birdLifts);
+        }
         g_birds.push_back(b);
         g_birdRest = enemy::kDiveRest / float(most);
         const game::Vec3 from{ b.home.x, b.home.y, b.home.z };
@@ -806,8 +850,10 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
     enemy::Role role = enemy::Role::Rusher;
     for (const Target& t : targets) if (t.elem == e.elem) role = t.role;
     if (role == enemy::Role::Flyer) return;
-    const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
-    static constexpr float kFast[3] = { 0.85f, 1.f, 1.15f }, kLead[3] = { 0.f, 0.5f, 0.85f };
+    const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3);
+    static constexpr float kFast[4] = { 0.85f, 1.f, 1.15f, 1.3f }, kLead[4] = { 0.f, 0.5f, 0.85f, 1.f };
+    static unsigned thrown = 0;
+    const bool ember = level >= 3 && role != enemy::Role::Roller && role != enemy::Role::Brute && ++thrown % 3 != 0;   // v69 Nightmare: two of three are red
     const V3 from{ e.from[0], e.from[1], e.from[2] };
     game::Vec3 feet{}, sv{};
     game::GetPos(feet);
@@ -817,6 +863,7 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
                  : role == enemy::Role::Brute ? Kind{ 11.f, 7.f, 0.36f, 2, 30, 1, 2.4f }
                  : role == enemy::Role::Leaper ? Kind{ 11.f, 9.f, 0.20f, 0, 14, 1, 0.f }
                  : Kind{ 15.f, 3.f, 0.22f, 0, 16, 1, 0.f };
+    const int kind = ember ? 1 : k.kind;
     const float speed = k.speed * kFast[level];
     V3 to{ feet.x, feet.y + 0.9f, feet.z };
     const float flat0 = std::sqrt((to.x - from.x) * (to.x - from.x) + (to.z - from.z) * (to.z - from.z));
@@ -827,11 +874,11 @@ void Throw(const gameplay::creature_ai::TossEvent& e, const std::vector<Target>&
     for (int i = 0; i < k.count; ++i) {
         const float turn = k.count > 1 ? (float(i) - float(k.count - 1) * 0.5f) * 9.f * math::kDeg : 0.f;
         const float c = std::cos(turn), sn = std::sin(turn), ux = (dx * c - dz * sn) / flat, uz = (dx * sn + dz * c) / flat;
-        Thrown p{ from, { ux * speed, (to.y - from.y) / t + 0.5f * k.grav * t, uz * speed }, 0.f, 5.f, k.grav, k.radius, k.kind, k.damage, e.elem, false, true, k.burst };
+        Thrown p{ from, { ux * speed, (to.y - from.y) / t + 0.5f * k.grav * t, uz * speed }, 0.f, 5.f, k.grav, k.radius, kind, k.damage, e.elem, false, true, k.burst };
         if (g_thrown.size() < 24) g_thrown.push_back(p);
     }
     const float loud = std::clamp(1.2f - flat0 / 36.f, 0.3f, 1.f);
-    sfx::Play(sfx::Id::Spine, loud, k.kind == 0 ? 0.72f : k.kind == 2 ? 0.55f : 1.f);   // each its own voice: the red ones are heard as such
+    sfx::Play(sfx::Id::Spine, loud, kind == 0 ? 0.72f : kind == 2 ? 0.55f : 1.f);   // each its own voice: the red ones are heard as such
     if (++g_throwLogs <= 16) Log("a %s throws %s from %.1f m (%.1f s away)", enemy::kRoleName[int(role)], k.kind == 0 ? "a blue snowball" : k.kind == 1 ? "three red spines" : "a red ball that bursts", double(flat0), double(t));
 }
 
@@ -1044,6 +1091,10 @@ void FireQueued(void* controller) {
     const float vary = 0.96f + 0.08f * std::clamp(float(g_rng.Next()), 0.f, 1.f);
     if (melee) { sfx::Play(g_stab ? sfx::Id::Stab : sfx::Id::Swing, 1.f, vary); if (any) sfx::Play(sfx::Id::Hurt, 0.7f, 1.3f); }
     else sfx::Play(kShot[int(g_gun)], 1.f, vary);
+    if (!melee) {                             // v69: a shot is heard: those within 28 m know where he is, wall or fence between or not
+        static double heardAt = -10.0;
+        if (Now() - heardAt > 0.4) { heardAt = Now(); const float p[3] = { eye.x, eye.y - 1.2f, eye.z }; gameplay::creature_ai::RouseAround(p, 28.f, 10.f); }
+    }
     if (melee) g_tracers[(g_tracerAt + 15) % 16].age = 10.f;   // no line for a swing
 }
 
@@ -1178,7 +1229,7 @@ void Frame(double dtIn) {
         game::CountPresents(s.presentsAll, s.presents);
         s.time = g_lvl.time;
         wchar_t key[32], val[64];
-        swprintf_s(key, L"%d-%d-%d", g_episode, g_levelNo, std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2));
+        swprintf_s(key, L"%d-%d-%d", g_episode, g_levelNo, std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3));
         const std::wstring path = RecordsPath();
         s.best = float(GetPrivateProfileIntW(L"best_ms", key, 0, path.c_str())) / 1000.f;
         s.record = s.best <= 0.f || s.time < s.best;
@@ -1323,11 +1374,21 @@ void Frame(double dtIn) {
         const double now = Now();
         for (size_t i = 0; i < g_downed.size(); ++i) {
             const Downed& d = g_downed[i];
-            if (now - d.when < double(after) || math::Len(math::Sub(d.at, eye)) < enemy::kBackFrom) continue;
+            if (now - d.when < double(after) || math::Len(math::Sub(d.at, eye)) < (after < 20.f ? 10.f : enemy::kBackFrom)) continue;
             uint32_t flags = 0;
+            const bool nightmare = core::PluginMain::Instance().GetConfig().blizzard_level >= 3;
+            const bool wasShade = std::find(g_shades.begin(), g_shades.end(), d.elem) != g_shades.end();
+            if (nightmare && wasShade) { g_downed.erase(g_downed.begin() + i); break; }   // a shade comes back once only
             if (game::ReadU32(d.elem + game::kElemFlags, flags) && (flags & 1u)) {
                 game::WriteU32(d.elem + game::kElemFlags, flags & ~1u);
-                if (++g_returns <= 10) Log("a creature is back on its path (%u so far)", g_returns);
+                if (nightmare) {              // v69: as a frost shade: one hit ends it, it is faster and knows where he is
+                    g_shades.push_back(d.elem);
+                    g_hp[d.elem] = 1;
+                    gameplay::creature_ai::SetShade(d.elem);
+                    sfx::Play(sfx::Id::WarpIn, 0.6f, 0.7f);
+                    Burst({ d.at.x, d.at.y + 0.5f, d.at.z }, 4);
+                    if (g_shades.size() <= 10) Log("a creature is back as a frost shade (%u so far)", unsigned(g_shades.size()));
+                } else if (++g_returns <= 10) Log("a creature is back on its path (%u so far)", g_returns);
             }
             g_downed.erase(g_downed.begin() + i);
             break;   // one a picture
@@ -1745,6 +1806,12 @@ Hud GetHud() {
     h.fx = Fx();
     h.nThrown = 0;
     for (const Thrown& p : g_thrown) if (p.seen && h.nThrown < 32) h.thrown[h.nThrown++] = { p.pos, p.vel, p.kind, p.back, p.radius };
+    if (!g_shades.empty()) {
+        std::vector<Target> all;
+        Targets(all);
+        for (const Target& t : all)
+            if (h.nThrown < 32 && std::find(g_shades.begin(), g_shades.end(), t.elem) != g_shades.end()) h.thrown[h.nThrown++] = { t.ball[0], {}, 5, false, t.radius[0] * 0.8f };
+    }
     for (const GameBall& b : g_gameBalls) if (h.nThrown < 32) h.thrown[h.nThrown++] = { b.pos, b.vel, b.red ? 4 : 3, false, 0.24f };
     { const float k = float((Now() - g_parryAt) / double(kParryRest)); h.parry = k >= 0.f && k < kParryWindow / kParryRest ? k : -1.f; h.parryRest = k >= 0.f && k < 1.f ? 1.f - k : 0.f; }
     h.menu = game::Paused() || menu::IsOpen();   // v66: nothing of the mode over a menu, but the weapon behind its own settings

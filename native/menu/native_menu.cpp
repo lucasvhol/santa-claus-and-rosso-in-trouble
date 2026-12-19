@@ -490,10 +490,11 @@ std::vector<Page> BuildPages() {
     // -- v57 Blizzard, the first-person mode: its own few settings; no play style touches them --
     {
         Page pg{ L"Blizzard", {} };   // (v64: its rows are also the first page of a Blizzard-only install, see below)
-        pg.rows.push_back(HelpEach(Choice(L"Creatures", { L"Easy", L"Normal", L"Hard" }, [&c] { return c.blizzard_level; }, [&c](int i) { c.blizzard_level = i; }),
+        pg.rows.push_back(HelpEach(Choice(L"Creatures", { L"Easy", L"Normal", L"Hard", L"Nightmare" }, [&c] { return c.blizzard_level; }, [&c](int i) { c.blizzard_level = i; }),
                                    [&c] { return c.blizzard_level; },
                                    { L"Blizzard only. Two attack at a time, they warn longer and their hits cost less.", L"Blizzard only. All of them come at once, charge, leap and throw.",
-                                     L"Blizzard only. Faster, hardly a warning, they rush from afar and their hits cost half as much again." }));
+                                     L"Blizzard only. Faster, hardly a warning, they rush from afar and their hits cost half as much again.",
+                                     L"Six at once, mostly red, a hit costs double. No health for a kill, only for a parry. Those you shoot come back once as frost shades." }));
         pg.rows.push_back(Help(Toggle(L"Weapon sway", c.blizzard_bob), L"The weapon moves with his steps. Off: it stays still while he runs."));
         pg.rows.push_back(HelpFn(Toggle(L"Bunny hop", c.blizzard_hop), [&c]() -> std::wstring {
             return c.blizzard_hop ? L"Hold jump to hop without a pause. Turning in the air with a side key builds speed, and hops keep it."

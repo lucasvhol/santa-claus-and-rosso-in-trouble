@@ -314,7 +314,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_damage") res.config.creature_damage = std::clamp(ParseInt(val, &ok), 1, 2);
             else if (key == "creature_rush") res.config.creature_rush = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "nightmare_hit") res.config.nightmare_hit = std::clamp(ParseInt(val, &ok), 0, 2);
-            else if (key == "blizzard_level") res.config.blizzard_level = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "blizzard_level") res.config.blizzard_level = std::clamp(ParseInt(val, &ok), 0, 3);
             else if (key == "blizzard_weapon") res.config.blizzard_weapon = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_bob") res.config.blizzard_bob = ParseBool(val, &ok);
             else if (key == "blizzard_hop") res.config.blizzard_hop = ParseBool(val, &ok);

@@ -32,6 +32,11 @@ bool TakeWarp(WarpEvent& e);
 // v68 (Blizzard): a throw of one of them, once: the mode makes its own projectile of it. False: none.
 struct TossEvent { uint8_t* elem; float from[3], to[3]; };
 bool TakeToss(TossEvent& e);
+// v69 (Blizzard): a shot is heard: all of them within `around` m of `at` know where he is for `seconds`.
+void RouseAround(const float* at, float around, float seconds);
+// v69 (Blizzard, Nightmare): this one came back as a frost shade: faster, and it knows where he is.
+void SetShade(uint8_t* elem);
+void ClearShades();
 int Warps();
 // v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is
 // floor. Also in the middle of its own attack. False = not a walker.

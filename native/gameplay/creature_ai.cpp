@@ -125,6 +125,7 @@ struct Slot {
     bool held = false;                    // v61: going down, moved by the mode that shot it
     float roused = 0.f;                   // v66: s it still knows where he is, from however far
     int warpTry = 0;                      // v67: places tried for a warp
+    float close = 0.f, turret = 0.f;       // v69: s he has been near it while it has not left its path; s until it throws from there again
     float warpRest = 0.f;                 // s until it may warp again
     bool checked = false, sent = false;   // does it go where it is sent? (Follows)
     V sentDir;
@@ -155,6 +156,8 @@ float Walk(const Slot& s) {
 constexpr float kThrowAfter = 1.2f;       // s of getting nowhere
 constexpr float kTossRest[3] = { 3.4f, 2.5f, 1.8f };   // v68: s between two throws of one of them
 std::vector<TossEvent> g_tossEvents;
+std::vector<uint8_t*> g_shades;         // v69
+unsigned g_nearLogs = 0, g_turretLogs = 0;
 constexpr float kWarpAfter[3] = { 4.5f, 3.2f, 2.4f }, kWarpTime[3] = { 1.5f, 1.2f, 1.0f }, kWarpRest[3] = { 14.f, 10.f, 7.f };   // by the mode's level
 std::vector<WarpEvent> g_warpEvents;
 int g_warps = 0;
@@ -164,12 +167,13 @@ brain::Rules RulesOf(const Slot& s) {
     if (shooter::Active()) {
         // v68: in Blizzard every one of them throws, and often: from 6 m on whenever it sees him, sooner again while
         // it cannot get to him. (v67 only let a stuck one throw.)
-        const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
-        const bool stuck = s.b.stuck > kThrowAfter;
+        const int asked = core::PluginMain::Instance().GetConfig().blizzard_level, level = std::clamp(asked, 0, 2);
+        const bool stuck = s.b.stuck > kThrowAfter, nightmare = asked >= 3;
+        if (std::find(g_shades.begin(), g_shades.end(), s.elem) != g_shades.end()) { r.run *= 1.3f; r.roused = true; r.sight += 70.f; r.roam += 45.f; }
         r.toss = true;
         if (r.tossNear <= 0.f || r.tossNear > 6.f) r.tossNear = 6.f;
         r.tossFrom = std::max(r.tossFrom, 32.f);
-        r.tossRest = kTossRest[level] * (stuck ? 0.6f : 1.f);
+        r.tossRest = kTossRest[level] * (stuck ? 0.6f : 1.f) * (nightmare ? 0.7f : 1.f);
         if (stuck) r.tossAfter = 0.2f;
     }
     if (s.roused > 0.f) {                 // v66
@@ -416,6 +420,27 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (s.held) { ++i; continue; }                                                  // v61: until it is marked defeated
         s.roused = std::max(0.f, s.roused - dt);
         s.warpRest = std::max(0.f, s.warpRest - dt);
+        if (shooter::Active()) {
+            // v69: the user's log had 8 warps in 8 levels: most of those that "stood stuck" had never left their path.
+            // A fence between them and him is no free line, and one that looks the other way sees nothing. Now: he is
+            // near for more than a second, and it knows (it hears him), fence or not. One that then still cannot
+            // leave its path (no floor it knows, or too far from its path) throws from where it stands.
+            const int asked = core::PluginMain::Instance().GetConfig().blizzard_level, level = std::clamp(asked, 0, 2);
+            const float d = brain::HDist(pos, g_santa);
+            if (!s.b.engaged && d < 0.6f * g_rules.sight && std::fabs(g_santa.y - pos.y) < 12.f) s.close += dt;
+            else s.close = std::max(0.f, s.close - 2.f * dt);
+            if (s.close > 1.2f && s.roused < 4.f) {
+                s.roused = 8.f;
+                if (++g_nearLogs <= 12) Log("%u knows he is near (%.0f m) without seeing him", s.id, double(d));
+            }
+            if (asked >= 3 && s.b.engaged) s.roused = std::max(s.roused, 40.f);   // Nightmare: one that has seen him follows him through the level
+            s.turret = std::max(0.f, s.turret - dt);
+            if (!s.b.engaged && s.close > 2.5f && s.b.los && d > 4.f && d < 30.f && s.turret <= 0.f && !g_safe.On() && g_tossEvents.size() < 16) {
+                s.turret = kTossRest[level] * 1.4f;
+                g_tossEvents.push_back({ s.elem, { pos.x, pos.y + 1.1f, pos.z }, { g_santa.x, g_santa.y + 0.9f, g_santa.z } });
+                if (++g_turretLogs <= 12) Log("%u cannot leave its path: it throws from there (%.0f m)", s.id, double(d));
+            }
+        }
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
         brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
@@ -451,11 +476,12 @@ void Leave() {
 template <class Ray> bool TryWarp(Slot& s, Ray&& ray) {
     if (!shooter::Active() || s.held || !s.b.engaged || s.b.flying || s.warpRest > 0.f || !s.b.floorKnown || s.b.noFloor) return false;
     const int level = std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 2);
-    if (s.b.stuck < kWarpAfter[level] || brain::Danger(s.b) || s.b.st == brain::St::Stagger) return false;
+    const float soon = core::PluginMain::Instance().GetConfig().blizzard_level >= 3 ? 0.7f : 1.f;
+    if (s.b.stuck < kWarpAfter[level] * soon || brain::Danger(s.b) || s.b.st == brain::St::Stagger) return false;
     if (s.b.los && brain::HDist(s.b.pos, g_santa) < 10.f) return false;   // v68: near and with a free line: it throws, a warp of 4 m is no help
     const int t = s.warpTry++;
     if (t >= 36) { s.warpTry = 0; s.warpRest = 3.f; s.b.stuck = kThrowAfter + 0.1f; return false; }   // nowhere to go: it keeps throwing, and looks again later
-    const float ang = float(t) * 2.39996f + float(s.id % 7), rad = 4.5f + float(t % 4) * 1.15f;
+    const float ang = float(t) * 2.39996f + float(s.id % 7), rad = 5.5f + float(t % 4) * 1.15f;   // v69: never nearer than 5.5 m, wherever he looks
     const V at{ g_santa.x + std::cos(ang) * rad, g_santa.y, g_santa.z + std::sin(ang) * rad };
     float hit = 0.f;
     if (ray(V{ at.x, at.y + 2.2f, at.z }, V{ 0.f, -1.f, 0.f }, 4.4f, hit) != 1) return true;
@@ -484,6 +510,14 @@ bool TakeWarp(WarpEvent& e) {
     return true;
 }
 int Warps() { return g_warps; }
+void RouseAround(const float* at, float around, float seconds) {
+    if (!at || !g_rules.on) return;
+    const V a{ at[0], at[1], at[2] };
+    for (Slot& s : g_slots)
+        if (!s.held && brain::HDist(s.b.pos, a) <= around && std::fabs(s.b.pos.y - a.y) < 14.f) s.roused = std::max(s.roused, seconds);
+}
+void SetShade(uint8_t* elem) { if (elem && g_shades.size() < 64 && std::find(g_shades.begin(), g_shades.end(), elem) == g_shades.end()) g_shades.push_back(elem); }
+void ClearShades() { g_shades.clear(); }
 bool TakeToss(TossEvent& e) {
     if (g_tossEvents.empty()) return false;
     e = g_tossEvents.front();
