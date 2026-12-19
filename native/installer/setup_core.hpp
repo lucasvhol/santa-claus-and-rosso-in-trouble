@@ -80,7 +80,29 @@ inline constexpr const wchar_t* kCarols[] = {
     L"scit-music\\carols\\The First Noel.mid",
     L"scit-music\\carols\\We Three Kings.mid",
     L"scit-music\\carols\\We Wish You a Merry Christmas.mid",
-    L"scit-music\\carols\\While Shepherds Watched.mid" };
+    L"scit-music\\carols\\While Shepherds Watched.mid",
+    L"scit-music\\carols\\Winter 01 - The First Noel.mid",
+    L"scit-music\\carols\\Winter 02 - O Come O Come Emmanuel.mid",
+    L"scit-music\\carols\\Winter 03 - Carol of the Bells.mid",
+    L"scit-music\\carols\\Winter 04 - Silent Night.mid",
+    L"scit-music\\carols\\Winter 05 - Greensleeves.mid",
+    L"scit-music\\carols\\Winter 06 - God Rest Ye Merry Gentlemen.mid",
+    L"scit-music\\carols\\Winter 07 - We Three Kings.mid",
+    L"scit-music\\carols\\Winter 08 - Away in a Manger.mid",
+    L"scit-music\\carols\\Winter 09 - Angels We Have Heard on High.mid",
+    L"scit-music\\carols\\Winter 10 - O Come All Ye Faithful.mid",
+    L"scit-music\\carols\\Winter 11 - Hark the Herald Angels Sing.mid",
+    L"scit-music\\carols\\Winter 12 - Auld Lang Syne.mid",
+    L"scit-music\\carols\\Winter 13 - Good King Wenceslas.mid",
+    L"scit-music\\carols\\Winter 14 - While Shepherds Watched.mid",
+    L"scit-music\\carols\\Winter 15 - O Christmas Tree.mid",
+    L"scit-music\\carols\\Winter 16 - I Saw Three Ships.mid",
+    L"scit-music\\carols\\Winter 17 - Joy to the World.mid",
+    L"scit-music\\carols\\Winter 18 - We Wish You a Merry Christmas.mid",
+    L"scit-music\\carols\\Winter 19 - Jingle Bells.mid",
+    L"scit-music\\carols\\Winter 20 - Deck the Halls.mid",
+    L"scit-music\\carols\\Winter 21 - Jolly Old Saint Nicholas.mid",
+    L"scit-music\\carols\\Winter 22 - Santa Comes Tomorrow.mid" };   // v69: the Winter versions (tools/make_laments.py)
 struct File { std::wstring name; const void* data = nullptr; size_t size = 0; };
 struct InstallOptions {
     std::string preset = "Recommended";   // for a new settings file only

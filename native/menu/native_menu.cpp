@@ -405,6 +405,7 @@ void StartAsking();
 void OpenGroup(int group);
 // v52: the Soundtrack row's help for Carols.
 const wchar_t* const kCarolsHelp = L"The mod's own carols: one for the menus and one for every level. Homeward has its own.";
+const wchar_t* const kWinterHelp = L"The same carols, slow, sad and far away: one for the menus and one for every level.";
 const wchar_t* const kCarolsMissing = L"The carols are missing. Run the mod's installer again to bring them back.";
 
 std::vector<Page> BuildPages() {
@@ -777,14 +778,15 @@ std::vector<Page> BuildPages() {
     {
         Page pg{ L"Sound", {} };
         // v34: the mod brings no music files; a source without any says so (the game's music plays then).
-        Row track = Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder", L"Carols" },
+        Row track = Choice(L"Soundtrack", { L"Game", L"Classic", L"Classic + Game", L"Christmas MIDI", L"Everything", L"Custom folder", L"Carols", L"Winter carols" },
                            [&c] { return c.music_source; }, [&c](int i) { c.music_source = i; });
         auto empty = [&c] { return c.music_source != 0 && audio::music::TrackCount(c.music_source) == 0; };
         track.dynLabel = [empty] { return std::wstring(empty() ? L"Soundtrack: no files" : L"Soundtrack"); };
         track.help = [&c, empty]() -> std::wstring {
             if (!empty() && c.music_source == 6) return kCarolsHelp;
+            if (!empty() && c.music_source == 7) return kWinterHelp;
             if (!empty()) return L"What plays in the menus and levels. A track goes on where it stopped.";
-            if (c.music_source == 6) return kCarolsMissing;
+            if (c.music_source >= 6) return kCarolsMissing;
             const wchar_t* folder = c.music_source == 3 ? L"scit-music\\midi" : c.music_source == 5 ? L"scit-music\\custom" : c.music_source == 4 ? L"scit-music" : L"scit-music\\classic";
             return L"No files yet. \"Add my music\" in the mod's installer brings them in, or put them in " + std::wstring(folder) + L" yourself.";
         };
@@ -2211,6 +2213,7 @@ std::vector<MenuText> AllTexts() {
     std::vector<MenuText> out;
     out.push_back({ MenuText::Help, kCarolsHelp });
     out.push_back({ MenuText::Help, kCarolsMissing });
+    out.push_back({ MenuText::Help, kWinterHelp });
     out.push_back({ MenuText::Value, L"Carols" });
     const core::ModConfig saved = Cfg();
     out.push_back({ MenuText::Title, L"Mod Options" });

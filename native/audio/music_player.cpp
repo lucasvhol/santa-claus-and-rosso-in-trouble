@@ -254,9 +254,10 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
         if (inLevel || out.empty()) { addGame(); for (const auto& t : lib.midi) out.push_back(t); }
         break;
     case kCustom: out = lib.custom; break;
-    case kCarols: {   // one piece: it goes round until Santa is somewhere else
+    case kCarols:
+    case kWinter: {   // one piece: it goes round until Santa is somewhere else
         Track t;
-        t.path = MusicFolder() + L"\\carols\\" + CarolFile(PlaceNow(inLevel));
+        t.path = MusicFolder() + L"\\carols\\" + CarolFile(PlaceNow(inLevel), source == kWinter);
         t.menu = !inLevel;
         if (g_test || GetFileAttributesW(t.path.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back(std::move(t));
         break;
@@ -268,7 +269,7 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
 }
 
 const char* SourceName(int s) {
-    static const char* n[] = { "game OST", "classic OST", "classic + game OST", "Christmas MIDI", "everything", "custom folder", "carols" };
+    static const char* n[] = { "game OST", "classic OST", "classic + game OST", "Christmas MIDI", "everything", "custom folder", "carols", "winter carols" };
     return s >= 0 && s < kSourceCount ? n[s] : "?";
 }
 
@@ -622,7 +623,7 @@ void Tick() {
         }
         // Another soundtrack, or the front end / level changed.
         // v52: with Carols also another level, or the end of this one.
-        const bool moved = source != g_activeSource || inLevel != g_activeLevel || (source == kCarols && !TrackFits(source, inLevel));
+        const bool moved = source != g_activeSource || inLevel != g_activeLevel || ((source == kCarols || source == kWinter) && !TrackFits(source, inLevel));
         if (moved && !TrackFits(source, inLevel)) {
             if (g_fade != Fade::Out) { g_fade = Fade::Out; g_fadeSince = Now(); }
             g_soon = false;
