@@ -17,13 +17,14 @@ enum class Id {
     Swing, Stab, Dry,
     ClipOut, ClipIn, Slide, Bolt, Shell, Break,
     Draw, Hit, Head, Kill, Ammo, Weapon, Blast, WarpOut, WarpIn, Spine, Hurt,
+    Parry,                               // v77
     Count
 };
 // Which volume row of Mod Options a sound follows.
 enum class Group { Weapons, Hits, Pickups };
 inline Group GroupOf(Id id) {
     switch (id) {
-    case Id::Hit: case Id::Head: case Id::Kill: case Id::Blast: case Id::WarpOut: case Id::WarpIn: case Id::Spine: case Id::Hurt: return Group::Hits;
+    case Id::Hit: case Id::Head: case Id::Kill: case Id::Parry: case Id::Blast: case Id::WarpOut: case Id::WarpIn: case Id::Spine: case Id::Hurt: return Group::Hits;
     case Id::Ammo: case Id::Weapon: return Group::Pickups;
     default: return Group::Weapons;
     }
@@ -84,6 +85,15 @@ inline void Bell(Buf& b, float at, float gain, float f, float decay, float brigh
         if (fp > 16000.f) break;
         Tone(b, at, decay * 6.f / (1.f + 0.6f * float(p)), gain * kAmp[p] * (p ? bright : 1.f), fp, fp, decay / (1.f + 0.7f * float(p)), 0.0006f);
     }
+}
+// v77: a soft glass voice: two sines a breath apart (they drift against each other), a faint octave, a slow start.
+constexpr float kHitLoud = 1700.f;
+inline void Glass(Buf& b, float at, float gain, float f, float decay) {
+    const float len = decay * 7.f;
+    Tone(b, at, len, gain * 0.55f, f * 0.997f, f * 0.997f, decay, 0.008f);
+    Tone(b, at, len, gain * 0.55f, f * 1.003f, f * 1.003f, decay, 0.008f);
+    Tone(b, at, len * 0.7f, gain * 0.16f, f * 2.f, f * 2.f, decay * 0.6f, 0.006f);
+    Tone(b, at, len * 0.5f, gain * 0.04f, f * 3.f, f * 3.f, decay * 0.4f, 0.004f);
 }
 // A click: a few thousandths of a second of noise and a tick of metal.
 inline void Click(Buf& b, float at, float gain, float f, uint32_t seed = 3) {
@@ -264,24 +274,33 @@ inline std::vector<int16_t> Make(Id id) {
         Bell(b, 0.15f, 0.04f, 5274.f, 0.07f);
         return Finish(b, 900.f, 0.30f, 5000.f);
     }
-    case Id::Hit: {                      // a soft chime: this shot found one
-        Buf b(0.16f);
-        Bell(b, 0.f, 1.0f, 1760.f, 0.045f, 0.6f);
-        Noise(b, 0.f, 0.02f, 0.25f, 800.f, 3500.f, 0.006f, 0.0004f, -1.f, -1.f, 171);
-        return Finish(b, 1500.f, 0.30f, 6000.f);
+    // v77: the user still found these high: they are a soft glass voice now, an octave and more below the bells they
+    // were, with a long soft echo. All four equally loud; the kill a touch higher than the hit.
+    case Id::Hit: {                      // one soft low note: this shot found one
+        Buf b(0.24f);
+        Glass(b, 0.f, 1.0f, 466.f, 0.075f);
+        Noise(b, 0.f, 0.03f, 0.10f, 300.f, 1200.f, 0.008f, 0.001f, -1.f, -1.f, 171);
+        return Finish(b, kHitLoud, 0.55f, 2600.f);
     }
-    case Id::Head: {                     // the same a fifth higher, with a second voice
-        Buf b(0.30f);
-        Bell(b, 0.f, 1.0f, 2637.f, 0.07f, 0.7f);
-        Bell(b, 0.03f, 0.5f, 3520.f, 0.09f, 0.7f);
-        return Finish(b, 1900.f, 0.38f, 6000.f);
+    case Id::Head: {                     // the same with a second voice a fifth above
+        Buf b(0.34f);
+        Glass(b, 0.f, 1.0f, 466.f, 0.10f);
+        Glass(b, 0.035f, 0.7f, 698.f, 0.12f);
+        return Finish(b, kHitLoud, 0.60f, 2800.f);
     }
-    case Id::Kill: {                     // two bells, the second lower: it is down
-        Buf b(0.42f);
-        Bell(b, 0.f, 0.6f, 1568.f, 0.12f);
-        Bell(b, 0.08f, 0.7f, 1047.f, 0.18f);
-        Noise(b, 0.f, 0.10f, 0.3f, 300.f, 2500.f, 0.04f, 0.001f, -1.f, -1.f, 181);    // a puff of snow
-        return Finish(b, 2000.f, 0.42f, 5500.f);
+    case Id::Kill: {                     // two notes, the second lower: it is down
+        Buf b(0.50f);
+        Glass(b, 0.f, 0.8f, 622.f, 0.14f);
+        Glass(b, 0.10f, 1.0f, 466.f, 0.20f);
+        Noise(b, 0.f, 0.12f, 0.12f, 200.f, 1200.f, 0.05f, 0.002f, -1.f, -1.f, 181);    // a puff of snow
+        return Finish(b, kHitLoud, 0.65f, 2800.f);
+    }
+    case Id::Parry: {                    // sent back: two notes rising out of a low breath
+        Buf b(0.46f);
+        Tone(b, 0.f, 0.20f, 0.5f, 140.f, 233.f, 0.09f, 0.02f);
+        Glass(b, 0.02f, 0.9f, 349.f, 0.12f);
+        Glass(b, 0.09f, 1.0f, 523.f, 0.18f);
+        return Finish(b, kHitLoud, 0.65f, 2800.f);
     }
     case Id::Ammo: {                     // a box picked up: two quick small bells
         Buf b(0.34f);

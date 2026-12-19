@@ -262,7 +262,7 @@ int ArmSheet(int argc, char** argv) {
 static int Sounds(const char* dir) {
     namespace sfx = scit::shooter::sfx;
     static const char* kName[int(sfx::Id::Count)] = { "shot_pistol", "shot_smg", "shot_rifle", "shot_shotgun", "shot_icicle", "shot_bauble", "shot_star", "swing", "stab", "dry",
-        "clip_out", "clip_in", "slide", "bolt", "shell", "break", "draw", "hit", "head", "kill", "ammo", "weapon", "blast", "warp_out", "warp_in", "spine", "hurt" };
+        "clip_out", "clip_in", "slide", "bolt", "shell", "break", "draw", "hit", "head", "kill", "ammo", "weapon", "blast", "warp_out", "warp_in", "spine", "hurt", "parry" };
     for (int i = 0; i < int(sfx::Id::Count); ++i) {
         const std::vector<int16_t> pcm = sfx::Make(sfx::Id(i));
         int peak = 0; double sum = 0;

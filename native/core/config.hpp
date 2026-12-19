@@ -108,6 +108,8 @@ struct ModConfig {
     int blizzard_level = 1;        // 0 easy, 1 normal, 2 hard: how the creatures fight and how hard they hit
     int blizzard_weapon = 0;       // the weapon in the picture: 0 right, 1 middle, 2 not shown
     bool blizzard_bob = true;      // it sways with his steps
+    bool blizzard_returns = false; // v77: creatures shot come back after a while (and at a new start from a checkpoint)
+    int blizzard_extra = 0;        // v77: creatures the mod adds ahead of him: 0 off, 1 some, 2 many
     bool blizzard_reload = true;   // v62: weapons have clips that are changed (R / X); off: one store, as before
     bool blizzard_hop = true;      // jump held: the next hop at once, and speed gained in the air is kept
     // v65: the weapon's own picture. Its lens in degrees from top to bottom (smaller: the weapon looks longer and nearer),
@@ -236,6 +238,7 @@ inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
 // v65: Blizzard's own settings, which it keeps in a file of its own.
 inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
+    to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_fov = from.blizzard_fov;
     to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;

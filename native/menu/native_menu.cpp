@@ -572,7 +572,7 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.blizzard_level; },
                                    { L"Blizzard only. Two attack at a time, they warn longer and their hits cost less.", L"Blizzard only. All of them come at once, charge, leap and throw.",
                                      L"Blizzard only. Faster, hardly a warning, they rush from afar and their hits cost half as much again.",
-                                     L"Six at once, mostly red, a hit costs double. No health for a kill, only for a parry. Those you shoot come back once as frost shades." }));
+                                     L"Six at once, mostly red, a hit costs double. No health for a kill, only for a parry. With Creatures return, those shot come back once as frost shades." }));
         pg.rows.push_back(Help(Toggle(L"Weapon sway", c.blizzard_bob), L"The weapon moves with his steps. Off: it stays still while he runs."));
         pg.rows.push_back(HelpFn(Toggle(L"Bunny hop", c.blizzard_hop), [&c]() -> std::wstring {
             return c.blizzard_hop ? L"Hold jump to hop without a pause. Turning in the air with a side key builds speed, and hops keep it."
@@ -624,6 +624,14 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(tryIt());
         p.push_back(std::move(pg));
 
+        {   // v77: what the creatures of a level do besides fighting
+            Page more{ L"Blizzard creatures", {} };
+            more.rows.push_back(HelpEach(Choice(L"Creatures return", { L"Off", L"On" }, [&c] { return c.blizzard_returns ? 1 : 0; }, [&c](int i) { c.blizzard_returns = i == 1; }),
+                                         [&c] { return c.blizzard_returns ? 1 : 0; },
+                                         { L"A creature shot stays down, also after Santa starts again from a checkpoint.",
+                                           L"A creature shot is back on its path after a while, once Santa is far from it. In Nightmare: once, as a frost shade." }));
+            p.push_back(std::move(more));
+        }
         Page fine{ L"Fine tune", {} };
         fine.rows.push_back(Help(Number(L"Side", c.blizzard_gun_x, -8.f, 8.f, 0.5f, L"%+.1f cm"), L"The weapon further right (+) or nearer the middle (-)."));
         fine.rows.push_back(Help(Number(L"Height", c.blizzard_gun_y, -6.f, 6.f, 0.5f, L"%+.1f cm"), L"The weapon higher (+) or lower (-)."));
@@ -1089,7 +1097,7 @@ std::vector<Page> BuildPages() {
     // v64: what was installed decides what is here (core::ModConfig::edition).
     const auto page = [&p](const wchar_t* name) -> Page* { for (Page& g : p) if (wcscmp(g.name, name) == 0) return &g; return nullptr; };
     const auto hide = [](Row& r) { r.visible = [] { return false; }; };
-    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Weapon view", L"Fine tune", L"Blizzard sound", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
+    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Blizzard creatures", L"Weapon view", L"Fine tune", L"Blizzard sound", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
     if (core::BlizzardOnly(c)) {
         // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
         Page* first = page(L"Mod Options");
@@ -1136,7 +1144,7 @@ std::vector<Category>& Categories() {
         };
         static const std::vector<std::vector<const wchar_t*>> of = {
             { L"Look", L"Moves", L"Extra moves", L"Camera", L"Controls" }, { L"Behaviour", L"Strength" }, { L"Game mode", L"Helpers" }, { L"Display", L"On-screen info", L"Sound" },
-            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" } };
+            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Blizzard creatures", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" } };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)

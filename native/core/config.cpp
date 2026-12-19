@@ -318,6 +318,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "blizzard_level") res.config.blizzard_level = std::clamp(ParseInt(val, &ok), 0, 3);
             else if (key == "blizzard_weapon") res.config.blizzard_weapon = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_bob") res.config.blizzard_bob = ParseBool(val, &ok);
+            else if (key == "blizzard_returns") res.config.blizzard_returns = ParseBool(val, &ok);
+            else if (key == "blizzard_extra") res.config.blizzard_extra = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_hop") res.config.blizzard_hop = ParseBool(val, &ok);
             else if (key == "blizzard_reload") res.config.blizzard_reload = ParseBool(val, &ok);
             else if (key == "blizzard_fov") res.config.blizzard_fov = std::clamp(ParseFloat(val, &ok), 100.f, 190.f);
@@ -538,6 +540,8 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_level = " << cfg.blizzard_level << "\n";
     out << "blizzard_weapon = " << cfg.blizzard_weapon << "\n";
     out << "blizzard_bob = " << (cfg.blizzard_bob ? "true" : "false") << "\n";
+    out << "blizzard_returns = " << (cfg.blizzard_returns ? "true" : "false") << "\n";
+    out << "blizzard_extra = " << cfg.blizzard_extra << "\n";
     out << "blizzard_hop = " << (cfg.blizzard_hop ? "true" : "false") << "\n";
     out << "blizzard_reload = " << (cfg.blizzard_reload ? "true" : "false") << "\n";
     out << "blizzard_fov = " << cfg.blizzard_fov << "\n";

@@ -2396,6 +2396,22 @@ int TestCreatures() {
             const float loud = sfx::Loudest(x) * 32768.f;
             CHECK(loud > 600.f && loud < 5600.f);
             CHECK(std::abs(int(pcm.back())) < 200);
+            // v77: a hit, a head hit, a kill and a parry are low and soft: equally loud, their note below 800 Hz
+            // (counted by how often the wave crosses zero while it is loudest), and little of them above 2 kHz
+            const sfx::Id id = sfx::Id(i);
+            if (id == sfx::Id::Hit || id == sfx::Id::Head || id == sfx::Id::Kill || id == sfx::Id::Parry) {
+                CHECK(loud > 1500.f && loud < 1900.f);
+                const size_t to = std::min(x.size(), size_t(sfx::kRate / 5));
+                int cross = 0;
+                for (size_t k = 1; k < to; ++k) cross += (x[k - 1] < 0.f) != (x[k] < 0.f);
+                const float note = float(cross) * 0.5f / (float(to) / float(sfx::kRate));
+                double all = 0, high = 0;
+                float lp = 0.f, lp2 = 0.f;
+                const float a = 1.f - std::exp(-6.2831853f * 2000.f / float(sfx::kRate));
+                for (float v : x) { lp += a * (v - lp); const float h1 = v - lp; lp2 += a * (h1 - lp2); const float h2 = h1 - lp2; all += double(v) * v; high += double(h2) * h2; }
+                std::printf("  sound %d: note about %.0f Hz, %.1f %% above 2 kHz\n", i, double(note), 100.0 * high / all);
+                CHECK(note > 250.f && note < 800.f && high < 0.10 * all);
+            }
         }
         CHECK(sfx::GroupOf(sfx::Id::ShotRifle) == sfx::Group::Weapons && sfx::GroupOf(sfx::Id::Kill) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
     }

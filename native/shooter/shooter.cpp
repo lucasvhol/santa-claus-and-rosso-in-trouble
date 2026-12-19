@@ -1165,7 +1165,7 @@ void StepThrown(void* controller, float dt) {
         ++g_parries;
         g_health = std::min(math::kHealth, g_health + 6);
         Burst(at, 3);
-        sfx::Play(sfx::Id::Head, 1.f, 0.9f);
+        sfx::Play(sfx::Id::Parry);
         const int got = Refill(grade);
         if (got > 0) Note(false, "%s  +%d", what, got); else Note(false, "%s", what);
         if (g_parries <= 30) Log("%s (parry %u, grade %d, %d rounds)", what, g_parries, grade, got);
@@ -1680,6 +1680,21 @@ void Frame(double dtIn) {
         }
     } else if (!playing) g_threatCount = 0;
     // v58: the level doesn't stay empty behind him. A creature shot is back on its path after a while, when he is far.
+    // v77: only with "Creatures return" (off as it comes). Without it a creature shot stays down, also when the game
+    // brings its creatures back at a new start from a checkpoint.
+    if (!core::PluginMain::Instance().GetConfig().blizzard_returns) {
+        static double looked = 0.0;
+        if (playing && Now() - looked > 0.4) {
+            looked = Now();
+            for (const Downed& d : g_downed) {
+                uint32_t flags = 0;
+                if (game::ReadU32(d.elem + game::kElemFlags, flags) && !(flags & 1u)) {
+                    game::WriteU32(d.elem + game::kElemFlags, flags | 1u);
+                    if (++g_returns <= 10) Log("a creature the game brought back is taken out again (%u so far)", g_returns);
+                }
+            }
+        }
+    } else
     if (const float after = enemy::BackAfter(core::PluginMain::Instance().GetConfig().blizzard_level); after > 0.f && playing && !g_downed.empty()) {
         const V3 eye = Eye();
         const double now = Now();
