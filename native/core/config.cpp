@@ -333,6 +333,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
                 res.config.blizzard_keys.v[bkeys::kParry] = bkeys::FromOldParry(res.config.blizzard_parry_key);
             }
             else if (key == "blizzard_flourish") res.config.blizzard_flourish = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "blizzard_style") res.config.blizzard_style = std::clamp(ParseInt(val, &ok), 0, 1);
+            else if (key == "blizzard_rim") res.config.blizzard_rim = ParseBool(val, &ok);
             else if (key == "blizzard_finder") res.config.blizzard_finder = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key.rfind("blizzard_key_", 0) == 0) {
                 const std::string name = key.substr(13);
@@ -563,6 +565,8 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_effects = " << cfg.blizzard_effects << "\n";
     out << "blizzard_parry_key = " << cfg.blizzard_parry_key << "\n";
     out << "blizzard_finder = " << cfg.blizzard_finder << "\n";
+    out << "blizzard_style = " << cfg.blizzard_style << "\n";
+    out << "blizzard_rim = " << (cfg.blizzard_rim ? "true" : "false") << "\n";
     out << "blizzard_flourish = " << cfg.blizzard_flourish << "\n";
     for (int i = 0; i < bkeys::kCount; ++i) out << "blizzard_key_" << bkeys::kFile[i] << " = " << cfg.blizzard_keys.v[i] << "\n";   // Windows key codes, 0 = none
     out << "blizzard_snd_all = " << cfg.blizzard_snd_all << "\n";

@@ -1053,7 +1053,7 @@ const Model& Weapon(math::Gun g) {
         Model (*const make[3][int(math::Gun::Count)])() = {
             { MakeSack, MakePistol, MakeSmg, MakeRifle, MakeShotgun, MakeIcicle, MakeBauble, MakeStar },
             { MakeSack, look2::Pistol, look2::Smg, look2::Rifle, look2::Shotgun, look2::Icicle, MakeBauble2, MakeStar2 },
-            { MakeSack, look3::Pistol, look2::Smg, look2::Rifle, look2::Shotgun, look2::Icicle, MakeBauble2, MakeStar2 },
+            { look3::Knife, look3::Pistol, look3::Smg, look3::Rifle, look3::Shotgun, look3::Icicle, look3::Bauble, look3::Star },
         };
         g_asks.clear();
         g_models[i] = make[g_look][i]();
@@ -1263,17 +1263,18 @@ M34 LeftHand(math::Gun g, const Anim& a) {
 namespace {
 }
 float DrawTime(math::Gun g) { return kDraw[std::clamp(int(g), 0, int(math::Gun::Count) - 1)].time; }
-float InspectTime(math::Gun g) { return g == math::Gun::Sack ? 3.0f : 3.4f; }
+float InspectTime(math::Gun g) { return g == math::Gun::Sack ? 3.9f : 3.4f; }   // v81: the cane has four tricks
 float FlourishTime(int trick) { return trick == 1 ? 0.80f : trick == 2 ? 0.55f : 0.f; }
 // v80: the cane's tricks. Thrown: it leaves his fist, goes up and comes down as a thrown thing does (fastest at his
 // hand, slow at the top) and turns evenly, whole turns, so it is caught as it was held. Spun: it slides until the
 // middle of its crook is at his fist, goes round that, and slides back.
 CaneAir CaneTrick(const Anim& a) {
     CaneAir c;
-    const auto thrown = [&c](float u, float high, float turns) {      // u: 0 leaves the hand .. 1 back in it
+    const auto thrown = [&c](float u, float high, float turns, float rolls = 0.f) {      // u: 0 leaves the hand .. 1 back in it
         if (u <= 0.f || u >= 1.f) return;
         c.up = high * 4.f * u * (1.f - u);
         c.turn = 360.f * turns * u;
+        c.roll = 360.f * rolls * u;
         c.about = 0;
     };
     const auto spun = [&c](float u, float turns) {
@@ -1283,9 +1284,13 @@ CaneAir CaneTrick(const Anim& a) {
         c.about = 1;
     };
     if (a.inspect >= 0.f && a.inspect < 1.f) {
-        // Asked for: round his finger three times, then thrown high with two turns.
-        if (a.inspect < 0.50f) spun((a.inspect - 0.10f) / 0.38f, 3.f);
-        else thrown((a.inspect - 0.56f) / 0.30f, 0.26f, 2.f);
+        // v81, four tricks, in his fist for a beat between each: round his finger three times; back the other way
+        // twice; a low flip that also rolls round its own length; and thrown high, three turns and two rolls.
+        const float i = a.inspect;
+        if (i < 0.31f) spun((i - 0.08f) / 0.22f, 3.f);
+        else if (i < 0.50f) spun((i - 0.34f) / 0.14f, -2.f);
+        else if (i < 0.655f) thrown((i - 0.52f) / 0.12f, 0.10f, 1.f, 1.f);
+        else thrown((i - 0.67f) / 0.23f, 0.25f, 3.f, 2.f);
     } else if (a.flourish >= 0.f && a.flourish < 1.f) {
         if (a.trick == 1) thrown((a.flourish - 0.16f) / 0.74f, 0.17f, 1.f);
         else if (a.trick == 2) spun((a.flourish - 0.06f) / 0.90f, 2.f);
@@ -1375,13 +1380,23 @@ M34 Rig(math::Gun g, const Anim& a, const Look& look) {
             // No more than a quarter turn of the forearm either way from where it rests.
             // v80: the cane's tricks (CaneTrick): his hand comes up before him and holds still under it; it flicks up
             // as the cane leaves it and gives as it lands.
-            const float held = Sm(0.03f, 0.12f, i) - Sm(0.90f, 0.99f, i);
-            const float toss = std::exp(-(i - 0.56f) * (i - 0.56f) / 0.0006f), land = std::exp(-(i - 0.87f) * (i - 0.87f) / 0.0008f);
-            const float round = i > 0.10f && i < 0.48f ? std::sin((i - 0.10f) / 0.38f * 6.f * kPi) : 0.f;   // his wrist goes with the spin
-            x += -0.100f * held + 0.004f * round; y += 0.030f * held + 0.030f * toss - 0.022f * land + 0.004f * round; z += -0.01f * held;
-            yaw += -8.f * held;
-            pitch += 30.f * held + 10.f * toss - 8.f * land;
-            inHand += 20.f * held;
+            // v81: four tricks; his wrist goes round with each spin (and the other way with the second, his hand
+            // drifting across); a small flick and catch for the low flip, a big one for the high throw, his hand
+            // dipping first, reaching up to meet the cane and giving under it.
+            const float held = Sm(0.02f, 0.08f, i) - Sm(0.92f, 0.995f, i);
+            const auto bump = [i](float at, float wide) { return std::exp(-(i - at) * (i - at) / wide); };
+            const float dip = bump(0.655f, 0.0002f), toss = bump(0.675f, 0.0003f), land = bump(0.905f, 0.0005f), reach = Sm(0.80f, 0.89f, i) - Sm(0.90f, 0.94f, i);
+            const float toss1 = bump(0.525f, 0.0002f), land1 = bump(0.645f, 0.0002f);
+            const float round = i > 0.08f && i < 0.30f ? std::sin((i - 0.08f) / 0.22f * 6.f * kPi) : i > 0.34f && i < 0.48f ? -std::sin((i - 0.34f) / 0.14f * 4.f * kPi) : 0.f;
+            const float roundC = i > 0.08f && i < 0.30f ? std::cos((i - 0.08f) / 0.22f * 6.f * kPi) * (Sm(0.08f, 0.11f, i) - Sm(0.27f, 0.30f, i)) : 0.f;
+            const float across = Sm(0.31f, 0.37f, i) - Sm(0.46f, 0.52f, i);
+            x += -0.100f * held + 0.005f * roundC - 0.022f * across;
+            y += 0.030f * held + 0.006f * round + 0.014f * toss1 - 0.010f * land1 - 0.016f * dip + 0.034f * toss + 0.020f * reach - 0.030f * land;
+            z += -0.01f * held;
+            yaw += -8.f * held + 6.f * across;
+            pitch += 30.f * held + 5.f * toss1 - 4.f * land1 - 6.f * dip + 12.f * toss - 10.f * land;
+            roll += 3.f * round - 6.f * across;
+            inHand += 20.f * held + 4.f * round;
         } else {
             const float k = std::clamp(0.30f / std::max(0.1f, mo.muzzle[2]), 0.50f, 1.f);
             x += -0.080f * wa - 0.060f * wb; y += (0.040f * wa + 0.045f * wb) * k; z += -0.02f * (wa + wb);
@@ -1453,9 +1468,9 @@ M34 PartMove(math::Gun g, int part, const Anim& a) {
     if (g == math::Gun::Sack) {   // v80: the cane out of his hand, in its own frame (z up out of his fist), then back into the weapon's
         if (part != kClip) return M34{};
         const CaneAir c = CaneTrick(a);
-        if (c.up == 0.f && c.turn == 0.f && c.slide == 0.f) return M34{};
+        if (c.up == 0.f && c.turn == 0.f && c.slide == 0.f && c.roll == 0.f) return M34{};
         const float py = c.about ? kCaneHook * kCaneSide : 0.f, pz = c.about ? kCaneFoot : kCaneMid;
-        const M34 local = Mul(Move(0.f, -py * c.slide, c.up - (c.about ? pz * c.slide : 0.f)), Mul(Move(0.f, py, pz), Mul(RotX(-c.turn), Move(0.f, -py, -pz))));
+        const M34 local = Mul(Move(0.f, -py * c.slide, c.up - (c.about ? pz * c.slide : 0.f)), Mul(Move(0.f, py, pz), Mul(RotX(-c.turn), Mul(RotZ(c.roll), Move(0.f, -py, -pz)))));
         return Mul(RotX(90.f), Mul(local, RotX(-90.f)));
     }
     if (part != kFlash && part != kClip && Weapon(g).own) {   // v64: the second look: built where it rests

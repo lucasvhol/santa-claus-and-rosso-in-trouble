@@ -24,6 +24,19 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v81 Blizzard: Festive weapons, a choice of weapon style, four knife tricks
+
+- New weapon style "Festive" (the default): every weapon is a Christmas thing, round and rich, with a drawn dark rim.
+  Cracker Pistol (a party cracker), Tinsel SMG (a garland reel with a round drum), Candy Cane Rifle (one thick cane
+  from its crook to the handguard), Chimney Shotgun (brick chimney, mantel, snow, a stocking for a pump), Icicle Rifle
+  (one long icicle, a snow globe on the scope, a sled for a stock), Bauble Launcher (a nutcracker with a tall hat),
+  Star Cannon (a brass telescope sown with stars, a star for a mouth).
+- The look until now stays as "Minimal". Mod Options > Blizzard > Weapon view: "Weapon style" (Festive / Minimal) and
+  "Dark rim" (on / off). In scit-hd-enhanced.toml: `blizzard_style` (0 Festive, 1 Minimal), `blizzard_rim`.
+- Looking the candy cane over (F) is now four tricks: three spins round the finger, two back the other way, a low
+  flip that rolls round its own length, and a high throw with three turns and two rolls. His hand goes with each.
+- Hands, muzzles, magazines and moving parts are where they were, so shots, reloads and aiming are unchanged.
+
 ### v80 Blizzard: the last weapon, keys of your own, the present finder
 
 - **Last weapon**: Q goes back to the weapon held before (pad: press the right stick, or Y twice quickly).

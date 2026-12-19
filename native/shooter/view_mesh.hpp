@@ -101,7 +101,7 @@ float FlourishTime(int trick);                        // v80: s the cane's trick
 // v80: how the cane is out of his hand in a trick: how far up (m), how far it has turned (degrees, whole turns when it
 // is back) and round which point (0 its middle, 1 the middle of its crook), and how much it has slid so that point is
 // at his fist (0 .. 1).
-struct CaneAir { float up = 0.f, turn = 0.f, slide = 0.f; int about = 0; };
+struct CaneAir { float up = 0.f, turn = 0.f, slide = 0.f; int about = 0; float roll = 0.f; };   // roll (v81): round its own length
 CaneAir CaneTrick(const Anim& a);
 struct Look {
     bool centre = false;      // the weapon in the middle of the picture instead of the right

@@ -2578,6 +2578,8 @@ vm::Look WeaponLook() {
     l.ofs[1] = std::clamp(cfg.blizzard_gun_y, -6.f, 6.f) * 0.01f;
     l.ofs[2] = std::clamp(cfg.blizzard_gun_z, -12.f, 12.f) * 0.01f;
     l.left = cfg.blizzard_left;
+    vm::SetLook(cfg.blizzard_style == 0 ? 2 : 1);   // v81: Festive or Minimal
+    l.noInk = !cfg.blizzard_rim;
     l.flash = cfg.blizzard_effects <= 0 ? 1.f : cfg.blizzard_effects == 1 ? 0.55f : 0.f;   // v67
     return l;
 }

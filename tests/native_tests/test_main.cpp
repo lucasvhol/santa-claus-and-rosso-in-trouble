@@ -179,12 +179,22 @@ int TestConfigAndLeaderboard() {
             }
             vm::Anim none;
             CHECK(vm::CaneTrick(none).up == 0.f && vm::CaneTrick(none).turn == 0.f);
-            for (float i : { 0.f, 0.05f, 0.52f, 0.9f, 0.99f }) {   // looked over: in his fist at the start, between the two tricks and at the end
+            for (float i : { 0.f, 0.05f, 0.32f, 0.50f, 0.66f, 0.91f, 0.99f }) {   // looked over (v81: four tricks): in his fist at the start, between the tricks and at the end
                 vm::Anim a;
                 a.inspect = i;
                 const vm::CaneAir c = vm::CaneTrick(a);
                 CHECK(c.up == 0.f && c.slide == 0.f);
             }
+            for (int n = 0; n <= 800; ++n) {   // v81: never below his fist; each trick ends on whole turns (no jump as it is caught)
+                vm::Anim a, b;
+                a.inspect = float(n) / 800.f * 0.9999f;
+                b.inspect = float(n + 1) / 800.f * 0.9999f;
+                const vm::CaneAir c = vm::CaneTrick(a), d = vm::CaneTrick(b);
+                CHECK(c.up >= 0.f && c.up < 0.30f);
+                const bool whole = std::fabs(std::remainder(c.turn, 360.f)) < 12.f && std::fabs(std::remainder(c.roll, 360.f)) < 12.f;
+                if (d.up == 0.f && d.slide == 0.f && d.turn == 0.f) CHECK(whole);
+            }
+            CHECK(vm::InspectTime(scit::shooter::math::Gun::Sack) > 3.f && vm::InspectTime(scit::shooter::math::Gun::Sack) <= 4.f);
             CHECK(vm::FlourishTime(1) > 0.5f && vm::FlourishTime(1) <= 0.9f && vm::FlourishTime(2) < vm::FlourishTime(1) && vm::FlourishTime(0) == 0.f);
         }
         {   // v80: Blizzard's keys: defaults, kept in the file, the old parry choice, clashes, the weapon before

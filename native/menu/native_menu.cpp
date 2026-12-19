@@ -667,6 +667,11 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(HelpEach(Choice(L"Weapon", { L"Right", L"Middle", L"Not shown" }, [&c] { return c.blizzard_weapon; }, [&c](int i) { c.blizzard_weapon = i; }),
                                    [&c] { return c.blizzard_weapon; },
                                    { L"The weapon is held at the right of the picture.", L"The weapon is held in the middle, as in the oldest shooters.", L"Only the crosshair. Shots are the same." }));
+        pg.rows.push_back(HelpEach(Choice(L"Weapon style", { L"Festive", L"Minimal" }, [&c] { return c.blizzard_style; }, [&c](int i) { c.blizzard_style = i; }),
+                                   [&c] { return c.blizzard_style; },
+                                   { L"Every weapon is a Christmas thing: a cracker, a cane, a chimney. Round, rich, with a drawn dark rim.",
+                                     L"The weapons on the outlines of real ones, plain and clean, in Christmas colours." }));
+        pg.rows.push_back(Needs(Help(Toggle(L"Dark rim", c.blizzard_rim), L"The drawn dark line round the Festive weapons."), [&c] { return c.blizzard_style == 0; }, L"Only the Festive weapons have it."));
         pg.rows.push_back(tryIt());
         p.push_back(std::move(pg));
 
