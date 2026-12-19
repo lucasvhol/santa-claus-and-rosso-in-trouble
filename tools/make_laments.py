@@ -21,27 +21,29 @@ TONIC = {"C": 0, "G": 7, "D": 2, "F": 5, "Em": 4}
 # file name, tune, quarter notes a minute, half steps moved, (first voice, second voice), pad, manner
 #   manner: "box" a music box with its echo and a slow harp; "choir" voices carry it, bells answer; "bells" a ring of
 #   bells over a held floor; "solo" one low instrument alone, the rest hardly there
+#   v80: the six "solo" pieces (oboe, recorder, cello) are "bells" now, in the manner of Carol of the Bells: the user
+#   likes that one's mysterious, far-away ring best and found the plain solo tone beside it too warm.
 PIECES = [
     ("Winter 01 - The First Noel", "The First Noel", 54, -2, (MUSICBOX, VOICE_OOH), SLOWSTR, "box"),
     ("Winter 02 - O Come O Come Emmanuel", "O Come O Come Emmanuel", 52, -4, (VOICE_OOH, CELESTA), PAD_WARM, "choir"),
     ("Winter 03 - Carol of the Bells", "Carol of the Bells", 76, -2, (CELESTA, GLOCK), SLOWSTR, "bells"),
-    ("Winter 04 - Silent Night", "Silent Night", 46, 0, (CELLO, MUSICBOX), PAD_HALO, "solo"),
-    ("Winter 05 - Greensleeves", "Greensleeves", 60, -5, (RECORDER, HARP), SLOWSTR, "solo"),
+    ("Winter 04 - Silent Night", "Silent Night", 46, 0, (CELESTA, MUSICBOX), PAD_HALO, "bells"),
+    ("Winter 05 - Greensleeves", "Greensleeves", 60, -5, (GLOCK, CELESTA), SLOWSTR, "bells"),
     ("Winter 06 - God Rest Ye Merry Gentlemen", "God Rest Ye Merry Gentlemen", 58, -3, (CELESTA, VOICE_OOH), PAD_BOWED, "box"),
-    ("Winter 07 - We Three Kings", "We Three Kings", 66, -1, (OBOE, CELESTA), PAD_WARM, "solo"),
+    ("Winter 07 - We Three Kings", "We Three Kings", 66, -1, (CELESTA, VIBES), SLOWSTR, "bells"),
     ("Winter 08 - Away in a Manger", "Away in a Manger", 50, 2, (MUSICBOX, CELESTA), PAD_HALO, "box"),
     ("Winter 09 - Angels We Have Heard on High", "Angels We Have Heard on High", 56, -3, (VOICE_OOH, GLOCK), SLOWSTR, "choir"),
-    ("Winter 10 - O Come All Ye Faithful", "O Come All Ye Faithful", 52, -5, (CELLO, VOICE_OOH), PAD_WARM, "solo"),
+    ("Winter 10 - O Come All Ye Faithful", "O Come All Ye Faithful", 52, -5, (VIBES, GLOCK), PAD_BOWED, "bells"),
     ("Winter 11 - Hark the Herald Angels Sing", "Hark the Herald Angels Sing", 50, -2, (CELESTA, VIBES), PAD_BOWED, "bells"),
     ("Winter 12 - Auld Lang Syne", "Auld Lang Syne", 48, -4, (MUSICBOX, CELLO), SLOWSTR, "box"),
     ("Winter 13 - Good King Wenceslas", "Good King Wenceslas", 56, -2, (RECORDER, CELESTA), PAD_HALO, "choir"),
     ("Winter 14 - While Shepherds Watched", "While Shepherds Watched", 50, 0, (VOICE_OOH, HARP), PAD_WARM, "choir"),
     ("Winter 15 - O Christmas Tree", "O Christmas Tree", 48, -3, (CELESTA, CELLO), SLOWSTR, "box"),
     ("Winter 16 - I Saw Three Ships", "I Saw Three Ships", 60, -4, (GLOCK, VOICE_OOH), PAD_BOWED, "bells"),
-    ("Winter 17 - Joy to the World", "Joy to the World", 44, -2, (CELLO, MUSICBOX), PAD_HALO, "solo"),
+    ("Winter 17 - Joy to the World", "Joy to the World", 44, -2, (MUSICBOX, CELESTA), PAD_HALO, "bells"),
     ("Winter 18 - We Wish You a Merry Christmas", "We Wish You a Merry Christmas", 58, -5, (MUSICBOX, VIBES), SLOWSTR, "box"),
     ("Winter 19 - Jingle Bells", "Jingle Bells", 50, -3, (CELESTA, VOICE_OOH), PAD_WARM, "bells"),
-    ("Winter 20 - Deck the Halls", "Deck the Halls", 56, -1, (OBOE, HARP), PAD_BOWED, "solo"),
+    ("Winter 20 - Deck the Halls", "Deck the Halls", 56, -1, (CELESTA, GLOCK), SLOWSTR, "bells"),
     ("Winter 21 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 48, -4, (MUSICBOX, CELLO), PAD_HALO, "box"),
     ("Winter 22 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 52, -2, (GLOCK, CELESTA), SLOWSTR, "bells"),
 ]

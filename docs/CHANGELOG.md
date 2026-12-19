@@ -41,6 +41,8 @@
   nicks, chips or scratches. **Cracker Pistol** and **Tinsel SMG** reworked first: softer edges, a smooth magazine, and few
   bold details (a gold band, holly, candy bands, a plain green grip panel with a gold star, red bands on the gold handguard)
   in place of the many small ones.
+- **Winter carols**: the six with a plain oboe, recorder or cello (Silent Night, Greensleeves, We Three Kings, O Come All Ye
+  Faithful, Joy to the World, Deck the Halls) are for bells over slow strings now, in the manner of Carol of the Bells.
 
 ### v79: Blizzard: one magazine in the reload, a slam wave of snow and star sparkles
 
