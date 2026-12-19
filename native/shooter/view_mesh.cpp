@@ -151,6 +151,47 @@ struct Maker {
             }
         }
     }
+    // v81: a body turned on a lathe about the line through (cx, cy) along z: `n` rings of (z, radius), each with the
+    // colour of the band up to the next. `waves` > 0 crimps it: a ring's radius goes in and out that many times round
+    // it, by its `crimp` share (a paper frill, a star-shaped mouth).
+    struct Turned { float z, r; uint32_t c; float crimp; };
+    void Lathe(float cx, float cy, const Turned* p, int n, int seg = 32, int waves = 0, bool capA = true, bool capB = true) {
+        const float per = paint::kPerMetre[std::clamp(part.mat, 0, int(paint::kMats) - 1)];
+        const auto rad = [&](int i, float a) { return p[i].r * (1.f + (waves ? p[i].crimp * std::cos(float(waves) * a) : 0.f)); };
+        const auto slope = [&](int i) {   // -dr/dz there, from its neighbours
+            const int a = std::max(0, i - 1), b = std::min(n - 1, i + 1);
+            return -(p[b].r - p[a].r) / std::max(1e-5f, p[b].z - p[a].z);
+        };
+        for (int i = 0; i + 1 < n; ++i)
+            for (int s = 0; s < seg; ++s) {
+                const float a0 = 2 * kPi * float(s) / float(seg), a1 = 2 * kPi * float(s + 1) / float(seg);
+                const float s0 = std::clamp(slope(i), -3.f, 3.f), s1 = std::clamp(slope(i + 1), -3.f, 3.f);
+                const float n00[3] = { std::cos(a0), std::sin(a0), s0 }, n10[3] = { std::cos(a1), std::sin(a1), s0 };
+                const float n01[3] = { std::cos(a0), std::sin(a0), s1 }, n11[3] = { std::cos(a1), std::sin(a1), s1 };
+                const float p00[3] = { cx + std::cos(a0) * rad(i, a0), cy + std::sin(a0) * rad(i, a0), p[i].z }, p10[3] = { cx + std::cos(a1) * rad(i, a1), cy + std::sin(a1) * rad(i, a1), p[i].z };
+                const float p01[3] = { cx + std::cos(a0) * rad(i + 1, a0), cy + std::sin(a0) * rad(i + 1, a0), p[i + 1].z }, p11[3] = { cx + std::cos(a1) * rad(i + 1, a1), cy + std::sin(a1) * rad(i + 1, a1), p[i + 1].z };
+                ownUv = true;
+                su = p[i].z * per; sv = float(s) / float(seg) * 2.f; const uint16_t i00 = Add(p00, n00, p[i].c);
+                sv = float(s + 1) / float(seg) * 2.f; const uint16_t i10 = Add(p10, n10, p[i].c);
+                su = p[i + 1].z * per; const uint16_t i11 = Add(p11, n11, p[i].c);
+                sv = float(s) / float(seg) * 2.f; const uint16_t i01 = Add(p01, n01, p[i].c);
+                ownUv = false;
+                Quad(i00, i10, i11, i01);
+            }
+        for (int end = 0; end < 2; ++end) {
+            if (!(end ? capB : capA)) continue;
+            const int i = end ? n - 1 : 0;
+            if (p[i].r < 1e-5f) continue;
+            const float nn[3] = { 0, 0, end ? 1.f : -1.f }, pc[3] = { cx, cy, p[i].z };
+            const uint32_t c = p[end ? std::max(0, n - 2) : 0].c;
+            const uint16_t mid = Add(pc, nn, c);
+            for (int s = 0; s < seg; ++s) {
+                const float a0 = 2 * kPi * float(s) / float(seg), a1 = 2 * kPi * float(s + 1) / float(seg);
+                const float p0[3] = { cx + std::cos(a0) * rad(i, a0), cy + std::sin(a0) * rad(i, a0), p[i].z }, p1[3] = { cx + std::cos(a1) * rad(i, a1), cy + std::sin(a1) * rad(i, a1), p[i].z };
+                Tri(mid, Add(p0, nn, c), Add(p1, nn, c));
+            }
+        }
+    }
     // A ball with its own radius along each axis.
     void Ball(float cx, float cy, float cz, float rx, float ry, float rz, uint32_t c, int seg = 12, int rows = 8) {
         std::vector<uint16_t> grid(size_t(seg + 1) * (rows + 1));
@@ -933,6 +974,7 @@ Model MakeSack() {
 }
 
 #include "shooter/view_mesh_look2.inc"
+#include "shooter/view_mesh_look3.inc"
 
 constexpr float kSize = 1.5f;   // toys are bigger than the real thing, and it reads better
 #include "shooter/view_mesh_arms.inc"
@@ -996,11 +1038,11 @@ M34 RotZ(float deg) {   // a positive angle rolls the top (+y) to the left (-x)
 }
 
 namespace {
-Model g_modelSets[2][int(math::Gun::Count)];
-bool g_builtSets[2][int(math::Gun::Count)] = {};
+Model g_modelSets[3][int(math::Gun::Count)];
+bool g_builtSets[3][int(math::Gun::Count)] = {};
 int g_look = 1;   // v64; v65: the second look is the one in the game (approved from the sheet); 0 is kept for comparing
 }
-void SetLook(int look) { g_look = look == 1 ? 1 : 0; }
+void SetLook(int look) { g_look = std::clamp(look, 0, 2); }   // v81: 2 Festive (a weapon without its Festive model yet: as in 1, "Minimal")
 int LookNow() { return g_look; }
 const Model& Weapon(math::Gun g) {
     const int i = std::clamp(int(g), 0, int(math::Gun::Count) - 1);
@@ -1008,9 +1050,10 @@ const Model& Weapon(math::Gun g) {
     bool* const g_built = g_builtSets[g_look];
     if (!g_built[i]) {   // each when it is first wanted: the corner shading takes a moment
         g_built[i] = true;
-        Model (*const make[2][int(math::Gun::Count)])() = {
+        Model (*const make[3][int(math::Gun::Count)])() = {
             { MakeSack, MakePistol, MakeSmg, MakeRifle, MakeShotgun, MakeIcicle, MakeBauble, MakeStar },
             { MakeSack, look2::Pistol, look2::Smg, look2::Rifle, look2::Shotgun, look2::Icicle, MakeBauble2, MakeStar2 },
+            { MakeSack, look3::Pistol, look2::Smg, look2::Rifle, look2::Shotgun, look2::Icicle, MakeBauble2, MakeStar2 },
         };
         g_asks.clear();
         g_models[i] = make[g_look][i]();
@@ -1672,10 +1715,20 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out) {
             if (p.id == kFlash && look.flash < 1.f) m = Mul(m, Scale(look.flash, look.flash, look.flash));   // v67
             m = Mul(rig, m);
             const uint16_t base = uint16_t(out.v.size());
+            const bool ink = mo.ink && !look.noInk && !glow && !p.arm && p.hand == 0;   // v81: the weapon itself, not his arms
             for (const Vtx& v : p.v) {
                 Vtx o = v;
                 Apply(m, v.p, o.p);
                 Turn(m, v.n, o.n);
+                if (ink) {
+                    // The eye is at the start of this space: where the surface turns edge-on to it, the colour goes
+                    // to a dark line.
+                    const float pl = std::sqrt(o.p[0] * o.p[0] + o.p[1] * o.p[1] + o.p[2] * o.p[2]), nl = std::sqrt(o.n[0] * o.n[0] + o.n[1] * o.n[1] + o.n[2] * o.n[2]);
+                    const float face = std::fabs(o.p[0] * o.n[0] + o.p[1] * o.n[1] + o.p[2] * o.n[2]) / std::max(1e-6f, pl * nl);
+                    const float k = 1.f - 0.70f * (1.f - Sm(0.04f, 0.26f, face));
+                    const auto ch = [&](int sh) { return uint32_t(float((o.c >> sh) & 255) * k) << sh; };
+                    o.c = (o.c & 0xFF000000u) | ch(16) | ch(8) | ch(0);
+                }
                 out.v.push_back(o);
             }
             for (uint16_t i : p.ix) out.ix.push_back(uint16_t(base + i));

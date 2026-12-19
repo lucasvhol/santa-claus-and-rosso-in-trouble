@@ -55,6 +55,7 @@ struct Model {
     float fist[3] = { -0.041f, -0.056f, -0.010f };    // v64: his right fist on it, and the way his forearm goes from there
     float fore[3] = { 0.4495f, -0.4196f, -0.7892f };
     float slim[2] = { 0.74f, 1.10f };                 // v64: across and up, and along: what it is scaled by once built (v63's slimming)
+    bool ink = false;                                 // v81 Festive: a dark rim where its surface turns away from the eye (a drawn outline)
     bool own = false;                                 // v64: its moving parts are built where they rest, and move by the next three
     float slideBack = 0.04f;                          // m the slide, bolt handle or pump comes back
     float slideTurn = 0.f;                            // degrees a bolt handle is lifted first, about the line through ...
@@ -111,6 +112,7 @@ struct Look {
     float ofs[3] = {};
     bool left = false;
     float flash = 1.f;        // v67: the muzzle flash's size; 0: none
+    bool noInk = false;       // v81: the Festive weapons without their dark rim
     int noArms = 0;           // v65, for the picture tool: 1 the weapon alone, 2 with the gloves but no sleeves
 };
 // Where the weapon as a whole is, and where each moving part is within it.
