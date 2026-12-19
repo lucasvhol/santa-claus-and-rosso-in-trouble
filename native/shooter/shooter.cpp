@@ -1489,7 +1489,7 @@ void Frame(double dtIn) {
         g_levelNo = l;
         // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
         g_kit.clips = core::PluginMain::Instance().GetConfig().blizzard_reload;   // v62
-        const int given = math::EnterLevel(g_kit, math::LevelIndex(e > 5 && g_countsAs ? g_countsAs : e, l), kLastGun);
+        const int given = math::EnterLevel(g_kit, e > 5 && g_countsAs ? math::OwnLevelIndex(g_countsAs, l) : math::LevelIndex(e, l), kLastGun);   // v76
         for (int g = 0; g < int(math::Gun::Count); ++g) if (g_kit.have[g]) math::Load(g_kit, math::Gun(g));   // every level begins with full clips
         const math::Gun hidden = math::Hidden(g_kit, kLastGun);
         Log("level %d-%d (%d of %d): the mode is on (health %d); %d weapons handed over, %s; reloads %s", e, l, g_kit.level, math::kLevels, g_health, given,

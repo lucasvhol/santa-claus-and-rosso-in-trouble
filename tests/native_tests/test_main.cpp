@@ -2341,8 +2341,8 @@ int TestCreatures() {
         namespace sm = scit::shooter::math;
         const sm::GunDef& pistol = sm::Def(sm::Gun::Pistol), &smg = sm::Def(sm::Gun::Smg), &ice = sm::Def(sm::Gun::Icicle), &shot = sm::Def(sm::Gun::Shotgun);
         CHECK(sm::AtRange(pistol, 5.f) == pistol.damage && sm::AtRange(pistol, 14.f) == pistol.damage);
-        CHECK(sm::AtRange(pistol, 60.f) == pistol.damage / 2 && sm::AtRange(pistol, 37.f) < pistol.damage && sm::AtRange(pistol, 37.f) > pistol.damage / 2);
-        CHECK(sm::AtRange(smg, 9.f) == smg.damage && sm::AtRange(smg, 22.f) == 6 && sm::AtRange(shot, 14.f) == 7);
+        CHECK(sm::AtRange(pistol, 60.f) == pistol.damage * 3 / 5 && sm::AtRange(pistol, 37.f) < pistol.damage && sm::AtRange(pistol, 37.f) > pistol.damage / 2);
+        CHECK(sm::AtRange(smg, 9.f) == smg.damage && sm::AtRange(smg, 24.f) == 8 && sm::AtRange(shot, 14.f) == 8);
         CHECK(sm::AtRange(ice, 149.f) == ice.damage);   // the icicle keeps all of it: that is its job
         for (int g = 0; g < int(sm::Gun::Count); ++g) for (float d = 0.f; d < 160.f; d += 3.f) CHECK(sm::AtRange(sm::Def(sm::Gun(g)), d) >= 1 && sm::AtRange(sm::Def(sm::Gun(g)), d) <= sm::Def(sm::Gun(g)).damage);
         scit::core::ModConfig c;
@@ -3821,6 +3821,24 @@ static int TestShooter() {
         CHECK(sm::NextGun(k, sm::Gun::Pistol, 1) == sm::Gun::Sack && sm::NextGun(k, sm::Gun::Sack, -1) == sm::Gun::Pistol);
         CHECK(sm::BestGun(k) == sm::Gun::Pistol);
         CHECK(sm::LevelIndex(1, 1) == 1 && sm::LevelIndex(2, 3) == 7 && sm::LevelIndex(5, 4) == sm::kLevels && sm::LevelIndex(11, 2) == sm::kLevels);
+        {   // v76: a chapter of the mod: a weapon in each of its first six levels, all of them from the seventh on
+            int before = 0;
+            for (int c = 1; c <= 5; ++c) for (int l = 1; l <= 4; ++l) {
+                const int n = (c - 1) * 4 + l;
+                sm::Kit k;
+                const int given = sm::EnterLevel(k, sm::OwnLevelIndex(c, l));
+                CHECK((n <= 11 ? sm::OwnLevelIndex(c, l) > before : sm::OwnLevelIndex(c, l) == sm::kLevels) && given == std::min(n - 1, 6));
+                CHECK((sm::Hidden(k) != sm::Gun::Count) == (n <= 6));
+                before = sm::OwnLevelIndex(c, l);
+            }
+            // and what a creature takes: never more than a clip of the rifle for the common one, a brute no more than 16 loads of the pistol's worth
+            for (int c = 1; c <= 5; ++c) for (int lv = 0; lv <= 3; ++lv) {
+                namespace en = scit::shooter::enemy;
+                CHECK(en::HealthAt(en::Role::Rusher, c, lv) <= 10 * sm::Def(sm::Gun::Rifle).damage);
+                CHECK(en::HealthAt(en::Role::Brute, c, lv) <= 800);
+                if (lv) CHECK(en::HealthAt(en::Role::Brute, c, lv) > en::HealthAt(en::Role::Brute, c, lv - 1));
+            }
+        }
         // The whole first level: a hundred presents and no new weapon (the first play had four in its first minute).
         CHECK(sm::EnterLevel(k, 1) == 0 && sm::Hidden(k) == sm::Gun::Count);
         for (int i = 0; i < 100; ++i) CHECK(sm::FindPresent(k, armour).gun == sm::Gun::Count);

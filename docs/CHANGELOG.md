@@ -24,6 +24,20 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v76: Blizzard: weapons in the mod's chapters, and creatures that do not eat whole clips
+
+- **Weapons in Towers, Remix, Journeys and Homeward.** The first six levels of a set each hold a weapon (SMG, shotgun,
+  rifle, icicle rifle, launcher, star cannon), from its very first level; starting further on hands over what the
+  levels before held. Before, they followed the original game's levels: nothing in level 1, and the last weapon in
+  level 15.
+- **Creature health.** A chapter adds 7 % (was 15 %), the difficulty 80 / 100 / 110 / 120 % (was 80 / 100 / 120, and
+  Nightmare had Hard's). The brute starts at 520 (was 600). A brute of chapter 3 on Hard: 936 before, 652 now; a
+  common troll of chapter 4 on Hard: 313 before, 239 now. Chapter 1 on Normal is as it was.
+- **Weapons.** SMG 15 a hit (13), rifle 36 (30). Sprays open less (SMG to 1.7 degrees more, rifle 2.6, pistol 1.5; were
+  2.4, 4.5, 2.2) and running or jumping costs less aim. Shots keep their strength further out (pistol whole to 18 m
+  and 60 % at the end, SMG to 11 m and 55 %, rifle to 26 m and 70 %, shotgun to 6 m).
+- **Pellets.** 100 with the first weapon that uses them (80), 18 in a box (14).
+
 ### v75: Blizzard starts the levels it was asked for
 
 - **Play Blizzard > Levels** had no effect: Start always began the game's own chapter of that number. Now Towers,

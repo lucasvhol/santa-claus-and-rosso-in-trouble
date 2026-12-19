@@ -155,10 +155,11 @@ struct GunDef {
 // arm's length and nothing beyond a room; the icicle is one line through everything in a row; the last two burst.
 constexpr GunDef kGuns[int(Gun::Count)] = {
     { "Candy Knife",     Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
-    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f, 14.f, 0.50f },
-    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.6f, 13, 22.f,  0.5f, false, false, 0.f, 9.f, 0.45f },
-    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 30, 70.f, 0.9f, false, false, 0.f, 24.f, 0.65f },
-    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.5f, 20, 14.f,  4.0f, false, false, 0.f, 5.f, 0.35f },
+    // v76: the later creatures took too many shots: the SMG and the rifle hit harder and keep their strength further out.
+    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f, 18.f, 0.60f },
+    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.3f, 15, 24.f,  0.5f, false, false, 0.f, 11.f, 0.55f },
+    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 36, 70.f, 0.9f, false, false, 0.f, 26.f, 0.70f },
+    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.0f, 20, 14.f,  4.0f, false, false, 0.f, 6.f, 0.40f },
     { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f },
     { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 220, 60.f,  2.5f, true,  false, 3.5f },
     { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 500, 90.f,  3.5f, true,  true,  5.f },
@@ -192,9 +193,10 @@ struct Feel {
 };
 constexpr Feel kFeel[int(Gun::Count)] = {
     { 0,  0.f,  1.00f,  0.f,  0.f,  0.f,   0.f,  0.f,  0.f,  1.f },    // sack
-    { 12, 1.3f, 1.00f,  1.2f, 3.5f, 0.45f, 2.2f, 1.1f, 0.20f, 2.f },   // pistol: good on the move, little to hold down
-    { 30, 1.9f, 0.99f,  0.6f, 2.5f, 0.12f, 2.4f, 0.50f, 0.40f, 2.f },  // SMG: the one that sprays well on the run
-    { 25, 2.3f, 0.98f,  3.0f, 7.0f, 0.35f, 4.5f, 0.85f, 0.60f, 2.f },  // rifle: taps and bursts while standing
+    // v76: sprays open less and running costs less aim: at fighting distance most of a held burst missed.
+    { 12, 1.3f, 1.00f,  0.8f, 2.5f, 0.30f, 1.5f, 1.1f, 0.20f, 2.f },   // pistol: good on the move, little to hold down
+    { 30, 1.9f, 0.99f,  0.5f, 2.0f, 0.09f, 1.7f, 0.50f, 0.40f, 2.f },  // SMG: the one that sprays well on the run
+    { 25, 2.3f, 0.98f,  1.8f, 4.5f, 0.22f, 2.6f, 0.85f, 0.60f, 2.f },  // rifle: taps and bursts while standing
     { 6,  2.6f, 0.975f, 1.0f, 2.5f, 0.f,   0.f,  3.5f, 0.50f, 1.5f },  // shotgun
     { 5,  3.0f, 0.97f,  5.0f, 9.0f, 0.f,   0.f,  3.0f, 0.30f, 2.f },   // icicle rifle: see Spread (the scope)
     { 4,  2.8f, 0.96f,  0.f,  0.f,  0.f,   0.f,  2.5f, 0.40f, 1.f },   // launcher
@@ -247,6 +249,14 @@ constexpr int kLevels = 20;
 inline int LevelIndex(int episode, int level) {      // 1 .. 20; anything else (a chapter of the mod's) counts as the last
     return episode >= 1 && episode <= 5 ? (episode - 1) * 4 + std::clamp(level, 1, 4) : kLevels;
 }
+// v76: a chapter of the mod (Towers, Remix, Journeys, Homeward) is long and is often the only one played: its first six
+// levels each hold a weapon, in the same order. `n` is the level counted through that set, 1 .. 20; the answer is the
+// level of the game's own twenty it counts as.
+inline int OwnLevelIndex(int chapter, int level) {
+    static constexpr int kAs[6] = { 2, 3, 4, 7, 11, 15 };
+    const int n = (std::clamp(chapter, 1, 5) - 1) * 4 + std::clamp(level, 1, 4);
+    return n <= 6 ? kAs[n - 1] : std::min(kLevels, 15 + (n - 6));
+}
 struct Unlock { int level; Gun gun; };
 constexpr Unlock kUnlocks[] = { { 2, Gun::Smg }, { 3, Gun::Shotgun }, { 4, Gun::Rifle }, { 7, Gun::Icicle }, { 11, Gun::Bauble }, { 15, Gun::Star } };   // v63: one in each of the first levels
 struct Kit {
@@ -291,7 +301,7 @@ inline int Load(Kit& k, Gun g) {
     if (d.ammo != Ammo::None) k.ammo[int(d.ammo)] -= n * d.perShot;
     return n;
 }
-constexpr int kAmmoWith[int(Ammo::Count)] = { 0, 80, 8, 5, 4, 2 };    // what comes with a weapon
+constexpr int kAmmoWith[int(Ammo::Count)] = { 0, 100, 8, 5, 4, 2 };    // what comes with a weapon
 // Ammo from the presents: this much of a kind with every so-many-th present. A level's hundred presents hold less than
 // its creatures take, so the strong weapons run dry and the pistol and the sack stay in use.
 // v62: most of it comes from the creatures now (Drop below); the presents give a little on top.
@@ -307,7 +317,7 @@ inline void Give(Kit& k, Gun g) {
 }
 // v62: what a creature shot leaves behind: a box of the kind he is shortest of, among those he has a weapon for.
 // `roll` and `pick` 0 .. 1; `big`: a brute (always, and more). Nothing: None.
-constexpr int kAmmoDrop[int(Ammo::Count)] = { 0, 14, 3, 2, 1, 1 };
+constexpr int kAmmoDrop[int(Ammo::Count)] = { 0, 18, 3, 2, 1, 1 };   // v76: pellets 14 -> 18
 struct Dropped { Ammo kind = Ammo::None; int count = 0; };
 inline Dropped Drop(const Kit& k, float roll, float pick, bool big) {
     if (!big && roll >= 0.5f) return {};

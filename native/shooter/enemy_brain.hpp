@@ -46,11 +46,13 @@ inline const Stats& Of(Role r) { return kStats[std::clamp(int(r), 0, int(Role::C
 // v61, Blizzard: what one takes. Enough to reach him (the first play's log had every rusher down in under a second, 6 to
 // 12 m away): the pistol needs five shots for the common one. More with every chapter, as he has more to shoot with by
 // then, and by the mode's difficulty.
-constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 600, 140, 40 };   // a raven: one shot of anything
+// v76: the later chapters on Hard took whole clips for one creature (a brute of chapter 3: 936, of chapter 5: 1152).
+// A chapter adds 7 % now, not 15; the difficulty 80 / 100 / 110 / 120 % (Nightmare had Hard's); the brute starts lower.
+constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 520, 140, 40 };   // a raven: one shot of anything
 inline int HealthAt(Role r, int chapter, int level) {
-    static constexpr int kLevel[3] = { 80, 100, 120 };
+    static constexpr int kLevel[4] = { 80, 100, 110, 120 };
     const int c = std::clamp(chapter, 1, 5);
-    return kBlizzardHealth[std::clamp(int(r), 0, int(Role::Count) - 1)] * (100 + 15 * (c - 1)) / 100 * kLevel[std::clamp(level, 0, 2)] / 100;
+    return kBlizzardHealth[std::clamp(int(r), 0, int(Role::Count) - 1)] * (100 + 7 * (c - 1)) / 100 * kLevel[std::clamp(level, 0, 3)] / 100;
 }
 // How long a weapon takes for that much if every shot hits whole: the first shot at once, then its pace.
 inline float TimeToKill(math::Gun g, int health) {
