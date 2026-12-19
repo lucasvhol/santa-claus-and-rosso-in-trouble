@@ -256,6 +256,28 @@ Model Shotgun() {
     met.Ring(0.f, 0.0630f, -0.020f, 0.0058f, 0.0016f, kStD, 12, 6);
     { Maker st = k(paint::kWood, kFixed, Mul(Move(0.f, 0.0260f, -0.052f), RotX(-8.f))); st.RBox(0.f, -0.006f, -0.135f, 0.0112f, 0.0220f, 0.1350f, 0.0085f, kW); st.RBox(0.f, -0.016f, -0.215f, 0.0112f, 0.0300f, 0.0550f, 0.0085f, kW); }
     { Maker bp = k(paint::kMetal, kFixed, Mul(Move(0.f, 0.0260f, -0.052f), RotX(-8.f))); bp.RBox(0.f, -0.016f, -0.273f, 0.0118f, 0.0320f, 0.0040f, 0.0025f, kStD, 0.03f); }
+    // v79, the small things: gold lines along the brick, three spare shells in a holder on his side, holly, a ribbon
+    // round the stock and rings for a sling.
+    {
+        Maker lac = k(paint::kLacquer);
+        for (float side : { -1.f, 1.f })
+            for (float y : { 0.0085f, 0.0465f }) met.RBox(side * 0.0124f, y, 0.060f, 0.0005f, 0.0010f, 0.1120f, 0.0004f, kAu, 0.03f);
+        met.RBox(-0.0128f, 0.0285f, 0.012f, 0.0006f, 0.0075f, 0.0220f, 0.0005f, kStD, 0.03f);
+        for (int n = 0; n < 3; ++n) {
+            const float z = -0.002f + 0.014f * float(n);
+            lac.Ball(-0.0156f, 0.0270f, z, 0.0040f, 0.0100f, 0.0040f, kR, 10, 6);
+            met.Ball(-0.0156f, 0.0365f, z, 0.0042f, 0.0026f, 0.0042f, kAu, 10, 5);
+        }
+        lac.Ball(-0.0128f, 0.0300f, 0.128f, 0.0008f, 0.0042f, 0.0085f, kGD, 8, 5);
+        lac.Ball(-0.0128f, 0.0255f, 0.144f, 0.0008f, 0.0040f, 0.0080f, kGD, 8, 5);
+        for (float z : { 0.134f, 0.141f }) lac.Ball(-0.0134f, z > 0.14f ? 0.0290f : 0.0325f, z, 0.0022f, 0.0022f, 0.0022f, kR, 8, 6);
+        Maker band = k(paint::kLacquer, kFixed, Mul(Move(0.f, 0.0260f, -0.052f), RotX(-8.f)));
+        band.RBox(0.f, -0.006f, -0.088f, 0.0115f, 0.0223f, 0.0056f, 0.0030f, kR);
+        band.RBox(0.f, -0.006f, -0.100f, 0.0115f, 0.0223f, 0.0056f, 0.0030f, 0xFFF4F0E8);
+        band.RBox(0.f, -0.006f, -0.112f, 0.0115f, 0.0223f, 0.0056f, 0.0030f, kR);
+        Maker loop{ met.part, Mul(Move(0.f, 0.0050f, 0.586f), RotY(90.f)) };
+        loop.Ring(0.f, 0.f, 0.f, 0.0062f, 0.0011f, kAu, 14, 6);
+    }
     Guard(mo, 0.045f, kStD);
     GripOf(k, lean, 0.0114f, 0.106f, 0.0190f, paint::kWood, kWD, kStD);
     RightArm(fixed, lean);
@@ -297,6 +319,20 @@ Model Icicle() {
     { Maker br = k(paint::kLacquer, kFixed, Mul(Move(0.f, -0.0960f, -0.020f), RotX(-7.5f))); br.RBox(0.f, 0.f, -0.172f, 0.0118f, 0.0160f, 0.1720f, 0.0075f, kG); }   // the bar under the hole
     lac.RBox(0.f, -0.0200f, -0.388f, 0.0128f, 0.0560f, 0.0160f, 0.0070f, kG);                  // the end of it
     met.RBox(0.f, -0.0200f, -0.407f, 0.0132f, 0.0580f, 0.0040f, 0.0025f, kStD, 0.03f);
+    // v79, the small things: a gold line and screws along the stock, a snowflake inlaid on his side, candy bands near
+    // its end.
+    for (float side : { -1.f, 1.f }) {
+        met.RBox(side * 0.0147f, 0.0180f, 0.170f, 0.0005f, 0.0010f, 0.1050f, 0.0004f, kAu, 0.03f);
+        for (float z : { -0.035f, 0.035f }) met.Ball(side * 0.0136f, 0.0080f, z, 0.0009f, 0.0023f, 0.0023f, kAg, 8, 5);
+    }
+    for (int n = 0; n < 3; ++n) {
+        Maker arm{ lac.part, Mul(Move(-0.0131f, 0.0120f, -0.235f), RotX(60.f * float(n))) };
+        arm.RBox(0.f, 0.f, 0.f, 0.0005f, 0.0011f, 0.0125f, 0.0004f, 0xFFF4F8FF);
+        for (float e : { -1.f, 1.f }) arm.RBox(0.f, 0.f, e * 0.0085f, 0.0005f, 0.0036f, 0.0009f, 0.0004f, 0xFFF4F8FF);
+    }
+    lac.RBox(0.f, 0.0120f, -0.318f, 0.0131f, 0.0203f, 0.0056f, 0.0030f, kR);
+    lac.RBox(0.f, 0.0120f, -0.330f, 0.0131f, 0.0203f, 0.0056f, 0.0030f, 0xFFF4F0E8);
+    lac.RBox(0.f, 0.0120f, -0.342f, 0.0131f, 0.0203f, 0.0056f, 0.0030f, kR);
     GripOf(k, lean, 0.0124f, 0.104f, 0.0185f, paint::kLacquer, kG, kGD);
     met.Bar(0.f, 0.0400f, -0.070f, 0.210f, 0.0146f, 0.0146f, kSt, 16);                         // the action
     met.Bar(0.f, 0.0400f, -0.088f, -0.070f, 0.0120f, 0.0146f, kStD, 14, true, false);

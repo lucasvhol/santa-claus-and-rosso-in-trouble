@@ -37,6 +37,9 @@
   now, with a fine grain in the coat.
 - **Tinsel SMG, first of the detail passes**: a smoother magazine, a gold line and screws along the receiver, holly on Santa's side,
   candy bands and a sling ring on the stock, a notch plate at the back sight, a rounder receiver top.
+- **Metal** on every weapon: the hard-edged dark blots are a soft, faint tarnish.
+- **Chimney Shotgun**: gold lines along the brick, three spare shells in a holder on Santa's side, holly, a ribbon round the stock,
+  a sling ring at the front. **Icicle Rifle**: a gold line and screws along the stock, an inlaid snowflake, candy bands near its end.
 
 ### v78: Blizzard: shots go where the crosshair is, the Icicle Rifle has its own job, weaknesses and weak spots
 

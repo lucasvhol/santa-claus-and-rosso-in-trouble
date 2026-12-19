@@ -80,7 +80,7 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             case kMetal: {  // brushed along u, with a few fine scratches
                 const float brush = Noise(u * 4.f, v * 128.f, 4, 128, 51) * 0.5f + Noise(u * 8.f, v * 256.f, 8, 256, 52) * 0.5f;
                 const float scratch = Noise(u * 32.f + v * 6.f, v * 20.f, 32, 20, 53) > 0.965f ? 0.10f : 0.f;
-                px = Grey(0.40f + 0.12f * brush + scratch + 0.10f * Cloud(u, v, 5, 5, 3, 54) - (Cloud(u, v, 9, 9, 2, 55) > 0.66f ? 0.10f : 0.f), 1.02f, 1.f, 0.97f);
+                px = Grey(0.40f + 0.12f * brush + scratch + 0.07f * Cloud(u, v, 5, 5, 3, 54) - 0.04f * std::clamp((Cloud(u, v, 9, 9, 2, 55) - 0.70f) / 0.10f, 0.f, 1.f), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
                 break;
             }
             case kLacquer: {  // thick toy paint: nearly even, a slow change, and small chips where it has been knocked
