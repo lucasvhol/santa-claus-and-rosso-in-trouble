@@ -455,3 +455,24 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - tools/make_carols.py: tunes in ABC, feel `six` for 6/8, `HOME` for Homeward's versions, `CREDITS` for the MIDI text. A new file needs
   its line in `kCarols` (setup_core.hpp) and setup.rc.in, both in the order of the file names.
 - The melodies were typed from memory and checked for bar lengths only; nobody has compared them with a printed source yet.
+
+## Blizzard, the first-person mode (v54)
+
+Found for `native/shooter/` (all for the exe with TimeDateStamp 0x64A72F36).
+
+- **Camera look-at, 0x4765E0**: `thiscall`, `ecx = camera + 0x20`, arguments (eye*, target*), `ret 8`. It stores the
+  target at +0x14, the yaw at +0x20, the pitch at +0x24, the distance at +0x28 (never under the float at +0x2C) and
+  the eye at +8. `Camera::Update` ends with this call (0x424EAE); the mode calls it once more right after, with the
+  eye at Santa's head and a target one metre along the view, so every later reader gets a first-person camera.
+  First bytes: `55 8B EC 83 EC 10 8B 55 0C 56 8B F1`.
+- **Input manager** (`[scheme + 4]`, also `[0x794500]`): mouse button counters at +0x1A4 + 4·i (left, right,
+  middle, …; one more per read while held, so 1 = just pressed), mouse x at +0x1E8 and y at +0x1EC (ints: the raw
+  counts times the float at +0x4BC, cut off), wheel steps at +0x1D4. The read itself is `GetDeviceState(0x14)` near
+  0x611D95.
+- **Keyboard scheme, 0x42BA60**: a left click is a jump, the right button held is "forward", mouse x turns. The
+  mode hides the two buttons and the x count from the scheme for the length of its call and puts them back.
+- **Main menu** (`MainMenu` in ui/interface.cui): buttons at x 90, 460 × 44, at y 164 / 228 / 292 / 356 / 420 and
+  Quit at 540. There is no free row, so with the mode's button the eight rows are 56 apart from 164.
+- **The level is over**: the byte at world + 0x1C4.
+- Santa's own model in the main pass has a 2048 × 2048 texture at one of the first stages; his shadow pass has not.
+  That is how the mode leaves his body out and keeps his shadow.

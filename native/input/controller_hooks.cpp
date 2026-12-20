@@ -4,6 +4,8 @@
 #include "diagnostics/logger.hpp"
 #include "hooks/hook_manager.hpp"
 #include "input/input_manager.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/analog_move.hpp"
@@ -65,15 +67,27 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     auto orig = reinterpret_cast<PFN_XInputGetState>(g_orig_xinput_get_state);
     if (!orig) return ERROR_DEVICE_NOT_CONNECTED;
     const int real = PadFor(dwUserIndex);
-    if (real < 0) return ERROR_DEVICE_NOT_CONNECTED;
-    DWORD res = ReadPad(orig, real, pState);
+    DWORD res = ERROR_DEVICE_NOT_CONNECTED;
     WORD test = 0;
-    if (dwUserIndex == 0 && pState && menu::TestPad(test)) {   // v17: the menu tour's controller check
-        const DWORD packet = pState->dwPacketNumber;
+    if (real < 0) {
+        // v77: the developer checks press buttons without a pad plugged in too, through everything a real one goes through.
+        if (dwUserIndex != 0 || !pState || !menu::TestPad(test)) return ERROR_DEVICE_NOT_CONNECTED;
+        static DWORD packet = 0;
+        static WORD was = 0;
+        if (test != was) { was = test; ++packet; }
         *pState = {};
-        pState->dwPacketNumber = packet + 1 + test;
+        pState->dwPacketNumber = packet;
         pState->Gamepad.wButtons = test;
         res = ERROR_SUCCESS;
+    } else {
+        res = ReadPad(orig, real, pState);
+        if (dwUserIndex == 0 && pState && menu::TestPad(test)) {   // v17: the menu tour's controller check
+            const DWORD packet = pState->dwPacketNumber;
+            *pState = {};
+            pState->dwPacketNumber = packet + 1 + test;
+            pState->Gamepad.wButtons = test;
+            res = ERROR_SUCCESS;
+        }
     }
     if (res == ERROR_SUCCESS && pState) {
         const auto& cfg = core::PluginMain::Instance().GetConfig();
@@ -90,7 +104,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             if (menu::SwallowPad()) pState->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START);
             if (dwUserIndex == 0) pState->Gamepad.wButtons &= ~(gameplay::travel::HiddenPadButtons() | gameplay::moves::HiddenPadButtons());
             // v17.2 Adventure: LT is lock-on and RT guard; the game would walk back / run forward with them.
-            if (dwUserIndex == 0 && gameplay::adventure::On()) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
+            if (dwUserIndex == 0 && (gameplay::adventure::On() || shooter::HidesTriggers() || night::HidesTriggers())) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
         }
     }
     return res;
@@ -176,7 +190,7 @@ HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceState(void* self, DWORD cbData, 
             if (!overlayOpen) gameplay::analog::AddMouse(axes[0]);
             if (overlayOpen) {
                 std::memset(lpvData, 0, cbData);
-            } else if (cfg.controls_enabled && std::fabs(cfg.mouse_sensitivity - 1.0f) > 0.01f) {
+            } else if (cfg.controls_enabled && !shooter::Active() && std::fabs(cfg.mouse_sensitivity - 1.0f) > 0.01f) {
                 axes[0] = static_cast<LONG>(static_cast<float>(axes[0]) * cfg.mouse_sensitivity);
                 axes[1] = static_cast<LONG>(static_cast<float>(axes[1]) * cfg.mouse_sensitivity);
             }

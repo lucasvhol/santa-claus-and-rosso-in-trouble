@@ -180,4 +180,25 @@ struct Follow {
     }
 };
 
+// Scale each weighted region about a shared anatomical pivot. Facial features
+// and the hat follow the head, fingers follow the wrist. Leave soles untouched.
+inline void Tailor(std::vector<skin::Bone34>& m,const Bind& bind){
+    if(m.size()<kBones || bind.size()<kBones)return;
+    auto shape=[&](int first,int last,int anchor,float x,float y,float z){
+        const V p=bind[anchor];
+        const float scale[]={x,y,z};
+        for(int i=first;i<=last && size_t(i)<m.size();++i)for(auto& r:m[i].r)
+            for(int j=0;j<3;++j){
+                r[3]+=r[j]*p[j]*(1-scale[j]);
+                r[j]*=scale[j];
+            }
+    };
+    shape(1,3,2,1.055f,1.0f,1.065f);
+    shape(7,11,7,1.075f,1.075f,1.075f);
+    shape(20,24,20,1.075f,1.075f,1.075f);
+    shape(12,16,12,1.035f,1.025f,1.045f);
+    shape(26,37,26,1.04f,1.035f,1.04f);
+    shape(40,42,40,1.055f,1.f,1.035f);
+    shape(45,47,45,1.055f,1.f,1.035f);
+}
 } // namespace scit::anim::footfit

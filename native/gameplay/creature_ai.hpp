@@ -16,10 +16,41 @@ bool Sheltered();                                    // creatures and their snow
 
 bool Managed(uint8_t* elem);                         // off its own path right now
 bool Harmless(uint8_t* elem);                        // staggered, or open after a strike
+bool Walled(uint8_t* elem);                          // v64: off its path with something between it and him
 bool Danger(uint8_t* elem);                          // about to strike, or striking
 bool Rushing(uint8_t* elem, float* dx = nullptr, float* dz = nullptr);   // v38: and which way
 bool Charging(uint8_t* elem);                        // v37: running at him
 bool Hit(uint8_t* elem);                             // survived a hit: staggers. False = not a walker
+// v66 (Blizzard): it was shot from far away. For `seconds` it and every walker within `around` m of it know where he
+// is, however far and whether they see him: they leave their paths and come, weaving, and those that throw do so from
+// further off.
+void Rouse(uint8_t* elem, float seconds, float around);
+// v67 (Blizzard): a walker that cannot get to him throws, and if that goes on, warps to a place near him. A warp that
+// has just begun, once: where it leaves and where it will be `seconds` later. False: none.
+struct WarpEvent { float from[3], to[3], seconds; };
+bool TakeWarp(WarpEvent& e);
+// v68 (Blizzard): a throw of one of them, once: the mode makes its own projectile of it. False: none.
+struct TossEvent { uint8_t* elem; float from[3], to[3]; };
+bool TakeToss(TossEvent& e);
+// v70 (Blizzard): this one has a brain of its own (it leaves its path, throws, warps); and: nobody may attack yet.
+bool Has(const uint8_t* elem);
+bool Airborne(const uint8_t* elem);                   // v71: in a leap right now
+bool Quiet();
+// v69 (Blizzard): a shot is heard: all of them within `around` m of `at` know where he is for `seconds`.
+void RouseAround(const float* at, float around, float seconds);
+// v69 (Blizzard, Nightmare): this one came back as a frost shade: faster, and it knows where he is.
+void SetShade(uint8_t* elem);
+// v77 (Blizzard, Extra creatures): this walker, just brought back, is to stand at `to` (a place on the ground): it is
+// roused, taken off its path and warps there in `seconds`, shown as any warp. `floorOff`: how far above the ground it
+// stands where it is now (the caller can measure, this file cannot from afar). False: not a walker.
+bool SetDown(uint8_t* elem, const float* to, float seconds, float floorOff);
+void ClearShades();
+int Warps();
+// v61 (Blizzard): a hard hit it survived: staggers for `seconds` and is thrown `metres` back from him, where there is
+// floor. Also in the middle of its own attack. False = not a walker.
+bool Shove(uint8_t* elem, float seconds, float metres);
+// v61: it is going down and someone else moves it until it is marked defeated: nothing here touches it meanwhile.
+void Hold(uint8_t* elem);
 bool Parry(uint8_t* elem);                           // guarded against its strike
 // v24 Fierce
 bool Fierce(uint8_t* elem);                          // a walker in the Fierce style: no harmless moment after every hit

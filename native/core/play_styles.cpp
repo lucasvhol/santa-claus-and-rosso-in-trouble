@@ -10,7 +10,7 @@ namespace {
 
 const Play kPlays[] = {
     { L"Original", L"The original game, 1:1. Nothing of the mod changes how it plays.", 0, 0 },
-    { L"Original + new look", L"Plays exactly like the original, with Santa's new animations.", presets::kClassicAnims, 0 },
+    { L"Original + look", L"Plays exactly like the original, with Santa's new animations.", presets::kClassicAnims, 0 },
     { L"Original + 3D", L"The original game with the new animations, and Santa runs where the stick points.", presets::kClassicPlus, 0 },
     { L"Recommended", L"The original goal, made smoother: easier jumps, a long dash and the gift finder.", 3, 0 },
     { L"Adventure", L"Hearts, lock-on and creatures that fight back. Every ledge move, the sack and pit rescue.", presets::kAdventure, 4 },
@@ -34,35 +34,6 @@ std::vector<const wchar_t*> Other(const ModConfig& c, int i) {
     return d;
 }
 
-void SetMode(ModConfig& c, int mode) {   // the difficulty goes along: it is kept in another place in Adventure
-    if (c.game_mode == mode) return;
-    const int d = presets::Difficulty(c);
-    c.game_mode = mode;
-    if (mode != 5 && d >= 0) presets::SetDifficulty(c, mode == 4 ? std::max(1, d) : d);
-}
-void SetMoves(ModConfig& c, int dash, int ledge, int sack, bool stomp, bool pound, bool all) {
-    c.santa_dash = dash;
-    if (dash) c.santa_dash_style = 0;
-    c.santa_ledge = ledge;
-    c.santa_sack = sack;
-    c.stomp_kills = stomp;
-    c.exp_ground_pound = pound;
-    c.exp_bunny_hop = all ? 1 : 0;
-    c.exp_wall_jump = c.exp_wall_run = c.exp_slide = c.exp_glide = c.exp_super_bounce = all;
-    c.exp_low_gravity = 0;
-}
-void SetHelp(ModConfig& c, int level) {   // 1 as in Recommended, 2 as in Adventure
-    c.gift_finder = c.checkpoint_travel = c.jump_buffering = c.coyote_time_override = level > 0;
-    c.air_control_scale = level > 0 ? 1.25f : 1.f;
-    if (level > 0) {
-        c.gift_finder_mode = level == 3 ? 1 : 0;
-        c.jump_buffer_ms = level == 3 ? 200 : 120;
-        c.coyote_time_ms = level == 3 ? 250 : 150;
-    }
-    c.pit_rescue = level >= 2;
-    c.infinite_lives = level == 3;
-}
-
 } // namespace
 
 int Count() { return kCount; }
@@ -72,14 +43,10 @@ int Now(const ModConfig& c) {
     return -1;
 }
 std::wstring NameNow(const ModConfig& c) { const int i = Now(c); return i < 0 ? L"My settings" : kPlays[i].name; }
+std::wstring From(const ModConfig& c);
 std::wstring About(const ModConfig& c) {
     const int now = Now(c);
-    if (now >= 0) return kPlays[now].blurb;
-    const auto d = presets::Differences(c, presets::Base(c));
-    std::wstring s = std::wstring(L"Your own mix, from ") + presets::Name(presets::Base(c));
-    for (size_t i = 0; i < d.size() && i < 3; ++i) s += (i ? L", " : L" with other ") + std::wstring(d[i]);
-    if (d.size() > 3) s += L" and " + std::to_wstring(d.size() - 3) + L" more";
-    return s + L".";
+    return now >= 0 ? std::wstring(kPlays[now].blurb) : L"Your own mix. " + From(c);
 }
 
 void Chooser::Begin(const ModConfig& c, const ModConfig* file) {
@@ -87,7 +54,7 @@ void Chooser::Begin(const ModConfig& c, const ModConfig* file) {
     if (file && Now(*file) < 0) { mine = *file; has = true; }
     Keep(c);
 }
-void Chooser::Keep(const ModConfig& c) { if (Now(c) < 0) { mine = c; has = true; } }
+void Chooser::Keep(const ModConfig& c) { if (Now(c) < 0 && !(shelf && shelf->Find(c) >= 0)) { mine = c; has = true; } }
 // The Original styles also reset the suit, the present combo and the co-op style, and the first one the chapter colours: those come back
 // with the next style that has them. Sound, screen and controls are never touched.
 void Chooser::Pick(ModConfig& c, int i) {
@@ -116,48 +83,70 @@ void Chooser::Pick(ModConfig& c, int i) {
     c.music_source = music;
 }
 
-Question Ask(int i, const ModConfig& now) {
-    switch (i) {
-    case 0: return { L"What is the goal?", {
-        { L"Presents", L"As in the original game: collect the presents and reach the exit.", [](ModConfig& c) { SetMode(c, 0); } },
-        { L"Adventure", L"Hearts, lock-on and creatures that fight back. Find the heart pieces.", [](ModConfig& c) { SetMode(c, 4); } },
-        { L"Time Attack", L"Reach the exit as fast as you can. Ranks from D to S.", [](ModConfig& c) { SetMode(c, 3); } },
-        { L"Nightmare", L"Experimental and very hard: fast creatures hunt Santa.", [](ModConfig& c) { SetMode(c, 5); } } } };
-    case 1: return { L"How does Santa move?", {
-        { L"As in the original", L"Left and right turn Santa, up runs.", [](ModConfig& c) { c.free_move = c.key_strafe = false; } },
-        { L"3D analog", L"Santa runs where the stick points, at any angle and speed.", [](ModConfig& c) { c.free_move = true; c.key_strafe = false; } },
-        { L"A/D sidestep", L"For mouse and keyboard: A and D step sideways, the mouse turns Santa.", [](ModConfig& c) { c.free_move = false; c.key_strafe = true; } } } };
-    case 2: return { L"Which moves does he have?", {
-        { L"The original ones", now.game_mode == 5 ? L"Run and double jump. Nightmare itself adds the sack and a short dash." : L"Run and double jump, nothing else.",
-          [](ModConfig& c) { SetMoves(c, 0, 0, 0, false, false, false); } },
-        { L"Dash and bounce", L"Also: a long dash (RB / Shift), and jumping on creatures defeats them.", [](ModConfig& c) { SetMoves(c, 2, 0, 0, true, false, false); } },
-        { L"Adventure moves", L"Also: ledge climbing, sack swings (X / F) and the ground pound (B / Ctrl).", [](ModConfig& c) { SetMoves(c, 1, 2, 2, true, true, false); } },
-        { L"Every move", L"Also: wall jumps and runs, bunny hops, belly slides, gliding and super bounces.", [](ModConfig& c) { SetMoves(c, 1, 2, 2, true, true, true); } } } };
-    case 3:
-        if (Nightmare(now)) return { L"What does a hit cost?", {
-            { L"One heart", L"Creatures take one heart a hit.", [](ModConfig& c) { c.nightmare_hit = 0; } },
-            { L"Two hearts", L"Creatures take two hearts a hit.", [](ModConfig& c) { c.nightmare_hit = 1; } },
-            { L"Everything", L"True Nightmare: the first hit of a creature is the last.", [](ModConfig& c) { c.nightmare_hit = 2; } } } };
-        return { L"How are the creatures?", {
-            { L"Calm", L"They keep to their own paths, as in the original game.", [](ModConfig& c) { presets::SetDifficulty(c, 0); } },
-            { L"Normal", L"They notice Santa, chase him and strike after a warning.", [](ModConfig& c) { presets::SetDifficulty(c, 1); } },
-            { L"Hard", L"Faster and fiercer, two at once. They rush at Santa and can throw him off a ledge.", [](ModConfig& c) { presets::SetDifficulty(c, 2); } },
-            { L"Brutal", L"All at once, hardly a warning, and they throw Santa far.", [](ModConfig& c) { presets::SetDifficulty(c, 3); } } } };
-    default: return { L"How much help?", {
-        { L"None", L"As in the original game.", [](ModConfig& c) { SetHelp(c, 0); } },
-        { L"A little", L"Easier jumps, the gift finder (LB / Tab) and travel between checkpoints.", [](ModConfig& c) { SetHelp(c, 1); } },
-        { L"More", L"Also: falling into a pit puts Santa back on the last safe ground.", [](ModConfig& c) { SetHelp(c, 2); } },
-        { L"All of it", L"Also: infinite lives, even easier jumps, and the finder shows the nearest present.", [](ModConfig& c) { SetHelp(c, 3); } } } };
-    }
+// ---- v74: the player's own styles ----
+bool SameStyle(const ModConfig& a, const ModConfig& b) {
+    ModConfig x, y;
+    presets::CopyStyle(x, a);
+    presets::CopyStyle(y, b);
+    x.music_source = y.music_source = 0;   // the soundtrack is no part of a style
+    x.preset = y.preset = "";
+    return SerializeConfigToml(x) == SerializeConfigToml(y);
 }
-int Answered(const Question& q, const ModConfig& c) {
-    const std::string now = SerializeConfigToml(c);
-    for (size_t i = 0; i < q.answers.size(); ++i) {
-        ModConfig x = c;
-        q.answers[i].set(x);
-        if (SerializeConfigToml(x) == now) return int(i);
-    }
+int Shelf::Find(const ModConfig& c) const {
+    for (int i = 0; i < kSlots; ++i) if (has[i] && SameStyle(slot[i], c)) return i;
     return -1;
+}
+int Shelf::Filled() const { int n = 0; for (bool h : has) n += h; return n; }
+
+int Root(const ModConfig& c) {
+    int best = 0;
+    size_t least = ~size_t(0);
+    for (int i = 0; i < kCount; ++i) {
+        const size_t n = Other(c, i).size();
+        if (n < least) { least = n; best = i; }
+    }
+    return best;
+}
+std::vector<const wchar_t*> Changes(const ModConfig& c) { return Other(c, Root(c)); }
+std::wstring Built(const ModConfig& c) {
+    const size_t n = Changes(c).size();
+    return std::wstring(kPlays[Root(c)].name) + (n ? L" + " + std::to_wstring(n) + (n == 1 ? L" change" : L" changes") : L"");
+}
+std::wstring From(const ModConfig& c) {
+    const auto d = Changes(c);
+    std::wstring s = std::wstring(L"From ") + kPlays[Root(c)].name;
+    for (size_t i = 0; i < d.size() && i < 3; ++i) s += (i ? L", " : L", with other ") + std::wstring(d[i]);
+    if (d.size() > 3) s += L" and " + std::to_wstring(d.size() - 3) + L" more";
+    return s + L".";
+}
+
+std::vector<Place> Places(const Shelf& s, const Chooser& ch, const ModConfig& c) {
+    std::vector<Place> v;
+    for (int i = 0; i < kCount; ++i) v.push_back({ 0, i });
+    for (int i = 0; i < kSlots; ++i) if (s.has[i]) v.push_back({ 1, i });
+    const bool mixNow = Now(c) < 0 && s.Find(c) < 0;
+    if (mixNow || (ch.has && Now(ch.mine) < 0 && s.Find(ch.mine) < 0)) v.push_back({ 2, 0 });
+    return v;
+}
+int PlaceNow(const std::vector<Place>& places, const Shelf& s, const ModConfig& c) {
+    const int now = Now(c), slot = now < 0 ? s.Find(c) : -1;
+    for (size_t i = 0; i < places.size(); ++i) {
+        const Place& p = places[i];
+        if (now >= 0 ? (p.kind == 0 && p.index == now) : slot >= 0 ? (p.kind == 1 && p.index == slot) : p.kind == 2) return int(i);
+    }
+    return 0;
+}
+void Go(ModConfig& c, Chooser& ch, const Shelf& s, Place p) {
+    if (p.kind == 0) { ch.Pick(c, p.index); return; }
+    if (p.kind == 2) { ch.Pick(c, kCount); return; }
+    if (p.index < 0 || p.index >= kSlots || !s.has[p.index]) return;
+    ch.Keep(c);
+    const int music = c.music_source;
+    presets::CopyStyle(c, s.slot[p.index]);
+    c.music_source = music;
+}
+std::wstring PlaceName(Place p) {
+    return p.kind == 0 ? std::wstring(At(p.index).name) : p.kind == 1 ? L"My style " + std::to_wstring(p.index + 1) : std::wstring(L"My settings");
 }
 
 } // namespace scit::core::styles

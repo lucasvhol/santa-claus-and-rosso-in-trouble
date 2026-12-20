@@ -20,6 +20,7 @@ int CreatureLevel(const ModConfig& c);
 void SetDifficulty(ModConfig& c, int d);
 int Difficulty(const ModConfig& c);
 int Fight(int i);                   // how the creatures of preset i fight (creature_fight)
+int Attacks(int i);                 // v74: and whether they have their own attacks (creature_attacks)
 int Count();
 const wchar_t* Name(int i);
 const wchar_t* Blurb(int i);        // one short line for the menu; i < 0 = custom

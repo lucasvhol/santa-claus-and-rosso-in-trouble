@@ -1,4 +1,6 @@
 #include "gameplay/gameplay_qol.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/strafe.hpp"
 #include "gameplay/travel.hpp"
@@ -97,9 +99,14 @@ char KbInputInner(void* self, void* edx, void* ctx, float dt, uint32_t* out);
 char __fastcall HookKbInput(void* self, void* edx, void* ctx, float dt, uint32_t* out) {
     void* keys = nullptr;
     game::ReadPtr(static_cast<uint8_t*>(self) + game::kSchemeMgr, keys);
+    game::SetWorld(ctx);
+    shooter::BeforeKeyboard(static_cast<uint8_t*>(keys));   // v54: the mouse is the mode's
+    night::BeforeKeyboard(static_cast<uint8_t*>(keys));     // v60
     strafe::Before(static_cast<uint8_t*>(keys));   // v45
     const char r = KbInputInner(self, edx, ctx, dt, out);
     strafe::After(static_cast<uint8_t*>(keys));
+    night::AfterKeyboard(static_cast<uint8_t*>(keys));
+    shooter::AfterKeyboard(static_cast<uint8_t*>(keys));
     moves::OnSchemeInput(out);
     strafe::Finish(out, moves::CanStrafe());
     return r;
@@ -150,8 +157,13 @@ bool PauseAllowed(const char* what) {
 bool __fastcall HookPadPause(void* self, void* edx) { return g_realPadPause(self, edx) && PauseAllowed("the controller"); }
 // v37: the state the game has just read, whoever handed it over. The device hook doesn't see the game's reads on every PC,
 // and then the hold went on for half a second after the release: a quick second Esc was lost.
+std::atomic<bool> g_askPause{ false };   // v66: the mod asks for the pause menu ("Try it" is over)
 bool __fastcall HookKbPause(void* self, void* edx) {
-    const bool pressed = g_realKbPause(self, edx);
+    bool pressed = g_realKbPause(self, edx);
+    if (g_askPause.exchange(false) && !game::Paused()) {
+        diagnostics::Logger::Instance().Log(LogLevel::Info, "gameplay", "Pause asked for by Mod Options");
+        return true;
+    }
     void* mgr = nullptr;
     const bool allowed = !pressed || PauseAllowed("the keyboard");
     if (!input::DeviceHookLive() && game::ReadPtr(static_cast<uint8_t*>(self) + game::kSchemeMgr, mgr) && mgr) {
@@ -363,5 +375,7 @@ void GameplayQol::UpdateFrame(const core::ModConfig& cfg, double dt_sec) {
     state_.jump_buffer_active = g_bufferedAt.load() >= 0.0;
     state_.jumps_buffered = g_jumpsBuffered.load();
 }
+
+void RequestPause() { g_askPause.store(true); }
 
 } // namespace scit::gameplay

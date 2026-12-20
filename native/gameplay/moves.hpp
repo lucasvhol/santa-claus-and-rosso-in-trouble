@@ -40,6 +40,10 @@ AnimRequest GetAnimRequest();
 // v19: how Santa really moves now (the mod's own moves included), for the Enhanced animations.
 struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; };   // sprint: x the run speed
 Motion GetMotion();
+bool HazardHit(float fromX, float fromY, float fromZ);      // v73: hit by a creature's attack on the ground: a heart, or a throw back. False: nothing happened
+struct SwingView { bool open = false; float reach = 0.f; };
+SwingView Swing();                           // v74: the sack swing's hit window is open now, and how far it reaches
+void HazardReward(float x, float y, float z);   // v74: he stopped a creature's attack there: a second without harm, the air dash back
 void BallFrom(uint8_t* ball, uint8_t* thrower);   // v26: who threw this snowball
 int Noise();                                // v24: 0 stands, 1 walks slowly, 2 runs, 3 dashes, sprints, lands or swings
 bool LedgeWall(float& x, float& z);          // v19.1 Adventure: on a ledge, the direction of its wall
@@ -60,6 +64,7 @@ struct FinderView {
     int variant = 0;          // the target present's kind (0 common .. 2 rare)
 };
 FinderView Finder();
+void FinderAsk(bool hiddenFirst);   // v80 Blizzard: its own key asks; shown as long as the platform mod's
 
 // v17.1 Adventure: the presents off the trails (its heart pieces); with fewer than four, the rare kind too.
 void OffTrailPresents(std::vector<uint8_t*>& out);

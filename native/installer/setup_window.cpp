@@ -17,7 +17,16 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// v65: the same program is built twice: as the platform mod's installer, and (SCIT_SETUP_BLIZZARD) as Blizzard's, which
+// installs the original game's fixes and the first-person mode and asks nothing about the platform mod.
+#ifdef SCIT_SETUP_BLIZZARD
+constexpr bool kBliz = true;
+constexpr wchar_t kTitle[] = L"SCIT Blizzard Setup";
+#else
+constexpr bool kBliz = false;
 constexpr wchar_t kTitle[] = L"SCIT HD Enhanced Setup";
+#endif
+constexpr setup::Part kPart = kBliz ? setup::Part::Blizzard : setup::Part::Platform;
 enum Id { kDir = 100, kBrowse, kState, kClassic, kLooks, kRecommended, kKeep, kChapters, kInstall, kUninstall, kMusic, kClose, kBar, kNote };
 constexpr UINT kMsgProgress = WM_APP + 1, kMsgDone = WM_APP + 2;
 
@@ -72,7 +81,9 @@ int Ask(const wchar_t* head, const std::wstring& text, PCWSTR icon, std::vector<
 
 void Refresh() {
     g_look = g_dir.empty() ? setup::Look{} : setup::Inspect(g_dir);
-    const bool ours = g_look.proxy == setup::Proxy::Ours;
+    // v65: this mod is here if its own list is (an install from before the lists were two counts as the platform mod's).
+    const bool files = g_look.proxy == setup::Proxy::Ours, other = kBliz ? g_look.platform : g_look.blizzard;
+    const bool ours = files && (kBliz ? g_look.blizzard : g_look.platform || !g_look.blizzard);
     std::wstring s;
     if (g_dir.empty()) s = L"The game wasn't found. Choose its folder with Browse.";
     else if (!g_look.game) s = L"The game isn't in this folder.";
@@ -80,18 +91,20 @@ void Refresh() {
     else if (ours) {
         s = g_look.version.empty() ? L"An older version of the mod is installed." : L"Installed: version " + Wide(core::VersionText(g_look.version)) + L".";
         if (g_look.version != SCIT_ENHANCED_VERSION) s += L" This is version " + Wide(core::VersionText()) + L".";
-    } else s = L"Game found. The mod isn't installed yet.";
+    } else if (files && other) s = kBliz ? L"Game found. Blizzard isn't installed yet. SCIT HD Enhanced is: the two work side by side, each with its own settings."
+                                         : L"Game found. SCIT HD Enhanced isn't installed yet. Blizzard is: the two work side by side, each with its own settings.";
+    else s = L"Game found. The mod isn't installed yet.";
     if (g_look.game && g_look.running) s += L"\nThe game is running: close it first.";
     Text(kState, s);
     const bool can = g_look.game && g_look.knownVersion && !g_busy;
     Text(kInstall, !ours ? L"Install" : g_look.version == SCIT_ENHANCED_VERSION ? L"Install again" : L"Update");
     EnableWindow(Item(kInstall), can);
-    EnableWindow(Item(kUninstall), g_look.game && !g_busy && (ours || g_look.leftovers));
+    EnableWindow(Item(kUninstall), g_look.game && !g_busy && (ours || (g_look.leftovers && !other)));
     EnableWindow(Item(kMusic), g_look.game && !g_busy && ours);
     for (int id : { kClassic, kLooks, kRecommended }) EnableWindow(Item(id), can && !g_look.settings);
-    ShowWindow(Item(kKeep), g_look.settings ? SW_SHOW : SW_HIDE);
+    ShowWindow(Item(kKeep), (kBliz ? g_look.blizzardSettings : g_look.settings) ? SW_SHOW : SW_HIDE);
     const int missing = g_look.chapters - g_look.chaptersReady;
-    EnableWindow(Item(kChapters), can && missing > 0);
+    EnableWindow(Item(kChapters), can && missing > 0 && !kBliz);
     Text(kChapters, missing > 0 ? L"Build the extra chapters now (" + std::to_wstring((setup::kChapterBytes * missing) >> 20) + L" MB, takes a few minutes)"
                                 : std::wstring(L"The extra chapters are built"));
     for (int id : { kDir, kBrowse }) EnableWindow(Item(id), !g_busy);
@@ -146,7 +159,8 @@ bool GameClosed() {
 }
 
 void Finished() {
-    std::wstring t = L"Start the game from Steam as usual. The title screen shows the mod's version, and everything can be changed under Mod Options.";
+    std::wstring t = kBliz ? L"Start the game from Steam as usual. Blizzard is in the main menu, under New Game; its settings are under Mod Options."
+                           : L"Start the game from Steam as usual. The title screen shows the mod's version, and everything can be changed under Mod Options.";
     if (g_built == setup::Build::Cancelled) t += L"\n\nThe extra chapters that are missing are built while you play.";
     if (g_built == setup::Build::Failed || g_built == setup::Build::NoSpace) t += L"\n\nThe extra chapters aren't complete: " + g_buildError + L" The rest of the mod works. The game tries again while you play.";
     Text(kNote, L"The mod is installed.");
@@ -158,12 +172,13 @@ void DoInstall() {
     if (!IsWindowEnabled(Item(kInstall)) || !GameClosed() || !Writable()) return;
     setup::InstallOptions o;
     o.preset = IsDlgButtonChecked(g_wnd, kClassic) ? "Classic" : IsDlgButtonChecked(g_wnd, kLooks) ? "Classic + looks" : "Recommended";
+    o.part = kPart;
     if (g_look.proxy == setup::Proxy::Other) {
         if (Ask(L"Another mod is here", L"This folder has a d3d9.dll of another mod (for example ReShade or DXVK). Both can't be active at once.\n\n"
                                         L"Setup can set it aside as d3d9.dll.before-scit. Uninstalling this mod puts it back.", TD_WARNING_ICON, { { 100, L"Set it aside and install" } }) != 100) return;
         o.setAside = true;
     }
-    const bool chapters = IsWindowEnabled(Item(kChapters)) && IsDlgButtonChecked(g_wnd, kChapters);
+    const bool chapters = !kBliz && IsWindowEnabled(Item(kChapters)) && IsDlgButtonChecked(g_wnd, kChapters);
     std::wstring error;
     if (!setup::Install(g_dir, Payloads(), o, error)) { Refresh(); Ask(L"The mod wasn't installed", error + L"\n\nNothing was changed.", TD_ERROR_ICON); return; }
     g_built = setup::Build::Done;
@@ -183,13 +198,16 @@ void DoUninstall() {
     Refresh();
     if (!IsWindowEnabled(Item(kUninstall)) || !GameClosed() || !Writable()) return;
     BOOL mine = FALSE;
-    if (Ask(L"Remove the mod?", L"This removes the mod, its menus and the extra chapters. Your saved game and your own music files stay.", TD_WARNING_ICON, { { 100, L"Uninstall" } },
-            L"Also delete my mod settings, records and ghosts", &mine) != 100) return;
+    const bool stays = kBliz ? g_look.platform : g_look.blizzard;   // v65: the other mod, and the files the two share
+    const std::wstring what = stays ? (kBliz ? L"This removes Blizzard from the game. SCIT HD Enhanced stays as it is." : L"This removes SCIT HD Enhanced from the game. Blizzard stays as it is.")
+                                    : L"This removes the mod, its menus and the extra chapters. Your saved game and your own music files stay.";
+    if (Ask(L"Remove the mod?", what, TD_WARNING_ICON, { { 100, L"Uninstall" } },
+            kBliz ? L"Also delete my Blizzard settings and best times" : L"Also delete my mod settings, records and ghosts", &mine) != 100) return;
     std::wstring error;
-    const bool ok = setup::Uninstall(g_dir, mine != FALSE, error);
+    const bool ok = setup::Uninstall(g_dir, mine != FALSE, error, kPart);
     Refresh();
     Text(kNote, ok ? L"The mod is removed." : L"");
-    if (ok) Ask(L"The mod is removed", L"The game is as it was before.", TD_INFORMATION_ICON);
+    if (ok) Ask(L"The mod is removed", stays ? L"The other mod is as it was." : L"The game is as it was before.", TD_INFORMATION_ICON);
     else Ask(L"Not everything could be removed", error + L"\n\nClose other programs and try again.", TD_ERROR_ICON);
 }
 
@@ -235,13 +253,26 @@ HWND Make(const wchar_t* cls, const wchar_t* text, DWORD style, int id, int x, i
 constexpr int kW = 560, kH = 470;
 
 void Fill() {
-    const std::wstring head = L"SCIT HD Enhanced " + Wide(core::VersionText());
+    const std::wstring head = (kBliz ? L"SCIT Blizzard " : L"SCIT HD Enhanced ") + Wide(core::VersionText());
     Make(L"STATIC", head.c_str(), SS_NOPREFIX, 0, 20, 16, 520, 28, g_bold);
-    Make(L"STATIC", L"An unofficial mod for Santa Claus in Trouble (HD)", SS_NOPREFIX, 0, 20, 46, 520, 20);
+    Make(L"STATIC", kBliz ? L"An unofficial first-person mode for Santa Claus in Trouble (HD)" : L"An unofficial mod for Santa Claus in Trouble (HD)", SS_NOPREFIX, 0, 20, 46, 520, 20);
     Make(L"STATIC", L"Game folder", 0, 0, 20, 80, 520, 18);
     Make(L"EDIT", g_dir.c_str(), ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP, kDir, 20, 100, 420, 25);
     Make(L"BUTTON", L"B&rowse...", WS_TABSTOP, kBrowse, 448, 99, 92, 27);
     Make(L"STATIC", L"", SS_NOPREFIX, kState, 20, 134, 520, 40);
+    if (kBliz) {   // v65: nothing to choose: what it installs, in words, where the other installer asks how to play
+        Make(L"BUTTON", L"What is installed", BS_GROUPBOX, 0, 20, 180, 520, 118);
+        Make(L"STATIC", L"Blizzard: the game's levels in first person, with eight weapons. Its own button in the main menu.", SS_NOPREFIX, 0, 34, 202, 490, 20);
+        Make(L"STATIC", L"The fixes: widescreen, frame rate, controller and sound. The game itself plays as the original.", SS_NOPREFIX, 0, 34, 226, 490, 20);
+        Make(L"STATIC", L"Nothing of the platform mod (new moves, levels, modes, co-op). That is SCIT HD Enhanced.", SS_NOPREFIX, 0, 34, 250, 490, 20);
+        Make(L"STATIC", L"Your Blizzard settings are kept. Change them in the game under Mod Options.", 0, kKeep, 34, 273, 490, 18);
+        Make(PROGRESS_CLASSW, L"", 0, kBar, 20, 362, 520, 14);
+        Make(L"STATIC", L"", SS_NOPREFIX, kNote, 20, 382, 520, 20);
+        Make(L"BUTTON", L"&Uninstall...", WS_GROUP | WS_TABSTOP, kUninstall, 20, 420, 110, 30);
+        Make(L"BUTTON", L"&Install", BS_DEFPUSHBUTTON | WS_TABSTOP, kInstall, 312, 420, 110, 30);
+        Make(L"BUTTON", L"Close", WS_TABSTOP, kClose, 430, 420, 110, 30);
+        return;
+    }
     Make(L"BUTTON", L"How should the game play at first?", BS_GROUPBOX, 0, 20, 180, 520, 118);
     Make(L"BUTTON", L"&Classic: the original game, exactly as it was", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, kClassic, 34, 202, 490, 20);
     Make(L"BUTTON", L"Classic + &looks: the original game with the new animations", BS_AUTORADIOBUTTON, kLooks, 34, 226, 490, 20);
@@ -316,16 +347,16 @@ int Quiet(const std::wstring& what, const setup::InstallOptions& o, bool chapter
         for (const fs::path& p : setup::FindGame()) Say(L"found: " + p.wstring());
         const setup::Look l = setup::Inspect(g_dir);
         Say(L"game=" + std::to_wstring(l.game) + L" known=" + std::to_wstring(l.knownVersion) + L" proxy=" + std::to_wstring(int(l.proxy)) + L" version=" + Wide(l.version) + L" settings=" +
-            std::to_wstring(l.settings) + L" running=" + std::to_wstring(l.running) + L" writable=" + std::to_wstring(l.writable) + L" chapters=" + std::to_wstring(l.chaptersReady) + L"/" + std::to_wstring(l.chapters));
+            std::to_wstring(l.settings) + L" platform=" + std::to_wstring(l.platform) + L" blizzard=" + std::to_wstring(l.blizzard) + L" running=" + std::to_wstring(l.running) + L" writable=" + std::to_wstring(l.writable) + L" chapters=" + std::to_wstring(l.chaptersReady) + L"/" + std::to_wstring(l.chapters));
         return l.game ? 0 : 1;
     }
     if (what == L"--uninstall") {
-        if (setup::Uninstall(g_dir, mine, error)) return 0;
+        if (setup::Uninstall(g_dir, mine, error, kPart)) return 0;
         Say(error);
         return 1;
     }
     if (!setup::Install(g_dir, Payloads(), o, error)) { Say(error); return 1; }
-    if (chapters && setup::BuildChapters(g_dir, g_cancel, [](double, int, int) {}, error) != setup::Build::Done) { Say(error); return 2; }
+    if (!kBliz && chapters && setup::BuildChapters(g_dir, g_cancel, [](double, int, int) {}, error) != setup::Build::Done) { Say(error); return 2; }
     return 0;
 }
 
@@ -349,6 +380,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (s == L"--delete-mine") mine = true;
     }
     LocalFree(a);
+    o.part = kPart;
     if (!PayloadsOk()) { MessageBoxW(nullptr, L"This file is damaged. Please download it again.", kTitle, MB_ICONERROR); return 3; }
     if (!quiet.empty()) return Quiet(quiet, o, chapters, mine, music);
 

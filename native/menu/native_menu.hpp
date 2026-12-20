@@ -14,9 +14,25 @@ namespace scit::menu {
 void Install(bool native_window);
 bool Available();          // the button and window exist
 bool IsOpen();
+struct SantaView { int clip, angle; float height; };
+bool PreviewSanta(SantaView&);
+// Coordinates are fractions of the game's virtual desktop.
+struct ViewTracks {
+    float left=0, right=0, top=0, pitch=0, fraction[8]{}, normal[8]{};
+    int active=-1,mask=0;
+};
+bool WeaponTracks(ViewTracks& tracks);
+// v66 Blizzard: the open page is one of Blizzard's while a level is behind it: 1 the weapon stays up and shows every
+// change, 2 the crosshair's page (it is shown in a box of its own). 0 otherwise.
+int PreviewWeapon();
+bool WeaponPanel();
+int BlizzardPage();
+// "Try it": the seconds left before the settings come back; 0 when none is running.
+float TryLeft();
 
 // Game thread, once per frame (Present): close keys, deferred game commands, live display resets.
 void OnFrame();
+void SliderWheel(int steps);
 
 // Raw pad buttons, before the mod's own filtering (XInput hook).
 void FeedPad(WORD raw_buttons);
@@ -36,6 +52,7 @@ bool SwallowPad();
 bool RequestRestartLevel();
 // v11 co-op: start a level from the game's menus (desk command 0xE, param episode << 8 | level).
 bool StartLevel(int episode, int level);
+void MenuSound(int id);   // v60: the game's own menu sounds: 0 click, 3 focus, 4 error
 // v9: closes the game's pause menu (its own "Continue"), if it shows. False if it doesn't.
 bool ContinueGame();
 

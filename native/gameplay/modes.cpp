@@ -10,6 +10,7 @@
 #include "gameplay/ghost.hpp"
 #include "gameplay/coop.hpp"
 #include "gameplay/creature_ai.hpp"
+#include "gameplay/hazards.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
 #include "diagnostics/logger.hpp"
@@ -273,7 +274,7 @@ void Finish(int mode) {
     case 2:
     case 4:
     case 5:
-    case kTrueNightmare: v.rank = mm::RankFromBoth(ps, cs); break;
+    case kTrueNightmare: v.rank = mm::MixedRank(v.presents_found,v.presents_total,v.creatures_defeated,v.creatures_total); break;
     case 3: v.rank = mm::RankFromTime(v.time, v.target); break;
     default: v.rank = mm::RankFromShare(ps); break;
     }
@@ -380,6 +381,7 @@ void Frame(const core::ModConfig& c, double dt) {
     Count(g_view.presents_total, g_view.presents_found, g_view.creatures_total, g_view.creatures_defeated);
     adventure::Frame(fresh, e, l);
     creature_ai::Frame(fresh, game::Paused() || menu::IsOpen(), dt);
+    hazards::Frame(fresh, game::Paused() || menu::IsOpen(), dt);   // v73
     fun::Frame(c, true, g_view.presents_found);
     const bool paused = game::Paused() || menu::IsOpen();
     if (!g_finished) {

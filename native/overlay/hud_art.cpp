@@ -135,7 +135,30 @@ C4 HeartColour(float x, float y, float in, Fill fill, bool snow) {
     }
     return c;
 }
-std::vector<C4> PaintHeart(Icon kind) {
+// Same supersampling, feathered coverage and halo as the life counter.
+C4 ShieldColour(float x,float y) {
+    const float u=std::abs(x);
+    const float top=y+.99f-.26f*u+.09f*u*u;
+    const float side=.916f-u-.055f*(y+.8f)-.59f*std::pow(std::max(0.f,y+.31f),2.35f);
+    const float depth=std::min(top,side/std::sqrt(1.f+2.f*std::pow(std::max(0.f,y+.31f),2.7f)));
+    if(depth<-.018f) return {};
+    const float light=Smooth(.8f,-.9f,x*.75f+y*.65f);
+    C4 paint=Mix(Rgb(7,49,51),Rgb(35,168,133),light);
+    paint=Mix(paint,Rgb(149,238,195),.32f*Smooth(.57f,0.f,std::hypot(x+.36f,y+.42f)));
+    const float v=std::abs(y+.083f);
+    const float star=std::min(std::min(u,v)+.19f*std::max(u,v)-.102f,
+                              std::abs(u-v)*.707f+.16f*(u+v)-.091f);
+    paint=Mix(paint,Rgb(255,245,195),Smooth(.015f,-.012f,star));
+    const C4 rim=Mix(Rgb(169,91,16),Rgb(255,235,130),light);
+    C4 c=Mix(Rgb(54,31,24),rim,Smooth(.035f,.078f,depth));
+    c=Mix(c,Rgb(255,252,214),.83f*Smooth(.039f,0.f,std::abs(depth-.097f)));
+    c=Mix(c,Rgb(98,50,19),Smooth(.144f,.203f,depth));
+    c=Mix(c,paint,Smooth(.195f,.238f,depth));
+    c.a=Smooth(-.016f,.016f,depth);
+    return c;
+}
+
+std::vector<C4> PaintCounter(Icon kind) {
     constexpr int N = kIconSize, kS = 3;
     std::vector<C4> im(size_t(N) * N);
     const float half = N * 0.5f, unit = N * 0.38f;
@@ -147,7 +170,8 @@ std::vector<C4> PaintHeart(Icon kind) {
                 float x = (float(px) + (float(k % kS) + 0.5f) / kS - half) / unit, y = (float(py) + (float(k / kS) + 0.5f) / kS - half) / unit;
                 C4 c;
                 const float cy = -0.10f;   // where the quarters meet
-                if (kind == kPiece) {      // four quarters, a little apart
+                if (kind == kShield) c=ShieldColour(x,y);
+                else if (kind == kPiece) {      // four quarters, a little apart
                     constexpr float gap = 0.09f;
                     const float qx = x < 0.f ? -1.f : 1.f, qy = y < cy ? -1.f : 1.f;
                     const float ox = (x - qx * gap) , oy = (y - qy * gap);
@@ -246,7 +270,7 @@ bool Build(const std::vector<uint8_t>& ui, uint32_t w, uint32_t h) {
         g_icons[kDanger] = SpriteAt(ox, oy, dw, dh);
     }
     for (int i = kHeart; i < kIcons; ++i) {
-        const std::vector<C4> im = PaintHeart(Icon(i));
+        const std::vector<C4> im = PaintCounter(Icon(i));
         int ox = 0, oy = 0;
         if (!cv.Place(kIconSize, kIconSize, ox, oy)) return false;
         for (int y = 0; y < kIconSize; ++y) for (int x = 0; x < kIconSize; ++x) cv.Put(ox + x, oy + y, im[size_t(y) * kIconSize + x]);

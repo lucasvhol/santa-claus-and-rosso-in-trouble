@@ -3,7 +3,9 @@ cmake_policy(SET CMP0141 NEW)
 project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
-set(SCIT_VERSION "1.0.0-beta.5")
+set(SCIT_VERSION "1.0.0-beta.6")
+# v69: ON builds Blizzard's own project: the first-person mod alone, with its own settings file and log.
+option(SCIT_BLIZZARD "Build the first-person mod alone" OFF)
 set(SCIT_VERSION_NUMS "1,0,0,1")
 
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
@@ -22,6 +24,9 @@ add_compile_definitions(
     _CRT_SECURE_NO_WARNINGS
     SCIT_ENHANCED_VERSION="${SCIT_VERSION}"
 )
+if(SCIT_BLIZZARD)
+    add_compile_definitions(SCIT_BLIZZARD_BUILD)
+endif()
 
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/MP>)
@@ -91,6 +96,7 @@ add_dependencies(scit_coop scit_coop_build)
 
 # Core shared library (static) for unit testing and proxy inclusion
 add_library(scit_core STATIC
+    native/shooter/baked.cpp
     native/core/version_detect.cpp
     native/core/aob_scanner.cpp
     native/core/config.cpp
@@ -141,15 +147,34 @@ add_library(scit_core STATIC
     native/gameplay/pit_rescue.cpp
     native/gameplay/lock_on.cpp
     native/gameplay/creature_ai.cpp
+    native/gameplay/hazards.cpp
     native/gameplay/team.cpp
     native/gameplay/fun.cpp
     native/rendering/suit.cpp
+    native/rendering/santa_preview.cpp
     native/overlay/overlay_renderer.cpp
     native/game/game_api.cpp
     native/menu/menu_files.cpp
     native/menu/native_menu.cpp
+    native/shooter/view_mesh.cpp
+    native/shooter/shooter.cpp
+    native/shooter/santa_arms.cpp
+    native/shooter/paint.cpp
+    native/shooter/viewmodel.cpp
+    native/shooter/sfx.cpp
+    native/night/night.cpp
 )
 
+find_program(SCIT_FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/x86")
+if(SCIT_FXC)
+    set(toy_ps "${CMAKE_CURRENT_BINARY_DIR}/gen/toy_ps.h")
+    add_custom_command(OUTPUT "${toy_ps}"
+        COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E main /Fh "${toy_ps}" /Vn toyBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/shooter/toy.hlsl"
+        DEPENDS native/shooter/toy.hlsl VERBATIM)
+    target_sources(scit_core PRIVATE "${toy_ps}")
+    target_include_directories(scit_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
+    target_compile_definitions(scit_core PRIVATE SCIT_TOY_LIGHT)
+endif()
 target_include_directories(scit_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native
     ${SCIT_GEN_DIR}
@@ -170,7 +195,16 @@ target_link_libraries(scit_core PUBLIC
 )
 
 # x86 d3d9.dll proxy
+add_executable(scit_bake_blizzard tools/bake_blizzard.cpp)
+target_link_libraries(scit_bake_blizzard PRIVATE scit_core)
+set(blizzard_dir "${CMAKE_CURRENT_BINARY_DIR}/gen/blizzard")
+file(MAKE_DIRECTORY "${blizzard_dir}")
+add_custom_command(OUTPUT "${blizzard_dir}/blizzard.rc"
+    COMMAND scit_bake_blizzard
+    WORKING_DIRECTORY "${blizzard_dir}"
+    DEPENDS scit_bake_blizzard VERBATIM)
 add_library(scit_d3d9_proxy SHARED
+    "${blizzard_dir}/blizzard.rc"
     native/proxy/d3d9_proxy.cpp
     native/proxy/d3d9_wrappers.cpp
     native/proxy/d3d9.def
@@ -224,6 +258,10 @@ target_link_libraries(scit_level_tool PRIVATE scit_core)
 add_executable(scit_anim_view tools/anim_view.cpp)
 target_link_libraries(scit_anim_view PRIVATE scit_core)
 
+# v54: the Blizzard mode's weapons as the player sees them.
+add_executable(scit_shooter_view tools/shooter_view.cpp)
+target_link_libraries(scit_shooter_view PRIVATE scit_core)
+
 # v9: builds level sets (v10: Hard chapters; Random off) in its own process, installed next to d3d9.dll as scit-levels.exe.
 add_executable(scit_random_builder tools/random_builder.cpp)
 target_link_libraries(scit_random_builder PRIVATE scit_random)
@@ -244,3 +282,11 @@ target_link_libraries(scit_setup PRIVATE scit_setup_core comctl32 shell32 ole32)
 target_link_options(scit_setup PRIVATE /MANIFEST:NO)
 set_target_properties(scit_setup PROPERTIES OUTPUT_NAME "SCIT-HD-Enhanced-Setup")
 scit_version_resource(scit_setup SCIT-HD-Enhanced-Setup.exe VFT_APP "SCIT HD Enhanced Setup")
+# v65: Blizzard's own installer: the same program and files, asking nothing about the platform mod.
+add_executable(scit_setup_blizzard WIN32 native/installer/setup_window.cpp ${CMAKE_BINARY_DIR}/gen/setup.rc)
+add_dependencies(scit_setup_blizzard scit_d3d9_proxy scit_random_builder)
+target_compile_definitions(scit_setup_blizzard PRIVATE UNICODE _UNICODE SCIT_SETUP_BLIZZARD)
+target_link_libraries(scit_setup_blizzard PRIVATE scit_setup_core comctl32 shell32 ole32)
+target_link_options(scit_setup_blizzard PRIVATE /MANIFEST:NO)
+set_target_properties(scit_setup_blizzard PROPERTIES OUTPUT_NAME "SCIT-Blizzard-Setup")
+scit_version_resource(scit_setup_blizzard SCIT-Blizzard-Setup.exe VFT_APP "SCIT Blizzard Setup")

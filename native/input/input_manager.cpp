@@ -1,3 +1,4 @@
+#include "display/display_manager.hpp"
 #include "input/input_manager.hpp"
 #include "core/plugin_main.hpp"
 #include "menu/native_menu.hpp"
@@ -197,12 +198,20 @@ InputState InputManager::ConsumeFrameInput() {
 }
 
 LRESULT CALLBACK InputManager::WndProcHook(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if(msg==WM_MOUSEWHEEL && menu::IsOpen())menu::SliderWheel(GET_WHEEL_DELTA_WPARAM(wParam)/WHEEL_DELTA);
     auto& self = Instance();
 
     if (msg == WM_ACTIVATEAPP || msg == WM_KILLFOCUS || msg == WM_SETFOCUS) {
         std::lock_guard<std::mutex> lock(self.mutex_);
         if (msg == WM_ACTIVATEAPP) self.state_.app_focused = (wParam != FALSE);
         else self.state_.app_focused = (msg == WM_SETFOCUS);
+    }
+    // Present may stop entirely while the app is inactive.
+    if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !wParam) ||
+        (msg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE) ||
+        (msg == WM_SIZE && wParam == SIZE_MINIMIZED)) {
+        display::DisplayManager::Instance().UpdateCursorConfinement(hwnd, false, true);
+        if (GetCapture() == hwnd) ReleaseCapture();
     }
     // v15 local co-op: two copies side by side; the one you aren't playing must not pause, so it never
     // hears that it lost focus (its partner Santa keeps moving, its network keeps up).

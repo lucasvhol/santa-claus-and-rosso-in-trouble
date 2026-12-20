@@ -1,4 +1,6 @@
 #include "gameplay/moves.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -472,10 +474,12 @@ uint8_t* PickPresent(const game::Vec3& from, bool hiddenFirst) {
     return best;
 }
 
+bool g_finderForShooter = false, g_finderHiddenFirst = true;   // v80: asked by Blizzard, with its own setting
 void FinderPress() {
     game::Vec3 feet{};
     if (!game::GetPos(feet)) return;
-    g_finderTarget = PickPresent(feet, Cfg().gift_finder_mode == 0);
+    if (!g_finderForShooter) g_finderHiddenFirst = Cfg().gift_finder_mode == 0;
+    g_finderTarget = PickPresent(feet, g_finderHiddenFirst);
     g_finderNone = g_finderTarget == nullptr;
     g_finderUntil = Now() + (g_finderNone ? 2.0 : kFinderShowSec);
     if (!g_finderNone) game::PlaySound("Present_Collected", &feet, 0.35f);
@@ -486,7 +490,8 @@ void FinderUpdate() {
     const double now = Now();
     const auto& c = Cfg();
     game::Vec3 feet{};
-    if (!c.gameplay_enabled || !c.gift_finder || now >= g_finderUntil || !Playing() || !game::GetPos(feet)) {
+    if (g_finderForShooter && !shooter::On()) { g_finderForShooter = false; g_finderUntil = 0.0; }
+    if (!(g_finderForShooter || (c.gameplay_enabled && c.gift_finder)) || now >= g_finderUntil || !Playing() || !game::GetPos(feet)) {
         if (now >= g_finderUntil) g_finderTarget = nullptr;
         g_view = v;
         return;
@@ -502,7 +507,7 @@ void FinderUpdate() {
     game::Element e{};
     void* next = nullptr;
     if (!g_finderTarget || !game::ReadElement(g_finderTarget, e, next) || !PresentLive(e)) {
-        g_finderTarget = PickPresent(feet, c.gift_finder_mode == 0);
+        g_finderTarget = PickPresent(feet, g_finderHiddenFirst);
         if (!g_finderTarget) { g_finderNone = true; g_finderUntil = now + 2.0; g_view = v; return; }
         game::ReadElement(g_finderTarget, e, next);
     }
@@ -510,7 +515,7 @@ void FinderUpdate() {
     // Forward = (sin yaw, cos yaw); turning right raises the yaw, so right = (cos yaw, -sin yaw).
     float yaw = 0.f;
     uint8_t* pl = game::Player();
-    if (!analog::CameraYaw(yaw) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw))) yaw = 0.f;
+    if (!(!shooter::On() && analog::CameraYaw(yaw)) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw))) yaw = 0.f;   // v80: in Blizzard he looks where he faces
     const float fx = std::sin(yaw * kDeg), fz = std::cos(yaw * kDeg);
     const float dx = e.pos.x - feet.x, dz = e.pos.z - feet.z;
     const float fwd = dx * fx + dz * fz;
@@ -587,6 +592,41 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     if (!h) return ret;
     if (self != game::SantaController()) return h->orig(self, edx, ret, disp, minDist, elapsedTime, filters, obstacles);
     ++g_steps;
+    if (shooter::Active()) {   // v54 Blizzard: his speed over the ground is the mode's own, the rest is the game's
+        PxVec3 sd = *disp;
+        PxControllerState st{};
+        h->getState(self, nullptr, &st);
+        double p0[3] = {}, p1[3] = {};
+        const bool have = ControllerPos(self, p0);
+        const float sdt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
+        // v58: what he stands on moves (a lift, a swing, a turning trunk): PhysX carries him with it on its own.
+        uint32_t actorType = 0;
+        const bool onBoard = (st.collisionFlags & eCOLLISION_DOWN) && st.touchedActor && !st.standOnAnotherCCT &&
+                             game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, actorType) && uint16_t(actorType) == kPxRigidDynamic;
+        creature_ai::Probe(self);   // v58: the creatures' eyes and their ways; without it none ever leaves its path
+        shooter::StepBefore(self, &sd.x, sdt, (st.collisionFlags & eCOLLISION_DOWN) != 0);
+        if (onBoard && !(st.isMovingUp || sd.y > 0.f)) sd.y -= kRideSnap;   // keeps contact with a board that goes down
+        CollisionFlags* sr = h->orig(self, edx, ret, &sd, minDist, elapsedTime, filters, obstacles);
+        const bool blocked = sr && (sr->bits & eCOLLISION_SIDES) != 0;
+        if (have && ControllerPos(self, p1))
+            shooter::StepAfter(float(p1[0] - p0[0]), float(p1[1] - p0[1]), float(p1[2] - p0[2]), sdt, blocked, onBoard);
+        return sr;
+    }
+
+    if (night::Active()) {   // v60 Long Night: his speed over the ground is the mode's own
+        PxVec3 sd = *disp;
+        PxControllerState st{};
+        h->getState(self, nullptr, &st);
+        double p0[3] = {}, p1[3] = {};
+        const bool have = ControllerPos(self, p0);
+        const float sdt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
+        creature_ai::Probe(self);
+        night::StepBefore(self, &sd.x, sdt, (st.collisionFlags & eCOLLISION_DOWN) != 0);
+        CollisionFlags* sr = h->orig(self, edx, ret, &sd, minDist, elapsedTime, filters, obstacles);
+        const bool blocked = sr && (sr->bits & eCOLLISION_SIDES) != 0;
+        if (have && ControllerPos(self, p1)) night::StepAfter(float(p1[0] - p0[0]), float(p1[1] - p0[1]), float(p1[2] - p0[2]), sdt, blocked);
+        return sr;
+    }
 
     PxVec3 d = *disp;
     const float dt = elapsedTime > 0.001f && elapsedTime < 0.1f ? elapsedTime : 1.f / 60.f;
@@ -1489,6 +1529,8 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
 // After a real hit: 1 = nothing happened to Santa (a stomp, or v17.1 Adventure took a heart instead), 0 lets the
 // game hurt him. Creatures, traps and shots all come through here.
 extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+    if (shooter::Active()) return shooter::Touch(type, enemyPos);   // v54
+    if (night::Active()) return night::Touch(type, enemyPos);       // v60
     if (team::Down()) return 1;   // v18
     if (StompDecide(type, enemyPos)) return 1;
     if (team::Protected()) return 1;
@@ -1833,6 +1875,17 @@ bool CanStrafe() {
 
 void OnSchemeInput(uint32_t* out) {
     if (!out) return;
+    if (shooter::On()) {   // v54 Blizzard: none of these moves, its own input
+        ResetMoves();
+        shooter::Input(out);
+        FinderUpdate();   // v80: its finder
+        return;
+    }
+    if (night::On()) {   // v60 Long Night: the same
+        ResetMoves();
+        night::Input(out);
+        return;
+    }
     const auto& c = Cfg();
     const bool focused = GameFocused();
     const WORD pad = g_pad.load();
@@ -2035,6 +2088,7 @@ bool OnJumpPress() {
 }
 
 AnimRequest GetAnimRequest() {
+    if (night::On()) return night::Anim();   // v60: its swings and its dash
     if (!Playing()) return {};
     const double now = Now();
     auto make = [](int clip, double since, float length, bool held) {
@@ -2052,13 +2106,13 @@ AnimRequest GetAnimRequest() {
     if (g_dodge) return make(g_dodge == 3 ? santa_anim::kMvBack : g_dodge == 2 ? santa_anim::kMvSideHopR : santa_anim::kMvSideHopL, g_dodgeAt, g_dodgeLen, true);
     if (g_atk == 5) return g_diveLanded ? make(santa_anim::kMvJumpAtkLand, g_diveLandAt, kDiveLand, true) : make(santa_anim::kMvJumpAtk, g_atkAt, 0.2f, true);
     // v23: the dash on the ground. A long one holds the glide; a hop that the game didn't take glides too.
-    if (g_dash == DashState::Ground && g_dashClip >= 0 && Cfg().santa_anims == 1 && (!g_dashHop || g_dashTime > 0.08f)) {
+    if (g_dash == DashState::Ground && g_dashClip >= 0 && (Cfg().santa_anims == 1 || Cfg().santa_anims == 3) && (!g_dashHop || g_dashTime > 0.08f)) {
         AnimRequest r = make(g_dashClip, g_dashAt, 0.28f, true);
         r.phase = AdvDash() ? std::clamp(g_dashTime / std::max(0.01f, g_dashLimit), 0.f, 0.999f) : std::min(g_dashTime / 0.28f, 0.6f);
         return r;
     }
     // v44: the dash in the air is a dive; after it the clip brings him back into the fall, unless he does something else.
-    if (santa_anim::IsDive(g_dashClip) && Cfg().santa_anims == 1) {
+    if (santa_anim::IsDive(g_dashClip) && (Cfg().santa_anims == 1 || Cfg().santa_anims == 3)) {
         const bool out = g_dash == DashState::None && g_diveEnd >= 0.0 && now - g_diveEnd < santa_anim::kDiveOut && AirTime() > 0.f &&
                          g_exp == Exp::None && g_atk == 0 && !g_guard && g_jumpPressAt < g_dashAt;
         if (g_dash == DashState::Air || out) {
@@ -2145,12 +2199,15 @@ AnimRequest GetAnimRequest() {
 
 void BallFrom(uint8_t* ball, uint8_t* thrower) { if (g_balls.size() < 64) g_balls.push_back({ ball, thrower, false, Now() }); }
 int Noise() {
+    if (shooter::Active()) return shooter::Noise();   // v56: a shot is heard far
+    if (night::Active()) return night::Noise();
     const double now = Now();
     if (g_dash != DashState::None || g_atk != 0 || g_sprint.k > 1.2f || (g_landAt >= 0.0 && now - g_landAt < 0.3)) return 3;
     if (!g_prevGround) return 2;
     return g_groundSpeed < 0.3f ? 0 : g_groundSpeed < 0.42f * std::max(1.f, game::MoveSpeed()) ? 1 : 2;
 }
 Motion GetMotion() {
+    if (night::Active()) return night::Motion();   // v60
     return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
 }
 bool LedgeWall(float& x, float& z) {
@@ -2162,6 +2219,11 @@ bool LedgeWall(float& x, float& z) {
 
 uint32_t PhysicsSteps() { return g_steps.load(); }
 bool StepCounterLive() { return g_numHooked > 0; }
+void FinderAsk(bool hiddenFirst) {
+    g_finderForShooter = true;
+    g_finderHiddenFirst = hiddenFirst;
+    FinderPress();
+}
 FinderView Finder() {
     // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=finder shows a sample finder.
     static const int preview = [] {
@@ -2192,9 +2254,47 @@ void OffTrailPresents(std::vector<uint8_t*>& out) {
 DashView Dash() { return { g_dash != DashState::None, !g_airDashUsed }; }
 
 WORD HiddenPadButtons() {
+    if (shooter::On()) return shooter::HiddenPadButtons();
+    if (night::On()) return night::HiddenPadButtons();
     if (!Playing()) return 0;
     const auto m = Active();
     return adv::HiddenJumpButtons(m.dash != 0, m.exp_ground_pound || m.exp_slide || OnLedge(), Cfg().gameplay_enabled && Cfg().gift_finder);
+}
+
+// v73: what a creature's attack on the ground does to him (hazards.cpp): as its touch would, without the creature.
+double g_hazardSafeUntil = -1.0;   // v74: after he stopped one
+bool HazardHit(float fromX, float fromY, float fromZ) {
+    const game::Vec3 from{ fromX, fromY, fromZ };
+    game::Vec3 feet{};
+    if (!Playing() || !game::GetPos(feet) || Now() < g_hazardSafeUntil) return false;
+    const core::CreatureSet rules = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active());
+    const adv::Knock how = adv::KnockOf(rules.knock, false);
+    if (!adventure::On()) {
+        if (Now() < g_knockSafeUntil) return false;
+        g_knockSafeUntil = Now() + adv::kProtect;
+        StartKnock(feet, from, how);
+        game::PlaySound("Player_Hurt", &feet, 1.0f);
+        return true;
+    }
+    bool knock = false;
+    adventure::Absorb(nullptr, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock, 1);
+    if (knock) StartKnock(feet, from, how);
+    return knock;
+}
+
+SwingView Swing() {
+    if (g_atk < 1 || g_atk > 4) return {};
+    const double t = SwingTime();
+    return { t >= adv::HitFrom(g_atk) && t <= adv::HitTo(g_atk), adv::Reach(g_atk, AdvSack()) };
+}
+void HazardReward(float x, float y, float z) {
+    g_hazardSafeUntil = Now() + 1.0;
+    g_airDashUsed = false;
+    const game::Vec3 at{ x, y, z };
+    for (int i = 0; i < 4; ++i) game::SpawnPresentSparkle({ x + std::cos(1.57f * float(i)) * 0.5f, y + 0.5f, z + std::sin(1.57f * float(i)) * 0.5f }, i % 3);
+    audio::music::ArmPitch(1.6f);
+    game::PlaySound("Jumper_Action", &at, 0.9f);
+    audio::music::DisarmPitch();
 }
 
 } // namespace scit::gameplay::moves

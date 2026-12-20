@@ -89,6 +89,7 @@ private:
     void HudNumber(hudart::Style style, std::string_view s, float x, float y, float hk);
     void HudRow(float W, float H, int row, hudart::Icon icon, int count, bool done);
     void DrawCombo(float W, float H);
+    void DrawHazards(float W, float H);   // v73
     void DrawLockOn(float W, float H);
     void Bubble(float cx, float cy, float r);
     void DrawTeam(float W, float H);
@@ -111,6 +112,9 @@ private:
     void DrawGiftFinderSkin(float W);
     void DrawTravelSkin(float W, float H);
     void DrawModeHud(float W, float H);
+    void DrawShooter(float W, float H);   // v54 Blizzard
+    void DrawNight(float W, float H);     // v60 Long Night
+    void DrawNightBag(float W, float H, const struct NightHudRef& ref);
     float ModeHudBottom() const;       // v8 game modes: creatures left / Time Attack timer
     void DrawModeResults(float W, float H);   // v8: the rank card at the exit
     void DrawVersion(float W, float H);       // v34: the mod's version on the title screen
@@ -152,6 +156,7 @@ private:
     IDirect3DTexture9* atlas_ = nullptr;
     IDirect3DTexture9* skin_tex_ = nullptr;   // the game's menu atlas (managed pool)
     IDirect3DTexture9* font_tex_ = nullptr;   // the game's menu font, repacked (managed pool)
+    IDirect3DTexture9* preview_tex_ = nullptr;
     IDirect3DTexture9* hud_tex_ = nullptr;
     bool skin_upload_failed_ = false;
     IDirect3DTexture9* cur_tex_ = nullptr;

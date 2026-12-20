@@ -3,6 +3,7 @@
 #include "audio/audio_config.hpp"
 #include "audio/music_player.hpp"
 #include "core/leaderboard_guard.hpp"
+#include "core/presets.hpp"
 #include "anim/anim_player.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/camera_control.hpp"
@@ -46,19 +47,87 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         base_dir_ = L".";
     }
 
-    config_path_ = base_dir_ + L"\\scit-enhanced.toml";
+    // v65: two mods share these files. Each installer leaves a list of what it installed, and by those the game knows
+    // which is here; without either (a copy put here by hand) both are. Blizzard keeps its settings in a file of its
+    // own: alone, all of them; beside the platform mod, its own rows only.
+    const auto there = [&](const wchar_t* name) { return GetFileAttributesW((base_dir_ + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES; };
+    const bool platformHere = there(L"scit-enhanced-manifest.txt"), blizzardHere = there(L"scit-blizzard-manifest.txt");
+#ifdef SCIT_BLIZZARD_BUILD
+    // v69: built as Blizzard's own project: whatever lies in the folder, this is the first-person mod alone. The
+    // platform mod's moves, modes, presets and co-op are not reachable from it.
+    const int edition = 2;
+#else
+    const int edition = platformHere == blizzardHere ? 0 : platformHere ? 1 : 2;
+#endif
+    blizzard_path_ = base_dir_ + L"\\scit-blizzard.toml";
+#ifdef SCIT_BLIZZARD_BUILD
+    blizzard_file_ = true;
+#else
+    blizzard_file_ = blizzardHere;
+#endif
+    config_path_ = edition == 2 ? blizzard_path_ : base_dir_ + L"\\scit-enhanced.toml";
     auto cfgRes = LoadConfigFile(config_path_);
     config_ = cfgRes.config;
+    if (edition == 0 && blizzardHere && there(L"scit-blizzard.toml")) CopyBlizzard(config_, LoadConfigFile(blizzard_path_).config);
+    config_.edition = edition;
 
     instance::Detect();   // v15: a second copy beside the first (local co-op) gets its own log and saves
+    const auto shared=base_dir_+L"\\scit-shared.toml";
+    {
+        if(there(L"scit-shared.toml")) CopyShared(config_,LoadConfigFile(shared).config);
+        else if(instance::Index()==0){
+            for(const auto& path:{config_path_,blizzard_path_})
+                CopyFileW(path.c_str(),(path+L".before-hub").c_str(),TRUE);
+            SaveConfigFileAtomic(shared,config_);
+        }
+    }
+    if(blizzard_file_ && (edition==2 || !config_.combinedMenu)){
+        const auto previous=config_;
+        config_path_=blizzard_path_;
+        if(there(L"scit-blizzard.toml")) config_=LoadConfigFile(blizzard_path_).config;
+        CopyShared(config_,previous);
+        config_.edition=2;
+        config_.fpsShell=true;
+        config_.coop_local=false;
+    }
     file_window_mode_ = config_.window_mode;
     if (config_.coop_local) config_.window_mode = WindowMode::Windowed;   // two windows side by side
 
     const auto logLevel = diagnostics::ParseLogLevel(config_.log_level);
-    diagnostics::Logger::Instance().Init(base_dir_ + (instance::Index() ? L"\\scit-enhanced.2.log" : L"\\scit-enhanced.log"), logLevel,
+    diagnostics::Logger::Instance().Init(base_dir_ + (instance::Index() ? L"\\scit-enhanced.2.log" :
+#ifdef SCIT_BLIZZARD_BUILD
+                                         L"\\scit-blizzard.log"
+#else
+                                         L"\\scit-enhanced.log"
+#endif
+                                         ), logLevel,
                                          config_.max_log_bytes);
+    if (BlizzardOnly(config_)) {   // v64: the platform game is the original one here, with the fixes and nothing else
+        const auto before=config_;
+        const auto music = config_.music_source;
+        presets::Apply(config_, 0);
+        CopyShared(config_,before);
+        CopyBlizzard(config_,before);
+        config_.fpsShell=before.fpsShell;
+        config_.edition=2;
+        config_.mouse_sensitivity=before.mouse_sensitivity;
+        config_.right_stick_sensitivity=before.right_stick_sensitivity;
+        config_.left_stick_deadzone=before.left_stick_deadzone;
+        config_.right_stick_deadzone=before.right_stick_deadzone;
+        config_.invert_camera_y=before.invert_camera_y;
+        config_.invert_camera_x=before.invert_camera_x;
+        config_.music_source = music;
+        config_.game_mode = 0;
+        config_.chapter_levels = 0;
+        config_.chapter_tone = false;
+        config_.practice_mode = config_.present_tracker = config_.quick_restart_enabled = config_.ranks = false;
+        presets::NormalizeMasters(config_);
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "core", "Blizzard only: the platform game plays as the original");
+    }
     auto& log = diagnostics::Logger::Instance();
 
+    log.Log(diagnostics::LogLevel::Info, "core", "Edition %d, primary %ls, separate Blizzard settings %d, window mode %d",
+            edition, config_path_.c_str(), int(edition == 0 && blizzardHere), int(config_.window_mode));
     log.Log(diagnostics::LogLevel::Info, "core", "SCIT HD Enhanced %s initializing", SCIT_ENHANCED_VERSION);
     for (const auto& w : cfgRes.warnings) {
         log.Log(diagnostics::LogLevel::Warn, "config", "%s", w.c_str());
@@ -110,7 +179,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
                 if (slash != std::wstring::npos) gameDir = e.substr(0, slash);
             }
         }
-        const auto menuFiles = menu::EnsureMenuFiles(gameDir);
+        const auto menuFiles = menu::EnsureMenuFiles(gameDir, config_.fpsShell?3:config_.edition==1?4:5);
         menu::Install(menuFiles.ok && menuFiles.native_window);
         gameplay::GameplayQol::Instance().InstallHooks();
         gameplay::CameraControl::Instance().InstallHook();
@@ -138,6 +207,106 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     log.Log(diagnostics::LogLevel::Info, "leaderboard", "Status: %s", lb.summary.c_str());
 }
 
+void PluginMain::SetShooterMode(bool on) {
+    if (on == shooter_) return;
+    if (on) {
+        shooter_config_ = config_;
+        presets::Apply(shooter_config_, 0);            // Classic: none of the platform game's extras
+        shooter_config_.music_source = config_.music_source;
+        shooter_config_.chapter_tone = config_.chapter_tone;
+        shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
+        if(config_.fpsShell){
+            shooter_config_.controls_enabled=true;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+            shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
+            shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
+            shooter_config_.invert_camera_x=config_.invert_camera_x;
+            shooter_config_.invert_camera_y=config_.invert_camera_y;
+        }
+        shooter_config_.game_mode = 0;
+        shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
+        shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint, nothing more
+        // v56: its creatures are the mod's fighting ones at their hardest: they hear and see far, all come at once,
+        // charge, leap up to him and throw (shooter/enemy_brain.hpp has what the shooter adds).
+        shooter_config_.creature_fight = 2;
+        shooter_config_.creature_where = 1;
+        shooter_config_.creature_reach = 3;
+        shooter_config_.creature_sight = 2;
+        const int level = std::clamp(config_.blizzard_level, 0, 2);
+        shooter_config_.creature_attackers = level == 0 ? 2 : 0;
+        shooter_config_.creature_quick = level;
+        shooter_config_.creature_rush = level;
+        shooter_config_.creature_speed = level == 2 ? 1.25f : level == 1 ? 1.15f : 1.f;
+        shooter_config_.creature_tough = 0;
+        shooter_config_.creature_knock = 0;
+        shooter_config_.fov_degrees = std::clamp(config_.blizzard_fov, 100.f, 190.f);           // shooter_math.hpp kViewFov: 70 degrees from top to bottom
+        presets::NormalizeMasters(shooter_config_);
+    }
+    shooter_ = on;
+}
+
+void PluginMain::SyncBlizzard() {
+    if (!shooter_) return;
+    CopyBlizzard(shooter_config_, config_);
+    CopyShared(shooter_config_,config_);
+    if(config_.fpsShell){
+        shooter_config_.controls_enabled=true;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+        shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
+        shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
+        shooter_config_.invert_camera_x=config_.invert_camera_x;
+        shooter_config_.invert_camera_y=config_.invert_camera_y;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+    }
+    const int level = std::clamp(config_.blizzard_level, 0, 2);
+    shooter_config_.creature_attackers = level == 0 ? 2 : 0;
+    shooter_config_.creature_quick = level;
+    shooter_config_.creature_rush = level;
+    shooter_config_.creature_speed = level == 2 ? 1.25f : level == 1 ? 1.15f : 1.f;
+    shooter_config_.fov_degrees = std::clamp(config_.blizzard_fov, 100.f, 190.f);
+}
+
+void PluginMain::SetNightMode(bool on) {
+    if (on == shooter_) return;
+    if (on) {
+        shooter_config_ = config_;
+        presets::Apply(shooter_config_, 0);            // Classic: none of the platform game's extras
+        shooter_config_.music_source = config_.music_source;
+        shooter_config_.chapter_tone = config_.chapter_tone;
+        shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
+        if(config_.fpsShell){
+            shooter_config_.controls_enabled=true;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+            shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
+            shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
+            shooter_config_.invert_camera_x=config_.invert_camera_x;
+            shooter_config_.invert_camera_y=config_.invert_camera_y;
+        }
+        shooter_config_.game_mode = 0;
+        shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
+        shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint
+        shooter_config_.santa_anims = 1;               // his own run and steps, and the sack swings
+        // Its creatures are the mod's fighting ones: they see and hear far, all come at once, charge, leap and throw.
+        shooter_config_.creature_fight = 2;
+        shooter_config_.creature_where = 1;
+        shooter_config_.creature_reach = 3;
+        shooter_config_.creature_sight = 2;
+        shooter_config_.creature_attackers = 0;
+        shooter_config_.creature_quick = 1;
+        shooter_config_.creature_rush = 1;
+        shooter_config_.creature_speed = 1.1f;
+        shooter_config_.creature_tough = 0;
+        shooter_config_.creature_knock = 0;
+        shooter_config_.fov_degrees = 100.f;           // night_math.hpp kCamFov: 50 degrees from top to bottom
+        presets::NormalizeMasters(shooter_config_);
+    }
+    shooter_ = on;
+}
+
 bool PluginMain::IsOverlayAllowed() const {
     if (!config_.enabled) return false;
     if (!pass_through_) return true;
@@ -148,8 +317,15 @@ bool PluginMain::IsOverlayAllowed() const {
 bool PluginMain::SaveConfig() const {
     if (config_path_.empty()) return false;
     if (instance::Index() != 0) return true;   // v15: the second copy never writes the toml
-    ModConfig saved = config_;
+    ModConfig saved = config_;   // (never the Blizzard mode's copy)
     if (saved.coop_local) saved.window_mode = file_window_mode_;   // the forced window isn't the user's choice
+    if (blizzard_file_ && config_path_ != blizzard_path_) {   // v65: both mods: Blizzard's rows go to its own file as well
+        ModConfig b = LoadConfigFile(blizzard_path_).config;
+        CopyBlizzard(b, saved);
+        SaveConfigFileAtomic(blizzard_path_, b);
+    }
+    const auto shared=base_dir_+L"\\scit-shared.toml";
+    if(!SaveConfigFileAtomic(shared,saved)) return false;
     return SaveConfigFileAtomic(config_path_, saved);
 }
 

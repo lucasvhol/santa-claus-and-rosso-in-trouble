@@ -1,4 +1,5 @@
 #include "overlay/overlay_renderer.hpp"
+#include "rendering/santa_preview.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "inika_bold.h"
@@ -12,6 +13,7 @@
 #include "gameplay/adventure.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/fun.hpp"
+#include "gameplay/hazards.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/team.hpp"
 #include "gameplay/pit_rescue.hpp"
@@ -29,6 +31,10 @@
 #include "input/input_manager.hpp"
 #include "performance/frame_limiter.hpp"
 #include "rendering/render_manager.hpp"
+
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
+#include "shooter/viewmodel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -263,6 +269,7 @@ void OverlayRenderer::Shutdown() {
         font_tex_->Release();
         font_tex_ = nullptr;
     }
+    if(preview_tex_){preview_tex_->Release();preview_tex_=nullptr;}
     if (hud_tex_) {
         hud_tex_->Release();
         hud_tex_ = nullptr;
@@ -1329,10 +1336,14 @@ static bool OnTitleScreen() {
 }
 
 bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
-    if (OnTitleScreen()) return true;
+    menu::ViewTracks tracks;
+    menu::SantaView preview;
+    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || OnTitleScreen()) return true;
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
+    if (shooter::On() || shooter::Preview()) return true;   // v54
+    if (night::On() || night::Preview()) return true;       // v60
     {
         const auto mv = gameplay::modes::Get();   // v8 mode HUD and rank card (v9 fix: drew only alongside other items)
         if (mv.active || mv.results) return true;
@@ -1472,6 +1483,34 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
         was_open_ = overlay_open;
 
         DrawHud(cfg, W, H, overlay_open);
+        menu::ViewTracks tracks;
+        if (!overlay_open && menu::WeaponTracks(tracks)) {
+            const float x=W*tracks.left, width=W*(tracks.right-tracks.left), scale=H*tracks.pitch/44.f;
+            for(int i=0;i<8;++i){
+                if(!(tracks.mask&(1<<i)))continue;
+                const float y=H*(tracks.top+i*tracks.pitch), fill=width*tracks.fraction[i];
+                const float mark=x+width*tracks.normal[i];
+                const bool active=i==tracks.active;
+                RoundRect(x-4*scale,y-5*scale,width+8*scale,10*scale,5*scale,0xff553626,0xffab8161);
+                RoundRect(x-2*scale,y-3*scale,width+4*scale,6*scale,3*scale,0xff452c21);
+                if(fill>0) RoundRect(x-2*scale,y-3*scale,fill+4*scale,6*scale,3*scale,0xffffde71,0xffcf8424);
+                Rect(mark-scale,y-8*scale,2*scale,16*scale,0xff936034);
+                Circle(x+fill,y,12*scale,0xff55351d);
+                Circle(x+fill,y,10*scale,0xffffd66e);
+                Circle(x+fill,y,7*scale,active?0xffaf2130:0xff266048);
+                Circle(x+fill-2*scale,y-3*scale,2.3f*scale,0xfffff8d7);
+            }
+        }
+        menu::SantaView preview;
+        if(!overlay_open && menu::PreviewSanta(preview)){
+            const float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
+            RoundRect(x-4,y-4,h+8,h+8,5,0xff633521,0xffffdb89);
+            if(rendering::PreviewFrame(device,preview_tex_,preview,cfg)){
+                UseTex(preview_tex_);
+                QuadRaw(x,y,x+h,y+h,0,0,1,1,0xffffffff,0xffffffff);
+                UseTex(atlas_);
+            }
+        }
         if (overlay_open) DrawMenu(cfg, W, H);
         Flush(device);
         device->EndScene();
@@ -1631,6 +1670,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
     if (!overlay_open) DrawTravel(W, H);
     if (const float f = gameplay::pit::Fade(); f > 0.f) Rect(0, 0, W, H, Argb(int(f * 255.f), 0, 0, 0));   // v17.1
     if (!overlay_open && skin_tex_) {
+        DrawHazards(W, H);   // v73
         DrawLockOn(W, H);
         DrawHearts(W, H);
         DrawCombo(W, H);
@@ -1642,6 +1682,758 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         DrawRandomNotice(W, H);
     }
     if (!overlay_open && OnTitleScreen()) DrawVersion(W, H);
+    if (!overlay_open) DrawShooter(W, H);   // v54
+    if (!overlay_open) DrawNight(W, H);     // v60
+}
+
+// v54 Blizzard: the crosshair with its hit mark, the lines of the shots, health bottom left, weapon and ammo bottom right,
+// in the game's own digits and lettering.
+void OverlayRenderer::DrawShooter(float W, float H) {
+    const D3DCOLOR kLine = Argb(235, 74, 14, 6), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96);
+    const auto& ui=core::PluginMain::Instance().GetConfig();
+    const float hk = game::HudScale(H)*ui.hudSize, cx = std::round(W * 0.5f), cy = std::round(H * 0.5f);
+    if (const shooter::Summary s = shooter::GetSummary(); s.show) {   // the level is over: its count, along the bottom
+        const auto clock = [](float t) { return Fmt("%d:%02d.%d", int(t) / 60, int(t) % 60, int(t * 10.f) % 10); };
+        const std::string a = Fmt("Creatures %d of %d     Hits %d in 100     Time %s", s.down, s.creatures, s.accuracy, clock(s.time).c_str());   // only letters, digits, : and . (every language's font has them)
+        const std::string b = s.record ? (s.best > 0.f ? "A new best. Before " + clock(s.best) : std::string("A first best time")) : "Best " + clock(s.best);
+        const float px = 28.f * hk;
+        GameTextOutlined(px, cx - GameMeasure(px, a) * 0.5f, H - 96.f * hk, a, kCream, kLine);
+        GameTextOutlined(px, cx - GameMeasure(px, b) * 0.5f, H - 58.f * hk, b, s.record ? kGoldC : kCream, kLine);
+        return;
+    }
+    // v66: the crosshair as Mod Options > Blizzard > Crosshair has it. Sizes are pixels of a 1080-line picture.
+    const auto cross = [&](float x, float y, float cone) {
+        const core::ModConfig& c = core::PluginMain::Instance().GetConfig();
+        static constexpr int kRgb[6][3] = { { 255, 246, 230 }, { 255, 255, 255 }, { 255, 214, 96 }, { 120, 235, 110 }, { 245, 70, 60 }, { 110, 195, 255 } };
+        const int* rgb = kRgb[std::clamp(c.blizzard_cross_colour, 0, 5)];
+        const float alpha = std::clamp(c.blizzard_cross_alpha, 20.f, 100.f) / 100.f;
+        const D3DCOLOR col = Argb(int(255.f * alpha), rgb[0], rgb[1], rgb[2]), dark = Argb(int(170.f * alpha), 30, 12, 8);
+        const float k = H / 1080.f;
+        const float th = std::max(1.f, std::round(c.blizzard_cross_thick * k)), len = std::max(2.f, std::round(c.blizzard_cross_size * k));
+        const float still = c.blizzard_cross_gap * k;
+        const float gap = std::round(c.blizzard_cross_dynamic ? std::max(still, cone + 2.f * k) : still);
+        const bool edge = c.blizzard_cross_outline;
+        const auto bar = [&](float bx, float by, float w2, float h2) {
+            if (edge) Rect(bx - 1.f, by - 1.f, w2 + 2.f, h2 + 2.f, dark);
+            Rect(bx, by, w2, h2, col);
+        };
+        const auto ring = [&](float r, float w, D3DCOLOR cc) {
+            constexpr int kN = 40;
+            for (int i = 0; i < kN; ++i) {
+                const float a0 = float(i) / float(kN) * 6.2831853f, a1 = float(i + 1) / float(kN) * 6.2831853f;
+                const float x0 = std::cos(a0), y0 = std::sin(a0), x1 = std::cos(a1), y1 = std::sin(a1);
+                Tri(x + x0 * r, y + y0 * r, x + x1 * r, y + y1 * r, x + x1 * (r + w), y + y1 * (r + w), cc);
+                Tri(x + x0 * r, y + y0 * r, x + x1 * (r + w), y + y1 * (r + w), x + x0 * (r + w), y + y0 * (r + w), cc);
+            }
+        };
+        const int style = std::clamp(c.blizzard_cross_style, 0, 4);
+        if (style <= 1) {
+            bar(x - gap - len, y - th * 0.5f, len, th);
+            bar(x + gap, y - th * 0.5f, len, th);
+            bar(x - th * 0.5f, y - gap - len, th, len);
+            bar(x - th * 0.5f, y + gap, th, len);
+            if (style == 1) bar(x - th * 0.5f, y - th * 0.5f, th, th);
+        } else if (style == 2) {
+            const float d = std::max(2.f, std::round(len * 0.5f));
+            bar(x - d * 0.5f, y - d * 0.5f, d, d);
+        } else if (style == 3) {
+            const float r = c.blizzard_cross_dynamic ? std::max(len, cone + 2.f * k) : len;
+            if (edge) ring(r - 1.f, th + 2.f, dark);
+            ring(r, th, col);
+        }
+    };
+    // "Try it" is running: how long is left.
+    if (const float left = menu::TryLeft(); left > 0.f) {
+        const std::string t = Fmt("Back to the settings in %d", int(std::ceil(left)));
+        const float px = 26.f * hk;
+        GameTextOutlined(px, cx - GameMeasure(px, t) * 0.5f, H * 0.16f, t, kCream, kLine);
+    }
+    const shooter::Hud h = shooter::GetHud();
+    if (h.menu) {
+        // A menu is open. On the crosshair's own page it is shown in a box at the left, as large as it is in play;
+        // a dynamic one opens and closes there.
+        // v67: the weapon is in a panel beside the settings window (shooter/viewmodel.cpp draws it): its frame and
+        // what it is; on the crosshair's page the crosshair in the middle of a box above it, as large as in play.
+        if (shooter::view::Panel p{}; shooter::view::PanelRect(W, H, p)) {
+            const float b = std::max(2.f, std::round(3.f * hk));
+            const auto frame = [&](float x, float y, float w, float hh) {
+                Rect(x - b, y - b, w + 2.f * b, b, kGoldC); Rect(x - b, y + hh, w + 2.f * b, b, kGoldC);
+                Rect(x - b, y, b, hh, kGoldC); Rect(x + w, y, b, hh, kGoldC);
+                Rect(x - b - 1.f, y - b - 1.f, w + 2.f * b + 2.f, 1.f, kLine); Rect(x - b - 1.f, y + hh + b, w + 2.f * b + 2.f, 1.f, kLine);
+            };
+            frame(p.x, p.y, p.w, p.h);
+            const float px = 20.f * hk;
+            const std::string name = shooter::math::Def(shooter::CurrentGun()).name;
+            GameTextOutlined(px, p.x + p.w * 0.5f - GameMeasure(px, name) * 0.5f, p.y + p.h + 8.f * hk, name, kCream, kLine);
+            const std::string keys = "1 to 8: another weapon";
+            GameTextOutlined(px * 0.8f, p.x + p.w * 0.5f - GameMeasure(px * 0.8f, keys) * 0.5f, p.y + p.h + 34.f * hk, keys, kCream, kLine);
+            if (menu::BlizzardPage() == 2) {
+                const float half = std::min(92.f * hk, p.w * 0.5f), bx = std::round(p.x + p.w * 0.5f), by = std::round(p.y - half - 26.f * hk);
+                RectV(bx - half, by - half, 2.f * half, 2.f * half, Argb(255, 30, 48, 96), Argb(255, 206, 216, 234));   // night sky over snow
+                frame(bx - half, by - half, 2.f * half, 2.f * half);
+                cross(bx, by, (0.5f + 0.5f * std::sin(float(Now()) * 2.4f)) * 16.f * hk);
+            }
+        }
+        return;
+    }
+    if (!h.show) return;
+    // A hit taken: red from the edges.
+    if (h.hurt > 0.f) {
+        const int a = int(150.f * h.hurt * h.fx);   // v67: as much as the player wants
+        const float e = H * 0.22f;
+        RectV(0, 0, W, e, Argb(a, 200, 20, 16), Argb(0, 200, 20, 16));
+        RectV(0, H - e, W, e, Argb(0, 200, 20, 16), Argb(a, 200, 20, 16));
+    }
+    // v62: where shots met snow or a wall: a small dark hole with a pale rim, as large as it would look there, fading.
+    for (int i = 0; i < h.marks; ++i) {
+        float x = 0.f, y = 0.f, tx = 0.f, ty = 0.f;
+        bool on = false;
+        const shooter::math::V3& at = h.mark[i].at;
+        if (!rendering::world_camera::Project({ at.x, at.y, at.z }, W, H, x, y, &on) || !on) continue;
+        if (!rendering::world_camera::Project({ at.x, at.y + 0.07f, at.z }, W, H, tx, ty)) continue;
+        const float px = std::clamp(std::fabs(y - ty), 1.f, 14.f * hk), fade = std::clamp((8.f - h.mark[i].age) / 3.f, 0.f, 1.f);
+        Circle(x, y, px * 1.5f, Argb(int(90.f * fade), 235, 240, 250));
+        Circle(x, y, px, Argb(int(200.f * fade), 30, 32, 40));
+    }
+    // The lines of the last shots, from the muzzle to where they ended.
+    float mx = 0.f, my = 0.f;
+    if (h.tracers && shooter::view::MuzzleOnScreen(W, H, mx, my)) {
+        for (int i = 0; i < h.tracers; ++i) {
+            const shooter::Tracer& t = h.tracer[i];
+            float ex = 0.f, ey = 0.f;
+            if (!rendering::world_camera::Project({ t.to.x, t.to.y, t.to.z }, W, H, ex, ey)) continue;
+            const float dx = ex - mx, dy = ey - my, l = std::sqrt(dx * dx + dy * dy);
+            if (l < 4.f) continue;
+            const float k = 1.f - t.age / 0.07f, w = 2.2f * hk, nx = -dy / l * w, ny = dx / l * w;
+            const D3DCOLOR c = Argb(int(190.f * k * h.fx), 255, 240, 190);
+            Tri(mx + nx, my + ny, mx - nx, my - ny, ex, ey, c);
+        }
+    }
+    // What flies, and where something just burst: drawn where they are in the world, as large as they would look there.
+    {
+        const auto size = [&](const shooter::math::V3& at, float metres, float& x, float& y, float& px) {
+            float tx = 0.f, ty = 0.f;
+            bool on = false;
+            if (!rendering::world_camera::Project({ at.x, at.y, at.z }, W, H, x, y, &on) || !on) return false;
+            if (!rendering::world_camera::Project({ at.x, at.y + metres, at.z }, W, H, tx, ty)) return false;
+            px = std::clamp(std::fabs(y - ty), 2.f, H * 0.6f);
+            return true;
+        };
+        // v71: what lies or runs on the ground, drawn flat on it: a ring of points round its middle, joined.
+        {
+            const auto ring = [&](const shooter::math::V3& c, float radius, float widthM, D3DCOLOR col) {
+                float px[25], py[25];
+                bool ok[25];
+                for (int k = 0; k <= 24; ++k) {
+                    const float a = float(k) * 0.2618f;
+                    bool on = false;
+                    ok[k] = rendering::world_camera::Project({ c.x + std::cos(a) * radius, c.y + 0.06f, c.z + std::sin(a) * radius }, W, H, px[k], py[k], &on) && on;
+                }
+                float cx = 0.f, cy = 0.f, tx = 0.f, ty = 0.f;
+                if (!rendering::world_camera::Project({ c.x, c.y, c.z }, W, H, cx, cy) || !rendering::world_camera::Project({ c.x, c.y + widthM, c.z }, W, H, tx, ty)) return;
+                const float w = std::clamp(std::fabs(cy - ty), 1.5f, 10.f * hk);
+                for (int k = 0; k < 24; ++k) {
+                    if (!ok[k] || !ok[k + 1]) continue;
+                    const float dx = px[k + 1] - px[k], dy = py[k + 1] - py[k], l = std::sqrt(dx * dx + dy * dy);
+                    if (l < 0.5f || l > W * 0.5f) continue;
+                    const float nx = -dy / l * w, ny = dx / l * w;
+                    Tri(px[k] + nx, py[k] + ny, px[k] - nx, py[k] - ny, px[k + 1] + nx, py[k + 1] + ny, col);
+                    Tri(px[k + 1] + nx, py[k + 1] + ny, px[k] - nx, py[k] - ny, px[k + 1] - nx, py[k + 1] - ny, col);
+                }
+            };
+            for (int i = 0; i < (h.flat ? h.nZones : 0); ++i) {   // v72: only where the models can't be drawn
+                const shooter::ZoneView& z = h.zone[i];
+                float x = 0.f, y = 0.f, px = 0.f;
+                switch (z.kind) {
+                case 0: case 4: {                                  // a red ring, a second one closing in on it; the icicle on its way down
+                    ring(z.at, z.radius, 0.10f, Argb(210, 255, 70, 40));
+                    ring(z.at, z.radius * (1.f - 0.85f * z.k), 0.06f, Argb(170, 255, 190, 120));
+                    const float high = 16.f * (1.f - z.k) * (1.f - z.k);
+                    if (size({ z.at.x, z.at.y + high + 0.2f, z.at.z }, 0.5f, x, y, px)) {
+                        Tri(x - px * 0.35f, y - px * 2.2f, x + px * 0.35f, y - px * 2.2f, x, y, Argb(235, 190, 228, 255));
+                        Tri(x - px * 0.15f, y - px * 2.2f, x + px * 0.15f, y - px * 2.2f, x, y - px * 0.4f, Argb(235, 240, 250, 255));
+                    }
+                    break;
+                }
+                case 1: {                                          // it burns: rings that flicker, and flames
+                    const float fade = z.k > 0.8f ? (1.f - z.k) / 0.2f : 1.f, fl = 0.85f + 0.15f * std::sin(z.k * 140.f);
+                    ring(z.at, z.radius, 0.10f, Argb(int(200.f * fade), 255, 90, 20));
+                    ring(z.at, z.radius * 0.62f * fl, 0.08f, Argb(int(170.f * fade), 255, 160, 40));
+                    for (int k = 0; k < 6; ++k) {
+                        const float a = float(k) * 1.047f + z.k * 3.f, r = z.radius * (0.25f + 0.5f * float(k % 3) / 2.f);
+                        if (!size({ z.at.x + std::cos(a) * r, z.at.y + 0.1f, z.at.z + std::sin(a) * r }, 0.55f * fl, x, y, px)) continue;
+                        Tri(x - px * 0.45f, y, x + px * 0.45f, y, x, y - px * 1.6f, Argb(int(200.f * fade), 255, 120, 24));
+                        Tri(x - px * 0.22f, y, x + px * 0.22f, y, x, y - px * 0.9f, Argb(int(220.f * fade), 255, 226, 120));
+                    }
+                    break;
+                }
+                case 2:                                            // the ring that runs out: white, a blue edge before it
+                    ring(z.at, z.radius + 0.25f, 0.10f, Argb(150, 150, 205, 255));
+                    ring(z.at, z.radius, 0.20f, Argb(225, 240, 248, 255));
+                    break;
+                default:                                           // spines: a small dark red ring and its points
+                    ring(z.at, z.radius, 0.05f, Argb(170, 200, 50, 30));
+                    for (int k = 0; k < 5; ++k) {
+                        const float a = float(k) * 1.2566f + float(i);
+                        if (!size({ z.at.x + std::cos(a) * z.radius * 0.5f, z.at.y, z.at.z + std::sin(a) * z.radius * 0.5f }, 0.28f, x, y, px)) continue;
+                        Tri(x - px * 0.2f, y, x + px * 0.2f, y, x, y - px, Argb(235, 120, 40, 26));
+                    }
+                    break;
+                }
+            }
+        }
+        // v68: what creatures throw. Blue-white: the parry key sends it back. Red: step aside. Gold: on its way back.
+        for (int i = 0; i < h.nThrown; ++i) {
+            const shooter::ThrownView& p = h.thrown[i];
+            float x = 0.f, y = 0.f, px = 0.f;
+            if (!size(p.at, p.size, x, y, px)) continue;
+            if (p.kind == 5) {                                   // v69: a frost shade: a pale glow about it
+                Circle(x, y, px * 1.5f, Argb(46, 170, 220, 255));
+                Circle(x, y, px * 1.1f, Argb(40, 225, 245, 255));
+                continue;
+            }
+            const bool red = p.kind == 1 || p.kind == 2 || p.kind == 4 || p.kind == 6, own = p.kind <= 2 || p.kind == 6;
+            const int r = p.back ? 255 : red ? 255 : 150, g = p.back ? 215 : red ? 70 : 205, b = p.back ? 110 : red ? 30 : 255;
+            for (int k = 3; k >= 1; --k) {                       // where it has just been
+                float tx = 0.f, ty = 0.f, tp = 0.f;
+                const float back = 0.035f * float(k);
+                if (!size({ p.at.x - p.vel.x * back, p.at.y - p.vel.y * back, p.at.z - p.vel.z * back }, p.size, tx, ty, tp)) continue;
+                Circle(tx, ty, tp * (1.f - 0.2f * float(k)), Argb(int((red ? 110.f : 70.f) / float(k)), r, g, b));
+            }
+            Circle(x, y, px * 1.9f + 2.f, Argb(70, r, g, b));
+            if (!h.flat && own) {                                // v72: the model is there: only a soft light about it
+                Circle(x, y, px * 1.6f + 2.f, Argb(red ? 46 : 30, r, g, b));
+                continue;
+            }
+            if (p.kind == 6) {                                   // v71: the rolling snowball: white, a red rim (not to be parried)
+                Circle(x, y, px + 3.f, Argb(255, 220, 60, 34));
+                Circle(x, y, px, Argb(255, 232, 240, 250));
+                Circle(x - px * 0.3f, y - px * 0.3f, px * 0.4f, Argb(255, 255, 255, 255));
+            } else if (own) {
+                Circle(x, y, px + 1.5f, red ? Argb(255, 90, 14, 8) : Argb(255, 60, 100, 150));
+                Circle(x, y, px, red ? Argb(255, 250, 96, 30) : p.back ? Argb(255, 255, 226, 140) : Argb(255, 226, 242, 255));
+                Circle(x - px * 0.28f, y - px * 0.30f, px * 0.36f, red ? Argb(230, 255, 214, 150) : Argb(235, 255, 255, 255));
+            } else Circle(x, y, px * 1.35f, Argb(90, r, g, b));
+        }
+        for (int i = 0; i < h.flying; ++i) {
+            float x = 0.f, y = 0.f, px = 0.f;
+            if (!size(h.fly[i].at, h.fly[i].gun == shooter::math::Gun::Star ? 0.30f : 0.16f, x, y, px)) continue;
+            if (h.fly[i].gun == shooter::math::Gun::Star) {   // a gold star, turning
+                const float turn = h.fly[i].age * 9.f;
+                Circle(x, y, px * 0.9f, Argb(90, 255, 230, 140));
+                for (int k = 0; k < 5; ++k) {
+                    const float a = turn + float(k) * 1.2566f, b = a + 0.6283f, c = a - 0.6283f;
+                    Tri(x + std::cos(a) * px, y + std::sin(a) * px, x + std::cos(b) * px * 0.42f, y + std::sin(b) * px * 0.42f, x + std::cos(c) * px * 0.42f, y + std::sin(c) * px * 0.42f, kGoldC);
+                }
+                Circle(x, y, px * 0.44f, kGoldC);
+                Circle(x, y, px * 0.2f, Argb(255, 255, 250, 225));
+            } else {                                          // a red bauble with its gold cap and a shine
+                Circle(x, y, px + 1.5f, kLine);
+                Circle(x, y, px, Argb(255, 206, 34, 30));
+                Circle(x - px * 0.3f, y - px * 0.32f, px * 0.26f, Argb(255, 255, 210, 200));
+                Rect(x - px * 0.25f, y - px * 1.3f, px * 0.5f, px * 0.4f, kGoldC);
+            }
+        }
+        for (int i = 0; i < h.blasts; ++i) {
+            float x = 0.f, y = 0.f, px = 0.f;
+            if (!size(h.blast[i].at, h.blast[i].reach * 0.5f, x, y, px)) continue;
+            const float t = h.blast[i].age / 0.35f, grow = 0.25f + 0.75f * std::sqrt(t);
+            Circle(x, y, px * grow, Argb(int(150.f * (1.f - t) * h.fx), 255, 226, 150));
+            if (h.fx >= 1.f) Circle(x, y, px * grow * 0.55f, Argb(int(220.f * (1.f - t) * (1.f - t)), 255, 252, 235));   // the white heart of it: only at full
+        }
+    }
+    // v62: behind the scope: everything dark but a round window, with its fine cross and a mark for the range.
+    if (h.scope > 0.01f) {
+        const float R = H * 0.46f;
+        const D3DCOLOR dark = Argb(int(255.f * h.scope), 6, 8, 12), soft = Argb(0, 6, 8, 12);
+        Rect(0, 0, cx - R, H, dark);
+        Rect(cx + R, 0, W - (cx + R), H, dark);
+        Rect(cx - R, 0, 2.f * R, cy - R, dark);
+        Rect(cx - R, cy + R, 2.f * R, H - (cy + R), dark);
+        const auto TriG = [&](float ax, float ay, float bx, float by, float qx, float qy, D3DCOLOR ca, D3DCOLOR cb, D3DCOLOR cq) {
+            UseTex(atlas_);
+            const float u = (white_.u0 + white_.u1) * 0.5f, v = (white_.v0 + white_.v1) * 0.5f;
+            verts_.push_back(Vertex{ ax - 0.5f, ay - 0.5f, 0.0f, 1.0f, ca, u, v });
+            verts_.push_back(Vertex{ bx - 0.5f, by - 0.5f, 0.0f, 1.0f, cb, u, v });
+            verts_.push_back(Vertex{ qx - 0.5f, qy - 0.5f, 0.0f, 1.0f, cq, u, v });
+        };
+        constexpr int seg = 48;
+        for (int i = 0; i < seg; ++i) {      // the corners between the square and the circle, and a soft inner edge
+            const float a0 = 6.2831853f * float(i) / float(seg), a1 = 6.2831853f * float(i + 1) / float(seg);
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            const float k0 = 1.f / std::max(std::fabs(c0), std::fabs(s0)), k1 = 1.f / std::max(std::fabs(c1), std::fabs(s1));
+            const float x0 = cx + c0 * R, y0 = cy + s0 * R, x1 = cx + c1 * R, y1 = cy + s1 * R;
+            const float X0 = cx + c0 * R * k0 * 1.01f, Y0 = cy + s0 * R * k0 * 1.01f, X1 = cx + c1 * R * k1 * 1.01f, Y1 = cy + s1 * R * k1 * 1.01f;
+            Tri(x0, y0, X0, Y0, X1, Y1, dark);
+            Tri(x0, y0, X1, Y1, x1, y1, dark);
+            const float r2 = R * 0.90f, u0 = cx + c0 * r2, v0 = cy + s0 * r2, u1 = cx + c1 * r2, v1 = cy + s1 * r2;
+            TriG(x0, y0, x1, y1, u0, v0, dark, dark, soft);
+            TriG(x1, y1, u1, v1, u0, v0, dark, soft, soft);
+        }
+        const D3DCOLOR line = Argb(int(230.f * h.scope), 10, 12, 16);
+        const float th = std::max(1.f, std::round(1.2f * hk)), thick = std::max(2.f, std::round(3.5f * hk)), gap = R * 0.10f;
+        Rect(cx - R, cy - th * 0.5f, R - gap, th, line);  Rect(cx + gap, cy - th * 0.5f, R - gap, th, line);
+        Rect(cx - th * 0.5f, cy - R, th, R - gap, line);  Rect(cx - th * 0.5f, cy + gap, th, R - gap, line);
+        Rect(cx - R, cy - thick * 0.5f, R * 0.45f, thick, line);  Rect(cx + R * 0.55f, cy - thick * 0.5f, R * 0.45f, thick, line);
+        Rect(cx - thick * 0.5f, cy + R * 0.55f, thick, R * 0.45f, line);
+        Rect(cx - 1.f, cy - 1.f, 2.f, 2.f, Argb(int(255.f * h.scope), 220, 40, 30));
+    }
+    // The crosshair (v66: as it is set), a gold cross over it when a shot hits, red for the last one.
+    // v62: it stands as far open as the next shot may fall (the cone at this view's angle).
+    {
+        const float cone = std::tan(std::clamp(h.spread, 0.f, 20.f) * 0.0174533f) / std::tan(std::clamp(h.fov, 5.f, 120.f) * 0.5f * 0.0174533f) * H * 0.5f;
+        if (h.scope < 0.5f) cross(cx, cy, cone);
+        if (ui.hitMarkers && h.hit > 0.f) {
+            // A hit in the head: the cross is larger and white-hot, with a second one inside it.
+            const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : h.head ? Argb(int(255.f * h.hit), 255, 250, 235) : Argb(int(255.f * h.hit), 255, 214, 96);
+            const float big = h.head && h.fx >= 1.f ? 1.45f : 1.f;
+            const float a = (9.f + 5.f * (1.f - h.hit)) * hk * big, b = a + 8.f * hk * big, w = 1.6f * hk * big;
+            for (int q = 0; q < 4; ++q) {
+                const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+                Tri(cx + sx * a - sy * w, cy + sy * a + sx * w, cx + sx * a + sy * w, cy + sy * a - sx * w, cx + sx * b, cy + sy * b, c);
+                if (h.head) Tri(cx + sx * a * 0.45f - sy * w, cy + sy * a * 0.45f + sx * w, cx + sx * a * 0.45f + sy * w, cy + sy * a * 0.45f - sx * w, cx + sx * a * 0.8f, cy + sy * a * 0.8f, Argb(int(255.f * h.hit), 235, 50, 40));
+            }
+        }
+        // The clip being changed: a thin bar that fills under the crosshair.
+        if (h.reload >= 0.f) {
+            const float bw = 90.f * hk, bh = std::max(3.f, 4.f * hk), by = cy + 46.f * hk;
+            Rect(cx - bw * 0.5f - 1.f, by - 1.f, bw + 2.f, bh + 2.f, Argb(170, 30, 12, 8));
+            Rect(cx - bw * 0.5f, by, bw * h.reload, bh, kGoldC);
+        }
+    }
+    // v61: danger around the crosshair. A creature about to strike is a red wedge on a ring, where it is (the top is
+    // ahead, the bottom behind him); one already running at him is larger and blinks. A hit taken leaves a broad dark
+    // red wedge on the side it came from while the red of the edges fades.
+    {
+        const auto wedge = [&](float angle, float radius, float len, float half, D3DCOLOR c) {
+            const float a = angle * 0.0174533f, sx = std::sin(a), sy = -std::cos(a);
+            const float bx = cx + sx * radius, by = cy + sy * radius, px = -sy * half, py = sx * half;
+            Tri(bx + px, by + py, bx - px, by - py, cx + sx * (radius + len), cy + sy * (radius + len), c);
+        };
+        const float ring = H * 0.17f;
+        for (int i = 0; ui.damageArrows && i < h.threats; ++i) {
+            const shooter::Hud::Threat& t = h.threat[i];
+            const float blink = t.striking ? 0.6f + 0.4f * std::sin(float(Now()) * 26.f) : 1.f;
+            const float close = std::clamp(1.3f - t.dist / 12.f, 0.55f, 1.f);
+            const float len = (t.striking ? 30.f : 20.f) * hk * close, half = (t.striking ? 17.f : 12.f) * hk * close;
+            wedge(t.angle, ring - 2.f * hk, len + 4.f * hk, half + 3.f * hk, Argb(int(200.f * blink), 60, 8, 4));
+            wedge(t.angle, ring, len, half, Argb(int(240.f * blink), 240, 52, 36));
+        }
+        if (ui.damageArrows && h.hurt > 0.f) wedge(h.hurtFrom, ring + 34.f * hk, 26.f * hk, 44.f * hk, Argb(int(220.f * h.hurt), 170, 16, 12));
+    }
+    // v61: the weapon this level hides, as a small count over the health until it is found.
+    alpha_mul_=ui.hudAlpha;
+    // Health with a heart, armour with a shield: two numbers of one kind on one line (v63).
+    {
+        const float y = H - 74.f * hk, size = 62.f * hk;
+        const float beat = h.health <= 25 ? 1.f + 0.1f * std::sin(float(Now()) * 8.f) : 1.f;
+        HudIcon(h.health > 0 ? hudart::kHeart : hudart::kHeartLost, 52.f * hk, y + 24.f * hk, size * beat, size * beat);
+        const std::string n = Fmt("%d", h.health);
+        HudNumber(h.health <= 25 ? hudart::kRed : hudart::kGreen, n, 92.f * hk, y, hk);
+        if (h.armour > 0) {
+            // The shield: drawn here (the game's pictures have none), in the HUD's own gold with its dark edge.
+            const float sx = 92.f * hk + hudart::Measure(n) * hk + 44.f * hk, sy = y + 24.f * hk, r = 21.f * hk;
+            HudIcon(hudart::kShield, sx, sy, size, size);
+            HudNumber(hudart::kGold, Fmt("%d", h.armour), sx + r + 10.f * hk, y + 12.f * hk, hk * 0.78f);
+        }
+    }
+    // What was just found, over the weapon; a new weapon in large letters under the crosshair.
+    if (h.noteAge < 2.5f && h.note[0]) {
+        alpha_mul_ = std::clamp((2.5f - h.noteAge) / 0.4f, 0.f, 1.f);
+        const float px = (h.noteBig ? 40.f : 24.f) * hk * (h.noteBig ? 1.f + 0.2f * std::max(0.f, 1.f - h.noteAge / 0.25f) : 1.f);
+        const float w = GameMeasure(px, h.note);
+        if (h.noteBig) GameTextOutlined(px, cx - w * 0.5f, H * 0.66f, h.note, kGoldC, kLine);
+        else GameTextOutlined(px, W - 40.f * hk - w, H - 142.f * hk, h.note, kGoldC, kLine);
+        alpha_mul_ = 1.f;
+    }
+    // v63: the weapons he has, for a moment after a change: a short list up the right side, each a small outline with
+    // its number; the one in his hands in gold with its name.
+    if (h.bar < ui.barTime) {
+        alpha_mul_ = ui.hudAlpha*std::clamp((ui.barTime - h.bar) / 0.3f, 0.f, 1.f);
+        const float rowH = 34.f * hk, rowW = 132.f * hk, right = W - 40.f * hk;
+        int n = 0;
+        for (int g = 0; g < int(shooter::math::Gun::Count); ++g) n += (h.have >> g) & 1;
+        float y = H - 150.f * hk - float(n) * rowH;
+        for (int g = 0; g < int(shooter::math::Gun::Count); ++g) {
+            if (!((h.have >> g) & 1)) continue;
+            const bool cur = shooter::math::Gun(g) == h.gun, ok = ((h.ready >> g) & 1) != 0;
+            const float x = right - rowW - (cur ? 14.f * hk : 0.f);
+            RoundRect(x, y + 2.f * hk, rowW + (cur ? 14.f * hk : 0.f), rowH - 4.f * hk, 6.f * hk, cur ? Argb(225, 70, 26, 10) : Argb(183, 30, 14, 8));
+            const D3DCOLOR c = cur ? kGoldC : ok ? kCream : Argb(255, 199, 183, 167);
+            GameText(20.f * hk, x + 9.f * hk, y + 5.f * hk, Fmt("%d", g + 1), c);
+            const float k = 0.92f * hk, ox = x + 30.f * hk + (cur ? 8.f * hk : 0.f), oy = y + 3.f * hk;
+            // Miniatures share the same 100 by 30 canvas and point left.
+            const auto tone=[&](D3DCOLOR paint){return cur||ok ? paint : paint==0xffffcc64 || paint==kCream ? 0xffede2d3u : 0xffad9d91u;};
+            const D3DCOLOR gold=tone(0xffffcc64), red=tone(0xffec5051), pine=tone(0xff40bc98),
+                frost=tone(0xff8bdbfa), white=tone(kCream), wood=tone(0xffd99560);
+            const auto bar=[&](float x0,float y0,float x1,float y1,float width,D3DCOLOR ink){
+                const float dx=x1-x0,dy=y1-y0,f=.5f*width*k/std::sqrt(dx*dx+dy*dy);
+                const float u=dy*f,v=-dx*f,ax=ox+x0*k,ay=oy+y0*k,bx=ox+x1*k,by=oy+y1*k;
+                Tri(ax+u,ay+v,ax-u,ay-v,bx+u,by+v,ink);
+                Tri(ax-u,ay-v,bx-u,by-v,bx+u,by+v,ink);
+            };
+            const auto dot=[&](float x0,float y0,float radius,D3DCOLOR ink){
+                Circle(ox+k*x0,oy+k*y0,k*radius,ink);
+            };
+            const auto stock=[&](float x0){
+                bar(x0,13,91,17,8,wood); bar(90,11,90,24,4,gold);
+                bar(x0,10,89,14,2,white);
+            };
+            const auto grip=[&](float x0){
+                bar(x0,14,x0+4,27,8,wood); bar(x0-1,26,x0+9,26,2,gold);
+                bar(x0-10,15,x0-8,20,2,gold);bar(x0-8,20,x0,20,2,gold);
+            };
+            if(cur) {
+                RoundRect(x,y+2*hk,4*hk,rowH-4*hk,2*hk,kGoldC);
+                Rect(ox,oy+28*k,96*k,hk,Argb(160,255,199,85));
+            }
+            switch(shooter::math::Gun(g)){
+            case shooter::math::Gun::Sack:
+                for(int j=0;j<12;++j){
+                    const float t=j*.2617994f;
+                    bar(23-9*std::sin(t),15+9*std::cos(t),23-9*std::sin(t+.2617994f),
+                        15+9*std::cos(t+.2617994f),6,j%4<2?white:red);
+                }
+                bar(22,6,84,13,6,white);
+                for(int j=0;j<7;++j) bar(25+9.f*j,3+j,28+9.f*j,10+j,4,red);
+                bar(60,4,68,19,4,pine);bar(68,4,60,19,4,pine);dot(64,11,3,gold);
+                break;
+            case shooter::math::Gun::Pistol:
+                grip(69);bar(10,9,40,9,7,pine);bar(14,6,14,13,2,gold);
+                bar(35,5,35,13,3,gold);bar(39,10,81,10,11,red);
+                bar(39,15,80,15,2,gold);bar(41,6,77,6,2,white);
+                for(int j=0;j<3;++j) bar(70+3*j,8,72+3*j,13,1.5f,gold);
+                break;
+            case shooter::math::Gun::Smg:
+                grip(61);bar(33,13,31,27,9,pine);bar(7,10,26,10,5,gold);
+                bar(19,11,73,11,11,red);bar(21,7,70,7,2,white);
+                dot(49,13,8,gold);dot(49,13,5,pine);dot(49,13,2,white);
+                bar(73,10,89,14,3,gold);bar(89,11,89,21,3,gold);break;
+            case shooter::math::Gun::Rifle:
+                stock(66);grip(59);bar(3,10,52,10,4,white);bar(22,11,69,11,8,pine);
+                bar(42,13,37,26,9,red);bar(45,5,65,5,4,gold);
+                bar(26,8,26,15,3,gold);bar(5,7,5,13,4,gold);break;
+            case shooter::math::Gun::Shotgun:
+                stock(57);bar(4,9,62,9,5,white);bar(5,14,63,14,4,gold);
+                bar(18,16,42,16,8,wood);bar(44,12,66,12,12,red);
+                for(int j=0;j<4;++j) bar(21+6*j,12,21+6*j,20,2,gold);
+                bar(51,17,54,22,3,gold);break;
+            case shooter::math::Gun::Icicle:
+                stock(65);grip(57);bar(34,13,72,13,8,pine);
+                Tri(ox,oy+12*k,ox+41*k,oy+6*k,ox+41*k,oy+17*k,frost);
+                bar(13,11,39,8,2,white);bar(39,6,39,18,4,gold);
+                bar(46,5,69,5,5,frost);bar(48,2,48,10,4,gold);break;
+            case shooter::math::Gun::Bauble:
+                grip(60);bar(25,12,84,12,9,pine);bar(10,12,35,12,16,red);
+                bar(10,2,10,22,5,gold);bar(32,3,32,21,4,gold);
+                dot(45,13,11,gold);dot(45,13,9,red);dot(42,10,3,white);break;
+            case shooter::math::Gun::Star:
+                grip(59);bar(22,13,83,13,10,red);bar(33,8,75,8,3,white);
+                bar(78,5,78,21,5,pine);
+                for(int j=0;j<5;++j){
+                    const float t=j*1.256637f;
+                    bar(22,14,22+12*std::sin(t),14-12*std::cos(t),6,gold);
+                }
+                dot(22,14,4,white);break;
+            default: break;
+            }
+            if (cur && !(h.noteBig && h.noteAge < 2.5f)) {
+                const char* name = shooter::math::Def(h.gun).name;
+                GameTextOutlined(20.f * hk, x - 10.f * hk - GameMeasure(20.f * hk, name), y + 5.f * hk, name, kGoldC, kLine);
+            }
+            y += rowH;
+        }
+        alpha_mul_ = 1.f;
+    }
+    // The weapon and what is left for it.
+    {
+        const float y = H - 74.f * hk;
+        // v62: with clips the large number is what is in the clip, and the store stands small beside it.
+        const bool clip = h.clip >= 0;
+        const int big = clip ? h.clip : h.ammo;
+        const std::string n = big < 0 ? std::string() : Fmt("%d", big);
+        const std::string store = clip && h.ammo >= 0 ? Fmt("%d", h.ammo) : std::string();
+        const float storeW = store.empty() ? 0.f : GameMeasure(26.f * hk, store) + 12.f * hk;
+        const char* name = shooter::math::Def(h.gun).name;
+        const float nameW = GameMeasure(24.f * hk, name);
+        if (!n.empty()) HudNumber(big == 0 ? hudart::kRed : hudart::kGold, n, W - 40.f * hk - storeW - hudart::Measure(n) * hk, y, hk);
+        if (!store.empty()) GameTextOutlined(26.f * hk, W - 40.f * hk - storeW + 12.f * hk, y + 14.f * hk, store, h.ammo == 0 ? Argb(255, 235, 80, 60) : kCream, kLine);
+        if (h.bar >= ui.barTime) GameTextOutlined(20.f * hk, W - 40.f * hk - GameMeasure(20.f * hk, name), y - (n.empty() ? -10.f : 26.f) * hk, name, kCream, kLine);
+        (void)nameW;
+    }
+    alpha_mul_=1.f;
+}
+
+// v60 Long Night: what is drawn at places in the world (the swing's sweep, the ring, snowballs, what lies about with its
+// name, the creatures' health, the numbers of the hits), the pointer, and along the bottom his health and spirit as two
+// globes with the five things he can do between them. The bag is a sheet of the game's parchment.
+struct NightHudRef { const night::Hud& h; };
+namespace {
+D3DCOLOR NightRarity(int rarity, int a = 255) {
+    switch (rarity) {
+    case 1: return D3DCOLOR_ARGB(a, 122, 184, 255);
+    case 2: return D3DCOLOR_ARGB(a, 255, 214, 96);
+    case 3: return D3DCOLOR_ARGB(a, 255, 138, 56);
+    default: return D3DCOLOR_ARGB(a, 255, 246, 230);
+    }
+}
+}
+
+void OverlayRenderer::DrawNight(float W, float H) {
+    night::SetScreen(W, H);
+    const night::Hud h = night::GetHud();
+    if (!h.show) return;
+    namespace wc = rendering::world_camera;
+    namespace nr = night::rules;
+    const D3DCOLOR kLine = Argb(235, 30, 14, 12), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96);
+    const float hk = game::HudScale(H), cx = std::round(W * 0.5f);
+    const bool preview = night::Preview() != 0;
+    auto at = [&](const nr::V3& p, float& x, float& y) {
+        if (preview) { x = W * 0.5f + (p.x - 0.f) * 40.f; y = H * 0.5f - p.z * 24.f - p.y * 30.f; return true; }
+        bool on = false;
+        return wc::Project({ p.x, p.y, p.z }, W, H, x, y, &on) && on;
+    };
+    auto band = [&](const nr::V3& c, float r0, float r1, float from, float to, int parts, D3DCOLOR col) {   // a piece of a ring lying on the floor
+        float px0 = 0, py0 = 0, qx0 = 0, qy0 = 0;
+        bool have = false;
+        for (int i = 0; i <= parts; ++i) {
+            const float a = (from + (to - from) * float(i) / float(parts)) * 0.017453292f;
+            float px = 0, py = 0, qx = 0, qy = 0;
+            const bool ok = at({ c.x + std::sin(a) * r0, c.y, c.z + std::cos(a) * r0 }, px, py) && at({ c.x + std::sin(a) * r1, c.y, c.z + std::cos(a) * r1 }, qx, qy);
+            if (ok && have) { Tri(px0, py0, qx0, qy0, px, py, col); Tri(qx0, qy0, qx, qy, px, py, col); }
+            have = ok;
+            px0 = px; py0 = py; qx0 = qx; qy0 = qy;
+        }
+    };
+    if (h.hurt > 0.f) {
+        const int a = int(140.f * h.hurt);
+        const float e = H * 0.2f;
+        RectV(0, 0, W, e, Argb(a, 200, 20, 16), Argb(0, 200, 20, 16));
+        RectV(0, H - e, W, e, Argb(0, 200, 20, 16), Argb(a, 200, 20, 16));
+    }
+    // The sweep of a swing and the ring, on the floor around him.
+    for (int i = 0; i < h.arcs; ++i) {
+        const night::Arc& a = h.arc[i];
+        const float t = std::clamp(a.age / 0.25f, 0.f, 1.f);
+        if (a.ring) {
+            const float r = a.reach * (0.25f + 0.75f * std::sqrt(t));
+            band(a.at, r * 0.82f, r, 0.f, 360.f, 40, Argb(int(200.f * (1.f - t)), 170, 220, 255));
+            band(a.at, r * 0.55f, r * 0.82f, 0.f, 360.f, 40, Argb(int(90.f * (1.f - t)), 200, 235, 255));
+        } else {
+            const float sweep = a.half * (2.f * std::min(1.f, t * 2.2f) - 1.f);   // it passes from one side to the other
+            band(a.at, a.reach * 0.45f, a.reach, a.yaw - a.half, a.yaw + sweep, 14, Argb(int(150.f * (1.f - t)), 255, 250, 235));
+            band(a.at, a.reach * 0.9f, a.reach, a.yaw - a.half, a.yaw + sweep, 14, Argb(int(230.f * (1.f - t)), 255, 255, 255));
+        }
+    }
+    // What lies about: a beam of its colour and its name.
+    for (int i = 0; i < h.drops; ++i) {
+        const night::Drop& d = h.drop[i];
+        float x, y, tx, ty;
+        if (!at(d.at, x, y) || !at({ d.at.x, d.at.y + 2.6f, d.at.z }, tx, ty)) continue;
+        const float grow = std::min(1.f, d.age / 0.25f), top = y + (ty - y) * grow, w = (3.f + 2.f * float(d.rarity)) * hk;
+        const float pulse = 0.75f + 0.25f * std::sin(float(Now()) * 4.f + float(i));
+        RectV(x - w, top, 2.f * w, y - top, NightRarity(d.rarity, 0), NightRarity(d.rarity, int(170.f * pulse)));
+        Circle(x, y, 7.f * hk, kLine);
+        Circle(x, y, 5.f * hk, NightRarity(d.rarity));
+        const float px = 20.f * hk, tw = GameMeasure(px, d.name);
+        GameTextOutlined(px, x - tw * 0.5f, top - 26.f * hk, d.name, NightRarity(d.rarity), kLine);
+    }
+    for (int i = 0; i < h.balls; ++i) {
+        float x, y, tx, ty;
+        if (!at(h.ball[i], x, y) || !at({ h.ball[i].x, h.ball[i].y + 0.3f, h.ball[i].z }, tx, ty)) continue;
+        const float r = std::clamp(std::fabs(y - ty), 3.f, 30.f);
+        Circle(x, y, r + 1.5f, Argb(200, 60, 80, 110));
+        Circle(x, y, r, Argb(255, 245, 250, 255));
+    }
+    // The creatures he has hit: what is left of them.
+    for (int i = 0; i < h.bars; ++i) {
+        const night::FoeBar& b = h.bar[i];
+        float x, y;
+        if (!at({ b.at.x, b.at.y + (b.big ? 1.9f : 1.3f), b.at.z }, x, y)) continue;
+        const float w = (b.big ? 84.f : 52.f) * hk, hh = (b.big ? 8.f : 6.f) * hk;
+        Rect(x - w * 0.5f - 2.f, y - 2.f, w + 4.f, hh + 4.f, kLine);
+        Rect(x - w * 0.5f, y, w, hh, Argb(255, 70, 20, 18));
+        Rect(x - w * 0.5f, y, w * std::clamp(b.left, 0.f, 1.f), hh, b.big ? Argb(255, 255, 150, 40) : Argb(255, 226, 52, 40));
+    }
+    for (int i = 0; i < h.numbers; ++i) {
+        const night::Number& n = h.number[i];
+        float x, y;
+        if (!at({ n.at.x, n.at.y + n.age * 1.4f, n.at.z }, x, y)) continue;
+        alpha_mul_ = std::clamp((0.9f - n.age) / 0.3f, 0.f, 1.f);
+        const float px = (n.hard ? 34.f : 24.f) * hk * (1.f + 0.4f * std::max(0.f, 1.f - n.age / 0.12f));
+        const std::string s = Fmt("%d", n.amount);
+        GameTextOutlined(px, x - GameMeasure(px, s) * 0.5f, y - px, s, n.his ? Argb(255, 255, 90, 70) : n.hard ? kGoldC : kCream, kLine);
+        alpha_mul_ = 1.f;
+    }
+    if (h.pointer && !h.bag) {   // the pointer: a ring with a point
+        const float r = 11.f * hk;
+        for (int k = 0; k < 16; ++k) {
+            const float a = float(k) * 0.3927f, b2 = a + 0.3927f;
+            Tri(h.px + std::cos(a) * (r + 2.f), h.py + std::sin(a) * (r + 2.f), h.px + std::cos(b2) * (r + 2.f), h.py + std::sin(b2) * (r + 2.f), h.px + std::cos(a) * (r - 3.f), h.py + std::sin(a) * (r - 3.f), kLine);
+            Tri(h.px + std::cos(a) * r, h.py + std::sin(a) * r, h.px + std::cos(b2) * r, h.py + std::sin(b2) * r, h.px + std::cos(a + 0.2f) * (r - 2.f), h.py + std::sin(a + 0.2f) * (r - 2.f), kCream);
+        }
+        Circle(h.px, h.py, 3.5f * hk, kLine);
+        Circle(h.px, h.py, 2.f * hk, kCream);
+    }
+    // The place and how many are left, small, at the top.
+    {
+        const std::string s = h.foesAll ? Fmt("%s   %d of %d left", h.place, h.foes, h.foesAll) : std::string(h.place);
+        const float px = 22.f * hk;
+        GameTextOutlined(px, cx - GameMeasure(px, s) * 0.5f, 14.f * hk, s, kCream, kLine);
+    }
+    // The two globes.
+    auto globe = [&](float gx, float gy, float r, float part, D3DCOLOR deep, D3DCOLOR bright, const std::string& text) {
+        Circle(gx, gy, r + 5.f * hk, kLine);
+        Circle(gx, gy, r + 2.f * hk, Argb(255, 96, 78, 60));
+        Circle(gx, gy, r, Argb(255, 26, 20, 24));
+        const int rows = 36;
+        const float top = gy + r - 2.f * r * std::clamp(part, 0.f, 1.f), rh = 2.f * r / float(rows);
+        for (int k = 0; k < rows; ++k) {
+            const float y0 = gy - r + rh * float(k), y1 = y0 + rh;
+            if (y1 <= top) continue;
+            const float ym = std::max(y0, top), mid = (ym + y1) * 0.5f - gy, half = std::sqrt(std::max(0.f, r * r - mid * mid));
+            const float f = float(k) / float(rows - 1);
+            const D3DCOLOR c = D3DCOLOR_ARGB(255, int(((bright >> 16) & 255) * (1.f - f) + ((deep >> 16) & 255) * f), int(((bright >> 8) & 255) * (1.f - f) + ((deep >> 8) & 255) * f),
+                                             int((bright & 255) * (1.f - f) + (deep & 255) * f));
+            Rect(gx - half, ym, 2.f * half, y1 - ym + 0.5f, c);
+        }
+        Circle(gx - r * 0.38f, gy - r * 0.42f, r * 0.16f, Argb(70, 255, 255, 255));
+        const float px = 24.f * hk;
+        GameTextOutlined(px, gx - GameMeasure(px, text) * 0.5f, gy - px * 0.55f, text, kCream, kLine);
+    };
+    const float gr = 56.f * hk, gy = H - 78.f * hk, box = 56.f * hk, gap = 8.f * hk, barW = 5.f * box + 4.f * gap, bx = cx - barW * 0.5f, by = H - 96.f * hk;
+    const float beat = h.health * 4 <= h.healthMost ? 1.f + 0.05f * std::sin(float(Now()) * 9.f) : 1.f;
+    globe(bx - gr - 34.f * hk, gy, gr * beat, float(h.health) / float(std::max(1, h.healthMost)), Argb(255, 120, 10, 14), Argb(255, 236, 54, 44), Fmt("%d", h.health));
+    globe(bx + barW + gr + 34.f * hk, gy, gr, float(h.spirit) / float(std::max(1, h.spiritMost)), Argb(255, 16, 44, 130), Argb(255, 84, 170, 255), Fmt("%d", h.spirit));
+    // What he can do: a box each, dark while it waits, its key under it.
+    static const char* const kPadKey[int(nr::Skill::Count)] = { "X", "B", "Y", "A", "LB" };
+    for (int s = 0; s < int(nr::Skill::Count); ++s) {
+        const float x = bx + float(s) * (box + gap), mx = x + box * 0.5f, my = by + box * 0.5f;
+        const bool ok = h.can[s];
+        RoundRect(x - 3.f, by - 3.f, box + 6.f, box + 6.f, 8.f * hk, kLine);
+        RoundRect(x, by, box, box, 6.f * hk, Argb(255, 58, 48, 62), Argb(255, 34, 28, 40));
+        const D3DCOLOR ink = ok ? kCream : Argb(255, 120, 110, 110);
+        switch (nr::Skill(s)) {
+        case nr::Skill::Swing:   // the sweep
+            for (int k = 0; k < 6; ++k) {
+                const float a = -2.3f + float(k) * 0.32f, b2 = a + 0.32f, r1 = box * 0.36f, r0 = box * (0.10f + 0.035f * float(k));
+                Tri(mx + std::cos(a) * r1, my + 6.f * hk + std::sin(a) * r1, mx + std::cos(b2) * r1, my + 6.f * hk + std::sin(b2) * r1, mx + std::cos(a) * r0, my + 6.f * hk + std::sin(a) * r0, ink);
+                Tri(mx + std::cos(b2) * r1, my + 6.f * hk + std::sin(b2) * r1, mx + std::cos(b2) * r0, my + 6.f * hk + std::sin(b2) * r0, mx + std::cos(a) * r0, my + 6.f * hk + std::sin(a) * r0, ink);
+            }
+            break;
+        case nr::Skill::Throw:
+            Circle(mx + 4.f * hk, my - 2.f * hk, box * 0.2f, ink);
+            Tri(mx - box * 0.34f, my + box * 0.22f, mx - box * 0.05f, my + box * 0.02f, mx - box * 0.12f, my + box * 0.16f, ink);
+            break;
+        case nr::Skill::Ring:
+            for (int k = 0; k < 16; ++k) {
+                const float a = float(k) * 0.3927f, b2 = a + 0.3927f, r1 = box * 0.34f, r0 = box * 0.24f;
+                Tri(mx + std::cos(a) * r1, my + std::sin(a) * r1, mx + std::cos(b2) * r1, my + std::sin(b2) * r1, mx + std::cos(a) * r0, my + std::sin(a) * r0, ok ? Argb(255, 150, 210, 255) : ink);
+                Tri(mx + std::cos(b2) * r1, my + std::sin(b2) * r1, mx + std::cos(b2) * r0, my + std::sin(b2) * r0, mx + std::cos(a) * r0, my + std::sin(a) * r0, ok ? Argb(255, 150, 210, 255) : ink);
+            }
+            Circle(mx, my, box * 0.07f, ink);
+            break;
+        case nr::Skill::Dash:
+            for (int k = 0; k < 2; ++k) {
+                const float ox = mx - box * 0.18f + float(k) * box * 0.24f;
+                Tri(ox - box * 0.1f, my - box * 0.22f, ox + box * 0.14f, my, ox - box * 0.1f, my + box * 0.22f, ink);
+            }
+            break;
+        default:   // the cup
+            Rect(mx - box * 0.2f, my - box * 0.12f, box * 0.34f, box * 0.34f, ok ? Argb(255, 214, 120, 70) : ink);
+            Rect(mx + box * 0.14f, my - box * 0.04f, box * 0.1f, box * 0.05f, ink);
+            Rect(mx + box * 0.2f, my - box * 0.04f, box * 0.05f, box * 0.2f, ink);
+            Rect(mx + box * 0.14f, my + box * 0.12f, box * 0.1f, box * 0.05f, ink);
+            Rect(mx - box * 0.2f, my - box * 0.12f, box * 0.34f, box * 0.07f, kCream);
+            { const std::string n = Fmt("%d", h.flasks); GameTextOutlined(20.f * hk, x + box - GameMeasure(20.f * hk, n) - 4.f * hk, by + 2.f * hk, n, kGoldC, kLine); }
+            break;
+        }
+        if (h.wait[s] > 0.f) Rect(x, by, box, box * h.wait[s], Argb(170, 8, 6, 12));
+        const char* key = h.pad ? kPadKey[s] : nr::kSkills[s].key;
+        const float px = 18.f * hk;
+        GameTextOutlined(px, mx - GameMeasure(px, key) * 0.5f, by + box + 5.f * hk, key, Argb(255, 214, 204, 190), kLine);
+    }
+    // The way to the next level, a thin gold line over the boxes, and the level beside it.
+    {
+        const float y = by - 14.f * hk;
+        Rect(bx - 2.f, y - 2.f, barW + 4.f, 6.f * hk + 4.f, kLine);
+        Rect(bx, y, barW, 6.f * hk, Argb(255, 60, 48, 30));
+        Rect(bx, y, barW * std::clamp(h.xp, 0.f, 1.f), 6.f * hk, kGoldC);
+        const std::string s = Fmt("Level %d", h.level);
+        GameTextOutlined(20.f * hk, cx - GameMeasure(20.f * hk, s) * 0.5f, y - 28.f * hk, s, kGoldC, kLine);
+    }
+    if (h.noteAge < 3.f && h.note[0] && !h.bag) {
+        alpha_mul_ = std::clamp((3.f - h.noteAge) / 0.5f, 0.f, 1.f);
+        const bool up = h.levelUp < 3.f && h.noteAge >= h.levelUp - 0.05f && h.noteAge <= h.levelUp + 0.05f;
+        const float px = (up ? 46.f : 28.f) * hk * (1.f + 0.2f * std::max(0.f, 1.f - h.noteAge / 0.2f));
+        GameTextOutlined(px, cx - GameMeasure(px, h.note) * 0.5f, up ? H * 0.3f : by - 96.f * hk, h.note, up ? kGoldC : NightRarity(h.noteRarity), kLine);
+        alpha_mul_ = 1.f;
+    }
+    if (h.bag) DrawNightBag(W, H, NightHudRef{ h });
+}
+
+void OverlayRenderer::DrawNightBag(float W, float H, const NightHudRef& ref) {
+    const night::Hud& h = ref.h;
+    namespace nr = night::rules;
+    const D3DCOLOR kInk = Argb(255, 74, 14, 6), kSoft = Argb(255, 120, 78, 52), kLine = Argb(235, 30, 14, 12), kPick = Argb(70, 120, 60, 20);
+    // As large as the game's own windows, smaller where the picture is.
+    const float full = game::HudScale(H), hk = full * std::min({ 1.f, W / (980.f * full), H / (700.f * full) });
+    const float pw = 940.f * hk, ph = 650.f * hk, x0 = std::round((W - pw) * 0.5f), y0 = std::round((H - ph) * 0.5f - 10.f * hk);
+    Rect(0, 0, W, H, Argb(120, 6, 4, 10));
+    Parchment(x0, y0, pw, ph, 28.f * hk);
+    const float pad = 40.f * hk, row = 30.f * hk, px = 22.f * hk, tiny = 18.f * hk;
+    const float colA = x0 + pad, colB = x0 + 330.f * hk, colC = x0 + 620.f * hk, top = y0 + 36.f * hk;
+    auto name = [&](const nr::Item& it, float x, float y, bool picked, float w) {
+        if (picked) RoundRect(x - 8.f * hk, y - 2.f * hk, w, row - 5.f * hk, 5.f * hk, kPick);
+        if (!it.Is()) { GameText(px, x, y, "-", kSoft); return; }
+        const std::string n = nr::NameOf(it);
+        float size = px;
+        while (size > 13.f * hk && GameMeasure(size, n) > w - 14.f * hk) size -= hk;
+        GameTextOutlined(size, x, y + (px - size) * 0.5f, n, NightRarity(it.rarity), kLine);
+    };
+    GameText(26.f * hk, colA, top, "Worn", kInk);
+    for (int i = 0; i < int(nr::Slot::Count); ++i) {
+        const float y = top + 40.f * hk + float(i) * (row + 22.f * hk);
+        GameText(tiny, colA, y, nr::kSlotName[i], kSoft);
+        name(h.hero.worn[i], colA, y + 20.f * hk, h.pick == i, 270.f * hk);
+    }
+    GameText(26.f * hk, colB, top, "Bag", kInk);
+    for (int i = 0; i < nr::kBag; ++i)
+        name(h.hero.bag[i], colB, top + 40.f * hk + float(i) * (row - 5.f * hk), h.pick == int(nr::Slot::Count) + i, 280.f * hk);
+    // The one picked, line by line, and under it what he wears in its place.
+    const int bag = h.pick - int(nr::Slot::Count);
+    const nr::Item& it = bag >= 0 ? h.hero.bag[bag] : h.hero.worn[h.pick];
+    float y = top;
+    auto card = [&](const nr::Item& t, const char* title) {
+        GameText(tiny, colC, y, title, kSoft);
+        y += 22.f * hk;
+        if (!t.Is()) { GameText(px, colC, y, "Nothing", kSoft); y += row; return; }
+        const std::string n = nr::NameOf(t);
+        float size = 24.f * hk;
+        while (size > 14.f * hk && GameMeasure(size, n) > 280.f * hk) size -= hk;
+        GameTextOutlined(size, colC, y, n, NightRarity(t.rarity), kLine);
+        y += row;
+        GameText(tiny, colC, y, Fmt("%s %s, level %d", nr::kRarityName[t.rarity], nr::kSlotName[t.slot], int(t.level)), kSoft);
+        y += 24.f * hk;
+        GameText(px, colC, y, Fmt(t.slot == 0 ? "%d damage" : "%d armour", int(t.power)), kInk);
+        y += row - 4.f * hk;
+        for (int k = 0; k < t.affixes; ++k) { GameText(tiny + 2.f * hk, colC, y, nr::LineOf(t.affix[k]), Argb(255, 40, 70, 150)); y += 24.f * hk; }
+        y += 10.f * hk;
+    };
+    card(it, bag >= 0 ? "In the bag" : "Worn");
+    if (bag >= 0 && it.Is()) card(h.hero.worn[it.slot], "Worn now");
+    // What it all adds up to.
+    {
+        const float sy = y0 + ph - 112.f * hk;
+        const std::string a = Fmt("Level %d     Health %d     Damage %d     Armour %d", h.hero.level, h.stats.health, int(h.stats.damage + 0.5f), h.stats.armour);
+        const std::string b = Fmt("Speed %d%%     Hard hits %d%%     Quicker %d%%     Finds %d%%", int(h.stats.speed * 100.f + 0.5f), int(h.stats.crit * 100.f + 0.5f),
+                                  int(h.stats.haste * 100.f - 99.5f), h.stats.luck);
+        GameText(tiny + 2.f * hk, colA, sy, a, kInk);
+        GameText(tiny + 2.f * hk, colA, sy + 24.f * hk, b, kInk);
+        const std::string keys = h.pad ? "Up and Down: choose     A: wear or take off     X: throw away     B: close"
+                                       : "W and S: choose     Enter: wear or take off     Delete: throw away     Tab: close";
+        GameText(tiny, x0 + (pw - GameMeasure(tiny, keys)) * 0.5f, sy + 58.f * hk, keys, kSoft);
+    }
 }
 
 // v17.1: a heart in the style of the game's counters (thick dark outline, a light spot); empty = dark.
@@ -1714,6 +2506,99 @@ void OverlayRenderer::DrawHearts(float, float H) {
 }
 
 // v17.2 lock-on: a pointer over the creature (red when it is about to strike) with the hits it still takes.
+// v73: the creatures' attacks on the ground in the platform game (gameplay/hazards.hpp): the same flat signs.
+void OverlayRenderer::DrawHazards(float W, float H) {
+    shooter::ZoneView zs[24];
+    const int n = gameplay::hazards::Views(zs, 24);
+    if (n <= 0) return;
+    const float hk = game::HudScale(H);
+    const auto size = [&](const shooter::math::V3& at, float metres, float& x, float& y, float& px) {
+        float tx = 0.f, ty = 0.f;
+        bool on = false;
+        if (!rendering::world_camera::Project({ at.x, at.y, at.z }, W, H, x, y, &on) || !on) return false;
+        if (!rendering::world_camera::Project({ at.x, at.y + metres, at.z }, W, H, tx, ty)) return false;
+        px = std::clamp(std::fabs(y - ty), 2.f, H * 0.6f);
+        return true;
+    };
+        // v71: what lies or runs on the ground, drawn flat on it: a ring of points round its middle, joined.
+        {
+            const auto ring = [&](const shooter::math::V3& c, float radius, float widthM, D3DCOLOR col) {
+                float px[25], py[25];
+                bool ok[25];
+                for (int k = 0; k <= 24; ++k) {
+                    const float a = float(k) * 0.2618f;
+                    bool on = false;
+                    ok[k] = rendering::world_camera::Project({ c.x + std::cos(a) * radius, c.y + 0.06f, c.z + std::sin(a) * radius }, W, H, px[k], py[k], &on) && on;
+                }
+                float cx = 0.f, cy = 0.f, tx = 0.f, ty = 0.f;
+                if (!rendering::world_camera::Project({ c.x, c.y, c.z }, W, H, cx, cy) || !rendering::world_camera::Project({ c.x, c.y + widthM, c.z }, W, H, tx, ty)) return;
+                const float w = std::clamp(std::fabs(cy - ty), 1.5f, 10.f * hk);
+                for (int k = 0; k < 24; ++k) {
+                    if (!ok[k] || !ok[k + 1]) continue;
+                    const float dx = px[k + 1] - px[k], dy = py[k + 1] - py[k], l = std::sqrt(dx * dx + dy * dy);
+                    if (l < 0.5f || l > W * 0.5f) continue;
+                    const float nx = -dy / l * w, ny = dx / l * w;
+                    Tri(px[k] + nx, py[k] + ny, px[k] - nx, py[k] - ny, px[k + 1] + nx, py[k + 1] + ny, col);
+                    Tri(px[k + 1] + nx, py[k + 1] + ny, px[k] - nx, py[k] - ny, px[k + 1] - nx, py[k + 1] - ny, col);
+                }
+            };
+            for (int i = 0; i < n; ++i) {
+                const shooter::ZoneView& z = zs[i];
+                float x = 0.f, y = 0.f, px = 0.f;
+                switch (z.kind) {
+                case 0: case 4: {                                  // a red ring, a second one closing in on it; the icicle on its way down
+                    ring(z.at, z.radius, 0.10f, Argb(210, 255, 70, 40));
+                    ring(z.at, z.radius * (1.f - 0.85f * z.k), 0.06f, Argb(170, 255, 190, 120));
+                    const float high = 16.f * (1.f - z.k) * (1.f - z.k);
+                    if (size({ z.at.x, z.at.y + high + 0.2f, z.at.z }, 0.5f, x, y, px)) {
+                        Tri(x - px * 0.35f, y - px * 2.2f, x + px * 0.35f, y - px * 2.2f, x, y, Argb(235, 190, 228, 255));
+                        Tri(x - px * 0.15f, y - px * 2.2f, x + px * 0.15f, y - px * 2.2f, x, y - px * 0.4f, Argb(235, 240, 250, 255));
+                    }
+                    break;
+                }
+                case 1: {                                          // it burns: rings that flicker, and flames
+                    const float fade = z.k > 0.8f ? (1.f - z.k) / 0.2f : 1.f, fl = 0.85f + 0.15f * std::sin(z.k * 140.f);
+                    ring(z.at, z.radius, 0.10f, Argb(int(200.f * fade), 255, 90, 20));
+                    ring(z.at, z.radius * 0.62f * fl, 0.08f, Argb(int(170.f * fade), 255, 160, 40));
+                    for (int k = 0; k < 6; ++k) {
+                        const float a = float(k) * 1.047f + z.k * 3.f, r = z.radius * (0.25f + 0.5f * float(k % 3) / 2.f);
+                        if (!size({ z.at.x + std::cos(a) * r, z.at.y + 0.1f, z.at.z + std::sin(a) * r }, 0.55f * fl, x, y, px)) continue;
+                        Tri(x - px * 0.45f, y, x + px * 0.45f, y, x, y - px * 1.6f, Argb(int(200.f * fade), 255, 120, 24));
+                        Tri(x - px * 0.22f, y, x + px * 0.22f, y, x, y - px * 0.9f, Argb(int(220.f * fade), 255, 226, 120));
+                    }
+                    break;
+                }
+                case 2:                                            // the ring that runs out: white, a blue edge before it
+                    ring(z.at, z.radius + 0.25f, 0.10f, Argb(150, 150, 205, 255));
+                    ring(z.at, z.radius, 0.20f, Argb(225, 240, 248, 255));
+                    break;
+                case 6: {                                          // v74: a snowball rolling along the ground: its shadow, the ball, a band that turns
+                    ring(z.at, z.radius * 0.9f, 0.05f, Argb(110, 60, 80, 120));
+                    if (!size({ z.at.x, z.at.y + z.radius, z.at.z }, z.radius, x, y, px)) break;
+                    Circle(x, y, px * 1.08f, Argb(235, 150, 190, 235));
+                    Circle(x, y, px, Argb(245, 244, 250, 255));
+                    const float a = z.k * 7.f;
+                    Circle(x + std::cos(a) * px * 0.45f, y + std::sin(a) * px * 0.45f, px * 0.22f, Argb(150, 170, 205, 240));
+                    Circle(x - std::cos(a) * px * 0.5f, y - std::sin(a) * px * 0.5f, px * 0.16f, Argb(130, 170, 205, 240));
+                    break;
+                }
+                case 7:                                            // v74: the ground is about to burn: an orange ring, a second one closing in
+                    ring(z.at, z.radius, 0.10f, Argb(215, 255, 130, 30));
+                    ring(z.at, z.radius * (1.f - 0.85f * z.k), 0.06f, Argb(180, 255, 215, 110));
+                    break;
+                default:                                           // spines: a small dark red ring and its points
+                    ring(z.at, z.radius, 0.05f, Argb(170, 200, 50, 30));
+                    for (int k = 0; k < 5; ++k) {
+                        const float a = float(k) * 1.2566f + float(i);
+                        if (!size({ z.at.x + std::cos(a) * z.radius * 0.5f, z.at.y, z.at.z + std::sin(a) * z.radius * 0.5f }, 0.28f, x, y, px)) continue;
+                        Tri(x - px * 0.2f, y, x + px * 0.2f, y, x, y - px, Argb(235, 120, 40, 26));
+                    }
+                    break;
+                }
+            }
+        }
+}
+
 void OverlayRenderer::DrawLockOn(float W, float H) {
     const auto v = gameplay::lock::Get();
     const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);

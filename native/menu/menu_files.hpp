@@ -14,6 +14,7 @@ namespace scit::menu {
 // do nothing without the mod.
 constexpr int kCmdModOptionsMain  = 0x40;
 constexpr int kCmdModOptionsPause = 0x41;
+constexpr int kCmdBlizzard        = 0x42;   // v54: the shooter mode's button in the main menu
 constexpr int kCmdBack            = 0x12;   // the game's own Options "Confirm" / back command
 // String id 11 is empty in every language of the game; it would name a sixth chapter, so it says "Hard".
 constexpr uint32_t kRandomNameId  = 11;
@@ -25,14 +26,14 @@ constexpr uint32_t kRandomNameId  = 11;
 constexpr int kNativeTemplate = 21;
 constexpr int kNativeRows     = 8;
 constexpr int kHubRows        = 8;   // v13: + Co-op
-constexpr int kSetRows        = 5;   // v41: "Choose your levels", before New Game, in New Game's geometry
-// v41: a page's buttons stand in a box of their own below the settings. v48: two places for it: up to 5 buttons below 2 settings
-// (the first page), up to 2 below 5 (the summary of a play style). Buttons are numbered through: 0-4, 5-6.
+constexpr int kSetRows        = 6;   // v41: "Choose your levels", before New Game, in New Game's geometry
+// v41: a page's buttons stand in a box of their own below the settings. v48: two places for it. v74: up to 4 buttons below 3 settings
+// (the first page, Play, Play Blizzard), up to 2 below 5. Buttons are numbered through: 0-3, 4-5.
 constexpr int kButtonSets     = 2;
-constexpr int kButtonAfter[kButtonSets] = { 2, 5 };   // settings above it
-constexpr int kButtonMost[kButtonSets]  = { 5, 2 };
-constexpr int kButtonFirst[kButtonSets] = { 0, 5 };
-constexpr int kButtons        = 7;
+constexpr int kButtonAfter[kButtonSets] = { 3, 5 };   // settings above it
+constexpr int kButtonMost[kButtonSets]  = { 4, 2 };
+constexpr int kButtonFirst[kButtonSets] = { 0, 4 };
+constexpr int kButtons        = 6;
 constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next
@@ -47,17 +48,20 @@ struct MenuFilesResult {
     bool native_window = false;
     bool chapters = false;       // v41: the chapter select's Classic Mode box has a name, the level select its lines
     uint32_t string_id = 0;
+    uint32_t mode_string_id = 0; // v54: "Blizzard"
+    bool mode_button = false;    // ... and its button is in the main menu
     std::string note;
 };
 
 // Pure data transform (unit-tested): original ctx + cui in, edited copies out.
-MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out);
+// edition (v64, core::ModConfig): 1 has no Blizzard button in the main menu.
+MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui_in, std::string& ctx_out, std::string& cui_out, int edition = 0);
 
 // Reads one file out of a PKBE archive without loading the whole archive.
 bool PakReadFile(const std::wstring& pak, const std::string& name, std::string& out);
 
 // Startup: (re)writes bin_win32\ui\interface.cui + main.ctx under game_dir when they differ from what
 // the current pak + this mod version would produce. Returns true if the loose files are in place.
-MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir);
+MenuFilesResult EnsureMenuFiles(const std::wstring& game_dir, int edition = 0);
 
 } // namespace scit::menu

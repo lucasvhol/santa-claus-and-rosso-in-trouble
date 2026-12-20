@@ -120,7 +120,9 @@ void Step(void* controller, const game::Vec3& feet, float speed, bool on, bool l
 
 void BeforeDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
     g_old = nullptr;
-    if (!partner_santa::IsSantaDraw(numVertices, primCount) || !core::PluginMain::Instance().GetConfig().feet_ground || !game::InLevel() || !Ready()) return;
+    const auto& cfg=core::PluginMain::Instance().GetConfig();
+    const bool plus=cfg.plusSuit && !cfg.fpsShell;
+    if (!partner_santa::IsSantaDraw(numVertices, primCount) || (!cfg.feet_ground && !plus) || !game::InLevel() || !Ready()) return;
     partner_santa::BoneBlock b;
     if (!partner_santa::Bones(b)) return;
     const int per = sk::RegsPerBone(b.layout);
@@ -143,13 +145,15 @@ void BeforeDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
         Log("bones understood (%u at c%u, scale %.2f); the model faces %.0f degrees from his yaw%s", n, b.start, double(s), double(g_facing), b.facingKnown ? "" : " (assumed)");
     }
     const float w = g_weight * g_weight * (3.f - 2.f * g_weight);
-    if (w <= 0.001f || (Now() - g_stepAt > 0.5 && !game::Paused()) || g_follow.Flat()) return;
+    const bool fit=cfg.feet_ground && w>.001f && (Now()-g_stepAt<=.5 || game::Paused()) && !g_follow.Flat();
+    if(!fit && !plus)return;
     ff::Ground g[2];
     for (int k = 0; k < 2; ++k) {
         const ff::Ground& f = g_follow.now[k];
         g[k] = { f.up / kScale * s * w, ff::Norm(ff::V{ f.n[0] * w, f.n[1], f.n[2] * w }) };
     }
-    ff::Fit(m, g_bind, g);
+    if(fit)ff::Fit(m, g_bind, g);
+    if(plus)ff::Tailor(m,g_bind);
     g_regs.assign(b.regs, b.regs + size_t(b.count) * 4);
     for (UINT i = 0; i < n; ++i) sk::WriteBone(b.layout, m[i], g_regs.data() + size_t(i) * size_t(per) * 4);
     if (FAILED(dev->SetVertexShaderConstantF(b.start, g_regs.data(), b.count))) return;

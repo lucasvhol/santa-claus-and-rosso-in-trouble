@@ -39,6 +39,16 @@ void Logger::Init(const std::wstring& log_path, LogLevel level, size_t max_bytes
     max_bytes_ = max_bytes > 4096 ? max_bytes : 4096;
     log_path_ = log_path;
     if (file_.is_open()) file_.close();
+    // v63: the last five sessions are kept (name.1.log is the one before this, name.5.log the oldest), so that a play
+    // can still be read after the game was started again.
+    {
+        const size_t dot = log_path_.rfind(L'.');
+        const std::wstring stem = dot == std::wstring::npos ? log_path_ : log_path_.substr(0, dot), ext = dot == std::wstring::npos ? L"" : log_path_.substr(dot);
+        const auto old = [&](int n) { return stem + L".old" + std::to_wstring(n) + ext; };
+        DeleteFileW(old(5).c_str());
+        for (int n = 4; n >= 1; --n) MoveFileW(old(n).c_str(), old(n + 1).c_str());
+        MoveFileW(log_path_.c_str(), old(1).c_str());
+    }
     file_.open(log_path_, std::ios::out | std::ios::trunc);
     written_bytes_ = 0;
 }

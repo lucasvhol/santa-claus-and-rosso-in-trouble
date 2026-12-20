@@ -1218,7 +1218,7 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
 }
 
 std::string BlueprintOf(int id) {
-    static const std::vector<const char*> plans[15] = {
+    static const std::vector<const char*> plans[16] = {
         {
 #include "random/blueprints/chapter1.inc"
         },
@@ -1264,10 +1264,13 @@ std::string BlueprintOf(int id) {
         {
 #include "random/blueprints/home5.inc"
         },
+        {
+#include "random/blueprints/night.inc"
+        },
     };
     std::string s;
-    const int c = HardChapterOf(id), at = IsHome(id) ? 9 + c : IsHard2(id) ? 4 + c : c - 1;
-    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 15) for (const char* p : plans[at]) s += p;
+    const int c = HardChapterOf(id), at = IsNight(id) ? (c == 1 ? 15 : 99) : IsHome(id) ? 9 + c : IsHard2(id) ? 4 + c : c - 1;
+    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 16) for (const char* p : plans[at]) s += p;
     return s;
 }
 
@@ -1300,6 +1303,7 @@ std::string HardChapterTitle(int id) {
     static const char* const names[3][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
                                              { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "The Clockwork" },
                                              { "Last Rounds", "The Long Night", "The Storm", "The Old Workshop", "Home" } };
+    if (IsNight(id)) return HardExists(id) ? "Long Night" : "";
     return IsNewHard(id) && HardExists(id) ? names[IsHome(id) ? 2 : IsHard2(id) ? 1 : 0][HardChapterOf(id) - 1] : "";
 }
 

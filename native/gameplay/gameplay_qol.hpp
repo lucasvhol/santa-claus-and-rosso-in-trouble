@@ -62,4 +62,7 @@ private:
     float last_speed_logged_ = 0.f;
 };
 
+// v66: the pause menu, as if its key had been pressed (taken up when the game next asks for that key).
+void RequestPause();
+
 } // namespace scit::gameplay

@@ -46,6 +46,9 @@ bool DisarmPitch();
 // For the menu: "Classic (3 tracks)" etc. and the number of files found per folder.
 int TrackCount(int source);
 std::wstring MusicFolder();
+void Browse(int direction);
+void EndPreview();
+std::wstring TrackTitle();
 
 // A stand-in for FMOD and the game, so the whole path can be tested (tests/native_tests).
 struct TestHooks {

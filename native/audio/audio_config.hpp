@@ -31,6 +31,10 @@ public:
     // Re-applies the volumes after a settings change.
     void Apply(const core::ModConfig& cfg);
     bool GroupCaptured(int category) const;
+    // v68: what the game last gave a category (its own slider, squared; 1 until it has set one), and that times the
+    // mod's own volume for it: what a sound of that category is played at.
+    float GameVolume(int category) const;
+    float Effective(int category) const;
     // The game's music channel group ("playlist"), once created (null before the first music plays).
     void* PlaylistGroup() const;
 

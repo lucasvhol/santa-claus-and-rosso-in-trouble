@@ -21,6 +21,7 @@ constexpr wchar_t kProxy[] = L"d3d9.dll";
 constexpr wchar_t kAside[] = L"d3d9.dll.before-scit";   // another mod's, put back when uninstalling
 constexpr wchar_t kSettings[] = L"scit-enhanced.toml";
 constexpr wchar_t kManifest[] = L"scit-enhanced-manifest.txt";
+constexpr wchar_t kBlizzardSettings[] = L"scit-blizzard.toml", kBlizzardManifest[] = L"scit-blizzard-manifest.txt";   // v65 (core/plugin_main.cpp reads both)
 constexpr wchar_t kNew[] = L".scit-new", kOld[] = L".scit-old";
 
 std::string g_exe = core::kKnownExeSha256_20230706;
@@ -119,11 +120,12 @@ std::vector<fs::path> OwnFiles(const fs::path& dir, bool mine) {
     for (fs::directory_iterator it(dir / bin / L"textures", ec), end; !ec && it != end; it.increment(ec))
         if (Matches(it->path().filename().wstring(), L"lmaps_60", { L".dds" })) out.push_back(it->path());
     if (mine)
-        for (const wchar_t* n : { kSettings, L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-ghosts" }) add(n);
+        for (const wchar_t* n : { kSettings, kBlizzardSettings, L"scit-blizzard.toml.tmp", L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-blizzard.ini", L"scit-ghosts" }) add(n);
     ec.clear();
     if (mine)   // the second player's own save and options, when co-op was played with two copies on one PC
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
             if (it->path().filename().wstring().ends_with(L".bin.p2")) out.push_back(it->path());
+    add(kBlizzardManifest);
     add(kManifest);   // last: if something fails before, the folder still says that the mod is here
     return out;
 }
@@ -215,6 +217,9 @@ Look Inspect(const fs::path& dir) {
     if (l.proxy == Proxy::Ours) l.version = FileProductVersion(dir / kProxy);
     l.leftovers = l.proxy != Proxy::Ours && !OwnFiles(dir, false).empty();
     l.settings = Exists(dir / kSettings);
+    l.platform = Exists(dir / kManifest);
+    l.blizzard = Exists(dir / kBlizzardManifest);
+    l.blizzardSettings = Exists(dir / kBlizzardSettings);
     l.running = !RunningFrom(dir, kExe).empty();
     const fs::path probe = dir / L"scit-setup-test.tmp";
     HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
@@ -267,17 +272,23 @@ bool Install(const fs::path& dir, const std::vector<File>& files, const InstallO
         if (!move(dir / (f.name + kNew), dir / f.name)) { back(); return false; }
     }
     // 3. Settings, only if there are none, and the list of what is installed.
-    const bool fresh = !Exists(dir / kSettings);
+    // v65: of this mod; the other's are not touched.
+    const bool blizzard = o.part == Part::Blizzard;
+    const wchar_t* const settings = blizzard ? kBlizzardSettings : kSettings;
+    const wchar_t* const manifest = blizzard ? kBlizzardManifest : kManifest;
+    const bool fresh = !Exists(dir / settings);
     if (fresh) {
         core::ModConfig c;
-        core::presets::Apply(c, std::max(0, core::presets::Find(o.preset)));
+        core::presets::Apply(c, blizzard ? 0 : std::max(0, core::presets::Find(o.preset)));   // Blizzard alone plays the original game
         core::presets::NormalizeMasters(c);   // else the moves stay off until Mod Options was opened once
-        if (!core::SaveConfigFileAtomic((dir / kSettings).wstring(), c)) { error = L"Couldn't write the settings file."; back(); return false; }
+        // v65: Blizzard was part of the platform mod until now: what was set for it there comes along, once.
+        if (blizzard && Exists(dir / kSettings)) core::CopyBlizzard(c, core::LoadConfigFile((dir / kSettings).wstring()).config);
+        if (!core::SaveConfigFileAtomic((dir / settings).wstring(), c)) { error = L"Couldn't write the settings file."; back(); return false; }
     }
-    std::string list = "SCIT HD Enhanced " SCIT_ENHANCED_VERSION "\r\n";
+    std::string list = std::string(blizzard ? "SCIT Blizzard " : "SCIT HD Enhanced ") + SCIT_ENHANCED_VERSION "\r\n";
     for (const File& f : files) for (wchar_t ch : f.name + L"\r\n") list += char(ch);
-    if (!WriteFileWhole(dir / kManifest, list.data(), list.size(), error)) {
-        if (fresh) DeleteFileW((dir / kSettings).c_str());
+    if (!WriteFileWhole(dir / manifest, list.data(), list.size(), error)) {
+        if (fresh) DeleteFileW((dir / settings).c_str());
         back();
         return false;
     }
@@ -287,13 +298,29 @@ bool Install(const fs::path& dir, const std::vector<File>& files, const InstallO
 }
 
 // ---- uninstall ----
-bool Uninstall(const fs::path& dir, bool mine, std::wstring& error) {
+bool Uninstall(const fs::path& dir, bool mine, std::wstring& error, Part part) {
     if (!Exists(dir / kExe)) { error = L"The game isn't in this folder."; return false; }
     if (!RunningFrom(dir, kExe).empty()) { error = L"The game is running. Close it first."; return false; }
+    const bool blizzard = part == Part::Blizzard;
+    if (Exists(dir / (blizzard ? kManifest : kBlizzardManifest))) {
+        // v65: the other mod stays, and with it the files the two share. This one's list goes: the game then shows
+        // nothing of it. Its settings and records go only if asked.
+        bool ok = true;
+        std::vector<const wchar_t*> gone;
+        if (mine && blizzard) gone = { kBlizzardSettings, L"scit-blizzard.toml.tmp", L"scit-blizzard.ini" };
+        if (mine && !blizzard) gone = { kSettings, L"scit-enhanced.toml.tmp", L"scit-my-settings.toml", L"scit-records.ini", L"scit-ghosts" };
+        gone.push_back(blizzard ? kBlizzardManifest : kManifest);
+        for (const wchar_t* n : gone) {
+            std::error_code ec;
+            fs::remove_all(dir / n, ec);
+            if (ec && ok) { ok = false; error = L"Couldn't remove " + std::wstring(n) + L": " + Why(DWORD(ec.value())) + L"."; }
+        }
+        return ok;
+    }
     StopBuilder(dir);
     bool ok = true;
     for (const fs::path& p : OwnFiles(dir, mine)) {
-        if (!ok && p.filename() == kManifest) break;
+        if (!ok && (p.filename() == kManifest || p.filename() == kBlizzardManifest)) continue;
         std::error_code ec;
         fs::remove_all(p, ec);
         if (ec && ok) { ok = false; error = L"Couldn't remove " + p.filename().wstring() + L": " + Why(DWORD(ec.value())) + L"."; }

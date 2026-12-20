@@ -1,5 +1,519 @@
 # Changelog
 
+## 1.0.0-beta.6 (v54): Blizzard, a first-person mode
+
+- **Blizzard** (v54 to v57, working name): a mode of its own, in the style of the arena shooters of the 1990s, started with its own button in
+  the main menu under *New Game*. It plays the game's levels in first person. Nothing of it runs outside the mode, and while it runs the
+  platform game's play styles and extras are off; its bests are its own and nothing of it goes to the public leaderboards.
+  - **View and movement**: mouse or right stick to look, W A S D or the left stick to run and sidestep, at 1.35 times Santa's run. Hold jump
+    to hop without a pause; a side key and a steady turn in the air build speed, as in those games. *Bunny hop* off gives plain jumps.
+  - **Eight weapons, built as Christmas toys**, with Santa's arms and mittens in the picture: the Sack (to swing), the Cracker Pistol (a
+    nutcracker; endless), the Tinsel SMG, the Candy Cane Rifle, the Chimney Shotgun, the Icicle Rifle (through everything in line), the
+    Bauble Launcher (bursts; a bauble at your feet throws you high) and the Star Cannon. Keys 1 to 8, the mouse wheel or the shoulder buttons.
+    Left mouse button or the right trigger shoots.
+  - **Presents are the pickups**: ammunition for what you own and now and then armour; the weapons come with the levels (v61 below). A
+    creature shot gives a little health back.
+  - **Health and armour** instead of lives: 100 of each at most; a touch, a snowball or a trap takes some, and at nothing you are back at
+    the checkpoint.
+  - **Creatures** fight with the mod's creature brain at its hardest: they hear shots and see far, all come at once, charge, leap up to you
+    and throw. The shooter gives each a role by its kind (rusher, thrower, leaper, brute) with its own health, hit and chance to flinch
+    when shot. *Mod Options > All settings > Blizzard > Creatures* has Easy, Normal and Hard.
+  - **Its own settings** on that page: where the weapon is held (right, middle, not shown), its sway, bunny hop, and how wide the view is.
+  - **End of a level**: creatures shot, hits, time and the best time for that level and difficulty (kept in `scit-blizzard.ini`).
+  - Not in it yet: levels of its own (it uses the game's), creatures fighting each other, co-op.
+- Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
+  `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
+
+### v83 Blizzard: effects inside the level, a parry for every attack, dodge dash, slide and ledge help
+
+- Weapons lying in the level, ammo boxes, marks and all effects of a fight are drawn inside the game's picture: with
+  the game's own depth buffer, so walls, floors and creatures hide them, and with the game's fog. Weapon view >
+  "Things in the level" (Inside it / Over it) goes back to the old way. The log says which is in use and why.
+- The weapons take the tone of the picture (dark and blue at night, warm at sunset) and are drawn at 80% of their
+  former brightness. Weapon view > "Weapon brightness" (60% to 110%).
+- Every attack can be answered with the parry. Blue: at any time in the window, as before. Gold (what was red): only
+  by a key just before it hits (0.16 s). New answers: red spines and a standing snowman's red ball are sent back, a
+  rolling snowball is struck apart, a wave of snow breaks, falling icicles shatter over your head, spines on the
+  ground are swept away, and a troll winding up for its slam is stopped and staggers.
+- Easier to read: the mark over a creature about to act is gold (it was red); a short ring and a gold star say "now"
+  when a gold thing is one parry away; thrown things have a shadow on the ground; the wave has a bright top edge;
+  no more than the three nearest marks show at once.
+- New moves (Blizzard > Moves, each with its switch and key): dodge dash (Left Shift; pad: B twice): a short quick
+  step, also once in the air, nothing hurts in its first 0.2 s, 1 s rest. Slide (Left Ctrl from a run; pad: D-pad
+  down): low and fast for 0.6 s, thrown things and waves pass over. Ledge help: a jump that just misses an edge
+  carries Santa onto it.
+- In scit-hd-enhanced.toml: `blizzard_in_world`, `blizzard_gun_light`, `blizzard_dash`, `blizzard_slide`,
+  `blizzard_ledge`, `blizzard_key_dash`, `blizzard_key_slide`.
+
+### v82 Blizzard: no more pause when a Festive weapon is first seen, the Cracker Pistol made again
+
+- Fixed: one long pause (0.3 to 0.7 s) in every level. The weapons were made ahead for the Minimal style only, so
+  each Festive weapon was made when it first came into the picture. Now the chosen style is made ahead; a style
+  chosen later in the menu is made on a second thread; and the corner shading is many times faster.
+- The Festive Cracker Pistol made again: a cream cracker tube for a slide with a red band and gold stars, a clean
+  red cap at the back, one twist with a green bow and a small gold bell at the front, a gold barrel under the slide.
+
+### v81 Blizzard: Festive weapons, a choice of weapon style, four knife tricks
+
+- New weapon style "Festive" (the default): every weapon is a Christmas thing, round and rich, with a drawn dark rim.
+  Cracker Pistol (a party cracker), Tinsel SMG (a garland reel with a round drum), Candy Cane Rifle (one thick cane
+  from its crook to the handguard), Chimney Shotgun (brick chimney, mantel, snow, a stocking for a pump), Icicle Rifle
+  (one long icicle, a snow globe on the scope, a sled for a stock), Bauble Launcher (a nutcracker with a tall hat),
+  Star Cannon (a brass telescope sown with stars, a star for a mouth).
+- The look until now stays as "Minimal". Mod Options > Blizzard > Weapon view: "Weapon style" (Festive / Minimal) and
+  "Dark rim" (on / off). In scit-hd-enhanced.toml: `blizzard_style` (0 Festive, 1 Minimal), `blizzard_rim`.
+- Looking the candy cane over (F) is now four tricks: three spins round the finger, two back the other way, a low
+  flip that rolls round its own length, and a high throw with three turns and two rolls. His hand goes with each.
+- Hands, muzzles, magazines and moving parts are where they were, so shots, reloads and aiming are unchanged.
+
+### v80 Blizzard: the last weapon, keys of your own, the present finder
+
+- **Last weapon**: Q goes back to the weapon held before (pad: press the right stick, or Y twice quickly).
+- **Keys**: three new pages under Blizzard (Keys, More keys, Weapon keys). Every action of the mode can have another key or
+  mouse button: press the row, then the key. Backspace: no key. Esc: leave it. A key already in use is refused with a note.
+  Kept in Blizzard's own settings (`blizzard_key_*`). The old "Parry key" row is gone; who had Q for the parry has E now.
+- **Present finder** in Blizzard: Tab (pad: press the left stick) shows the way and the distance to a present not yet found,
+  drawn as in the platform mod. "Finder points to": Off / Hidden first / Nearest.
+- **Candy Knife**: it is a candy cane now: red and white wound all the way up, a crook under Santa's fist, the straight end
+  licked to a clear point, a green bow. Reach, damage and timing are as before.
+- **Knife tricks**: drawn, the cane is thrown up, turns once and is caught, or (every third time) is spun twice by its crook.
+  An attack ends the trick at once. Looking it over (F): three spins by the crook, then a high throw with two turns.
+  "Knife tricks": Full / Short / Off on the Blizzard page.
+- **A clean finish** on every weapon: paint, metal, wood and brick are even and clean, as on a new toy: no grime, specks,
+  nicks, chips or scratches. **Cracker Pistol** and **Tinsel SMG** reworked first: softer edges, a smooth magazine, and few
+  bold details (a gold band, holly, candy bands, a plain green grip panel with a gold star, red bands on the gold handguard)
+  in place of the many small ones.
+- The same rework for the **Candy Cane Rifle** (the handguard's red and cream wind like a cane instead of squares), the
+  **Chimney Shotgun**, the **Icicle Rifle**, the **Bauble Launcher** and the **Star Cannon**: softer edges, no rivets or
+  screws, one gold band, bigger holly and stars, flat candy bands on the stocks.
+- **Winter carols**: the six with a plain oboe, recorder or cello (Silent Night, Greensleeves, We Three Kings, O Come All Ye
+  Faithful, Joy to the World, Deck the Halls) are for bells over slow strings now, in the manner of Carol of the Bells.
+
+### v79: Blizzard: one magazine in the reload, a slam wave of snow and star sparkles
+
+- **Fixed: two magazines in every reload.** The weapon's own magazine slid 18 cm out by itself while Santa's left hand went 42 cm
+  down with a second, larger one that was not in his grip. Now the weapon's own magazine is the one he takes: it stays in his hand
+  all the way out of the picture and back. The pistol's old clip falls once, not twice. Shells, baubles and stars (weapons without
+  a clip) are still shown in his hand, nearer their real size.
+- **The slam wave** is a low drift of snow, knee high, that thins as it runs out, with the game's kind of gold star sparkles dancing
+  over it and a few holly berries; the red bar is gone.
+- A big fight can show more: what lies and flies in the world has a second lot of 60000 corners when the first is full.
+- **Painted surfaces**: the lacquer's chips were many and dark and read as camouflage on every weapon; few, shallow and light-edged
+  now, with a fine grain in the coat.
+- **Tinsel SMG, first of the detail passes**: a smoother magazine, a gold line and screws along the receiver, holly on Santa's side,
+  candy bands and a sling ring on the stock, a notch plate at the back sight, a rounder receiver top.
+- **Metal** on every weapon: the hard-edged dark blots are a soft, faint tarnish.
+- **Chimney Shotgun**: gold lines along the brick, three spare shells in a holder on Santa's side, holly, a ribbon round the stock,
+  a sling ring at the front. **Icicle Rifle**: a gold line and screws along the stock, an inlaid snowflake, candy bands near its end.
+- **Candy Cane Rifle**: a gold line along the receiver, a ribbon round the stock, a sling ring, a small bell under the front sight.
+  **Cracker Pistol**: cream bands round the frame's front, screws, holly. **Bauble Launcher**: a gold line along the body, holly.
+  **Star Cannon**: small gold stars inlaid along the body. **Candy Knife**: a gold collar and pommel line, holly on the guard.
+
+### v78: Blizzard: shots go where the crosshair is, the Icicle Rifle has its own job, weaknesses and weak spots
+
+- **Fixed: the first shot flew above the crosshair.** A shot's own kick was added to the aim before the shot was traced, so every
+  first shot went high: 0.6 degrees with the pistol, 1.7 with the Icicle Rifle (60 cm at 20 m, over the head of anything small while
+  tall creatures were still hit). A shot now goes exactly where the view was when the trigger was pulled; the kick only moves the next.
+- **Icicle Rifle**: behind the scope a walk cost up to 5 degrees of aim, now 1.2; without the scope 1.5 degrees (it was 4); the scope
+  is steady a third of a second after it comes up and is back half a second after a shot (0.95 before). It hits harder the further it
+  flies (350 near, 450 from 30 m on), three times in the head, goes through packed snow and a hedgehog's spines, and takes a brute a
+  quarter harder. Fifteen icicles carried (ten before), three in a box; an icicle through two or more creatures comes back.
+- **Candy Cane Rifle**: whole to 20 m and half at the end of its range (it was 26 m and 70 %): the far distance is the icicle's.
+- **Weaknesses**: a burst (Bauble Launcher, Star Cannon) and the shotgun inside 6 m do half as much again to a snowman and ignore the
+  snow rule; a burst and the knife's stab get at a hedgehog that is rolled up. Such a hit shows and sounds like a head shot, with a word.
+- **Openings**: a hedgehog that has just uncurled takes half as much again for a moment; a brute that has charged past takes double
+  in the back for two seconds.
+- **Weak spots glint through the scope**: heads, an uncurled hedgehog, the back of a brute that ran past. Only behind the scope.
+- **Marks of a fight in the game's own look** (the thin red and blue lines are gone): a place to get out of is a candy cane rope
+  laid in a ring on trodden snow, tightening as the hit comes; the shadow of what falls is grey snow; a burning patch is coals round a
+  scorched middle; a slam's wave carries holly on its crest; a warp's way out is a frost star that grows on the ground. Over a creature
+  about to act: a blue snowflake (parry it) or a red bauble with a gold cap (get away), a third larger, swelling once just before.
+- The log names shots, shots that met a creature and creatures down for every weapon when the mode is left.
+- Developer: `SCIT_FX=3 scit_shooter_view <out.bmp> 1 big 0` draws these marks as they lie in a level (`SCIT_FLOOR=1`: on a dark floor).
+- Developer: `SCIT_TABLE=1 scit_native_tests --rest` prints shots and seconds for every weapon against every creature at 5, 15, 30
+  and 60 m.
+
+### v77: a Remix level that could not be begun; Blizzard: soft hit sounds, new looks for warps and attacks, creatures stay down, extra creatures
+
+- **Remix chapter 1, level 3** is the original level played backwards. Its round wooden platforms that travel once
+  ("Auto" movers) still waited at their old first end: the one at the start stood a whole journey (30 m) away and never
+  came. Played backwards they now wait at the end Santa reaches first (three in that level). The same in the platform
+  game. The Remix chapters are built again by themselves at the next start (about half a minute each, in the background).
+
+- **Blizzard: "Creatures return"** (Mod Options > Blizzard > Blizzard creatures), off as it comes: a creature shot stays
+  down, also after a new start from a checkpoint (the game brings its creatures back there; the mod takes those shot out
+  again). On: as before (back on their path after a while; in Nightmare once, as a frost shade).
+- **Blizzard: "Extra creatures"** (same page; Off / Some / Many, off as it comes). The mod cannot make new creatures in
+  the game, so creatures already shot are used: one is set down again ahead of Santa (where presents still lie), 15 to
+  45 m away, on ground and out of his sight, and hunts him from there. How many at once, how many a level and how soon
+  go by the setting, the chapter and the difficulty; how many so far and how strong the one chosen go by the share of
+  the level's presents he has. One that loses him is taken out again and can come back elsewhere.
+- **Blizzard: hit, head hit, kill and parry sounds** are a soft glass voice now, more than an octave lower (notes of
+  about 420 to 540 Hz, next to nothing above 2 kHz), all equally loud, the kill a touch higher than the hit; the parry
+  has a sound of its own. A test holds them there.
+- **Blizzard: warps and attacks look new.** A warp: a pale blue ring on the ground closes where the creature will come
+  out, then a column of snow rises from it; where it leaves, the column thins and lifts. Attacks on the ground: a red
+  rim shows how far each reaches, what falls throws a shadow that grows, a troll's slam runs out as a low wave of snow
+  with a red crest. Over a creature about to act stands a mark: a blue diamond (parry it) or a red point (get away).
+  The troll's slam is announced by that red mark for 0.35 to 0.8 s (by difficulty); before, it came without warning.
+- For the developer: SCIT_CHECK="<chapter id> <level>" starts a level of the mod's chapters in Blizzard by itself and
+  photographs the start, a warp, the attacks and an extra creature; the menu self-test's pad works with no pad plugged in.
+
+### v76: Blizzard: weapons in the mod's chapters, and creatures that do not eat whole clips
+
+- **Weapons in Towers, Remix, Journeys and Homeward.** The first six levels of a set each hold a weapon (SMG, shotgun,
+  rifle, icicle rifle, launcher, star cannon), from its very first level; starting further on hands over what the
+  levels before held. Before, they followed the original game's levels: nothing in level 1, and the last weapon in
+  level 15.
+- **Creature health.** A chapter adds 7 % (was 15 %), the difficulty 80 / 100 / 110 / 120 % (was 80 / 100 / 120, and
+  Nightmare had Hard's). The brute starts at 520 (was 600). A brute of chapter 3 on Hard: 936 before, 652 now; a
+  common troll of chapter 4 on Hard: 313 before, 239 now. Chapter 1 on Normal is as it was.
+- **Weapons.** SMG 15 a hit (13), rifle 36 (30). Sprays open less (SMG to 1.7 degrees more, rifle 2.6, pistol 1.5; were
+  2.4, 4.5, 2.2) and running or jumping costs less aim. Shots keep their strength further out (pistol whole to 18 m
+  and 60 % at the end, SMG to 11 m and 55 %, rifle to 26 m and 70 %, shotgun to 6 m).
+- **Pellets.** 100 with the first weapon that uses them (80), 18 in a box (14).
+
+### v75: Blizzard starts the levels it was asked for
+
+- **Play Blizzard > Levels** had no effect: Start always began the game's own chapter of that number. Now Towers,
+  Remix, Journeys and Homeward are put in place and started, as the chapter list of the platform game does it.
+- A chapter of the mod hands over the weapons of the chapter it stands for (before, a chapter of the mod counted as
+  the last level: every weapon).
+- A chapter that is not prepared yet still plays as the original; the log says so.
+- (second try) Blizzard's own start still cut the chapter number down to 5, so the chapter put in place was never
+  the one started. Creatures in a chapter of the mod have the health of the chapter it stands for, and its best times
+  are kept apart from the fifth chapter's.
+
+### v74: Play screen, your own styles, settings in five groups; the rest of the creatures' attacks
+
+- **Play.** New Game opens one screen: *Style*, *Levels* and *Difficulty*, then *Start* (the focus is on it, so the
+  same again is two presses). It replaces "Choose your levels". Long Night starts from there too.
+- **Style** is a row to step through, there and on the first page of Mod Options: the seven built-in styles, then your
+  own saved ones, then a mix that is saved nowhere. "Original + new look" is now "Original + look" (it has to fit).
+- **My styles**: five places that keep how the game plays (mode, moves, creatures, helpers; not sound, screen or
+  controls). An empty place saves; a filled one can be played, saved over or deleted. Kept as `scit-style-1.toml` to
+  `-5` next to the settings, so an update leaves them.
+- **All settings in five groups**: Santa (look, moves, extra moves, camera, controls), Creatures, Rules (game mode,
+  helpers), Screen & sound, Co-op. Q / E or LB / RB turn the pages of a group as before.
+- **A star** marks what is not as in the built-in style the settings come from: on the group, the page and the row.
+- Gone: the list of play styles, its summary page and the five questions of "Make it my own".
+- The button box of a page stands below three settings now (four buttons at most). Play Blizzard's Start no longer
+  overlaps its third row.
+- **Own attacks** are part of the Adventure and Nightmare styles and of Difficulty Hard and Brutal. A settings file
+  from before, with the Adventurer preset, gets them once.
+- **Three more attacks** in the platform game: a yeti rolls a snowball along the ground (jump it, or break it with a
+  dash or a swing), a walking snowman throws three snowballs in a row (the swing sends back those in reach), the big
+  troll and the bears set the ground alight under Santa (an orange ring first, then it burns for four seconds).
+- **Stopping one pays**: breaking the snowball or swinging through the troll's ring gives a second without harm and
+  the air dash back.
+- **Fair**: nothing starts while Santa rides a moving platform or stands on something narrow, and no more large
+  attacks run at once than creatures may attack at once (Creatures > Attackers at once).
+- Not done: the marks are still drawn flat, not as models in the world.
+
+### v73: the creatures' own attacks in the platform game (a first step)
+
+- **Creatures > Own attacks** (off by default, needs creatures that fight; never in co-op): what began in Blizzard,
+  for a Santa without a gun. A troll off its path slams the ground and a ring of snow runs out: jump it. A snowman or
+  a yeti calls icicles down where Santa stands, a raven lets one fall: leave the red mark. A hedgehog leaves spines
+  where it rolls. A little yeti's landing sends a small ring out.
+- Slower and with longer warnings than in Blizzard. A hit is a creature's hit: a heart in Adventure, a throw back
+  otherwise (as far as Knockback says).
+- Snowballs were already batted back by the swing. Not yet here: the rolling snowball, the three in a row, the
+  burning patch, and the models (the marks are drawn flat).
+- Classic resets it to off.
+
+### v72: Blizzard: a parry that feeds the weapon, and things of a fight as things in the world
+
+- **Parry on creatures.** The parry key stops a creature's own strike inside the same short window: a troll's swing,
+  a charge, a hedgehog rolling in, a raven's dive. It staggers, the next hit on it counts double, and it lets a box
+  fall.
+- **Ammunition from a parry.** Every parry loads the weapon in his hand (6 pellets, 2 shells, 1 of the rare kinds);
+  a perfect one (the key within a tenth of a second before it met him) twice that; all three sent back, a creature
+  knocked down or a red ball three times. With the knife in hand: health instead. A kill with the knife always
+  leaves a box.
+- **The red ball that bursts** can be sent back by a perfect parry only. Everything else red, and what is marked on
+  the ground, is still to be left.
+- **Models instead of flat signs.** What creatures throw and what lies or runs on the ground is drawn as lit models
+  in the world, made like the weapons: snowballs, embers, the heavy ball, the rolling snowball that turns, icicles,
+  spines standing in the snow, flames, lumps of snow for the ring, red studs for a mark. Hidden when scenery is
+  between (as a whole, by a line from his eye). The flat signs remain where the models cannot be drawn.
+
+### v71: Blizzard: an attack of its own for every creature
+
+Beside the snowball each kind now has one thing only it does, and each asks for either the parry or his feet. Blue
+can be sent back; red and whatever is marked on the ground has to be left.
+
+- **Winter troll** (off its path, 3 to 11 m): slams the ground; a white ring runs outward along the floor. Jump it.
+- **Big troll, polar bear**: where their red ball bursts the ground burns for four seconds.
+- **Snowman that stands**: turn about with its throw, a red ring where Santa is; a second later icicles fall into it.
+- **Snowman that walks**: three blue snowballs in a row. One parry at the right moment sends all three back as one
+  large ball.
+- **Yeti**: turn about with its ball, a snowball rolled along the ground that grows as it comes. Step aside, or shoot
+  it apart.
+- **Penguin, little yeti**: a parry that meets one before him throws it on its back for a while. Where the little
+  yeti lands from a leap, a small ring runs out.
+- **Hedgehog**: where it rolls it leaves spines lying for a few seconds.
+- **Raven**: above him, it lets an icicle fall; its mark is on the ground first.
+
+### v70: Blizzard: every creature fights, round the fence, reloads that load something
+
+- **Creatures that did nothing.** Only ten kinds had the fighting brain. Every snowman, the yetis, the sliding
+  penguins and the trolls on lifts now throw from where they are when they have a free line within 34 m (yetis the
+  red ball that bursts, penguins a lobbed one). Snowmen that walk may leave their paths like the trolls.
+- **Round what is in the way.** A step refused by a fence or a block is tried again turned further to one side, then
+  the other; a turn that worked is kept and the thing is followed round its end. It does not give up or warp while
+  it is on its way round. Only on Santa's own floor: a ledge or a gap is still a leap.
+- **Reloads.** His left hand fetches what is loaded from below the picture and pushes it in: a clip (the old one
+  pulled out first), two shells one after the other, a bauble, a star. The launcher and the cannon stay in the
+  picture while they are loaded.
+
+### v69: Blizzard: creatures and the scenery, Nightmare, level sets, its own project
+
+- **Creatures that never came.** Most of those that "stood stuck" had never left their paths: a fence is no free
+  line, and one that looks the other way sees nothing. One that Santa has been near for over a second now knows of
+  him anyway; one that still cannot leave its path throws from there; a shot is heard by all within 28 m. "Getting
+  nowhere" counts faster where scenery is in the way, and a warp never ends nearer than 5.5 m.
+- **Ravens** with no free line from their path fly to a place above Santa that has one and dive from there.
+- **Nightmare** (Creatures, above Hard): six attack at once, two of three throws are red, a hit costs double, no
+  health for a kill (only for a parry), smaller ammunition drops, one that has seen him follows him through the
+  level, and those shot come back once as frost shades: one hit, faster, with a pale glow.
+- **Play Blizzard: Levels.** Original, Towers, Remix, Journeys or Homeward, in first person. A chapter that is not
+  built yet plays as the original.
+- **Its own project.** `SCIT_BLIZZARD` builds the first-person mod alone (own settings file, log, version). The
+  repository santa-claus-in-trouble-fps-mode starts from this source with that option on.
+- **Soundtrack: Winter carols.** The same old tunes, slow, in the minor and far away (`tools/make_laments.py`, 22
+  pieces: menus, results and one for every level). "Carols" stays as it was; both are on the Soundtrack row.
+
+### v68: Blizzard: any level, sound in balance, creatures that throw, a parry
+
+- **Any level.** The main menu's Blizzard button opens Play Blizzard: Chapter, Level, Start. Every level is open.
+  A level further on starts with the weapons the levels before it hold, loaded.
+- **Loudness.** The mode's sounds were far louder than the game's. They are now set against the game's own 263
+  sound files, measured the same way (the loudest fifth of a second), and they follow the game's Sound volume.
+  MIDI music plays at 4 times the game's music volume instead of 2.2 (it was still too quiet at 100%).
+- **Softer sounds.** Bells and clicks an octave lower, the harsh top taken off, a soft echo on most. The warp
+  warning, a throw, a hit taken and the dry click stay bright and dry so they are noticed.
+- **Creatures throw, and often.** Every creature the mod steers throws whenever it sees Santa from 6 m on, sooner
+  again while it cannot get to him. Blue-white snowballs (trolls, a yeti's lob) can be sent back; red ones cannot:
+  a hedgehog's fan of three spines, a big one's ball that bursts where it lands. A snowman's own snowball glows
+  blue if it walks and red if it stands.
+- **Parry key** (E by default, pad B; Mod Options > Blizzard > Parry key): a swat with whatever is in hand. A blue
+  snowball within about 3 m in front flies back at its thrower for heavy damage and gives 6 health. 0.3 s to
+  catch one, 0.8 s before the next swat.
+- **Stuck creatures.** "Getting nowhere" is now counted by progress in every state (before, only in the chase, and
+  it ran down again: a hedgehog that rushed, was stopped and went back never reached it). Warps come sooner
+  (4.5 / 3.2 / 2.4 s), and never when it is within 10 m with a free line: then it throws.
+- **Snowmen.** One that stands takes half from shots beyond 10 m unless hit in the head; one that walks takes two
+  thirds while it walks and all of it while it stands to throw.
+
+### v67: Blizzard: a preview beside the settings, its own sounds, Effects, creatures that warp
+
+- **Preview panel.** On Blizzard's settings pages the weapon is drawn in a framed panel to the right of the settings
+  window, not over it. Keys 1 to 8 show another weapon there. Blizzard's rows now take effect at once while a level
+  is paused (the mode kept its own copy of the settings and only read it when a level began).
+- **Effects: Full, Soft, Minimal** (Mod Options > Blizzard). Scales the muzzle flash, bursts of sparkle, the red
+  edges when hit, tracers, and the white of a blast and of a hit in the head.
+- **The mode's own sounds.** 27 sounds made in code and played through XAudio2: a shot for each weapon, the steps
+  of each reload (clip out, clip in, slide, bolt, shells), a dry click, hits, kills, finds, blasts and warps. Until
+  now every shot was the game's snowball sound at another pitch, which the game only loads in levels that have a
+  thrower: elsewhere the weapons were silent. New page **Blizzard sound**: All of it, Weapons, Hits, Finds.
+- **Creatures that cannot get to Santa** (a ledge, a wall, high ground) no longer stand there. After about a second
+  of getting nowhere any of them throws; if that goes on (5.5 / 4 / 2.8 s on Easy / Normal / Hard) it warps to a
+  place near him: floor at his height, 4.5 to 8 m away, with a free line to him. Snow whirls at both ends and a
+  rising sound plays for 1 to 1.5 s before it moves, it can be shot all that time, and it arrives staggered. It
+  then waits 7 to 14 s before it may warp again.
+- **Pistol reload.** The pistol is brought up and tipped over, the old clip falls out, and the left hand comes up
+  from below on a curve with the new one, pushes it home and leaves the same way. A gold twinkle as a clip goes
+  home and at the mouth as a weapon comes up (not at Effects: Minimal).
+
+### v66.1: Blizzard: settings that stick, the pistol in one hand
+
+- Blizzard's rows changed a copy of the settings that was thrown away when the menu closed. They now change the
+  player's own settings.
+- The pistol is held in one hand; the left one comes up only to change the clip.
+
+### v66: Blizzard: hands with a skeleton, settings you can see, fair long range, crosshair options
+
+- **Santa's hands hold the weapon.** A hand was the game's own mitten: one lump with no fingers, bent as far as it went. It lay beside
+  what it was meant to hold and grips showed through it. It is now a glove of our own in his style (short thick fingers, a broad palm,
+  white knit) with a wrist, a palm, a thumb and four fingers of three bones. Every bone is laid against what the hand holds, so it closes
+  around a grip or a fore-end of any thickness: the right hand around the pistol grip with the index finger at the trigger, the fore-end
+  in the left palm with the fingers up the far side and the thumb up the near side, the second hand around the fist on the pistol.
+- **The weapon stays up behind its own settings.** In a level, on the pages of *Mod Options > All settings > Blizzard*, the weapon is not
+  put away and shows every change at once. Everywhere else in the menus it is lowered as before, and what lies in the world (weapons, boxes)
+  and the mode's own HUD are no longer drawn over a menu.
+- **Blizzard's settings are four short pages**: *Blizzard* (creatures, hops, reloads, sway, field of view), *Weapon view* (position,
+  hand, where it is held), *Fine tune* (side, height, distance, lens, reset) and *Crosshair*.
+- ***Try it*** (an experiment): closes the menu, gives five seconds of play with what is set, and brings back the same row.
+- **Crosshair**: cross, cross and point, point, circle or none; static or dynamic (opens with what the next shot may do); size,
+  thickness, gap, outline, six colours, opacity. On its page it is shown in a box at the left, as large as in play.
+- **No easy kills from far away.**
+  - A line loses strength on its way: the pistol from 14 m down to half at 60, the SMG from 9 m to under half at 22, the rifle from 24 m
+    to two thirds at 70, the shotgun from 5 m to a third at 14. The Icicle Rifle keeps all of it at any distance: that is its job.
+  - A creature shot from more than 15 m, and every walker within 12 m of it, knows for 14 s where he is, however far and whether it sees
+    him: they leave their paths and come, weaving on the way, and those that throw do so from 25 m further off.
+- Fixed: the last ring of the fur cuff was not a number (the power of a tiny negative sine).
+
+### v65: Blizzard: its own installer and settings, real arms, weapon view settings, the new weapons
+
+- **Two mods, two installers.** `SCIT-Blizzard-Setup.exe` installs Blizzard by itself: the original game with the fixes and the *Blizzard*
+  button, and nothing of the platform mod (no new moves, levels, modes or co-op; *New Game* opens the game's own chapters; *Mod Options* has
+  Blizzard, Screen and Sound). `SCIT-HD-Enhanced-Setup.exe` installs the platform mod without Blizzard. Both can be installed in the same
+  game: then the main menu has both and nothing else changes. Either can be removed without the other.
+  - Each has its own settings: `scit-enhanced.toml` for the platform mod, `scit-blizzard.toml` for Blizzard. Neither installer touches the
+    other's. What was set for Blizzard before comes along the first time its installer runs.
+  - The game sees which is installed by the lists the installers leave (`scit-enhanced-manifest.txt`, `scit-blizzard-manifest.txt`).
+  - *Mod Options > All settings* has an entry of its own for Blizzard where it is installed.
+- **Santa's arms are arms.** Until now an arm was a sleeve stretched from the corner of the picture to the weapon, which made a long thin
+  stick behind a hand far out on a rifle or a shotgun. Now only the glove belongs to the weapon; behind it are a forearm and an upper arm of
+  fixed length with an elbow, worked out every frame from where his shoulder is. The sleeve is red cloth with folds at the elbow, the cuff a
+  full roll of white fur.
+- **The knife sits in his fist.** Its grip ran along the back of his hand and showed through the glove; it now runs through the middle of
+  the fist. Its draw, slash, back slash, stab and inspect are remade as moves of the wrist and forearm: nothing turns inside a still hand.
+- **Weapon view** (*Mod Options > Blizzard*, second page): where the weapon is held (Classic, Close, Far, or by the centimetre: side,
+  height, distance), the weapon's own lens in degrees, and the left hand. *Field of view* is now in degrees (70 to 110; 90 is the classic
+  shooter view).
+- **The new weapons are in the game**: the eight of the approved sheet.
+- **Reloads** lift the weapon so that the clip leaving and the hand bringing the new one are in the picture.
+- Developer: `scit_shooter_view <out.bmp> <weapon> strip slash|back|stab|inspect|draw|reload|shot`; `SCIT_VIEW=lens,right,up,away,left`;
+  `SCIT_NOARMS=2` shows the gloves without the sleeves; `SCIT_LOOK=0` the first look.
+
+### v64: Blizzard: fair creatures, white gloves, a knife, smooth handling, its own install choice
+
+- **Fair hits.** A creature that is after you but has had no line of sight for a moment can't hurt you by touch: nothing reaches through
+  a wall or a house any more. Ravens check the way before they dive and climb back up when something comes between.
+- **No "ahead" messages.** The weapon lying on the route with its beam and its turn is the sign; the text and the gold marker are gone.
+- **Santa's gloves** are white knit with ribs and a cuff, cut from his own model; the left hand holds the fore-end of every long weapon and
+  the shotgun's hand no longer bends the wrong way.
+- **Smooth handling.** Weapons come up in one eased move with a slight overshoot and are made ready as they come (slide, bolt, pump, drum).
+  The sway is a spring instead of a step. In a reload the left hand goes to the clip, takes it out and brings the new one.
+- **Inspect**: F or Y on the pad turns the weapon in the hand to look at it. Shooting, reloading, switching or aiming ends it.
+- **The Candy Knife** takes the Sack's place: a clip-point blade with a saw back and a candy-striped grip. It spins into the hand when
+  drawn, slashes with the left button and stabs with the right button or the left trigger (slower, two and a half times the damage).
+- **A second look for the weapons** (not in the game yet, pictures only): pistol, SMG, rifle, shotgun and sniper on slim real outlines in
+  the game's own colours, the launcher and the star cannon stouter, in arena style.
+- (An install choice inside one installer was tried here and replaced in v65 by two installers.)
+- Developer: `scit_shooter_view <out.bmp> <weapon> inspect|knife|big <pose> [yaw pitch dist]`; `SCIT_LOOK=1` draws the second look,
+  `SCIT_NOARMS=1` leaves the arms out.
+
+### v63: Blizzard: weapons you can find, arms, slimmer weapons, a cleaner HUD
+
+- **Fixed: nothing after the first level.** The mode only noticed a new level when the game's level object changed, and the game keeps
+  that object from level to level. So since v61 no weapon was handed over or laid out after the first level played in a session, and the
+  per-level counts were never reset. A level is now told by its chapter and number (and by its presents being back, for a restart).
+- **The level's weapon is impossible to miss**: it lies on the route, between the presents a few metres before the first checkpoint, under
+  a tall beam of light, with a gold mark on the picture that shows its name and the metres to it (an arrow at the edge when it is not in
+  view). "Tinsel SMG ahead" when the level begins. No present holds a weapon any more; where a level has no place for it, it is handed over.
+- **A weapon in each of the first levels**: 1-2 SMG, 1-3 shotgun, 1-4 rifle; then the icicle rifle in 2-3, the launcher in 3-3, the star
+  cannon in 4-3.
+- **Arms**: both forearms are in the picture now, red sleeve, fur cuff and mitten from Santa's own model, coming in from the lower corners.
+  The grip runs through his fist (the hand was a lump beside the weapon), the cuff sits right behind the hand, the left hand is on every
+  long weapon and under the pistol.
+- **Slimmer weapons**: every weapon is about a quarter narrower and lower and a tenth longer, held further out. The pistol and the shotgun
+  are new models: a slim blued automatic with a slide that runs back (a red line and a brass star are what is left of the nutcracker), and
+  a soot-black pump gun with one long barrel (a brick panel and a cap stone are what is left of the chimney).
+- **Shooting feel**: the kick is sharper and home sooner, the flash is smaller, the view comes back faster, every weapon comes up a fifth
+  quicker.
+- **HUD**: health with its heart and armour with a shield as two numbers on one line; the row of numbered boxes is gone: after a change
+  of weapon a short list stands up the right side for a moment, each weapon a small outline with its number, the one in hand in gold.
+- The last five session logs are kept (`scit-enhanced.old1.log` is the session before this one).
+- **Creatures, the first two of their own ways** (Blizzard only; Long Night and the normal game are as they were):
+  - *Hedgehogs* are no longer small trolls: they roll at you from up to 22 m, fast and nearly straight, again and again, and never
+    leap or throw. While one rolls a shot does three tenths of its damage; shoot it when it has stopped.
+  - *Ravens* no longer only fly their path: within 20 m one leaves it with a cry, stoops at your head in a loop and climbs back to
+    where it left; one at a time on Easy, two on Normal, three on Hard. It follows you for the first part of the dive and then holds
+    its line, so a late step aside is enough. One shot brings a raven down, and it can leave ammo like the others.
+  - Census of the 20 levels: trolls (ids 2, 366, 367 big, 397, 399), hedgehogs (1), ravens (9, 10, 369, 398), penguins (11, 12),
+    polar bears (13, 14, 15, 400), little yetis (20), and the game's own throwers: snowmen (3, 4, 6, 7, 8, 368) and yetis (16 to 19).
+    The creature brain drives 1, 2, 366, 367, 20, 11, 13, 14, 15, 400; the ravens are driven by the mode since this version; the
+    throwers, the rolling penguin (12) and the trolls on lifts (397, 399) still do only what the game makes them do.
+- Still to do of this plan: penguins sliding in packs, little yetis in ambush, snowmen that lead their throws, the big yetis' ice
+  blocks, the bears' roar and slam, the trolls' calls, a new behaviour with every chapter, elites.
+
+### v62: Blizzard: weapons found in the world, gunplay, the scope, creatures with a job each
+
+- **Weapons lie in the world**: the weapon a level holds (levels 2, 4, 7, 10, 13, 17 as before) turns slowly over one of the level's
+  checkpoints, the best guarded one that is not the first. Walk into it to take it. The "twelfth present" rule and its countdown are gone
+  (kept only for a level without a checkpoint). One left behind is yours in the next level.
+- **Ammo from the creatures**: about every second one shot leaves a box of what you are shortest of (a brute always, and double); walk over
+  it within 45 s. Presents give a little on top and armour as before.
+- **Gunplay** in the manner of the tactical shooters:
+  - *Reloads* (Mod Options > Blizzard > Reloads, on by default): every weapon has a clip, R or X changes it, an empty one is changed by
+    itself; each change has its own length and motion. Off: one store per weapon, as before.
+  - The first shot standing goes where it is aimed; the run and the air open the cone, and so does a held spray. The crosshair's bars
+    stand as wide as the next shot may fall.
+  - A spray lifts and turns the view in a pattern that is the same every time, and the view comes back down by itself.
+  - A hit in the head counts double (1.5 for the shotgun), with its own mark on the crosshair; a creature killed that way is lifted off
+    its feet first.
+  - The heavy weapons are a touch slower to run with (5 % at most, the star cannon).
+- **The Icicle Rifle's scope**: right mouse button or left trigger, near, far, down. The view narrows, the mouse slows by as much, the
+  weapon leaves the picture for a round window with a fine cross. Exact only scoped and standing; the aim wanders when the scope has just
+  come up and on the move; a shot from the hip goes wide; the scope comes down while the bolt is worked. Its model has a real scope now.
+- **Creatures with a job each**: rushers (trolls, hedgehogs) run and strike and no longer throw; leapers (little yetis, penguins) jump
+  further and sooner and never charge; brutes (the big troll, polar bears) walk slowly, stay on their floor and charge from far. Two to
+  four attack at once by difficulty and the others come round to your sides; one that has left its path stays after you for at least
+  six seconds; a sound when one first sees you.
+- Small things: the flash lights the weapon and the hands, shots leave marks on snow and walls for a few seconds.
+- Not done of the plan: a hand that leaves the weapon in a reload, cases that land on the ground, guards placed at a weapon (the place
+  is chosen by the creatures already there).
+- Developer: `scit_shooter_view <out.bmp> <weapon> reload`; `SCIT_SCOPE=1` with `SCIT_UI_PREVIEW=blizzard5` shows the scope.
+
+### v61: Blizzard: weapons in their time, balance, animations
+
+- **Weapons come with the levels**, not with a count of presents (the first play had five of the eight within a minute; a level holds a
+  hundred presents). One is hidden in levels 2, 4, 7, 10, 13 and 17 of the twenty (SMG, shotgun, rifle, icicle rifle, launcher, star
+  cannon) and comes with the twelfth present found there; the HUD counts down to it. Whoever leaves it behind has it in the next level.
+- **Balance**: creatures take enough to reach you (rusher 180, thrower 130, leaper 100, brute 600; 15 % more with every chapter; Easy 0.8,
+  Hard 1.2 times). Each weapon has its job: the pistol exact and slow, the SMG for close work (22 m), the rifle for the middle distance at
+  two pellets a shot, the shotgun strongest at arm's length and nothing beyond 14 m, the icicle one shot for anything but a brute. Presents
+  hold less: 2 pellets each, a shell every 5th, an icicle every 10th, a bauble every 12th, a star every 33rd, 10 armour every 10th.
+- **No more freeze on a new weapon**: all eight models and their surfaces are made in a level's first picture.
+- **Weapon animations**: each comes up its own way and in its own time (0.20 s the pistol to 0.55 s the star cannon; the shotgun is pumped
+  as it comes up); three sack swings in turn, and a swing that meets something stops on it for a moment; a weapon is looked over when
+  nothing happens for a while; an empty weapon clicks and says so; a hit taken knocks weapon and view aside; without health Santa goes down
+  on his back.
+- **Creatures**: one that is shot down is thrown back and sinks into the snow instead of vanishing; a hard hit (half a shotgun load, an
+  icicle, a burst, the sack) staggers a survivor and throws it back, also out of its own attack; one about to strike is a red wedge around
+  the crosshair on the side where it is, larger and blinking when it charges; a hit taken shows where it came from.
+- Developer: `scit_shooter_view <out.bmp> <weapon> draw|acts` draws the new motions; the per-level numbers behind the balance come from
+  `scit_level_tool parts <game> <chapter>` (100 presents a level; 5 creatures in level 1-1, up to 60 later).
+
+### v60: Long Night, a loot mode seen from above (first playable)
+
+- **Long Night** (working name): a mode of its own in the style of the loot-and-level action games, started from *Start Game > Choose your
+  levels > Long Night*. Santa is seen from high above in four wide levels made for it (rooms and passages on one height, 47 to 91
+  creatures each). Nothing of it runs outside the mode, and nothing of it goes to the public leaderboards.
+  - **Controls**: W A S D or the left stick to move; the mouse pointer or the right stick aims (with a controller he also turns to the
+    nearest creature ahead). Left mouse / X swings the sack, right mouse / right trigger throws a snowball, Q / Y is the Frost Ring,
+    Space / A dashes (nothing hurts him in it), F / LB drinks a cup of cocoa. Mouse wheel or D-pad left and right: nearer and further.
+    There is no jump.
+  - **Health and spirit** as two globes: spirit pays for the ring and the snowballs and comes back by itself; three cups of cocoa give
+    health back and fill again with creatures put down. At no health he is back at the last checkpoint; what he put down stays down.
+  - **Things to find**: creatures leave sacks, hats, coats, mittens, boots and charms in four kinds (plain, fine, rare, fabled) with up to
+    four bonuses (damage, health, armour, speed, hard hits, quicker, warmth, luck). Walk over one to take it; every twentieth present
+    holds one too. Tab / I / Back opens the bag: what he wears, what he carries (18 places), each thing line by line beside what he wears
+    in its place.
+  - **Levels**: every creature gives experience; a level brings health and damage. Later levels of the mode have stronger creatures and
+    better things.
+  - He is kept in `scit-night.ini` beside the game.
+  - Not in it yet: stronger kinds of creatures with traits of their own, a list of passive bonuses to choose from, levels made anew for
+    every run with a great creature at the end.
+- The log says after 30 seconds of each level how many pictures a second the game made with that crowd ("crowd check").
+- Developer: `python tools/make_night_plan.py` draws the four levels again; `SCIT_UI_PREVIEW=night|nightbag d3d9_harness --ui-shot <file.bmp>`
+  shows the mode's picture and the bag.
+
+### v58-v59: creatures that fight back, a darker look
+
+- Creatures see Santa in Blizzard (the mode skipped the check that lets them), their roles go by kind, and those shot
+  come back after a while on Normal and Hard.
+- Air steering, and a jump off a moving platform keeps the platform's speed.
+- The weapons are remade: worn iron, tarnished brass, stained wood, chipped paint, sooty brick and ice, painted in
+  code (`native/shooter/paint.*`), with highlights, a rim light and darker corners.
+- Santa's own mittens, cuffs and sleeves, cut from the game's model (`native/shooter/santa_arms.*`); the cuff stands
+  clear of the hand.
+- Every shot kicks a little differently; the weapon shakes itself still, tilts while the pump or bolt is worked,
+  swings in from the side when drawn; empty cases, sparks and smoke.
+
 ## 1.0.0-beta.5 (v38): creatures that rush at Santa, and Nightmare
 
 - **After the first play** (v53): the carols are soft and slower now (harp, flute, music box, celesta, voices; no drums or trumpets), in the

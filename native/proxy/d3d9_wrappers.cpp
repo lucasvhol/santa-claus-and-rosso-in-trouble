@@ -21,6 +21,9 @@
 #include "performance/hitches.hpp"
 #include "rendering/render_manager.hpp"
 #include "rendering/shader_ahead.hpp"
+#include "night/night.hpp"
+#include "shooter/shooter.hpp"
+#include "shooter/viewmodel.hpp"
 
 #include <algorithm>
 
@@ -248,6 +251,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Reset(D3DPRESENT_PARAMETERS* pPrese
     auto& plugin = core::PluginMain::Instance();
     auto& cfg = plugin.GetConfig();
     overlay::OverlayRenderer::Instance().OnDeviceLost();
+    shooter::view::OnDeviceLost();   // v54
 
     D3DPRESENT_PARAMETERS localPP{};
     if (pPresentationParameters) {
@@ -262,10 +266,10 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Reset(D3DPRESENT_PARAMETERS* pPrese
     diagnostics::Logger::Instance().Log(
         SUCCEEDED(hr) ? diagnostics::LogLevel::Info : diagnostics::LogLevel::Warn,
         "d3d9",
-        "Reset hr=0x%08X %ux%u",
+        "Reset hr=0x%08X %ux%u windowed=%d",
         static_cast<unsigned>(hr),
         localPP.BackBufferWidth,
-        localPP.BackBufferHeight);
+        localPP.BackBufferHeight, int(localPP.Windowed));
 
     if (SUCCEEDED(hr)) {
         NoteScreen(focus_hwnd_, localPP.PresentationInterval);
@@ -294,6 +298,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
             overlayR.Preload(real_);   // v17: the art before it is needed
             rendering::suit::OnFrame(real_, cfg);
         }
+        if (real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);   // v54 Blizzard: the weapon, under the HUD
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
         }
@@ -315,6 +320,9 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         gameplay::modes::Frame(cfg, dtSec);
         performance::hitches::Step("co-op");
         gameplay::coop::Frame(cfg, GetTickCount64() / 1000.0);
+        performance::hitches::Step("blizzard");
+        shooter::Frame(dtSec);           // v54
+        night::Frame(dtSec);             // v60
         performance::hitches::Step("score guard");
         core::score_guard::Frame(cfg);   // v34
         performance::hitches::Step("chapters");
@@ -330,6 +338,11 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
             focus_hwnd_, cfg.confine_cursor, input::InputManager::Instance().IsOverlayOpen());
         performance::hitches::Step(nullptr);
         const double t4 = NowMs();
+        static const double firstFrame=t0;
+        if(t0-firstFrame<30000 && t4-s_end>120)
+            diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info,"startup",
+                "Slow frame (ms): game %.1f overlay %.1f wait %.1f present %.1f tail %.1f",
+                t0-s_end,t1-t0,t2-t1,t3-t2,t4-t3);
         performance::hitches::Frame(t0 - s_end, t1 - t0, t4 - t3, t2 - t1, t3 - t2);
         s_end = t4;
         if (hr == D3D_OK && display::DisplayManager::Instance().TakeResetRequest()) {
@@ -439,6 +452,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetNPatchMode(float nSegments) { re
 float STDMETHODCALLTYPE WrappedD3D9Device::GetNPatchMode() { return real_->GetNPatchMode(); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) { return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) {
+    if (shooter::view::HideDraw(real_, NumVertices, primCount)) return D3D_OK;   // v54 Blizzard: first person, no body of his own
     rendering::suit::BeforeDraw(real_, NumVertices, primCount);   // v17.1: your own suit colour
     rendering::foot_fit::BeforeDraw(real_, NumVertices, primCount);   // v22.1
     const HRESULT hr = real_->DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
