@@ -1,3 +1,5 @@
+#include "gameplay/snow_fx.hpp"
+#include <windows.h>
 #include "gameplay/hazards.hpp"
 
 #include "core/config.hpp"
@@ -36,6 +38,7 @@ std::vector<Roll> g_rolls;
 std::vector<Volley> g_volleys;
 constexpr float kRollSpeed = 6.f, kRollRadius = 0.8f, kBall = 15.f;
 std::mutex g_mu;
+std::atomic<bool> visible{};
 std::vector<shooter::ZoneView> g_views;
 unsigned g_seed = 0x2468ACE1u, g_logs = 0;
 
@@ -88,6 +91,7 @@ bool Sees(const Vec3& from, const Vec3& to) {
     return c && game::ray::Usable() && l > 0.5f && game::ray::Cast(c, from.x, from.y, from.z, dx / l, dy / l, dz / l, l - 0.4f, hit) == 0;
 }
 void Burst(const Vec3& at) {
+    snow::Emit(at, snow::Event::Hit, GetTickCount64());
     for (int k = 0; k < 4; ++k) game::SpawnPresentSparkle({ at.x + std::cos(1.57f * float(k)) * 0.5f, at.y + 0.6f, at.z + std::sin(1.57f * float(k)) * 0.5f }, 0);
     game::PlaySound("Shoot_01", &at, 0.7f);
 }
@@ -102,9 +106,12 @@ void Publish() {
                             falls || warns ? std::clamp(z.age / z.warn, 0.f, 1.f) : std::clamp((z.age - z.warn) / std::max(0.1f, z.life - z.warn), 0.f, 1.f) });
     }
     for (const Roll& r : g_rolls) g_views.push_back({ { r.at.x, r.at.y, r.at.z }, kRollRadius, 6, r.spin });
+    visible.store(!g_views.empty());
 }
 
 } // namespace
+
+bool HasViews() { return visible.load(); }
 
 void Leave() {
     g_zones.clear();
@@ -141,6 +148,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         case 0: case 4:
             if (!z.hit && z.age >= z.warn) {
                 z.hit = true;
+                snow::Emit(z.at, snow::Event::Hit, GetTickCount64());
                 for (int k = 0; k < 3; ++k) game::SpawnPresentSparkle({ z.at.x + std::cos(2.1f * float(k)) * 0.4f, z.at.y + 0.3f, z.at.z + std::sin(2.1f * float(k)) * 0.4f }, k);
                 game::PlaySound("Jumper_Action", &z.at, 0.9f);
                 if (hd < z.radius && up > -2.f && up < 3.f && moves::HazardHit(z.at.x, z.at.y + 3.f, z.at.z)) Log("falling icicles hit him");
@@ -206,7 +214,6 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     const int attackers = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), false).attackers;
     int large = int(g_rolls.size() + g_volleys.size());
     for (const Zone& z : g_zones) large += z.kind == 0 || z.kind == 1 || z.kind == 4 || (z.kind == 2 && z.radius > 5.f);
-    const bool room = fair && large < (attackers == 0 ? 3 : attackers);
     if (!creature_ai::Quiet()) {
         for (Act& a : g_acts) a.here = false;
         game::ForEachElement([&](const game::Element& e) {
@@ -222,6 +229,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (g_acts.size() < 96) g_acts.push_back({ e.elem, 3.f + 5.f * Chance(), at, false, true, Chance() < 0.5f });
                 return true;
             }
+            const bool room = Room(fair, large, attackers);
             a->here = true;
             a->wait = std::max(0.f, a->wait - dt);
             const float hd = std::sqrt((feet.x - at.x) * (feet.x - at.x) + (feet.z - at.z) * (feet.z - at.z)), up = at.y - feet.y;
@@ -230,6 +238,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (room && a->wait <= 0.f && creature_ai::Managed(e.elem) && hd > 4.f && hd < 12.f && std::fabs(up) < 3.f) {
                     a->wait = 10.f + 4.f * Chance();
                     Add(feet, 1.8f, 1.2f, 5.2f, 1);
+                    ++large;
                     game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 1);
                     game::PlaySound("Shoot_01", &at, 0.8f);
                     if (++g_logs <= 20) Log("a large one sets the ground alight where he stands (%.0f m)", double(hd));
@@ -238,6 +247,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (room && a->wait <= 0.f && creature_ai::Managed(e.elem) && hd > 3.f && hd < 9.f && std::fabs(up) < 2.f) {
                     a->wait = 9.f + 4.f * Chance();
                     Add(at, 10.f, 0.f, 3.f, 2, 6.f);
+                    ++large;
                     game::SpawnPresentSparkle(at, 1);
                     game::PlaySound("Jumper_Action", &at, 1.0f);
                     if (++g_logs <= 20) Log("a troll slams the ground %.0f m away", double(hd));
@@ -255,6 +265,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (room && a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f) {
                     a->wait = 8.f + 4.f * Chance();
                     Add(feet, 1.4f, 1.3f, 1.8f, 4);
+                    ++large;
                     game::PlaySound("Shoot_01", &at, 0.6f);
                     if (++g_logs <= 20) Log("a raven lets an icicle fall from %.0f m above", double(up));
                 }
@@ -264,6 +275,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     a->other = false;
                     const float dx = (feet.x - at.x) / hd, dz = (feet.z - at.z) / hd;
                     g_rolls.push_back({ { e.pos.x + dx * 1.2f, e.pos.y, e.pos.z + dz * 1.2f }, dx, dz, 24.f, 0.f });
+                    ++large;
                     game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 0);
                     game::PlaySound("Shoot_01", &at, 1.0f);
                     if (++g_logs <= 20) Log("a yeti rolls a snowball at him (%.0f m)", double(hd));
@@ -275,6 +287,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     if (Sees(from, { feet.x, feet.y + 0.9f, feet.z })) {
                         a->wait = 9.f + 4.f * Chance();
                         g_volleys.push_back({ e.elem, from, 3, 0.45f });
+                        ++large;
                         game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 2);
                         if (++g_logs <= 20) Log("a walking snowman throws three in a row (%.0f m)", double(hd));
                     }
@@ -284,13 +297,14 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     a->other = true;
                     a->wait = 8.f + 4.f * Chance();
                     Add(feet, 2.3f, 1.4f, 1.9f, 0);
+                    ++large;
                     game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 2);
                     game::PlaySound("Shoot_01", &at, 0.8f);
                     if (++g_logs <= 20) Log("a %s calls icicles down where he stands (%.0f m)", yeti ? "yeti" : "snowman", double(hd));
                 }
             } else if (role == Role::Leaper) {
                 const bool air = creature_ai::Airborne(e.elem);
-                if (a->air && !air && hd < 8.f) { Add(at, 4.f, 0.f, 1.5f, 2, 6.f); game::PlaySound("Jumper_Action", &at, 0.6f); }
+                if (fair && a->air && !air && hd < 8.f) { Add(at, 4.f, 0.f, 1.5f, 2, 6.f); game::PlaySound("Jumper_Action", &at, 0.6f); }
                 a->air = air;
             }
             return true;

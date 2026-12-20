@@ -18,6 +18,7 @@ bool Project(const game::Vec3& p, float W, float H, float& x, float& y, bool* on
 
 // v83: how far ahead of the game's camera a place is (metres along its view), and what the game writes into its
 // depth buffer for that: a + b / ahead. Only with the renderer's own camera (false otherwise).
+bool Angles(float& yaw, float& pitch, float& fov);
 bool Ahead(const game::Vec3& p, float& ahead);
 bool DepthTerms(float& a, float& b);
 

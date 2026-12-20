@@ -2549,6 +2549,7 @@ void OverlayRenderer::DrawHazards(float W, float H) {
                 case 0: case 4: {                                  // a red ring, a second one closing in on it; the icicle on its way down
                     ring(z.at, z.radius, 0.10f, Argb(210, 255, 70, 40));
                     ring(z.at, z.radius * (1.f - 0.85f * z.k), 0.06f, Argb(170, 255, 190, 120));
+                    if (gameplay::hazards::rendered) break;
                     const float high = 16.f * (1.f - z.k) * (1.f - z.k);
                     if (size({ z.at.x, z.at.y + high + 0.2f, z.at.z }, 0.5f, x, y, px)) {
                         Tri(x - px * 0.35f, y - px * 2.2f, x + px * 0.35f, y - px * 2.2f, x, y, Argb(235, 190, 228, 255));
@@ -2560,6 +2561,7 @@ void OverlayRenderer::DrawHazards(float W, float H) {
                     const float fade = z.k > 0.8f ? (1.f - z.k) / 0.2f : 1.f, fl = 0.85f + 0.15f * std::sin(z.k * 140.f);
                     ring(z.at, z.radius, 0.10f, Argb(int(200.f * fade), 255, 90, 20));
                     ring(z.at, z.radius * 0.62f * fl, 0.08f, Argb(int(170.f * fade), 255, 160, 40));
+                    if (gameplay::hazards::rendered) break;
                     for (int k = 0; k < 6; ++k) {
                         const float a = float(k) * 1.047f + z.k * 3.f, r = z.radius * (0.25f + 0.5f * float(k % 3) / 2.f);
                         if (!size({ z.at.x + std::cos(a) * r, z.at.y + 0.1f, z.at.z + std::sin(a) * r }, 0.55f * fl, x, y, px)) continue;
@@ -2569,11 +2571,13 @@ void OverlayRenderer::DrawHazards(float W, float H) {
                     break;
                 }
                 case 2:                                            // the ring that runs out: white, a blue edge before it
+                    if (gameplay::hazards::rendered) break;
                     ring(z.at, z.radius + 0.25f, 0.10f, Argb(150, 150, 205, 255));
                     ring(z.at, z.radius, 0.20f, Argb(225, 240, 248, 255));
                     break;
                 case 6: {                                          // v74: a snowball rolling along the ground: its shadow, the ball, a band that turns
                     ring(z.at, z.radius * 0.9f, 0.05f, Argb(110, 60, 80, 120));
+                    if (gameplay::hazards::rendered) break;
                     if (!size({ z.at.x, z.at.y + z.radius, z.at.z }, z.radius, x, y, px)) break;
                     Circle(x, y, px * 1.08f, Argb(235, 150, 190, 235));
                     Circle(x, y, px, Argb(245, 244, 250, 255));
@@ -2588,6 +2592,7 @@ void OverlayRenderer::DrawHazards(float W, float H) {
                     break;
                 default:                                           // spines: a small dark red ring and its points
                     ring(z.at, z.radius, 0.05f, Argb(170, 200, 50, 30));
+                    if (gameplay::hazards::rendered) break;
                     for (int k = 0; k < 5; ++k) {
                         const float a = float(k) * 1.2566f + float(i);
                         if (!size({ z.at.x + std::cos(a) * z.radius * 0.5f, z.at.y, z.at.z + std::sin(a) * z.radius * 0.5f }, 0.28f, x, y, px)) continue;

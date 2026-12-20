@@ -14,6 +14,11 @@ namespace scit::gameplay::hazards {
 
 void Frame(bool newLevel, bool paused, double dt);   // game thread, in a level, after creature_ai::Frame
 void Leave();
+bool HasViews();
+inline bool rendered = false; // render thread only, reset before each world pass
+inline bool Room(bool fair, int active, int attackers) {
+    return fair && active < (attackers == 0 ? 3 : attackers);
+}
 int Views(shooter::ZoneView* out, int most);         // render thread: what to draw
 
 } // namespace scit::gameplay::hazards

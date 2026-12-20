@@ -1,3 +1,6 @@
+#include "gameplay/hazard_models.hpp"
+#include "gameplay/hazards.hpp"
+#include "gameplay/snow_fx.hpp"
 #include "core/weapon_view.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/safe_start.hpp"
@@ -2222,6 +2225,72 @@ int TestCreatures() {
         p.Tick(true, true, dt);                  // one gets to him: not out of reach
         CHECK(!p.On());
         namespace av = scit::gameplay::adv;
+        namespace hazards = scit::gameplay::hazards;
+        for (int limit : {0,1,2}) {
+            int active = 0;
+            for (int enemy = 0; enemy < 6; ++enemy)
+                if (hazards::Room(true,active,limit)) ++active;
+            CHECK(active == (limit ? limit : 3));
+            CHECK(!hazards::Room(false,0,limit));
+        }
+        for (float radius : {.3f, 4.f, 10.f}) {
+            int pieces = 0;
+            hazards::Models({{},radius,2,.5f}, [&](scit::shooter::math::V3 at,int mesh,float size,float,float) {
+                CHECK(mesh == 8 && size > 0.f && size <= 1.f);
+                CHECK(std::abs(std::hypot(at.x,at.z)-radius) < .001f);
+                ++pieces;
+            });
+            CHECK(pieces >= 6 && pieces <= 40);
+        }
+        for (int kind : {0,1,3,4,6,7}) {
+            int models = 0;
+            hazards::Models({{},1.f,kind,.5f}, [&](scit::shooter::math::V3,int mesh,float size,float,float) {
+                ++models;
+                CHECK(mesh > 0 && mesh <= 23 && size > 0.f);
+            });
+            CHECK(models > 0);
+        }
+        namespace snow = scit::gameplay::snow;
+        snow::Pool pool;
+        pool.Emit({}, snow::Event::Pound, 1000);
+        int visible = 0, rim = 0, stars = 0;
+        auto inspect = [&](scit::game::Vec3 point, int mesh, float size, float, float) {
+            ++visible;
+            CHECK(size > 0.f && std::isfinite(point.y));
+            if (std::abs(std::hypot(point.x, point.z) - 1.08f) < .001f) ++rim;
+            if (mesh == 19) ++stars;
+        };
+        pool.Visit(1200, inspect);
+        CHECK(visible == 48 && rim == 28 && stars == 0);
+        pool.Emit({}, snow::Event::Hit, 1200);
+        pool.Emit({}, snow::Event::Defeat, 1200);
+        visible = 0;
+        pool.Visit(1200, inspect);
+        CHECK(visible == 80 && stars == 6);
+        pool.Emit({}, snow::Event::Pound, 1200);
+        visible = 0;
+        pool.Visit(1200, inspect);
+        CHECK(visible == 96);
+        visible = 0;
+        pool.Visit(1900, inspect);
+        CHECK(visible == 0);
+
+        // Each attack begins on the ground. A chained bounce is tested separately below.
+        for (int tough = 0; tough <= 2; ++tough) {
+            int previous = 0;
+            for (unsigned id : {1u, 2u, 13u, 367u}) {
+                const int hp = scit::gameplay::brain::Hits(id, true, tough);
+                CHECK(hp > previous);
+                previous = hp;
+                for (bool nightmare : {false, true}) {
+                    const int normal = av::HeadDamage(false, false, nightmare);
+                    const int pound = av::HeadDamage(true, false, nightmare);
+                    CHECK((hp+pound-1)/pound <= (hp+normal-1)/normal);
+                    CHECK(pound > normal && pound <= 3);
+                    if (id == 367) CHECK(hp > pound);
+                }
+            }
+        }
         CHECK(av::HeadDamage(false, false, false) == 2 && av::HeadDamage(true, false, false) == 3 && av::HeadDamage(false, true, false) == 1 && av::HeadDamage(true, true, false) == 2);
         CHECK(av::HeadDamage(false, false, true) == 1 && av::HeadDamage(false, true, true) == 1 && av::HeadDamage(true, false, true) == 2);   // Nightmare as it was
         br::Rules r;

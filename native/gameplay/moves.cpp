@@ -1,3 +1,4 @@
+#include "gameplay/snow_fx.hpp"
 #include "gameplay/moves.hpp"
 #include "night/night.hpp"
 #include "shooter/shooter.hpp"
@@ -1196,6 +1197,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
                 g_poundLandAt = Now();
                 game::Vec3 at{};
                 if (game::GetPos(at)) {
+                    snow::Emit(at, snow::Event::Pound, GetTickCount64());
                     game::SpawnPresentSparkle(at, 2);
                     game::PlaySound("Jumper_Action", &at, 1.0f);
                 }
@@ -1313,10 +1315,13 @@ std::vector<uint8_t*> g_headHits;   // v49: jumped on since he last stood on the
 // v20 Toughness) are only stunned until then. False = its memory couldn't be written.
 bool HitCreature(uint8_t* elem, uint32_t flags, const game::Vec3& at, int damage) {
     if (!adventure::Strike(elem, at, damage, creature_ai::TakeOpen(elem), !creature_ai::Fierce(elem))) {
+        snow::Emit(at, snow::Event::Hit, GetTickCount64());
         creature_ai::Hit(elem);   // v20: a walker staggers back
         return true;
     }
-    return game::WriteU32(elem + game::kElemFlags, flags | 1u);
+    if (!game::WriteU32(elem + game::kElemFlags, flags | 1u)) return false;
+    snow::Emit(at, snow::Event::Defeat, GetTickCount64());
+    return true;
 }
 
 // v19.3: the blow of the sack: a burst of sparkles and, under the boing, a thump (the snowball cannon, slowed down).
@@ -1510,7 +1515,12 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
     if (!again) g_headHits.push_back(elem);
     float mul = g_jumpHeld ? 1.25f : 1.0f;
     if (ExpOn() && Active().exp_super_bounce && g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt <= 0.15) mul = 1.6f;
-    if (Pounding()) { g_exp = Exp::None; mul = std::max(mul, 1.4f); ExpLog("pound landed on a creature"); }
+    if (Pounding()) {
+        snow::Emit({enemyPos[0], ey + yoff, enemyPos[2]}, snow::Event::Pound, GetTickCount64());
+        g_exp = Exp::None;
+        mul = std::max(mul, 1.4f);
+        ExpLog("pound landed on a creature");
+    }
     if (mul >= 1.6f) ExpLog("super bounce");
     vel.y = game::JumpForce() * mul;
     game::SetVelocity(vel);

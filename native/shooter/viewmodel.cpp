@@ -1,3 +1,6 @@
+#include "gameplay/hazard_models.hpp"
+#include "gameplay/hazards.hpp"
+#include "gameplay/snow_fx.hpp"
 #include "shooter/baked.hpp"
 // See viewmodel.hpp.
 #include "menu/native_menu.hpp"
@@ -309,7 +312,9 @@ void OnDeviceLost() {
 }
 
 bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
-    if (!shooter::Active() || !rendering::partner_santa::IsSantaDraw(numVertices, primCount)) return false;
+    if (!rendering::partner_santa::IsSantaDraw(numVertices, primCount)) return false;
+    const bool fps = shooter::Active();
+    if (!fps && !gameplay::hazards::HasViews() && gameplay::snow::expires.load() <= GetTickCount64()) return false;
     // The main pass has his colour texture (2048 x 2048) at one of the stages; the shadow pass draws him without it.
     bool colour = false;
     for (DWORD s = 0; s < 4 && !colour; ++s) {
@@ -325,6 +330,7 @@ bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
         t->Release();
     }
     if (colour) TakeScene(dev);   // v83: this is the game's main pass
+    if (!fps) return false; // Enhanced keeps Santa visible.
     ++(colour ? g_hidden : g_kept);
     if (!g_loggedHide && g_hidden + g_kept >= 600) {
         g_loggedHide = true;
@@ -356,19 +362,23 @@ bool PanelRect(float W, float H, Panel& p) {
 
 void Draw(IDirect3DDevice9* dev) {
     struct LetGo { ~LetGo() { DropScene(); } } letGo;   // v83: the game's depth buffer is ours for this picture only
+    gameplay::hazards::rendered = false;
     const bool preview = menu::WeaponPanel();
-    if (!dev || g_failed || !(preview || shooter::Active() || shooter::Preview())) return;
+    if (!dev || g_failed) return;
+    const bool platform = !(preview || shooter::Active() || shooter::Preview());
+    const auto now = GetTickCount64();
+    if (platform && ((!gameplay::hazards::HasViews() && gameplay::snow::expires.load() <= now) || !game::InLevel() || game::Paused())) return;
     const Hud hud = shooter::GetHud();
-    if (!preview && !hud.show) return;
+    if (!platform && !preview && !hud.show) return;
     const auto& cfg = preview ? core::PluginMain::Instance().UserConfig() : core::PluginMain::Instance().GetConfig();
     float depthA = 0.f, depthB = 0.f;
     const bool terms = rendering::world_camera::DepthTerms(depthA, depthB);
-    const vm::Anim anim = preview ? vm::Anim{} : shooter::WeaponAnim();
+    if (platform && !terms) return;
+    const vm::Anim anim = (platform || preview) ? vm::Anim{} : shooter::WeaponAnim();
     // No first-frame sweep. Only the equipped model and visible materials are needed now.
     const auto prepStart=GetTickCount64();
-    LoadArmsOnce();
-    (void)shooter::WeaponLook();
-    if (!g_prepared) {
+    if (!platform) { LoadArmsOnce(); (void)shooter::WeaponLook(); }
+    if (!platform && !g_prepared) {
         g_prepared=true;
         const auto armsDone=GetTickCount64();
         (void)vm::Weapon(shooter::CurrentGun());
@@ -382,11 +392,33 @@ void Draw(IDirect3DDevice9* dev) {
     // v62: first what lies in the world (the level's weapon, boxes of ammo), through the world's own lens; then the
     // weapon in his hand over it, through its own.
     static shooter::Item items[160];   // v72: with what flies and lies in a fight
-    const int count = (preview || hud.menu) ? 0 : shooter::Items(items, 160);   // v66: nothing of the world over a menu
+    int count = (platform || preview || hud.menu) ? 0 : shooter::Items(items, 160);
+    float verticalFov = hud.fov;
+    bool complete = true;
+    if (platform) {
+        float yaw = 0.f, pitch = 0.f;
+        if (!rendering::world_camera::Angles(yaw,pitch,verticalFov)) return;
+        shooter::ZoneView zones[24];
+        const int n = gameplay::hazards::Views(zones,24);
+        for (int i=0; i<n; ++i) {
+            gameplay::hazards::Models(zones[i], [&](math::V3 p,int mesh,float size,float age,float spin) {
+                if (count >= 160) { complete = false; return; }
+                items[count++] = {{}, math::Gun::Count, math::Ammo::None, age, yaw, pitch, p, mesh,size,spin};
+            });
+        }
+        if (gameplay::snow::expires.load() > now) {
+            gameplay::snow::Snapshot().Visit(now, [&](game::Vec3 p, int mesh, float size, float age, float spin) {
+                if (count >= 160) return;
+                items[count++] = {{}, math::Gun::Count, math::Ammo::None, age, yaw, pitch,
+                                  {p.x,p.y,p.z}, mesh, size, spin};
+            });
+        }
+        if (!count) return;
+    }   // v66: nothing of the world over a menu
     g_world.v.clear();
     g_world2.v.clear(); g_world2.ix.clear(); g_world2.batches.clear();
     bool second = false;
-    const float worldFov = std::clamp(hud.fov, 5.f, 120.f), tanHalf = std::tan(worldFov * 0.5f * math::kDeg);
+    const float worldFov = std::clamp(verticalFov, 5.f, 120.f), tanHalf = std::tan(worldFov * 0.5f * math::kDeg);
     D3DVIEWPORT9 seenVp{};
     dev->GetViewport(&seenVp);
     const float pw = float(seenVp.Width ? seenVp.Width : 1), ph = float(seenVp.Height ? seenVp.Height : 1);
@@ -410,8 +442,8 @@ void Draw(IDirect3DDevice9* dev) {
             it.at.x = (sx - pw * 0.5f) / (ph * 0.5f) * it.at.z * tanHalf;
             it.at.y = -(sy - ph * 0.5f) / (ph * 0.5f) * it.at.z * tanHalf;
             const float mine = ph * 0.5f / (it.at.z * tanHalf), theirs = std::hypot(tx - sx, ty - sy);
-            if (theirs > 0.5f) size *= std::clamp(theirs / mine, 0.3f, 3.f);
-        }
+            if (!platform && theirs > 0.5f) size *= std::clamp(theirs / mine, 0.3f, 3.f);
+        } else if (platform) continue;
         const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
         const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
         if (it.fx) {   // v72: a thing of a fight: where it is, as large as it is, no bobbing and no light of its own
@@ -431,7 +463,7 @@ void Draw(IDirect3DDevice9* dev) {
         } else vm::BuildBox(it.kind, at, world);
     }
     vm::Finish(second ? g_world2 : g_world);
-    const bool weapon = preview ? cfg.blizzard_weapon != 2 : shooter::WeaponShown() && anim.raise > 0.001f;
+    const bool weapon = preview ? cfg.blizzard_weapon != 2 : !platform && shooter::WeaponShown() && anim.raise > 0.001f;
     if (weapon) vm::Build(shooter::CurrentGun(), anim, shooter::WeaponLook(), g_drawn);
     else { g_drawn.v.clear(); g_drawn.ix.clear(); g_drawn.batches.clear(); }
     if (g_drawn.ix.empty() && g_world.ix.empty()) return;
@@ -456,7 +488,7 @@ void Draw(IDirect3DDevice9* dev) {
     // v83: can the game's depth buffer be used for what lies in the world?
     bool inWorld = false;
     const char* whyNot = "";
-    if (!cfg.blizzard_in_world) whyNot = "switched off";
+    if (!platform && !cfg.blizzard_in_world) whyNot = "switched off";
     else if (g_world.ix.empty()) whyNot = nullptr;   // nothing to draw: nothing to say
     else if (!g_scene.have) whyNot = "the game's main pass was not seen";
     else if (!terms) whyNot = "the game's camera is not known";
@@ -489,7 +521,7 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetPixelShader(nullptr);
     dev->SetFVF(kFvf);
     const D3DMATRIX id = Identity();
-    D3DMATRIX proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1), shooter::WeaponLook().fovY);   // the weapon's own lens (v65: the player's)
+    D3DMATRIX proj = Projection(float(desc.Width) / float(desc.Height ? desc.Height : 1), platform ? worldFov : shooter::WeaponLook().fovY);   // the weapon's own lens (v65: the player's)
     if (inPanel) {   // the same picture, of which the panel shows one part
         const Crop c = PanelCrop();
         proj._11 *= 2.f / (c.x1 - c.x0); proj._31 = -(c.x0 + c.x1) / (c.x1 - c.x0);
@@ -672,7 +704,7 @@ void Draw(IDirect3DDevice9* dev) {
     };
     const float aspect = float(desc.Width) / float(desc.Height ? desc.Height : 1);
     if (!g_world.ix.empty()) {
-        D3DMATRIX far_ = Projection(aspect, std::clamp(hud.fov, 5.f, 120.f), 0.2f, 120.f);
+        D3DMATRIX far_ = Projection(aspect, std::clamp(verticalFov, 5.f, 120.f), 0.2f, 120.f);
         // v83: in the game's own depth buffer, with the game's own depths, so that walls, floors and creatures hide
         // what is behind them; the game's fog over it; a hair nearer than the ground, for the marks that lie on it.
         if (inWorld && FAILED(dev->SetDepthStencilSurface(g_scene.depth))) {
@@ -724,7 +756,8 @@ void Draw(IDirect3DDevice9* dev) {
         pass(g_drawn);
     }
     if (scene) dev->EndScene();
-    if (!g_logged) {
+    gameplay::hazards::rendered = platform && complete && SUCCEEDED(hr);
+    if (!platform && !g_logged) {
         g_logged = true;
         char b[200];
         std::snprintf(b, sizeof b, "weapon drawn: %u corners, %u triangles, picture %ux%u, result %08lx%s", nv, lit + glow, desc.Width, desc.Height,

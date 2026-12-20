@@ -1,3 +1,5 @@
+#include "gameplay/hazard_models.hpp"
+#include "gameplay/snow_fx.hpp"
 // Offline pictures of the Blizzard mode's first-person weapons: the same triangles the game draws, through the same lens,
 // in a few moments of their motion. Never starts the game.
 //
@@ -58,7 +60,23 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     vm::Look lk = look;
     if (const char* e = std::getenv("SCIT_NOARMS")) lk.noArms = std::atoi(e) == 2 ? 2 : 1;
     vm::Build(gun, a, lk, d);
-    if (std::getenv("SCIT_FX")) {   // v72: the things of a fight instead, in two rows (shooter.hpp Item::fx 1 .. 10)
+    if (const char* ms = std::getenv("SCIT_POUND_MS")) {
+        d = {};
+        const vm::M34 camera = vm::Mul(vm::RotX(25.f),vm::Move(0.f,-3.4f,0.f));
+        const auto put = [&](math::V3 p,int mesh,float size,float age,float spin) {
+            vm::BuildFx(mesh,vm::Mul(camera,vm::Mul(vm::Move(p.x,p.y,p.z),vm::Scale(size,size,size))),age,d,spin);
+        };
+        const int time = std::clamp(std::atoi(ms),0,1600);
+        scit::gameplay::hazards::Models({{0.f,0.f,7.f},.006f*time,2,0.f},put);
+        namespace snow = scit::gameplay::snow;
+        snow::Pool pool;
+        pool.Emit({0,0,7},snow::Event::Pound,0);
+        pool.Emit({2.f,.55f,6.f},snow::Event::Defeat,0);
+        pool.Visit(time,[&](scit::game::Vec3 p,int mesh,float size,float age,float spin){
+            put({p.x,p.y,p.z},mesh,size,age,spin);
+        });
+        vm::Finish(d);
+    } else if (std::getenv("SCIT_FX")) {   // v72: the things of a fight instead, in two rows (shooter.hpp Item::fx 1 .. 10)
         d.v.clear(); d.ix.clear(); d.batches.clear();
         static constexpr float kS[18] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.20f, 0.26f, 0.13f, 0.20f, 0.16f, 0.17f, 0.17f, 0.20f, 0.20f, 0.14f, 0.20f };
         const bool more = std::atoi(std::getenv("SCIT_FX")) == 2;   // v77: 2 = the new ones (8, 11 .. 16), tilted so that what lies is seen
