@@ -1,4 +1,5 @@
 #include "overlay/overlay_renderer.hpp"
+#include "rendering/santa_preview.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "inika_bold.h"
@@ -268,6 +269,7 @@ void OverlayRenderer::Shutdown() {
         font_tex_->Release();
         font_tex_ = nullptr;
     }
+    if(preview_tex_){preview_tex_->Release();preview_tex_=nullptr;}
     if (hud_tex_) {
         hud_tex_->Release();
         hud_tex_ = nullptr;
@@ -1334,7 +1336,9 @@ static bool OnTitleScreen() {
 }
 
 bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
-    if (OnTitleScreen()) return true;
+    menu::ViewTracks tracks;
+    menu::SantaView preview;
+    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || OnTitleScreen()) return true;
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
@@ -1479,6 +1483,34 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
         was_open_ = overlay_open;
 
         DrawHud(cfg, W, H, overlay_open);
+        menu::ViewTracks tracks;
+        if (!overlay_open && menu::WeaponTracks(tracks)) {
+            const float x=W*tracks.left, width=W*(tracks.right-tracks.left), scale=H*tracks.pitch/44.f;
+            for(int i=0;i<8;++i){
+                if(!(tracks.mask&(1<<i)))continue;
+                const float y=H*(tracks.top+i*tracks.pitch), fill=width*tracks.fraction[i];
+                const float mark=x+width*tracks.normal[i];
+                const bool active=i==tracks.active;
+                RoundRect(x-4*scale,y-5*scale,width+8*scale,10*scale,5*scale,0xff553626,0xffab8161);
+                RoundRect(x-2*scale,y-3*scale,width+4*scale,6*scale,3*scale,0xff452c21);
+                if(fill>0) RoundRect(x-2*scale,y-3*scale,fill+4*scale,6*scale,3*scale,0xffffde71,0xffcf8424);
+                Rect(mark-scale,y-8*scale,2*scale,16*scale,0xff936034);
+                Circle(x+fill,y,12*scale,0xff55351d);
+                Circle(x+fill,y,10*scale,0xffffd66e);
+                Circle(x+fill,y,7*scale,active?0xffaf2130:0xff266048);
+                Circle(x+fill-2*scale,y-3*scale,2.3f*scale,0xfffff8d7);
+            }
+        }
+        menu::SantaView preview;
+        if(!overlay_open && menu::PreviewSanta(preview)){
+            const float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
+            RoundRect(x-4,y-4,h+8,h+8,5,0xff633521,0xffffdb89);
+            if(rendering::PreviewFrame(device,preview_tex_,preview,cfg)){
+                UseTex(preview_tex_);
+                QuadRaw(x,y,x+h,y+h,0,0,1,1,0xffffffff,0xffffffff);
+                UseTex(atlas_);
+            }
+        }
         if (overlay_open) DrawMenu(cfg, W, H);
         Flush(device);
         device->EndScene();
@@ -1658,7 +1690,8 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
 // in the game's own digits and lettering.
 void OverlayRenderer::DrawShooter(float W, float H) {
     const D3DCOLOR kLine = Argb(235, 74, 14, 6), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96);
-    const float hk = game::HudScale(H), cx = std::round(W * 0.5f), cy = std::round(H * 0.5f);
+    const auto& ui=core::PluginMain::Instance().GetConfig();
+    const float hk = game::HudScale(H)*ui.hudSize, cx = std::round(W * 0.5f), cy = std::round(H * 0.5f);
     if (const shooter::Summary s = shooter::GetSummary(); s.show) {   // the level is over: its count, along the bottom
         const auto clock = [](float t) { return Fmt("%d:%02d.%d", int(t) / 60, int(t) % 60, int(t * 10.f) % 10); };
         const std::string a = Fmt("Creatures %d of %d     Hits %d in 100     Time %s", s.down, s.creatures, s.accuracy, clock(s.time).c_str());   // only letters, digits, : and . (every language's font has them)
@@ -1950,7 +1983,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
     {
         const float cone = std::tan(std::clamp(h.spread, 0.f, 20.f) * 0.0174533f) / std::tan(std::clamp(h.fov, 5.f, 120.f) * 0.5f * 0.0174533f) * H * 0.5f;
         if (h.scope < 0.5f) cross(cx, cy, cone);
-        if (h.hit > 0.f) {
+        if (ui.hitMarkers && h.hit > 0.f) {
             // A hit in the head: the cross is larger and white-hot, with a second one inside it.
             const D3DCOLOR c = h.kill ? Argb(int(255.f * h.hit), 235, 50, 40) : h.head ? Argb(int(255.f * h.hit), 255, 250, 235) : Argb(int(255.f * h.hit), 255, 214, 96);
             const float big = h.head && h.fx >= 1.f ? 1.45f : 1.f;
@@ -1978,7 +2011,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             Tri(bx + px, by + py, bx - px, by - py, cx + sx * (radius + len), cy + sy * (radius + len), c);
         };
         const float ring = H * 0.17f;
-        for (int i = 0; i < h.threats; ++i) {
+        for (int i = 0; ui.damageArrows && i < h.threats; ++i) {
             const shooter::Hud::Threat& t = h.threat[i];
             const float blink = t.striking ? 0.6f + 0.4f * std::sin(float(Now()) * 26.f) : 1.f;
             const float close = std::clamp(1.3f - t.dist / 12.f, 0.55f, 1.f);
@@ -1986,9 +2019,10 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             wedge(t.angle, ring - 2.f * hk, len + 4.f * hk, half + 3.f * hk, Argb(int(200.f * blink), 60, 8, 4));
             wedge(t.angle, ring, len, half, Argb(int(240.f * blink), 240, 52, 36));
         }
-        if (h.hurt > 0.f) wedge(h.hurtFrom, ring + 34.f * hk, 26.f * hk, 44.f * hk, Argb(int(220.f * h.hurt), 170, 16, 12));
+        if (ui.damageArrows && h.hurt > 0.f) wedge(h.hurtFrom, ring + 34.f * hk, 26.f * hk, 44.f * hk, Argb(int(220.f * h.hurt), 170, 16, 12));
     }
     // v61: the weapon this level hides, as a small count over the health until it is found.
+    alpha_mul_=ui.hudAlpha;
     // Health with a heart, armour with a shield: two numbers of one kind on one line (v63).
     {
         const float y = H - 74.f * hk, size = 62.f * hk;
@@ -1999,16 +2033,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         if (h.armour > 0) {
             // The shield: drawn here (the game's pictures have none), in the HUD's own gold with its dark edge.
             const float sx = 92.f * hk + hudart::Measure(n) * hk + 44.f * hk, sy = y + 24.f * hk, r = 21.f * hk;
-            const auto shield = [&](float k, D3DCOLOR c) {
-                const float w2 = r * k, top = sy - r * 1.05f * k, mid = sy + r * 0.15f * k, tip = sy + r * 1.15f * k;
-                Rect(sx - w2, top, 2.f * w2, mid - top, c);
-                Tri(sx - w2, mid, sx + w2, mid, sx, tip, c);
-            };
-            shield(1.f, kLine);
-            shield(0.84f, kGoldC);
-            shield(0.56f, Argb(255, 150, 96, 22));
-            Rect(sx - r * 0.07f, sy - r * 0.55f, r * 0.14f, r * 0.95f, kCream);
-            Rect(sx - r * 0.32f, sy - r * 0.22f, r * 0.64f, r * 0.14f, kCream);
+            HudIcon(hudart::kShield, sx, sy, size, size);
             HudNumber(hudart::kGold, Fmt("%d", h.armour), sx + r + 10.f * hk, y + 12.f * hk, hk * 0.78f);
         }
     }
@@ -2023,20 +2048,8 @@ void OverlayRenderer::DrawShooter(float W, float H) {
     }
     // v63: the weapons he has, for a moment after a change: a short list up the right side, each a small outline with
     // its number; the one in his hands in gold with its name.
-    if (h.bar < 1.8f) {
-        alpha_mul_ = std::clamp((1.8f - h.bar) / 0.3f, 0.f, 1.f);
-        // Side views in a box 100 wide and 30 high (x, y, w, h), the mouth to the left.
-        struct R4 { float x, y, w, h; };
-        static constexpr R4 kShape[int(shooter::math::Gun::Count)][5] = {
-            { { 12, 12, 46, 6 }, { 20, 10, 34, 2 }, { 58, 8, 3, 14 }, { 61, 11, 24, 8 }, { 85, 10, 4, 10 } },   // the knife (v64): blade, its back, guard, grip, pommel
-            { { 30, 8, 44, 7 }, { 60, 14, 11, 15 }, { 50, 15, 9, 3 }, {}, {} },                               // the pistol
-            { { 10, 9, 22, 4 }, { 30, 6, 40, 9 }, { 44, 15, 7, 15 }, { 64, 14, 8, 12 }, {} },                 // the SMG
-            { { 0, 9, 34, 3 }, { 32, 6, 40, 8 }, { 46, 14, 8, 13 }, { 70, 8, 30, 8 }, { 64, 13, 7, 10 } },    // the rifle
-            { { 0, 7, 46, 4 }, { 10, 12, 28, 5 }, { 44, 6, 26, 9 }, { 68, 9, 32, 8 }, { 60, 14, 7, 9 } },     // the shotgun
-            { { 0, 11, 40, 2 }, { 38, 9, 34, 6 }, { 34, 2, 36, 5 }, { 70, 10, 30, 8 }, { 62, 14, 7, 9 } },    // the icicle rifle
-            { { 6, 4, 34, 13 }, { 38, 7, 30, 8 }, { 44, 14, 12, 12 }, { 66, 9, 28, 7 }, {} },                 // the launcher
-            { { 0, 3, 16, 17 }, { 14, 6, 50, 11 }, { 44, 16, 8, 11 }, { 62, 8, 30, 8 }, {} },                 // the star cannon
-        };
+    if (h.bar < ui.barTime) {
+        alpha_mul_ = ui.hudAlpha*std::clamp((ui.barTime - h.bar) / 0.3f, 0.f, 1.f);
         const float rowH = 34.f * hk, rowW = 132.f * hk, right = W - 40.f * hk;
         int n = 0;
         for (int g = 0; g < int(shooter::math::Gun::Count); ++g) n += (h.have >> g) & 1;
@@ -2045,12 +2058,85 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             if (!((h.have >> g) & 1)) continue;
             const bool cur = shooter::math::Gun(g) == h.gun, ok = ((h.ready >> g) & 1) != 0;
             const float x = right - rowW - (cur ? 14.f * hk : 0.f);
-            RoundRect(x, y + 2.f * hk, rowW + (cur ? 14.f * hk : 0.f), rowH - 4.f * hk, 6.f * hk, cur ? Argb(215, 70, 26, 10) : Argb(140, 30, 14, 8));
-            const D3DCOLOR c = cur ? kGoldC : ok ? kCream : Argb(255, 140, 120, 108);
+            RoundRect(x, y + 2.f * hk, rowW + (cur ? 14.f * hk : 0.f), rowH - 4.f * hk, 6.f * hk, cur ? Argb(225, 70, 26, 10) : Argb(183, 30, 14, 8));
+            const D3DCOLOR c = cur ? kGoldC : ok ? kCream : Argb(255, 199, 183, 167);
             GameText(20.f * hk, x + 9.f * hk, y + 5.f * hk, Fmt("%d", g + 1), c);
             const float k = 0.92f * hk, ox = x + 30.f * hk + (cur ? 8.f * hk : 0.f), oy = y + 3.f * hk;
-            for (const R4& r : kShape[g])
-                if (r.w > 0.f) Rect(ox + r.x * k, oy + r.y * k, r.w * k, r.h * k, c);
+            // Miniatures share the same 100 by 30 canvas and point left.
+            const auto tone=[&](D3DCOLOR paint){return cur||ok ? paint : paint==0xffffcc64 || paint==kCream ? 0xffede2d3u : 0xffad9d91u;};
+            const D3DCOLOR gold=tone(0xffffcc64), red=tone(0xffec5051), pine=tone(0xff40bc98),
+                frost=tone(0xff8bdbfa), white=tone(kCream), wood=tone(0xffd99560);
+            const auto bar=[&](float x0,float y0,float x1,float y1,float width,D3DCOLOR ink){
+                const float dx=x1-x0,dy=y1-y0,f=.5f*width*k/std::sqrt(dx*dx+dy*dy);
+                const float u=dy*f,v=-dx*f,ax=ox+x0*k,ay=oy+y0*k,bx=ox+x1*k,by=oy+y1*k;
+                Tri(ax+u,ay+v,ax-u,ay-v,bx+u,by+v,ink);
+                Tri(ax-u,ay-v,bx-u,by-v,bx+u,by+v,ink);
+            };
+            const auto dot=[&](float x0,float y0,float radius,D3DCOLOR ink){
+                Circle(ox+k*x0,oy+k*y0,k*radius,ink);
+            };
+            const auto stock=[&](float x0){
+                bar(x0,13,91,17,8,wood); bar(90,11,90,24,4,gold);
+                bar(x0,10,89,14,2,white);
+            };
+            const auto grip=[&](float x0){
+                bar(x0,14,x0+4,27,8,wood); bar(x0-1,26,x0+9,26,2,gold);
+                bar(x0-10,15,x0-8,20,2,gold);bar(x0-8,20,x0,20,2,gold);
+            };
+            if(cur) {
+                RoundRect(x,y+2*hk,4*hk,rowH-4*hk,2*hk,kGoldC);
+                Rect(ox,oy+28*k,96*k,hk,Argb(160,255,199,85));
+            }
+            switch(shooter::math::Gun(g)){
+            case shooter::math::Gun::Sack:
+                for(int j=0;j<12;++j){
+                    const float t=j*.2617994f;
+                    bar(23-9*std::sin(t),15+9*std::cos(t),23-9*std::sin(t+.2617994f),
+                        15+9*std::cos(t+.2617994f),6,j%4<2?white:red);
+                }
+                bar(22,6,84,13,6,white);
+                for(int j=0;j<7;++j) bar(25+9.f*j,3+j,28+9.f*j,10+j,4,red);
+                bar(60,4,68,19,4,pine);bar(68,4,60,19,4,pine);dot(64,11,3,gold);
+                break;
+            case shooter::math::Gun::Pistol:
+                grip(69);bar(10,9,40,9,7,pine);bar(14,6,14,13,2,gold);
+                bar(35,5,35,13,3,gold);bar(39,10,81,10,11,red);
+                bar(39,15,80,15,2,gold);bar(41,6,77,6,2,white);
+                for(int j=0;j<3;++j) bar(70+3*j,8,72+3*j,13,1.5f,gold);
+                break;
+            case shooter::math::Gun::Smg:
+                grip(61);bar(33,13,31,27,9,pine);bar(7,10,26,10,5,gold);
+                bar(19,11,73,11,11,red);bar(21,7,70,7,2,white);
+                dot(49,13,8,gold);dot(49,13,5,pine);dot(49,13,2,white);
+                bar(73,10,89,14,3,gold);bar(89,11,89,21,3,gold);break;
+            case shooter::math::Gun::Rifle:
+                stock(66);grip(59);bar(3,10,52,10,4,white);bar(22,11,69,11,8,pine);
+                bar(42,13,37,26,9,red);bar(45,5,65,5,4,gold);
+                bar(26,8,26,15,3,gold);bar(5,7,5,13,4,gold);break;
+            case shooter::math::Gun::Shotgun:
+                stock(57);bar(4,9,62,9,5,white);bar(5,14,63,14,4,gold);
+                bar(18,16,42,16,8,wood);bar(44,12,66,12,12,red);
+                for(int j=0;j<4;++j) bar(21+6*j,12,21+6*j,20,2,gold);
+                bar(51,17,54,22,3,gold);break;
+            case shooter::math::Gun::Icicle:
+                stock(65);grip(57);bar(34,13,72,13,8,pine);
+                Tri(ox,oy+12*k,ox+41*k,oy+6*k,ox+41*k,oy+17*k,frost);
+                bar(13,11,39,8,2,white);bar(39,6,39,18,4,gold);
+                bar(46,5,69,5,5,frost);bar(48,2,48,10,4,gold);break;
+            case shooter::math::Gun::Bauble:
+                grip(60);bar(25,12,84,12,9,pine);bar(10,12,35,12,16,red);
+                bar(10,2,10,22,5,gold);bar(32,3,32,21,4,gold);
+                dot(45,13,11,gold);dot(45,13,9,red);dot(42,10,3,white);break;
+            case shooter::math::Gun::Star:
+                grip(59);bar(22,13,83,13,10,red);bar(33,8,75,8,3,white);
+                bar(78,5,78,21,5,pine);
+                for(int j=0;j<5;++j){
+                    const float t=j*1.256637f;
+                    bar(22,14,22+12*std::sin(t),14-12*std::cos(t),6,gold);
+                }
+                dot(22,14,4,white);break;
+            default: break;
+            }
             if (cur && !(h.noteBig && h.noteAge < 2.5f)) {
                 const char* name = shooter::math::Def(h.gun).name;
                 GameTextOutlined(20.f * hk, x - 10.f * hk - GameMeasure(20.f * hk, name), y + 5.f * hk, name, kGoldC, kLine);
@@ -2072,9 +2158,10 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         const float nameW = GameMeasure(24.f * hk, name);
         if (!n.empty()) HudNumber(big == 0 ? hudart::kRed : hudart::kGold, n, W - 40.f * hk - storeW - hudart::Measure(n) * hk, y, hk);
         if (!store.empty()) GameTextOutlined(26.f * hk, W - 40.f * hk - storeW + 12.f * hk, y + 14.f * hk, store, h.ammo == 0 ? Argb(255, 235, 80, 60) : kCream, kLine);
-        if (h.bar >= 1.8f) GameTextOutlined(20.f * hk, W - 40.f * hk - GameMeasure(20.f * hk, name), y - (n.empty() ? -10.f : 26.f) * hk, name, kCream, kLine);
+        if (h.bar >= ui.barTime) GameTextOutlined(20.f * hk, W - 40.f * hk - GameMeasure(20.f * hk, name), y - (n.empty() ? -10.f : 26.f) * hk, name, kCream, kLine);
         (void)nameW;
     }
+    alpha_mul_=1.f;
 }
 
 // v60 Long Night: what is drawn at places in the world (the swing's sweep, the ring, snowballs, what lies about with its

@@ -1,5 +1,6 @@
 // See suit.hpp.
 #include "rendering/suit.hpp"
+#include "rendering/tailoring.hpp"
 
 #include "anim/santa_skin.hpp"
 #include "core/config.hpp"
@@ -51,8 +52,12 @@ void LoadThread(int colour) {
         g_state = -1;
         return;
     }
+    if(colour>=5){
+        colour-=5;
+        FinishSuit(rgba,w,h);
+    }
     if (colour != 4) {
-        anim::skin::RecolourSuit(rgba, w, h, kHue[colour]);
+        if(colour) anim::skin::RecolourSuit(rgba, w, h, kHue[colour]);
         g_images.push_back(overlay::skin::BuildMips(rgba, w, h));
     } else {
         // Averaged down to 512 x 512 first: 18 full-size textures would be 400 MB.
@@ -101,7 +106,7 @@ void Release() {
 } // namespace
 
 void OnFrame(IDirect3DDevice9* dev, const core::ModConfig& cfg) {
-    g_want = std::clamp(cfg.suit_colour, 0, kColours - 1);
+    g_want = std::clamp(cfg.suit_colour, 0, kColours - 1)+(cfg.plusSuit && !cfg.fpsShell?5:0);
     if (g_state == 2) {
         Release();
         for (const auto& img : g_images)

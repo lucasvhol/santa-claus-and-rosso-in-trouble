@@ -72,6 +72,24 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     config_.edition = edition;
 
     instance::Detect();   // v15: a second copy beside the first (local co-op) gets its own log and saves
+    const auto shared=base_dir_+L"\\scit-shared.toml";
+    {
+        if(there(L"scit-shared.toml")) CopyShared(config_,LoadConfigFile(shared).config);
+        else if(instance::Index()==0){
+            for(const auto& path:{config_path_,blizzard_path_})
+                CopyFileW(path.c_str(),(path+L".before-hub").c_str(),TRUE);
+            SaveConfigFileAtomic(shared,config_);
+        }
+    }
+    if(blizzard_file_ && (edition==2 || !config_.combinedMenu)){
+        const auto previous=config_;
+        config_path_=blizzard_path_;
+        if(there(L"scit-blizzard.toml")) config_=LoadConfigFile(blizzard_path_).config;
+        CopyShared(config_,previous);
+        config_.edition=2;
+        config_.fpsShell=true;
+        config_.coop_local=false;
+    }
     file_window_mode_ = config_.window_mode;
     if (config_.coop_local) config_.window_mode = WindowMode::Windowed;   // two windows side by side
 
@@ -85,8 +103,19 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
                                          ), logLevel,
                                          config_.max_log_bytes);
     if (BlizzardOnly(config_)) {   // v64: the platform game is the original one here, with the fixes and nothing else
+        const auto before=config_;
         const auto music = config_.music_source;
         presets::Apply(config_, 0);
+        CopyShared(config_,before);
+        CopyBlizzard(config_,before);
+        config_.fpsShell=before.fpsShell;
+        config_.edition=2;
+        config_.mouse_sensitivity=before.mouse_sensitivity;
+        config_.right_stick_sensitivity=before.right_stick_sensitivity;
+        config_.left_stick_deadzone=before.left_stick_deadzone;
+        config_.right_stick_deadzone=before.right_stick_deadzone;
+        config_.invert_camera_y=before.invert_camera_y;
+        config_.invert_camera_x=before.invert_camera_x;
         config_.music_source = music;
         config_.game_mode = 0;
         config_.chapter_levels = 0;
@@ -97,6 +126,8 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     }
     auto& log = diagnostics::Logger::Instance();
 
+    log.Log(diagnostics::LogLevel::Info, "core", "Edition %d, primary %ls, separate Blizzard settings %d, window mode %d",
+            edition, config_path_.c_str(), int(edition == 0 && blizzardHere), int(config_.window_mode));
     log.Log(diagnostics::LogLevel::Info, "core", "SCIT HD Enhanced %s initializing", SCIT_ENHANCED_VERSION);
     for (const auto& w : cfgRes.warnings) {
         log.Log(diagnostics::LogLevel::Warn, "config", "%s", w.c_str());
@@ -148,7 +179,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
                 if (slash != std::wstring::npos) gameDir = e.substr(0, slash);
             }
         }
-        const auto menuFiles = menu::EnsureMenuFiles(gameDir, config_.edition);
+        const auto menuFiles = menu::EnsureMenuFiles(gameDir, config_.fpsShell?3:config_.edition==1?4:5);
         menu::Install(menuFiles.ok && menuFiles.native_window);
         gameplay::GameplayQol::Instance().InstallHooks();
         gameplay::CameraControl::Instance().InstallHook();
@@ -184,6 +215,15 @@ void PluginMain::SetShooterMode(bool on) {
         shooter_config_.music_source = config_.music_source;
         shooter_config_.chapter_tone = config_.chapter_tone;
         shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
+        if(config_.fpsShell){
+            shooter_config_.controls_enabled=true;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+            shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
+            shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
+            shooter_config_.invert_camera_x=config_.invert_camera_x;
+            shooter_config_.invert_camera_y=config_.invert_camera_y;
+        }
         shooter_config_.game_mode = 0;
         shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint, nothing more
@@ -209,6 +249,18 @@ void PluginMain::SetShooterMode(bool on) {
 void PluginMain::SyncBlizzard() {
     if (!shooter_) return;
     CopyBlizzard(shooter_config_, config_);
+    CopyShared(shooter_config_,config_);
+    if(config_.fpsShell){
+        shooter_config_.controls_enabled=true;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+        shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
+        shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
+        shooter_config_.invert_camera_x=config_.invert_camera_x;
+        shooter_config_.invert_camera_y=config_.invert_camera_y;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+    }
     const int level = std::clamp(config_.blizzard_level, 0, 2);
     shooter_config_.creature_attackers = level == 0 ? 2 : 0;
     shooter_config_.creature_quick = level;
@@ -225,6 +277,15 @@ void PluginMain::SetNightMode(bool on) {
         shooter_config_.music_source = config_.music_source;
         shooter_config_.chapter_tone = config_.chapter_tone;
         shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
+        if(config_.fpsShell){
+            shooter_config_.controls_enabled=true;
+        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
+        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
+            shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
+            shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
+            shooter_config_.invert_camera_x=config_.invert_camera_x;
+            shooter_config_.invert_camera_y=config_.invert_camera_y;
+        }
         shooter_config_.game_mode = 0;
         shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint
@@ -263,6 +324,8 @@ bool PluginMain::SaveConfig() const {
         CopyBlizzard(b, saved);
         SaveConfigFileAtomic(blizzard_path_, b);
     }
+    const auto shared=base_dir_+L"\\scit-shared.toml";
+    if(!SaveConfigFileAtomic(shared,saved)) return false;
     return SaveConfigFileAtomic(config_path_, saved);
 }
 

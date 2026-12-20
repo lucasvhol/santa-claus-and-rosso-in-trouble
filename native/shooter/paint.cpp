@@ -46,6 +46,44 @@ void Make(Mat m, std::vector<uint32_t>& out) {
         for (int x = 0; x < kSize; ++x) {
             const float u = (float(x) + 0.5f) / kSize, v = (float(y) + 0.5f) / kSize;
             uint32_t& px = out[size_t(y) * kSize + x];
+            if (m>=kFrostMark) {
+                const float dx=2*u-1, dy=2*v-1, r=std::hypot(dx,dy);
+                const float a=std::atan2(dy,dx), grain=Noise(u*40,v*40,40,40,72)-.5f;
+                const float sector=std::remainder(a,kTwoPi/6);
+                const float along=r*std::cos(sector), across=r*std::fabs(std::sin(sector));
+                const float edge=std::fabs(r-.965f);
+                const bool twig=across<.15f && (std::fabs(along-.45f-across*.76f)<.015f ||
+                                              std::fabs(along-.68f-across*.76f)<.012f);
+                const bool flake=across<.018f || twig;
+                const float ridge=std::fabs(std::sin(7*a+4*r+grain*.35f));
+                uint32_t colour=0x427dc3;
+                float alpha=.17f+.06f*grain;
+                if (m==kShadow) {
+                    colour=0x203255;
+                    alpha=.57f*std::max(0.f,1-r*r);
+                } else if (m==kScorch) {
+                    colour=ridge<.09f ? 0xff882a : grain>0 ? 0x552938 : 0x321c2a;
+                    alpha=.82f-.38f*r+.15f*grain;
+                } else if (m==kThorns) {
+                    colour=ridge<.12f ? 0x532437 : 0xa34642;
+                    alpha=ridge<.12f ? .85f : .23f;
+                    if (r>.66f && r<.9f && std::fabs(std::remainder(a,kTwoPi/12)) < (r-.66f)*.6f) {
+                        colour=0x97233a; alpha=.88f;
+                    }
+                } else {
+                    if (flake || (m==kPortal && std::fabs(r-.76f)<.014f)) {
+                        alpha=.94f; colour=m==kPortal ? 0xa1fffa : 0xbbeaff;
+                    } else if (ridge<.065f) { alpha=.65f; colour=0x3379ac; }
+                }
+                if (m!=kShadow && edge<.032f) {
+                    alpha=.96f;
+                    colour=m==kScorch ? 0xe96626 : m==kThorns ? 0x922636 : m==kPortal ? 0x277488 : 0x2365aa;
+                    if (edge<.012f) colour=m==kScorch || m==kThorns ? 0xffcf79 : 0xe5ffff;
+                }
+                alpha*=std::clamp((1-r)*55.f,0.f,1.f);
+                px=(uint32_t(alpha*255)<<24)|colour;
+                continue;
+            }
             switch (m) {
             case kWood: {   // the grain runs along u: long streaks, a few darker pores, a slow change of tone
                 const float streak = Cloud(u, v, 2, 40, 3, 11), tone = Cloud(u, v, 2, 3, 2, 12);
@@ -75,14 +113,14 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             }
             case kFur: {    // short thick fur: many small soft tufts, lighter tips
                 const float tuft = Cloud(u, v, 14, 14, 3, 41), fine = Noise(u * 96.f, v * 48.f, 96, 48, 42);
-                px = Grey(0.40f + 0.20f * tuft + 0.10f * fine, 1.f, 1.f, 1.02f);
+                px = Grey(0.445f + 0.135f * tuft + 0.045f * fine, 1.f, 1.f, 1.02f);
                 break;
             }
             case kMetal: {  // brushed along u, with a few fine scratches
                 const float brush = Noise(u * 4.f, v * 128.f, 4, 128, 51) * 0.5f + Noise(u * 8.f, v * 256.f, 8, 256, 52) * 0.5f;
                 const float scratch = Noise(u * 32.f + v * 6.f, v * 20.f, 32, 20, 53) > 0.965f ? 0.10f : 0.f;
-                (void)scratch;   // v80: clean: a fine even brushing and nothing else
-                px = Grey(0.47f + 0.035f * brush + 0.02f * Cloud(u, v, 5, 5, 3, 54), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
+                const float satin = .018f * std::sin(6.283185f * (v * 48.f + .3f * brush));
+                px = Grey(0.45f + satin + .3f * scratch + 0.075f * brush + 0.02f * Cloud(u, v, 5, 5, 3, 54), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
                 break;
             }
             case kLacquer: {  // thick toy paint: nearly even, a slow change, and small chips where it has been knocked
@@ -91,8 +129,7 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 // the game). Few and shallow now, with a light edge; and a fine orange-peel in the coat itself.
                 const float worn = chip > 0.80f ? -0.07f * std::min(1.f, (chip - 0.80f) / 0.03f) : 0.f;
                 const float peel = Noise(u * 96.f, v * 96.f, 96, 96, 64) * 0.5f + Noise(u * 48.f, v * 48.f, 48, 48, 65) * 0.5f;
-                (void)worn; (void)brush; (void)peel;   // v80: clean: one even coat with the faintest slow change
-                px = Grey(0.50f + 0.015f * slow);
+                px = Grey(0.442f + 0.076f * slow + 0.032f * brush + 0.024f * peel + worn * .35f);
                 break;
             }
             case kIce: {    // clear with milky veils, fine cracks and trapped bubbles
@@ -110,9 +147,9 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 break;
             }
             case kGlove: {  // v64: a white knitted glove: fine ribs, soft, the stitches only just seen
-                const float n = 6.f, cu = u * n, fu = cu - std::floor(cu), rib = std::sin(fu * 3.14159f);
-                const float st = std::sin((v * 12.f + 0.5f * std::floor(cu)) * 6.28318f) * 0.5f + 0.5f;
-                px = Grey(0.40f + 0.13f * rib + 0.035f * st * rib + 0.07f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
+                const float n = 10.f, cu = u * n, fu = cu - std::floor(cu), rib = std::sin(fu * 3.14159f);
+                const float st = std::sin((v * 14.f - .85f * std::abs(fu - .5f)) * 6.28318f) * 0.5f + 0.5f;
+                px = Grey(0.375f + 0.12f * rib + 0.105f * st * rib + 0.07f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
                 break;
             }
             case kSack: {   // coarse cloth: threads over and under

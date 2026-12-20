@@ -39,13 +39,13 @@ PIECES = [
     ("Winter 13 - Good King Wenceslas", "Good King Wenceslas", 56, -2, (RECORDER, CELESTA), PAD_HALO, "choir"),
     ("Winter 14 - While Shepherds Watched", "While Shepherds Watched", 50, 0, (VOICE_OOH, HARP), PAD_WARM, "choir"),
     ("Winter 15 - O Christmas Tree", "O Christmas Tree", 48, -3, (CELESTA, CELLO), SLOWSTR, "box"),
-    ("Winter 16 - I Saw Three Ships", "I Saw Three Ships", 60, -4, (GLOCK, VOICE_OOH), PAD_BOWED, "bells"),
+    ("Winter 16 - I Saw Three Ships", "I Saw Three Ships", 56, -4, (VOICE_OOH, CELESTA), PAD_BOWED, "choir"),
     ("Winter 17 - Joy to the World", "Joy to the World", 44, -2, (MUSICBOX, CELESTA), PAD_HALO, "bells"),
     ("Winter 18 - We Wish You a Merry Christmas", "We Wish You a Merry Christmas", 58, -5, (MUSICBOX, VIBES), SLOWSTR, "box"),
-    ("Winter 19 - Jingle Bells", "Jingle Bells", 50, -3, (CELESTA, VOICE_OOH), PAD_WARM, "bells"),
-    ("Winter 20 - Deck the Halls", "Deck the Halls", 56, -1, (CELESTA, GLOCK), SLOWSTR, "bells"),
-    ("Winter 21 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 48, -4, (MUSICBOX, CELLO), PAD_HALO, "box"),
-    ("Winter 22 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 52, -2, (GLOCK, CELESTA), SLOWSTR, "bells"),
+    ("Winter 19 - Jingle Bells", "Jingle Bells", 47, -3, (CELESTA, VOICE_OOH), PAD_WARM, "choir"),
+    ("Winter 20 - Deck the Halls", "Deck the Halls", 53, -1, (MUSICBOX, CELESTA), SLOWSTR, "box"),
+    ("Winter 21 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 48, -4, (CELESTA, CELLO), PAD_WARM, "solo"),
+    ("Winter 22 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 50, -2, (VOICE_OOH, MUSICBOX), PAD_HALO, "choir"),
 ]
 
 
@@ -88,6 +88,8 @@ def arrange(piece):
             for s, l, p in mel:
                 q = fix(p)
                 soft = 6 if s % B == 0 else 0
+                if file[7:9] in ("16","19","20","21","22"):
+                    soft -= (6 if verse == 0 else 10) + (4 if s % B else 0)
                 held = int(l * (1.0 if manner in ("choir", "solo") else 0.96))
                 tr["lead" if verse == 0 else "echo"].append((at + s, held, q + lead_up, (84 if verse == 0 else 74) + soft))
                 if manner in ("box", "bells") and l >= EIGHTH:          # each note answered, later and quieter and higher

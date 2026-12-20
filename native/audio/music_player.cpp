@@ -97,6 +97,8 @@ int g_logPlays = 0;
 void* g_gameSound = nullptr;     // the game's own music stream (last one it played into the playlist)
 void* g_channel = nullptr;       // what plays in the playlist now
 void* g_ourSound = nullptr;      // our stream on g_channel (released when replaced)
+int previewSource=-1;
+std::wstring previewPath;
 std::wstring g_current;          // path of the current track ("" = game's)
 Deck g_deck;                     // v35: what plays next, and where an interrupted track goes on
 unsigned g_lastMs = 0, g_lengthMs = 0;   // how far the current track is, and its length (0 unknown)
@@ -234,6 +236,7 @@ CarolPlace PlaceNow(bool inLevel) {
 }
 
 std::vector<Track> TracksFor(int source, bool inLevel) {
+    if(source==previewSource && !previewPath.empty()) return {{previewPath,false}};
     auto& lib = Lib();
     std::vector<Track> out;
     auto addClassic = [&] {
@@ -624,7 +627,7 @@ void Tick() {
         }
         // Another soundtrack, or the front end / level changed.
         // v52: with Carols also another level, or the end of this one.
-        const bool moved = source != g_activeSource || inLevel != g_activeLevel || ((source == kCarols || source == kWinter) && !TrackFits(source, inLevel));
+        const bool moved = previewSource>=0 || source != g_activeSource || inLevel != g_activeLevel || ((source == kCarols || source == kWinter) && !TrackFits(source, inLevel));
         if (moved && !TrackFits(source, inLevel)) {
             if (g_fade != Fade::Out) { g_fade = Fade::Out; g_fadeSince = Now(); }
             g_soon = false;
@@ -725,6 +728,32 @@ void ArmPitch(float pitch) { g_armedPitch = pitch; g_pitched = false; }
 bool DisarmPitch() { g_armedPitch = 0.f; return g_pitched; }
 
 std::wstring MusicFolder() { return GameDir() + L"\\scit-music"; }
+
+void EndPreview(){previewSource=-1;previewPath.clear();}
+std::wstring TrackTitle(){
+    if(g_current.empty())return L"Original soundtrack";
+    auto name=g_current.substr(g_current.find_last_of(L"\\/")+1);
+    return name.substr(0,name.find_last_of(L'.'));
+}
+void Browse(int direction){
+    const int source=core::PluginMain::Instance().GetConfig().music_source;
+    const auto was=previewPath.empty()?g_current:previewPath;
+    EndPreview();
+    if(source==kGame)return;
+    auto list=TracksFor(source,InLevel());
+    if(source==kCarols || source==kWinter){
+        for(int i=0;i<20;++i){
+            auto path=MusicFolder()+L"\\carols\\"+(source==kWinter?kWinterLevels[i]:kCarolLevels[i]);
+            if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES && path!=list.front().path)list.push_back({path,false});
+        }
+    }
+    std::erase_if(list,[](const Track& t){return t.path.empty();});
+    if(list.empty())return;
+    int n=int(list.size()),at=0;
+    for(int i=0;i<n;++i)if(list[i].path==was)at=i;
+    previewSource=source;
+    previewPath=list[(at+direction+n)%n].path;
+}
 
 int TrackCount(int source) {
     int n = 0;

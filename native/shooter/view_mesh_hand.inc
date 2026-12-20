@@ -46,7 +46,7 @@ struct Mesh {
 };
 // A rounded bone: a tube from a to b with round ends (ra at a, rb at b). `flat`: squeezed this much along `squeeze`.
 inline void Capsule(Mesh& m, V3 a, V3 b, float ra, float rb, uint32_t c, V3 squeeze = { 0, 1, 0 }, float flat = 1.f) {
-    constexpr int kAround = 12, kCap = 4;
+    constexpr int kAround = 16, kCap = 5;
     const V3 t = Unit(b - a);
     V3 s1 = Cross(t, V3{ 0.f, 1.f, 0.f });
     if (Dot(s1, s1) < 0.01f) s1 = Cross(t, V3{ 1.f, 0.f, 0.f });
@@ -76,7 +76,7 @@ inline void Capsule(Mesh& m, V3 a, V3 b, float ra, float rb, uint32_t c, V3 sque
             o2.p[0] = p.x; o2.p[1] = p.y; o2.p[2] = p.z;
             o2.n[0] = n.x; o2.n[1] = n.y; o2.n[2] = n.z;
             // Painted shadow, as on his own picture: the side that faces the palm and what it holds is a shade darker.
-            const float shade = 0.86f + 0.14f * std::clamp(n.y * 0.8f + 0.6f, 0.f, 1.f);
+            const float shade = 0.78f + 0.22f * std::clamp(n.y * 0.8f + 0.6f, 0.f, 1.f);
             const auto ch = [&](int shift) { return uint32_t(std::clamp(float((c >> shift) & 255) * shade, 0.f, 255.f)) << shift; };
             o2.c = 0xFF000000u | ch(16) | ch(8) | ch(0);
             o2.u = float(j) / float(kAround) * 1.f;
@@ -103,6 +103,11 @@ inline Mesh Make(const Pose& pose) {
     Capsule(m, { -0.024f, -0.010f, 0.028f }, { -0.030f, -0.012f, 0.050f }, 0.0170f, 0.0150f, kKnit);                 // the ball of the thumb
     // The glove's own knitted wrist: this is where the fur cuff sits.
     Capsule(m, { 0.f, 0.f, -0.020f }, { 0.f, 0.f, 0.016f }, kWristR, kWristR * 0.98f, 0xFFD9D3C6u, { 0, 1, 0 }, 0.86f);
+    // Raised piping along the back of the mitten, following the two palm lobes.
+    for (float side : {-1.f, 1.f}) {
+        Capsule(m, {side*.012f,.0124f,.031f}, {side*.014f,.0120f,.069f},
+                .00135f,.0011f,0xfff9f4e7u);
+    }
     // The fingers: each bone in turn is laid against the rod. In the plane a finger bends in (z along the hand, y
     // through it) the rod is a circle, made larger by half a finger's thickness: a bone runs from its joint along the
     // line that just touches that circle, on the side that has the circle in the finger's bend. So a finger lies

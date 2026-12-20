@@ -172,6 +172,16 @@ Clip MakeTurnSteps(const Clip& idle, const std::vector<Bone>& bones, bool right)
 Clip MakeStop(const Clip& idle, const std::vector<Bone>& bones, bool leftAhead);
 // v23: one long gliding step (way: degrees from where he faces, + to his right). Starts and ends low, so it blends with the run.
 Clip MakeGlide(const Clip& idle, const std::vector<Bone>& bones, float way);
+inline SideGait PlusGait(SideGait gait,int i){
+    float pace=i/3.f;
+    gait.lean+=1.f+3.f*pace;
+    gait.twist=8.f+4.f*pace; gait.roll=4.f-pace;
+    gait.bob*=1.16f; gait.knee+=.012f;
+    gait.arms*=1.12f; gait.elbow+=4.f+5.f*pace;
+    gait.trail+=3.f*pace; gait.flop+=2.f;
+    gait.kick+=.018f*pace; gait.push+=4.f;
+    return gait;
+}
 inline SideGait BackWalk() {
     SideGait g = WalkSideGait(); g.hips = 0.f; g.toes = 0.f; g.chest = 0.f; g.lean = -1.f; g.land = 20.f; g.push = 6.f; g.tuck = 14.f; g.upper = 0.4f; g.trail = 0.f; return g;
 }
@@ -180,8 +190,8 @@ inline SideGait BackRun() {
 }
 // v19: standing over planted boots: breathing (a loop), coming to a stop, landing softly and from high up.
 enum StandClip { kStBreathe, kStSettle, kStLand, kStLandHard, kStCount };
-Clip MakeStand(const Clip& idle, const std::vector<Bone>& bones, int id);
-Clip MakeJump(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);   // phase = vertical speed (see the .cpp)
+Clip MakeStand(const Clip& idle, const std::vector<Bone>& bones, int id,bool plus=false);
+Clip MakeJump(const Clip& walk, const Clip& idle, const std::vector<Bone>& bones,bool plus=false);   // phase = vertical speed (see the .cpp)
 // v19.1 ledges: hanging, along the edge (one cycle = kShimmyCycle metres to his right), up, up a low block, turning
 // around to catch the edge, leaping off it.
 enum LedgeClip { kLeHang = 0, kLeShimmy, kLeClimb, kLeLow, kLeCatch, kLeLeap, kLeCount };

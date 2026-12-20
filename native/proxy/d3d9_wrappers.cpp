@@ -266,10 +266,10 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Reset(D3DPRESENT_PARAMETERS* pPrese
     diagnostics::Logger::Instance().Log(
         SUCCEEDED(hr) ? diagnostics::LogLevel::Info : diagnostics::LogLevel::Warn,
         "d3d9",
-        "Reset hr=0x%08X %ux%u",
+        "Reset hr=0x%08X %ux%u windowed=%d",
         static_cast<unsigned>(hr),
         localPP.BackBufferWidth,
-        localPP.BackBufferHeight);
+        localPP.BackBufferHeight, int(localPP.Windowed));
 
     if (SUCCEEDED(hr)) {
         NoteScreen(focus_hwnd_, localPP.PresentationInterval);
@@ -338,6 +338,11 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
             focus_hwnd_, cfg.confine_cursor, input::InputManager::Instance().IsOverlayOpen());
         performance::hitches::Step(nullptr);
         const double t4 = NowMs();
+        static const double firstFrame=t0;
+        if(t0-firstFrame<30000 && t4-s_end>120)
+            diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info,"startup",
+                "Slow frame (ms): game %.1f overlay %.1f wait %.1f present %.1f tail %.1f",
+                t0-s_end,t1-t0,t2-t1,t3-t2,t4-t3);
         performance::hitches::Frame(t0 - s_end, t1 - t0, t4 - t3, t2 - t1, t3 - t2);
         s_end = t4;
         if (hr == D3D_OK && display::DisplayManager::Instance().TakeResetRequest()) {

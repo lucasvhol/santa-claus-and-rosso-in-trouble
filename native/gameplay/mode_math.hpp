@@ -27,6 +27,13 @@ inline int RankFromBoth(float presents, float creatures) {
     const int r = RankFromShare((presents + creatures) * 0.5f);
     return r == kS && (presents < 0.999f || creatures < 0.999f) ? kA : r;
 }
+// A missing objective should not supply half the score for free.
+inline int MixedRank(int found,int gifts,int defeated,int enemies){
+    auto share=[](int count,int total){return std::clamp(float(count)/float(total),0.f,1.f);};
+    if(gifts<=0)return enemies>0?RankFromShare(share(defeated,enemies)):kS;
+    if(enemies<=0)return RankFromShare(share(found,gifts));
+    return RankFromBoth(share(found,gifts),share(defeated,enemies));
+}
 // Time Attack: S at or under the target, A <= 1.2x, B <= 1.5x, C <= 2x, D slower.
 inline int RankFromTime(double t, double target) {
     if (target <= 0.0) return kD;

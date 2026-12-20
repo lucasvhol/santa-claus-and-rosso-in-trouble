@@ -1,3 +1,4 @@
+#include "core/weapon_view.hpp"
 #include "core/config.hpp"
 #include "core/presets.hpp"
 
@@ -241,7 +242,16 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
         bool ok = true;
 
         if (section == "General") {
-            if (key == "schema_version") res.config.schema_version = ParseInt(val, &ok);
+            if(key=="plus_suit") res.config.plusSuit=ParseBool(val,&ok);
+            else if(key=="combined_menu") res.config.combinedMenu=ParseBool(val,&ok);
+            else if(key=="unified_audio") res.config.unifiedAudio=ParseBool(val,&ok);
+            else if(key=="hud_size") res.config.hudSize=std::clamp(ParseFloat(val,&ok),.7f,1.4f);
+            else if(key=="hud_alpha") res.config.hudAlpha=std::clamp(ParseFloat(val,&ok),.3f,1.f);
+            else if(key=="bar_time") res.config.barTime=std::clamp(ParseFloat(val,&ok),0.f,5.f);
+            else if(key=="weapon_sway") res.config.swayAmount=std::clamp(ParseFloat(val,&ok),0.f,1.5f);
+            else if(key=="damage_arrows") res.config.damageArrows=ParseBool(val,&ok);
+            else if(key=="hit_markers") res.config.hitMarkers=ParseBool(val,&ok);
+            else if (key == "schema_version") res.config.schema_version = ParseInt(val, &ok);
             else if (key == "enabled") res.config.enabled = ParseBool(val, &ok);
             else res.warnings.push_back("Unknown key [General]." + key);
         } else if (section == "Display") {
@@ -330,7 +340,11 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "creature_damage") res.config.creature_damage = std::clamp(ParseInt(val, &ok), 1, 2);
             else if (key == "creature_rush") res.config.creature_rush = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "nightmare_hit") res.config.nightmare_hit = std::clamp(ParseInt(val, &ok), 0, 2);
-            else if (key == "blizzard_level") res.config.blizzard_level = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "blizzard_balance" || key == "blizzard_level") {
+                const int value = ParseInt(val, &ok);
+                if (key == "blizzard_balance") res.config.blizzard_balance = value == 1 ? 1 : 0;
+                else res.config.blizzard_level = std::clamp(value, 0, 3);
+            }
             else if (key == "blizzard_weapon") res.config.blizzard_weapon = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_bob") res.config.blizzard_bob = ParseBool(val, &ok);
             else if (key == "blizzard_returns") res.config.blizzard_returns = ParseBool(val, &ok);
@@ -338,15 +352,16 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "blizzard_hop") res.config.blizzard_hop = ParseBool(val, &ok);
             else if (key == "blizzard_reload") res.config.blizzard_reload = ParseBool(val, &ok);
             else if (key == "blizzard_fov") res.config.blizzard_fov = std::clamp(ParseFloat(val, &ok), 100.f, 190.f);
-            else if (key == "blizzard_gun_fov") res.config.blizzard_gun_fov = std::clamp(ParseFloat(val, &ok), 40.f, 75.f);
-            else if (key == "blizzard_gun_x") res.config.blizzard_gun_x = std::clamp(ParseFloat(val, &ok), -8.f, 8.f);
-            else if (key == "blizzard_gun_y") res.config.blizzard_gun_y = std::clamp(ParseFloat(val, &ok), -6.f, 6.f);
-            else if (key == "blizzard_gun_z") res.config.blizzard_gun_z = std::clamp(ParseFloat(val, &ok), -12.f, 12.f);
+            else if (key == "blizzard_gun_fov") res.config.blizzard_gun_fov = weapon_view::lens.Clamp(ParseFloat(val, &ok));
+            else if (key == "blizzard_gun_x") res.config.blizzard_gun_x = weapon_view::side.Clamp(ParseFloat(val, &ok));
+            else if (key == "blizzard_gun_y") res.config.blizzard_gun_y = weapon_view::height.Clamp(ParseFloat(val, &ok));
+            else if (key == "blizzard_gun_z") res.config.blizzard_gun_z = weapon_view::distance.Clamp(ParseFloat(val, &ok));
             else if (key == "blizzard_left") res.config.blizzard_left = ParseBool(val, &ok);
             else if (key == "blizzard_parry_key") {   // v80: before the keys page; the key lines below it in the file win
                 res.config.blizzard_parry_key = std::clamp(ParseInt(val, &ok), 0, 5);
                 res.config.blizzard_keys.v[bkeys::kParry] = bkeys::FromOldParry(res.config.blizzard_parry_key);
             }
+            else if (key == "blizzard_tone") res.config.blizzard_tone = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "blizzard_flourish") res.config.blizzard_flourish = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_finder") res.config.blizzard_finder = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key.rfind("blizzard_key_", 0) == 0) {
@@ -384,7 +399,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "exp_sack_attack") { old.exp_sack_attack = ParseBool(val, &ok); old.seen = true; }
             else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 5);
             else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
-            else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 2); sawAnims = true; }
+            else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 3); sawAnims = true; }
             else if (key == "feet_ground") { res.config.feet_ground = ParseBool(val, &ok); sawFeet = true; }
             else if (key == "suit_colour") res.config.suit_colour = std::clamp(ParseInt(val, &ok), 0, 4);
             else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
@@ -487,6 +502,11 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     std::ostringstream out;
     out << "# SCIT HD Enhanced Configuration\n\n";
     out << "[General]\n";
+    out << "plus_suit = " << (cfg.plusSuit?"true":"false") << "\n";
+    out << "combined_menu = " << (cfg.combinedMenu?"true":"false") << "\nunified_audio = " << (cfg.unifiedAudio?"true":"false") << "\n";
+    out << "hud_size = " << cfg.hudSize << "\nhud_alpha = " << cfg.hudAlpha << "\nbar_time = " << cfg.barTime
+        << "\nweapon_sway = " << cfg.swayAmount << "\ndamage_arrows = " << (cfg.damageArrows?"true":"false")
+        << "\nhit_markers = " << (cfg.hitMarkers?"true":"false") << "\n";
     out << "schema_version = " << cfg.schema_version << "\n";
     out << "enabled = " << (cfg.enabled ? "true" : "false") << "\n\n";
 
@@ -562,6 +582,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "creature_damage = " << cfg.creature_damage << "\n";
     out << "creature_rush = " << cfg.creature_rush << "\n";
     out << "nightmare_hit = " << cfg.nightmare_hit << "\n";
+    out << "blizzard_balance = " << cfg.blizzard_balance << "\n";
     out << "blizzard_level = " << cfg.blizzard_level << "\n";
     out << "blizzard_weapon = " << cfg.blizzard_weapon << "\n";
     out << "blizzard_bob = " << (cfg.blizzard_bob ? "true" : "false") << "\n";
@@ -585,6 +606,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_finder = " << cfg.blizzard_finder << "\n";
     out << "blizzard_style = " << cfg.blizzard_style << "\n";
     out << "blizzard_rim = " << (cfg.blizzard_rim ? "true" : "false") << "\n";
+    out << "blizzard_tone = " << cfg.blizzard_tone << "\n";
     out << "blizzard_flourish = " << cfg.blizzard_flourish << "\n";
     for (int i = 0; i < bkeys::kCount; ++i) out << "blizzard_key_" << bkeys::kFile[i] << " = " << cfg.blizzard_keys.v[i] << "\n";   // Windows key codes, 0 = none
     out << "blizzard_snd_all = " << cfg.blizzard_snd_all << "\n";
@@ -677,7 +699,16 @@ bool SaveConfigFileAtomic(const std::wstring& path, const ModConfig& cfg) {
     {
         std::ofstream out(tmpPath, std::ios::out | std::ios::trunc);
         if (!out.is_open()) return false;
-        out << SerializeConfigToml(cfg);
+        const auto text=SerializeConfigToml(cfg);
+        if(path.find(L"scit-shared.toml")==std::wstring::npos) out<<text;
+        else {
+            std::istringstream in(text);
+            bool keep=false;
+            for(std::string line;std::getline(in,line);){
+                if(!line.empty() && line[0]=='[') keep=line=="[Display]" || line=="[Performance]" || line=="[Graphics]" || line=="[Audio]";
+                if(keep || line=="[General]" || line.rfind("combined_menu ",0)==0 || line.rfind("unified_audio ",0)==0 || line.rfind("schema_version ",0)==0) out<<line<<"\n";
+            }
+        }
         out.flush();
         if (!out.good()) return false;
     }

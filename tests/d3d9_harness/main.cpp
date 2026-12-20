@@ -218,6 +218,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         return 4;
     }
 
+    // Optional integration check with the combined installation's two manifests.
+    const bool borderless = lpCmdLine && std::strstr(lpCmdLine,"--check-borderless");
+    const auto checkWindow = [&]() {
+        IDirect3DSwapChain9* chain = nullptr;
+        if (FAILED(dev->GetSwapChain(0,&chain))) return false;
+        D3DPRESENT_PARAMETERS actual{};
+        const HRESULT hr = chain->GetPresentParameters(&actual);
+        chain->Release();
+        MONITORINFO mon{sizeof(MONITORINFO)};
+        RECT client{};
+        if (!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mon) ||
+            !GetClientRect(hwnd,&client)) return false;
+        MapWindowPoints(hwnd,nullptr,reinterpret_cast<POINT*>(&client),2);
+        return SUCCEEDED(hr) && actual.Windowed && !actual.FullScreen_RefreshRateInHz &&
+            EqualRect(&client,&mon.rcMonitor) && !(GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CAPTION) &&
+            !(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST);
+    };
+    if (borderless && !checkWindow()) return 21;
     // Test D3DPERF forwarding
     D3DPERF_BeginEvent(0xFFFFFFFF, L"HarnessFrame");
     D3DPERF_EndEvent();
@@ -264,6 +282,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             }
             dev->Present(nullptr, nullptr, nullptr, nullptr);
         }
+        if (borderless) {
+            for(int i=0;i<5;++i) {
+                SendMessageW(hwnd,WM_ACTIVATEAPP,FALSE,0);
+                SendMessageW(hwnd,WM_KILLFOCUS,0,0);
+                if (!checkWindow()) return 22;
+                SendMessageW(hwnd,WM_ACTIVATEAPP,TRUE,0);
+                SendMessageW(hwnd,WM_SETFOCUS,0,0);
+            }
+        }
         // Test device Reset
         pp.BackBufferWidth = 1024;
         pp.BackBufferHeight = 768;
@@ -273,6 +300,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             DestroyWindow(hwnd);
             return 5;
         }
+        if (borderless && !checkWindow()) return 23;
         for (int i = 0; i < 3; ++i) {
             dev->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(20, 30, 48), 1.0f, 0);
             if (SUCCEEDED(dev->BeginScene())) {

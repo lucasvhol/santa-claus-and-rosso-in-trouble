@@ -9,12 +9,12 @@
 
 namespace scit::shooter::paint {
 
-enum Mat : int { kPlain, kWood, kBrick, kWool, kFur, kMetal, kLacquer, kIce, kSack, kSanta, kGlove, kCloth, kMats };
+enum Mat : int { kPlain, kWood, kBrick, kWool, kFur, kMetal, kLacquer, kIce, kSack, kSanta, kGlove, kCloth, kFrostMark, kThorns, kScorch, kPortal, kShadow, kMats };
 constexpr int kSize = 256;                        // pixels a side; kSanta is the game's own picture and not made here
 
 struct Gloss { float strength; float power; };    // the highlight: how bright (0 none) and how small
 constexpr Gloss kGloss[kMats] = {
-    { 0.f, 1.f }, { 0.08f, 12.f }, { 0.f, 1.f }, { 0.f, 1.f }, { 0.f, 1.f }, { 0.55f, 30.f }, { 0.28f, 20.f }, { 0.90f, 60.f }, { 0.f, 1.f }, { 0.04f, 8.f }, { 0.05f, 9.f }, { 0.035f, 6.f },
+    { 0.f, 1.f }, { 0.08f, 12.f }, { 0.f, 1.f }, { 0.f, 1.f }, { 0.f, 1.f }, { 0.63f, 42.f }, { 0.36f, 31.f }, { 0.90f, 60.f }, { 0.f, 1.f }, { 0.04f, 8.f }, { 0.05f, 9.f }, { 0.035f, 6.f },
 };
 // Repeats per metre of a model's surface.
 constexpr float kPerMetre[kMats] = { 1.f, 9.f, 11.f, 26.f, 18.f, 12.f, 8.f, 7.f, 6.f, 1.f, 1.f, 1.f };

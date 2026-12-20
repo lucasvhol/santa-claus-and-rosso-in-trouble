@@ -68,7 +68,8 @@ std::string RewriteBlock(const std::string& in, size_t begin, uint32_t per, uint
     return out;
 }
 
-bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint32_t& modeId, std::string& note) {
+bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint32_t& modeId, std::string& note,int edition) {
+    bool fps=edition>=3;
     if (in.size() < 16 || U32(in, 0) != 0) { note = "main.ctx: unexpected header"; return false; }
     const uint32_t per = U32(in, 4), maxId = U32(in, 8), count = U32(in, 12);
     if (!per || per > 4096 || !maxId || maxId > 65535 || !count || count > 64) { note = "main.ctx: unexpected header values"; return false; }
@@ -115,7 +116,8 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint
     if (!newId || !modeId) { note = "main.ctx: no free string id"; return false; }
 
     std::string header = in.substr(0, 16), table, data;
-    PutU32(header, 4, per + 2);
+    PutU32(header, 4, per + (edition>=4?6:fps?4:2));
+    if(fps) PutU32(header,8,maxId+(edition>=4?4:2));
     for (auto& l : langs) {
         // The game's fonts are packed glyph atlases: only use characters the language already shows.
         std::u16string label;
@@ -133,13 +135,23 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint
         if (!drawable(rnd)) rnd.clear();
         table += Le32(uint32_t(l.code.size())) + l.code + Le32(uint32_t(data.size()));
         data += RewriteBlock(in, l.begin, per, kRandomNameId, rnd);
+        if(fps) label=u"Settings";
         data += Le32(newId) + Le32(uint32_t(label.size()));
         data.append(reinterpret_cast<const char*>(label.data()), label.size() * 2);
         // v54: the shooter mode's name, the same word everywhere, less any letter this language's font lacks.
         std::u16string mode;
         for (char16_t c : std::u16string(kModeName)) if (c == u' ' || l.glyphs.count(c)) mode += c;
+        if(fps) mode=u"Play Blizzard";
         data += Le32(modeId) + Le32(uint32_t(mode.size()));
         data.append(reinterpret_cast<const char*>(mode.data()), mode.size() * 2);
+        if(fps){
+            unsigned id=maxId;
+            for(const std::u16string text:{u"Restart level",u"Controls",u"Play",u"Game Modes"}){
+                if(edition==3 && id==maxId+2)break;
+                data+=Le32(++id)+Le32(uint32_t(text.size()));
+                data.append(reinterpret_cast<const char*>(text.data()),text.size()*2);
+            }
+        }
     }
     out = header + table + data;
     return true;
@@ -261,6 +273,10 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
         add(FrameElement("FramePage" + std::to_string(n), 84, 136, 856, uint16_t(16 + 44 * n)));
     // New Game's own places: title 106, rows from 176 every 52, the frame 8 around them.
     add(FrameElement("FrameSets", 184, 168, 656, uint16_t(8 + 52 * kSetRows)));
+    add(FrameElement("FrameStages", 184, 226, 656, 258));
+    add(FrameElement("FrameChapters", 184, 168, 656, 268));
+    for (int i=0;i<4;++i)
+        add(Element(2,0x10,9,3,3,"Stage"+std::to_string(i),192,uint16_t(234+66*i),640,44,textId,uint32_t(kCmdHub+i),1,uint32_t(i)));
     // v41: the buttons' box, 16 below the settings' box.
     for (int s = 0; s < kButtonSets; ++s)
         for (int n = 1; n <= kButtonMost[s]; ++n)
@@ -403,7 +419,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
         return r;
     }
     std::string ctx;
-    if (!PatchStrings(ctx_in, ctx, r.string_id, r.mode_string_id, r.note)) return r;
+    if (!PatchStrings(ctx_in, ctx, r.string_id, r.mode_string_id, r.note,edition)) return r;
 
     std::string cui = cui_in;
     const size_t mainW = FindWindow(cui, "MainMenu"), pauseW = FindWindow(cui, "IngameMenu");
@@ -420,7 +436,7 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     const uint16_t pauseY = uint16_t(y(help) + 2 * 62);
     std::string mainBtn = CloneButton(cui, credits, "ModOptions", uint16_t(y(credits) + 64), r.string_id, kCmdModOptionsMain);
     uint32_t mainAdded = 1;
-    if (edition != 1) {   // v54: one more row, for the shooter mode, right under New Game. Eight buttons 56 apart take the place of seven 64 apart.
+    if (edition != 1 && edition!=4) {   // v54: one more row, for the shooter mode, right under New Game. Eight buttons 56 apart take the place of seven 64 apart.
         Button start, boards, options, mainHelp, mainQuit;
         const bool all = FindButton(cui, mainW, "NewGame", start) && FindButton(cui, mainW, "Leaderboards", boards) &&
                          FindButton(cui, mainW, "Options", options) && FindButton(cui, mainW, "Help", mainHelp) &&
@@ -446,6 +462,50 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
     PutU32(cui, pauseW, U32(cui, pauseW) + 1);
     cui.insert(credits.end, mainBtn);
     PutU32(cui, mainW, U32(cui, mainW) + mainAdded);
+    if(edition>=3){
+        // Keep native window metadata and remove only redundant buttons, highest offsets first.
+        auto patch=[&](const char* window,const char* name,int pos,unsigned text,unsigned command){
+            const auto at=FindWindow(cui,window);
+            Button b;
+            if(at==std::string::npos || !FindButton(cui,at,name,b)) return false;
+            if(pos<0){ cui.erase(b.begin,b.end-b.begin); PutU32(cui,at,U32(cui,at)-1); }
+            else{
+                PutU16(cui,b.after+4,uint16_t(pos));
+                if(text) PutU32(cui,b.after+10,text);
+                PutU32(cui,b.after+18,command);
+            }
+            return true;
+        };
+        if(edition>=4){
+            auto id=U32(ctx,8);
+            int offset=edition==5?56:0;
+            if(!patch("MainMenu","NewGame",164,id-1,0) ||
+               !patch("MainMenu","ModOptions",220+offset,id,0x45) ||
+               !patch("MainMenu","Options",276+offset,r.string_id,kCmdModOptionsMain) ||
+               !patch("IngameMenu","Options",445,r.string_id,kCmdModOptionsPause) ||
+               !patch("IngameMenu","Help",383,id-3,0x43) ||
+               !patch("IngameMenu","ModOptions",507,id-2,0x44))return r;
+            Button board;
+            if(!FindButton(cui,FindWindow(cui,"MainMenu"),"Leaderboards",board))return r;
+            PutU16(cui,board.after+4,uint16_t(332+offset));
+            Button helpMain;
+            if(!FindButton(cui,FindWindow(cui,"MainMenu"),"Help",helpMain))return r;
+            PutU16(cui,helpMain.after+4,uint16_t(388+offset));
+            Button credit;
+            if(!FindButton(cui,FindWindow(cui,"MainMenu"),"Credits",credit))return r;
+            PutU16(cui,credit.after+4,uint16_t(444+offset));
+        }else if(!patch("MainMenu","Leaderboards",-1,0,0) || !patch("MainMenu","Blizzard",-1,0,0) ||
+           !patch("MainMenu","ModOptions",-1,0,0) ||
+           !patch("MainMenu","NewGame",196,r.mode_string_id,kCmdBlizzard) ||
+           !patch("MainMenu","Options",260,r.string_id,kCmdModOptionsMain) ||
+           !patch("MainMenu","Help",324,0,3) || !patch("MainMenu","Credits",388,0,4) ||
+           !patch("MainMenu","QuitGame",500,0,5) ||
+           !patch("IngameMenu","Options",445,r.string_id,kCmdModOptionsPause) ||
+           !patch("IngameMenu","Help",383,U32(ctx,8)-1,0x43) ||
+           !patch("IngameMenu","ModOptions",507,U32(ctx,8),0x44)){
+            r.note="Unsupported FPS menu layout";return r;
+        }
+    }
     std::string chapterNote;
     r.chapters = PatchChapterSelect(cui, chapterNote);
     if (r.chapters && !PatchLevelSelect(cui)) { r.chapters = false; chapterNote = "level window differs"; }

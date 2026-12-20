@@ -1,3 +1,5 @@
+#include "core/weapon_view.hpp"
+#include "shooter/sfx.hpp"
 // The mod's settings as a real game window.
 //
 // menu_files.cpp appends a "ModOptions" template (index 21) to the game's interface.cui, built from the
@@ -107,7 +109,7 @@ constexpr int kCmdPlayLevel = 0xE;  // level select: param = episode << 8 | leve
 constexpr int kTitle = 0, kTitleSets = 1, kLabel0 = 2, kValue0 = kLabel0 + kNativeRows, kHub0 = kValue0 + kNativeRows,
               kSet0 = kHub0 + kHubRows, kBtn0 = kSet0 + kSetRows, kFrameHub1 = kBtn0 + kButtons,
               kFramePage1 = kFrameHub1 + kHubRows, kFrameBtn0 = kFramePage1 + kNativeRows, kFrameSets = kFrameBtn0 + kButtons,
-              kHelp = kFrameSets + 1, kNote = kHelp + 1, kBack = kNote + 1, kPages = kBack + 1, kElems = kPages + 1;
+              kHelp = kFrameSets + 1, kNote = kHelp + 1, kBack = kNote + 1, kPages = kBack + 1, kStage0 = kPages + 1, kFrameStages = kStage0 + 4, kFrameChapters = kFrameStages + 1, kElems = kFrameChapters + 1;
 const char** ElemNames() {
     static std::vector<std::string> s;
     static const char* p[kElems] = {};
@@ -135,6 +137,9 @@ const char** ElemNames() {
         s[kNote] = "Note";
         s[kBack] = "Back";
         s[kPages] = "Pages";
+        s[kFrameStages]="FrameStages";
+        s[kFrameChapters]="FrameChapters";
+        for(int i=0;i<4;++i) s[kStage0+i]="Stage"+std::to_string(i);
         for (int i = 0; i < kElems; ++i) p[i] = s[size_t(i)].c_str();
     }
     return p;
@@ -148,12 +153,18 @@ PFN_DeskCmd g_realCmd = nullptr;
 bool     g_available = false, g_nativeWindow = false, g_tried = false, g_open = false, g_fromPause = false;
 uint8_t* g_win = nullptr;
 int      g_page = 0;
+struct Audition {
+    int page=-1, sample=0, remaining=0;
+    double due=0;
+} audition;
+int previewWeapon=1;
+int previewAction=0,previewAngle=0;
 int      g_playChapter = 0, g_playLevel = 0;   // v68: the level Play Blizzard starts (from 0)
 int      g_playSet = 0;                        // v69: and of which levels (the chapter_levels setting)
 bool     g_tryAsk = false;                     // v66: "Try it" was pressed
 int      g_tryStage = 0, g_tryCat = 0, g_tryPage = 0, g_tryRow = 0;   // 1 playing, 2 the pause menu was asked for
 double   g_tryUntil = 0.0;
-enum class View { Hub, Page, Sets, Slots, SlotAct };   // v74: the player's own styles, and what to do with one
+enum class View { Hub, Page, Sets, Slots, SlotAct, Campaign, Chapter, Stage };   // v74: the player's own styles, and what to do with one
 View     g_view = View::Hub;          // v12: the list under All settings or one page; v41: "Choose your levels"
 // Categories(): the list under All settings (v74: five groups, and Blizzard's where it is installed), then the first page, Blizzard's
 // start and the platform game's Play screen.
@@ -179,6 +190,15 @@ std::atomic<WORD> g_pad{ 0 };
 input::KeyHold g_holdKeys, g_holdPad;       // the key / button that closed the window isn't released yet
 bool     g_displayDirty = false;
 double   g_displayChangedAt = 0;
+double displayUntil=0;
+core::ModConfig oldDisplay;
+void UndoDisplay(){
+    if(!displayUntil)return;
+    auto& c=core::PluginMain::Instance().UserConfig();
+    c.window_mode=oldDisplay.window_mode; c.width=oldDisplay.width; c.height=oldDisplay.height;
+    c.monitor_index=oldDisplay.monitor_index; c.vsync=oldDisplay.vsync;
+    displayUntil=0;g_displayDirty=true;
+}
 // Deferred level restart: 1 = resume from pause first, 2 = waiting for the pause menu to go, 3 = start.
 int      g_restartStage = 0;
 double   g_restartAt = 0;
@@ -211,8 +231,13 @@ struct Row {
     std::function<std::wstring()> dynLabel; // v11: a label that changes (a friend's name)
     std::function<std::wstring()> help;     // v12: the help text while the row has the focus
     std::function<void()> open;             // v40: opens another page; the window stays
+    std::function<float()> readRail;
+    std::function<void(float)> writeRail;
+    float* sliderValue=nullptr;
+    core::weapon_view::Range range{};
+    float resetValue=0;
 };
-struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; };
+struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; int group=-1; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
 
 std::string Narrow(const std::wstring& w) { std::string s; for (wchar_t c : w) s += c < 128 ? char(c) : '?'; return s; }
@@ -233,9 +258,27 @@ Row Choice(const wchar_t* label, std::vector<std::wstring> names, std::function<
 
 // A number stepped within [lo, hi] (stops at the ends, like the game's own sliders).
 Row Number(const wchar_t* label, float& v, float lo, float hi, float step, const wchar_t* fmt, float shown = 1.f) {
-    return { label,
+    Row number{ label,
              [=, &v] { return Fmt(fmt, double(v * shown)); },
              [=, &v](int dir) { v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi); } };
+    if(!Cfg().fpsShell){
+        number.sliderValue=&v;number.range={lo,hi,step};number.resetValue=1.f;
+        if(&v==&Cfg().left_stick_deadzone)number.resetValue=core::ModConfig{}.left_stick_deadzone;
+        if(&v==&Cfg().right_stick_deadzone)number.resetValue=core::ModConfig{}.right_stick_deadzone;
+        number.value=[label,get=number.value]{
+            std::wstring n=label;
+            if(n==L"Field of view")n=L"FOV";
+            if(n==L"Move deadzone")n=L"Move zone";
+            if(n==L"Camera deadzone")n=L"Cam zone";
+            if(n==L"Camera stick speed")n=L"Stick";
+            if(n==L"Mouse speed")n=L"Mouse";
+            if(n==L"Ambience")n=L"Ambient";
+            if(n==L"Air control")n=L"Air";
+            auto value=get();
+            return n+L" "+(value==L"Original"?L"1.00x":value);
+        };
+    }
+    return number;
 }
 
 template <class T> int IndexOf(const std::vector<T>& list, const T& v) {
@@ -300,6 +343,172 @@ void PresetsEnd() {
 using core::presets::NormalizeMasters;
 
 std::wstring Percent(float v) { return Fmt(L"%.0f%%", double((v < 0.f ? 1.f : v) * 100.f)); }
+bool GameCommand(int,int);
+bool originalOpen=false;
+float originalMix[5]{};
+void ReadOriginalMix(){
+    auto& mixer=audio::AudioMixer::Instance();
+    auto& c=Cfg();
+    int i=0;
+    bool changed=false;
+    for(float* setting:{&c.interface_volume,&c.fx_volume,&c.ambient_volume,&c.music_volume,&c.voices_volume}){
+        const float raw=mixer.GameVolume(i);
+        if(originalOpen && mixer.GroupCaptured(i) && raw!=originalMix[i]){
+            *setting=std::sqrt(std::clamp(raw,0.f,1.f));
+            changed=true;
+        }
+        originalMix[i++]=raw;
+    }
+    if(changed){
+        core::PluginMain::Instance().SyncBlizzard();
+        mixer.Apply(c);
+    }
+}
+std::vector<Page> FpsPages(std::vector<Page>& old,core::ModConfig& c){
+    std::vector<Page> pages;
+    pages.reserve(32);
+    auto add=[&](int group,const wchar_t* title)->Page&{
+        pages.push_back({title,{},false,group});
+        return pages.back();
+    };
+    auto copy=[&](Page& dest,const wchar_t* source,std::initializer_list<const wchar_t*> labels={}){
+        for(auto& page:old) if(!wcscmp(source,page.name)){
+            if(!labels.size()) dest.rows=page.rows;
+            for(auto key:labels) for(auto& r:page.rows) if(r.label==key){dest.rows.push_back(r);break;}
+            return;
+        }
+    };
+    auto rail=[&c](const wchar_t* name,float& value,float lo,float hi,float step,float initial,float multiplier=1.f,const wchar_t* fmt=L"%.2f"){
+        Row r=Number(name,value,lo,hi,step,fmt,multiplier);
+        if(c.fpsShell)r.value=[name,read=r.value]{return std::wstring(name)+L" "+read();};
+        r.sliderValue=&value;r.range={lo,hi,step};r.resetValue=initial;
+        r.help=[] {return std::wstring(L"Drag or scroll to adjust. Double click to reset. Use left and right for small steps.");};
+        return r;
+    };
+    auto percent=[&](const wchar_t* name,float& v,float normal){
+        return rail(name,v,0,1,.01f,normal,100,L"%.0f%%");
+    };
+    auto action=[](const wchar_t* name,std::function<void()> go){
+        Row r{name,[]{return std::wstring(L"Open");},[go](int){go();}};
+        r.action=true;return r;
+    };
+    if(c.fpsShell){
+    auto& general=add(0,L"General");
+    general.rows.push_back(Choice(L"After restart",{L"Blizzard",L"Combined"},[&c]{return int(c.combinedMenu);},[&c](int i){c.combinedMenu=i!=0;}));
+    general.rows.push_back(action(L"Original options",[]{ReadOriginalMix();originalOpen=GameCommand(g_fromPause?7:1,0);}));
+    auto reset=[](const wchar_t* label,std::function<void()> apply){
+        static const wchar_t* armed=nullptr;
+        static double until=0;
+        auto ready=[label]{return armed==label && Now()<until;};
+        Row r{label,[ready]{return std::wstring(ready()?L"Confirm":L"Reset");},
+            [ready,label,apply](int){
+                if(ready()){armed=nullptr;apply();}
+                else {armed=label;until=Now()+4.;}
+            }};
+        r.help=[]{return std::wstring(L"Press twice within four seconds to restore defaults.");};
+        return r;
+    };
+    general.rows.push_back(reset(L"Reset Blizzard",[&c]{
+        core::ModConfig defaults;core::CopyBlizzard(c,defaults);
+        c.mouse_sensitivity=c.right_stick_sensitivity=1;c.left_stick_deadzone=c.right_stick_deadzone=.15f;
+        c.invert_camera_x=c.invert_camera_y=false;
+        core::PluginMain::Instance().SaveConfig();
+    }));
+    general.rows.push_back(reset(L"Reset shared",[&c]{
+        auto defaults=core::ModConfig{};
+        defaults.combinedMenu=c.combinedMenu;
+        defaults.unifiedAudio=true;
+        defaults.window_mode=c.window_mode; defaults.width=c.width; defaults.height=c.height;
+        defaults.monitor_index=c.monitor_index;defaults.vsync=c.vsync;
+        core::CopyShared(c,defaults);
+        audio::AudioMixer::Instance().Apply(c);
+        core::PluginMain::Instance().SaveConfig();
+        display::DisplayManager::Instance().RequestLiveReset();
+    }));
+    auto& combat=add(1,L"Combat");
+    copy(combat,L"Blizzard",{L"Creatures",L"Balance",L"Reloads",L"Effects"});
+    copy(combat,L"Blizzard creatures",{L"Creatures return",L"Extra creatures"});
+    auto& move=add(1,L"Movement");
+    copy(move,L"FPS moves");
+    copy(move,L"Blizzard",{L"Bunny hop"});
+    copy(move,L"More keys",{L"Finder points to"});
+    auto& aim=add(2,L"Aim");
+    aim.rows={rail(L"Mouse speed",c.mouse_sensitivity,.1f,5,.05f,1),rail(L"Stick speed",c.right_stick_sensitivity,.25f,3,.05f,1),
+        rail(L"Move deadzone",c.left_stick_deadzone,0,.4f,.01f,.15f,100,L"%.0f%%"),rail(L"Aim deadzone",c.right_stick_deadzone,0,.4f,.01f,.15f,100,L"%.0f%%"),
+        Toggle(L"Invert X",c.invert_camera_x),Toggle(L"Invert Y",c.invert_camera_y)};
+    copy(aim,L"Blizzard",{L"Field of view"});
+    auto& fov=aim.rows.back();
+    fov.readRail=[&c]{return 114.59156f*std::atan(std::tan(c.blizzard_fov*.004363323f)*4/3);};
+    fov.writeRail=[&c](float deg){c.blizzard_fov=229.18312f*std::atan(std::tan(deg*.008726646f)*.75f);};
+    fov.value=[read=fov.readRail]{return Fmt(L"World FOV %.0f",read());};
+    fov.step=[read=fov.readRail,write=fov.writeRail](int i){write(std::clamp(std::round(read())+i,70.f,110.f));};
+    fov.range={70,110,1};fov.resetValue=90;
+    for(auto key:{L"Keys",L"More keys",L"Weapon keys"}){
+        auto& keys=add(2,key);copy(keys,key);
+        std::erase_if(keys.rows,[](const Row& r){return r.label==L"Finder points to";});
+    }
+    auto& gun=add(3,L"Appearance");
+    copy(gun,L"Weapon view",{L"Weapon style",L"Hand",L"Weapon",L"Dark rim",L"Things in the level"});
+    for(auto& row:gun.rows){
+        if(row.label==L"Weapon") row.label=L"Placement";
+        else if(row.label==L"Things in the level") row.label=L"Walls & items";
+        else if(row.label==L"Dark rim") row.label=L"Outline";
+    }
+    copy(gun,L"Blizzard",{L"Knife tricks"});
+    Row light{L"Brightness",[&c]{return Fmt(L"Light %.0f%%",c.blizzard_gun_light);},[&c](int i){c.blizzard_gun_light=std::clamp(c.blizzard_gun_light+i,50,120);}};
+    light.readRail=[&c]{return float(c.blizzard_gun_light);};light.writeRail=[&c](float x){c.blizzard_gun_light=int(x);};
+    light.range={50,120,1};light.resetValue=80;gun.rows.push_back(light);
+    auto sway=rail(L"Sway",c.swayAmount,0,1.5f,.05f,1,100,L"%.0f%%");
+    if(!c.blizzard_bob)c.swayAmount=0;
+    c.blizzard_bob=true;
+    gun.rows.push_back(sway);
+    auto& pos=add(3,L"Position");copy(pos,L"Fine tune");
+    copy(pos,L"Weapon view",{L"Position"});
+    pos.rows.back().label=L"Preset";
+    Row sampleGun=Choice(L"Preview weapon",{L"Knife",L"Pistol",L"SMG",L"Rifle",L"Shotgun",L"Icicle",L"Bauble",L"Star"},
+        []{return previewWeapon;},[](int i){previewWeapon=i;});
+    sampleGun.visible=[]{return !g_fromPause;};
+    sampleGun.help=[]{return std::wstring(L"Change the example shown here and on Appearance. Choose Side or Centre to show it.");};
+    pos.rows.push_back(std::move(sampleGun));
+    auto& hud=add(4,L"Interface");
+    hud.rows={rail(L"Scale",c.hudSize,.7f,1.4f,.05f,1,100,L"%.0f%%"),rail(L"Opacity",c.hudAlpha,.3f,1,.01f,1,100,L"%.0f%%"),
+        rail(L"Bar",c.barTime,0,5,.1f,1.8f,1,L"%.1f s"),Toggle(L"Damage direction",c.damageArrows),Toggle(L"Hit markers",c.hitMarkers)};
+    copy(hud,L"On-screen info",{L"FPS counter",L"Frame time graph",L"Mod info position"});
+    auto& cross=add(4,L"Crosshair");
+    copy(cross,L"Crosshair",{L"Style",L"Movement",L"Colour",L"Outline"});
+    cross.rows.push_back(rail(L"Size",c.blizzard_cross_size,2,24,.5f,7));
+    cross.rows.push_back(rail(L"Width",c.blizzard_cross_thick,1,6,.25f,1.5f));
+    cross.rows.push_back(rail(L"Gap",c.blizzard_cross_gap,0,20,.5f,4));
+    cross.rows.push_back(rail(L"Opacity",c.blizzard_cross_alpha,20,100,1,100,1,L"%.0f%%"));
+    }
+    auto& screen=add(5,L"Display");
+    copy(screen,L"Display");
+    screen.rows.push_back(Row{L"Keep changes",[]{return Fmt(L"%.0f s",std::max(0.,displayUntil-Now()));},
+        [](int){displayUntil=0;},[]{return displayUntil>0;}});
+    screen.live=true;
+    auto& mix=add(9,L"Volume");
+    mix.rows={percent(L"Music",c.music_volume,1),percent(L"Effects",c.fx_volume,1),percent(L"Ambience",c.ambient_volume,1),percent(L"Voices",c.voices_volume,1),percent(L"Menu",c.interface_volume,1)};
+    if(c.fpsShell){
+    auto& fx=add(9,L"Combat");
+    fx.rows={percent(L"Weapons",c.blizzard_snd_weapons,1),percent(L"Hits",c.blizzard_snd_hits,.8f),percent(L"Finds",c.blizzard_snd_pickups,.9f)};
+    copy(fx,L"Blizzard sound",{L"Weapon sound",L"Preview",L"Play sample"});
+    }
+    auto& tracks=add(9,L"Soundtrack");
+    copy(tracks,L"Sound",{L"Soundtrack",L"Shuffle music"});
+    tracks.rows.back().visible=[&c]{return c.music_source>=2 && c.music_source<=5;};
+    auto change=tracks.rows.front().step;
+    tracks.rows.front().step=[change](int dir){audio::music::EndPreview();change(dir);};
+    Row listen{L"Preview track",[]{return std::wstring(L"Prev / Next");},[](int dir){audio::music::Browse(dir);},[&c]{return c.music_source!=0;}};
+    listen.help=[]{return audio::music::TrackTitle();};
+    tracks.rows.push_back(listen);
+    Row playing{L"Playing",[]{auto t=audio::music::TrackTitle();return t.size()>12?t.substr(0,11)+L".":t;},[](int){}};
+    playing.help=listen.help;
+    tracks.rows.push_back(playing);
+    tracks.live=true;
+    copy(add(kPlayGroup,L"Play Blizzard"),L"Play Blizzard");
+    return pages;
+}
+
 Row Volume(const wchar_t* label, float& v) {
     return { label, [&v] { return Percent(v); },
              [&v](int dir) {
@@ -344,14 +553,31 @@ Row FinderRow(core::ModConfig& c) {
                   [&c](int i) { c.gift_finder = i > 0; if (i > 0) c.gift_finder_mode = i - 1; });
 }
 Row FovRow(core::ModConfig& c) {
-    return { L"Field of view",
-             [&c] { return std::fabs(c.fov_degrees - 100.f) < 0.1f ? std::wstring(L"Original (100)") : Fmt(L"%.0f", c.fov_degrees); },
-             [&c](int dir) { c.fov_degrees = std::clamp(std::round(c.fov_degrees / 5.f) * 5.f + 5.f * dir, 70.f, 130.f); } };
+    auto r=Number(L"Field of view",c.fov_degrees,70,130,1,L"%.0f");
+    r.resetValue=100; return r;
 }
 Row Scale(const wchar_t* label, float& v, float lo, float hi, float step) {
-    return { label,
+    Row number{ label,
              [&v] { return std::fabs(v - 1.f) < 0.005f ? std::wstring(L"Original") : Fmt(L"%.2fx", v); },
              [=, &v](int dir) { v = std::clamp(std::round((v + dir * step) / step) * step, lo, hi); } };
+    if(!Cfg().fpsShell){
+        number.sliderValue=&v;number.range={lo,hi,step};number.resetValue=1.f;
+        if(&v==&Cfg().left_stick_deadzone)number.resetValue=core::ModConfig{}.left_stick_deadzone;
+        if(&v==&Cfg().right_stick_deadzone)number.resetValue=core::ModConfig{}.right_stick_deadzone;
+        number.value=[label,get=number.value]{
+            std::wstring n=label;
+            if(n==L"Field of view")n=L"FOV";
+            if(n==L"Move deadzone")n=L"Move zone";
+            if(n==L"Camera deadzone")n=L"Cam zone";
+            if(n==L"Camera stick speed")n=L"Stick";
+            if(n==L"Mouse speed")n=L"Mouse";
+            if(n==L"Ambience")n=L"Ambient";
+            if(n==L"Air control")n=L"Air";
+            auto value=get();
+            return n+L" "+(value==L"Original"?L"1.00x":value);
+        };
+    }
+    return number;
 }
 
 // v12: one plain sentence for the help text under the list (shown while the row has the focus).
@@ -446,6 +672,7 @@ std::wstring HelpersNow(const core::ModConfig& c) {
 // Every setting is on exactly one page.
 void ShowHub(int focusRow);
 void ShowSlots();
+void Close(bool save);
 void StartPlay();
 void StartLongNight();
 int SetRowOf(int which);
@@ -481,16 +708,34 @@ Row Difficulty(core::ModConfig& c) {
     return both;
 }
 
+void LaunchBlizzard(){
+    // Inside the game's own handling of the click, as the main menu's button did it before v68: started a
+    // frame later from the mod's frame hook, the game took the command and no level came (the user's log).
+    { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
+    UseLevels(std::clamp(g_playSet, 0, 4));   // v75: with what tells Towers from Remix
+    // v75: the mod's own levels are a chapter put in place in the sixth episode (as the chapter list does it);
+    // before, the game's own chapter of that number was started whatever "Levels" said.
+    namespace rc = gameplay::random_chapter;
+    const int id = Cfg().chapter_levels ? rc::HardId(g_playChapter + 1) : 0;
+    if (id && rc::StartHard(id)) {
+        Log("Blizzard: %s in place", rc::IdText(id).c_str());
+        shooter::Begin(rc::kEpisode, g_playLevel + 1, g_playChapter + 1);
+        return;
+    }
+    if(Cfg().chapter_levels){Log("Blizzard: chapter unavailable");return;}
+    shooter::Begin(g_playChapter + 1, g_playLevel + 1);
+}
+
 std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
     std::vector<Page> p;
 
     // One of the biggest changes of the mod, so v42 shows it on the first page too.
     const auto animations = [&c] {
-        return HelpEach(Choice(L"Animations", { L"Original", L"Enhanced", L"Enhanced v20" }, [&c] { return c.santa_anims; }, [&c](int i) { c.santa_anims = i; }),
+        return HelpEach(Choice(L"Animations", { L"Original", L"Enhanced", L"Enhanced v20", L"Enhanced Plus" }, [&c] { return c.santa_anims; }, [&c](int i) { c.santa_anims = i; }),
                         [&c] { return c.santa_anims; },
                         { L"Santa's own animations, as in the original game.", L"A livelier run, jump and idle, and real steps. Looks only: he moves the same.",
-                          L"Enhanced as it was in v20, before the new steps. Here to compare." });
+                          L"Enhanced as it was in v20, before the new steps. Here to compare.", L"More expressive strides, arm swing and hat movement." });
     };
 
     // v74: the Style row.
@@ -500,7 +745,7 @@ std::vector<Page> BuildPages() {
                [](int dir) {
                    const auto pl = core::styles::Places(g_shelf, g_presets, Cfg());
                    const int at = core::styles::PlaceNow(pl, g_shelf, Cfg());
-                   core::styles::Go(Cfg(), g_presets, g_shelf, pl[size_t(Wrap(at + dir, int(pl.size())))]);
+                   { const auto before=Cfg(); core::styles::Go(Cfg(), g_presets, g_shelf, pl[size_t(Wrap(at + dir, int(pl.size())))]); core::CopyShared(Cfg(),before); }
                } };
         r.help = [] {
             const int slot = core::styles::Now(Cfg()) < 0 ? g_shelf.Find(Cfg()) : -1;
@@ -563,6 +808,9 @@ std::vector<Page> BuildPages() {
         std::vector<std::wstring> modes;
         for (int i = 0; i < gameplay::modes::kModeCount; ++i) modes.push_back(gameplay::modes::Name(i));
         pg.rows.push_back(HelpFn(Choice(L"Mode", modes, [&c] { return c.game_mode; }, [&c](int i) { gameplay::modes::Select(c, i); }), [&c] { return ModeHelp(c); }));
+        auto target=Number(L"Target",c.ta_target_factor,.5f,2.f,.05f,L"%.0f%%",100);
+        target.visible=[&c]{return c.game_mode==3;};
+        pg.rows.push_back(Help(target,L"Time Attack target for the next start. Higher gives more time. 100% is standard."));
         pg.rows.push_back(Needs(HelpEach(Choice(L"A hit costs", { L"One heart", L"Two hearts", L"Everything" }, [&c] { return c.nightmare_hit; }, [&c](int i) { c.nightmare_hit = i; }),
                                          [&c] { return c.nightmare_hit; },
                                          { L"Creatures take one heart a hit.", L"Creatures take two hearts a hit.", L"True Nightmare: the first hit of a creature is the last. Its bests are kept apart." }),
@@ -573,6 +821,9 @@ std::vector<Page> BuildPages() {
     // -- v57 Blizzard, the first-person mode: its own few settings; no play style touches them --
     {
         Page pg{ L"Blizzard", {} };   // (v64: its rows are also the first page of a Blizzard-only install, see below)
+        pg.rows.push_back(Help(Choice(L"Balance", {L"Current", L"Experimental"},
+            [&c]{ return c.blizzard_balance; }, [&c](int i){ c.blizzard_balance=i; }),
+            L"Applies on level start. Experimental spaces attacks, softens distant snowman armour and changes openings. Separate best times."));
         pg.rows.push_back(HelpEach(Choice(L"Creatures", { L"Easy", L"Normal", L"Hard", L"Nightmare" }, [&c] { return c.blizzard_level; }, [&c](int i) { c.blizzard_level = i; }),
                                    [&c] { return c.blizzard_level; },
                                    { L"Blizzard only. Two attack at a time, they warn longer and their hits cost less.", L"Blizzard only. All of them come at once, charge, leap and throw.",
@@ -641,7 +892,7 @@ std::vector<Page> BuildPages() {
                               L"Every Blizzard key as it came: W A S D, Space, the mouse, R, E, F, Q, Tab and 1 to 8."));
         for (int i = bk::kGun1; i <= bk::kGun8; ++i) w.rows.push_back(keyRow(i));
         // v83: Santa's quick moves, each with its switch and its key.
-        Page mv{ L"Moves", {} };
+        Page mv{ L"FPS moves", {} };
         mv.rows.push_back(Help(Toggle(L"Dodge dash", c.blizzard_dash), L"A short quick step the way you move, on the ground and once in the air. Nothing hurts you at its start."));
         mv.rows.push_back(keyRow(bk::kDash));
         mv.rows.push_back(Help(Toggle(L"Slide", c.blizzard_slide), L"From a run: low and fast for a moment. Thrown things and waves of snow pass over you."));
@@ -673,9 +924,9 @@ std::vector<Page> BuildPages() {
                                    { L"Where the weapon is held, as the mode came.", L"Nearer and higher: more of the weapon and of Santa's arms.", L"Further away and lower: more of the world." }));
         pg.rows.push_back(Help(Choice(L"Hand", { L"Right", L"Left" }, [&c] { return c.blizzard_left ? 1 : 0; }, [&c](int i) { c.blizzard_left = i == 1; }),
                                L"The hand the weapon is held in: the picture is mirrored."));
-        pg.rows.push_back(HelpEach(Choice(L"Weapon", { L"Right", L"Middle", L"Not shown" }, [&c] { return c.blizzard_weapon; }, [&c](int i) { c.blizzard_weapon = i; }),
+        pg.rows.push_back(HelpEach(Choice(L"Weapon", { L"Side", L"Centre", L"Hidden" }, [&c] { return c.blizzard_weapon; }, [&c](int i) { c.blizzard_weapon = i; }),
                                    [&c] { return c.blizzard_weapon; },
-                                   { L"The weapon is held at the right of the picture.", L"The weapon is held in the middle, as in the oldest shooters.", L"Only the crosshair. Shots are the same." }));
+                                   { L"Hand selects which side the weapon appears on.", L"The weapon is held in the middle, as in the oldest shooters.", L"Only the crosshair. Shots are the same." }));
         pg.rows.push_back(HelpEach(Choice(L"Weapon style", { L"Festive", L"Minimal" }, [&c] { return c.blizzard_style; }, [&c](int i) { c.blizzard_style = i; }),
                                    [&c] { return c.blizzard_style; },
                                    { L"Every weapon is a Christmas thing: a cracker, a cane, a chimney. Round, rich, with a drawn dark rim.",
@@ -684,7 +935,7 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Choice(L"Weapon brightness", { L"60%", L"70%", L"80%", L"90%", L"100%", L"110%" },
                                       [&c] { return std::clamp((c.blizzard_gun_light - 55) / 10, 0, 5); }, [&c](int i) { c.blizzard_gun_light = 60 + 10 * i; }),
                                L"How bright the weapons are. They also take the tone of the level: dark at night, warm at sunset."));
-        pg.rows.push_back(HelpEach(Choice(L"Things in the level", { L"Over it", L"Inside it" }, [&c] { return c.blizzard_in_world ? 1 : 0; }, [&c](int i) { c.blizzard_in_world = i == 1; }),
+        pg.rows.push_back(HelpEach(Choice(L"Things in the level", { L"Always show", L"Hide behind" }, [&c] { return c.blizzard_in_world ? 1 : 0; }, [&c](int i) { c.blizzard_in_world = i == 1; }),
                                    [&c] { return c.blizzard_in_world ? 1 : 0; },
                                    { L"Weapons, boxes, marks and effects are drawn over the level, as before: seen through walls.",
                                      L"Weapons, boxes, marks and effects are hidden by walls and floors, and take the level's fog." }));
@@ -705,11 +956,18 @@ std::vector<Page> BuildPages() {
             p.push_back(std::move(more));
         }
         Page fine{ L"Fine tune", {} };
-        fine.rows.push_back(Help(Number(L"Side", c.blizzard_gun_x, -8.f, 8.f, 0.5f, L"%+.1f cm"), L"The weapon further right (+) or nearer the middle (-)."));
-        fine.rows.push_back(Help(Number(L"Height", c.blizzard_gun_y, -6.f, 6.f, 0.5f, L"%+.1f cm"), L"The weapon higher (+) or lower (-)."));
-        fine.rows.push_back(Help(Number(L"Distance", c.blizzard_gun_z, -12.f, 12.f, 1.f, L"%+.0f cm"), L"The weapon further away (+) or nearer (-). Nearer shows more of his arms."));
-        fine.rows.push_back(Help(Number(L"Weapon lens", c.blizzard_gun_fov, 40.f, 75.f, 1.f, L"%.0f"),
-                                 L"The weapon's own field of view, in degrees: 54 as it came. Higher makes the weapon and arms look longer and smaller, lower nearer and larger."));
+        const auto slider=[&](const wchar_t* title,float& v,core::weapon_view::Range range,float normal,const wchar_t* help){
+            Row row=Number(title,v,range.low,range.high,range.step,normal?L"%.1f":L"%+.1fcm");
+            row.sliderValue=&v;
+            row.range=range;
+            row.resetValue=normal;
+            if(c.fpsShell)row.value=[title,read=row.value]{return std::wstring(title)+L" "+read();};
+            fine.rows.push_back(Help(std::move(row),help));
+        };
+        slider(L"Side",c.blizzard_gun_x,core::weapon_view::side,0,L"Drag the gold handle or use left and right. Side has no effect in centred view.");
+        slider(L"Height",c.blizzard_gun_y,core::weapon_view::height,0,L"Drag to raise or lower the weapon. The small notch marks the default.");
+        slider(L"Depth",c.blizzard_gun_z,core::weapon_view::distance,0,L"Drag right to move the weapon away, left to bring it closer.");
+        slider(L"Gun FOV",c.blizzard_gun_fov,core::weapon_view::lens,54,L"Field of view in degrees. Higher values show more of the arms. The world view stays the same.");
         { Row t = tryIt(); t.label = L"Try these"; fine.rows.push_back(std::move(t)); }
         Row reset{ L"Weapon view", [] { return std::wstring(L"Reset"); }, [&c](int) { const core::ModConfig d; c.blizzard_gun_x = c.blizzard_gun_y = c.blizzard_gun_z = 0.f; c.blizzard_gun_fov = d.blizzard_gun_fov; c.blizzard_left = false; } };
         fine.rows.push_back(Help(reset, L"Puts the weapon back where it came: position, lens and hand."));
@@ -728,21 +986,7 @@ std::vector<Page> BuildPages() {
             play.rows.push_back(Help(Choice(L"Level", { L"1", L"2", L"3", L"4" }, [] { return g_playLevel; }, [](int i) { g_playLevel = i; }),
                                      L"The level of that chapter. Further on you start with the weapons the levels before it hold, loaded."));
             Row go{ L"Start", [] { return std::wstring(); }, [](int) {
-                // Inside the game's own handling of the click, as the main menu's button did it before v68: started a
-                // frame later from the mod's frame hook, the game took the command and no level came (the user's log).
-                { char b[64]; std::snprintf(b, sizeof b, "Blizzard: level %d-%d chosen", g_playChapter + 1, g_playLevel + 1); Log(b); }
-                UseLevels(std::clamp(g_playSet, 0, 4));   // v75: with what tells Towers from Remix
-                // v75: the mod's own levels are a chapter put in place in the sixth episode (as the chapter list does it);
-                // before, the game's own chapter of that number was started whatever "Levels" said.
-                namespace rc = gameplay::random_chapter;
-                const int id = Cfg().chapter_levels ? rc::HardId(g_playChapter + 1) : 0;
-                if (id && rc::StartHard(id)) {
-                    Log("Blizzard: %s in place", rc::IdText(id).c_str());
-                    shooter::Begin(rc::kEpisode, g_playLevel + 1, g_playChapter + 1);
-                    return;
-                }
-                if (Cfg().chapter_levels) Log(id ? "Blizzard: that chapter is not ready yet, the original one instead" : "Blizzard: no such chapter in these levels, the original one instead");
-                shooter::Begin(g_playChapter + 1, g_playLevel + 1);
+                LaunchBlizzard();
             } };
             go.button = true;
             play.rows.push_back(Help(std::move(go), L"Starts that level in the first-person mode. After it the game goes on with the next one."));
@@ -754,6 +998,16 @@ std::vector<Page> BuildPages() {
         snd.rows.push_back(vol(L"Weapons", c.blizzard_snd_weapons, L"Shots, the knife, reloads and a weapon being drawn."));
         snd.rows.push_back(vol(L"Hits", c.blizzard_snd_hits, L"The tick of a hit, the bell of one in the head, a creature going down, bursts, and creatures warping."));
         snd.rows.push_back(vol(L"Finds", c.blizzard_snd_pickups, L"A box of ammunition or a new weapon picked up."));
+        snd.rows.push_back(Choice(L"Weapon sound", {L"Current",L"Refined"}, [&c]{return c.blizzard_tone;}, [&c](int i){c.blizzard_tone=i;}));
+        static int sample=0;
+        snd.rows.push_back(Choice(L"Preview", {L"Pistol",L"SMG",L"Rifle",L"Shotgun",L"Icicle",L"Bauble",L"Star",L"Swing",L"Stab",L"Dry",L"Clip out",L"Clip in",L"Slide",L"Bolt",L"Shell",L"Break",L"Draw",L"Spin",L"SMG burst",L"Rifle burst",L"Magazine change"}, []{return sample;}, [](int i){sample=i;}));
+        snd.rows.push_back(Row{L"Play sample", []{return L"Listen";}, [](int){
+            using namespace scit::shooter::sfx;
+            audition={g_page,sample,sample==20?3:sample>=18?5:0,Now()};
+            if(sample>=18) return;
+            if(sample==17) Play(Id::Swing,.35f,1.5f); else Play(Id(sample));
+        }, []{return true;}});
+
         p.push_back(std::move(snd));
 
         Page cr{ L"Crosshair", {} };
@@ -776,6 +1030,7 @@ std::vector<Page> BuildPages() {
     // -- Santa (v21): one row a thing, the same in every mode. v33: Look changes nothing about how he plays, Moves does --
     {
         Page pg{ L"Look", {} };
+        pg.rows.push_back(Choice(L"Suit finish",{L"Original",L"Enhanced Plus"},[&c]{return int(c.plusSuit);},[&c](int i){c.plusSuit=i!=0;}));
         pg.rows.push_back(animations());
         pg.rows.push_back(HelpEach(Toggle(L"Feet on the ground", c.feet_ground), [&c] { return c.feet_ground ? 1 : 0; },
                                    { L"Santa's boots stay level, as in the original game.", L"Santa's boots fit slopes and stairs. Looks only: he moves the same." }));
@@ -793,7 +1048,7 @@ std::vector<Page> BuildPages() {
                                    [&c] { return c.free_move ? 2 : c.key_strafe ? 1 : 0; },
                                    { L"As in the original game: left and right turn Santa, up runs.",
                                      L"For mouse and keyboard: A and D step sideways. The mouse or the left and right arrow keys turn Santa.", L"Santa runs where the stick points, at any angle and speed. Works in every game mode." }));
-        pg.rows.push_back(Help(SpeedRow(c), L"How fast Santa runs."));
+        pg.rows.push_back(Help(Number(L"Speed",c.santa_speed,1,1.5f,.05f,L"%.2fx"), L"How fast Santa runs."));
         pg.rows.push_back(HelpEach(Choice(L"Dash (RB/Shift)", { L"Off", L"Short + sprint", L"Long" }, [&c] { return DashNow(c); }, [&c](int i) { c.santa_dash = i ? i : core::Nightmare(c) ? 1 : 0; }),
                                    [&c] { return DashNow(c); },
                                    { L"No dash, as in the original game.", L"Tap RB / Shift for a short dash, keep holding to sprint.",
@@ -848,13 +1103,7 @@ std::vector<Page> BuildPages() {
         Page pg{ L"Strength", {} };
         const auto fights = [&c] { return core::ResolveCreatures(c, false).fights; };
         const wchar_t* why = L"Only counts when creatures fight: set Difficulty on the first page to Normal or higher.";
-        static const std::vector<float> speeds = { 1.f, 1.25f, 1.5f, 1.75f };
-        pg.rows.push_back(Help(Choice(L"Speed", { L"Original", L"1.25x", L"1.5x", L"1.75x" },
-                                      [&c] {
-                                          for (size_t i = 0; i < speeds.size(); ++i) if (std::fabs(c.creature_speed - speeds[i]) < 0.01f) return int(i);
-                                          return -1;
-                                      },
-                                      [&c](int i) { c.creature_speed = speeds[size_t(i)]; }),
+        pg.rows.push_back(Help(Number(L"Enemy",c.creature_speed,1,1.75f,.05f,L"%.2fx"),
                                L"How fast creatures are, in every mode. Not in online co-op."));
         Row quick = HelpEach(Choice(L"Reactions", { L"Normal", L"Quick", L"Very quick" }, [&c] { return c.creature_quick; }, [&c](int i) { c.creature_quick = i; }),
                              [&c] { return c.creature_quick; },
@@ -1166,10 +1415,43 @@ std::vector<Page> BuildPages() {
         p.push_back(std::move(pg));
     }
 
+    if(c.fpsShell) return FpsPages(p,c);
+    Page preview{L"Preview",{}};
+    preview.rows.push_back(Help(Choice(L"Action",{L"Idle",L"Walk",L"Run",L"Sprint",L"Jump",L"Landing",L"Sack swing"},
+        []{return previewAction;},[](int i){previewAction=i;}),L"Change the action to try a different pose. No gameplay settings change."));
+    preview.rows.push_back(Help(Choice(L"Angle",{L"Front",L"Quarter",L"Side",L"Back",L"Rotate"},
+        []{return previewAngle;},[](int i){previewAngle=i;}),L"Turn Santa to inspect the suit and movement."));
+    preview.rows.push_back(Help(Choice(L"Finish",{L"Original",L"Enhanced Plus"},[&c]{return int(c.plusSuit);},[&c](int i){c.plusSuit=i!=0;}),
+        L"Compare the two models. Changes also apply in the game."));
+    p.push_back(std::move(preview));
+    auto shared=FpsPages(p,c);
+    for(auto& s:shared){
+        if(!wcscmp(s.name,L"Display")){
+            for(auto& pg:p)if(!wcscmp(pg.name,L"Display")) pg=std::move(s);
+        }else if(s.group==9)p.push_back(std::move(s));
+    }
+    for(auto& pg:p)if(!wcscmp(pg.name,L"Mod Options")){
+        auto& rows=pg.rows;
+        rows.erase(rows.begin()+2,rows.begin()+4);
+        rows.erase(rows.begin()+3,rows.end());
+        for(auto& src:p)if(!wcscmp(src.name,L"Play"))rows.insert(rows.begin()+2,src.rows[1]);
+        Row original{L"Original options",[]{return std::wstring();},[](int){}};
+        original.button=true;
+        original.help=[]{return std::wstring(L"Open the original game options.");};
+        original.open=[]{Close(true);ReadOriginalMix();originalOpen=GameCommand(g_fromPause?7:1,0);};
+        rows.push_back(original);
+        if(core::HasBlizzard(c)){
+            Row fps=original;fps.label=L"Blizzard";fps.help=[]{return std::wstring(L"First-person settings and startup menu.");};fps.open=[]{OpenGroup(kBlizzardGroup);};rows.push_back(fps);
+        }
+    }
     // v64: what was installed decides what is here (core::ModConfig::edition).
     const auto page = [&p](const wchar_t* name) -> Page* { for (Page& g : p) if (wcscmp(g.name, name) == 0) return &g; return nullptr; };
     const auto hide = [](Row& r) { r.visible = [] { return false; }; };
-    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Blizzard creatures", L"Weapon view", L"Fine tune", L"Blizzard sound", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
+    if (!core::HasBlizzard(c)) for (const wchar_t* nm : { L"Blizzard", L"Blizzard creatures", L"FPS moves", L"Weapon view", L"Fine tune", L"Blizzard sound", L"Crosshair" }) if (Page* b = page(nm)) for (Row& r : b->rows) hide(r);
+    if(c.edition==0 && core::HasBlizzard(c)){
+        for(auto& section:p)if(!wcscmp(section.name,L"Blizzard creatures"))
+            section.rows.push_back(Choice(L"After restart",{L"Blizzard",L"Combined"},[&c]{return int(c.combinedMenu);},[&c](int i){c.combinedMenu=i!=0;}));
+    }
     if (core::BlizzardOnly(c)) {
         // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
         Page* first = page(L"Mod Options");
@@ -1198,6 +1480,7 @@ std::vector<Page> BuildPages() {
 std::vector<Page>& Pages() { static std::vector<Page> p = BuildPages(); return p; }
 
 // The hub's categories: pages of Pages() by name, in order.
+constexpr int platformGroups[]={6,0,1,2,10,3,9,4};
 struct Category { const wchar_t* name; const wchar_t* blurb; std::function<std::wstring()> now; std::vector<int> pages; };
 // The help text in the list: what it is about and, v21, how it is set.
 std::wstring HubHelp(const Category& k) { const std::wstring n = k.now ? k.now() : L""; return std::wstring(k.blurb) + (n.empty() ? L"" : L"  Now: " + n + L"."); }
@@ -1214,9 +1497,24 @@ std::vector<Category>& Categories() {
             { L"Play Blizzard", L"Choose the level to start in.", {}, {} },   // kPlayGroup (v68)
             { L"Play", L"How to play and which levels. The style is kept for next time.", {}, {} },   // kNewGameGroup (v74)
         };
+        if(Cfg().fpsShell){
+            v.push_back({L"Audio",L"Volume, combat sounds and music.",{},{}});
+            const wchar_t* names[]={L"General",L"Gameplay",L"Controls",L"Weapons",L"HUD",L"Graphics",L"Audio"};
+            const wchar_t* tips[]={L"Game edition, original options and resets.",L"Combat, difficulty and movement.",L"Aim, field of view and key bindings.",L"Appearance and position.",L"Interface and crosshair.",L"Display and performance.",L"Music, effects and sound previews."};
+            for(int i=0;i<7;++i)v[i==6?9:i]={names[i],tips[i],{},{}};
+            for(int i=0;i<int(Pages().size());++i)v[Pages()[i].group].pages.push_back(i);
+            return v;
+        }
+        v[1].name=L"Gameplay"; v[1].blurb=L"Moves, creatures, game rules and assists.";
+        v[2]={L"Controls",L"Mouse, controller and shortcuts.",{},{}};
+        v[3]={L"Graphics",L"Display, performance and HUD.",{},{}};
+        v[6]={L"General",L"Presets, difficulty and original options.",{},{}};
+        v[0].blurb=L"Appearance, animation and foot placement.";
+        v.push_back({L"Audio",L"Volume and soundtrack.",{},{}});
+        v.push_back({L"Camera",L"Field of view and camera behaviour.",{},{}});
         static const std::vector<std::vector<const wchar_t*>> of = {
-            { L"Look", L"Moves", L"Extra moves", L"Camera", L"Controls" }, { L"Behaviour", L"Strength" }, { L"Game mode", L"Helpers" }, { L"Display", L"On-screen info", L"Sound" },
-            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Blizzard creatures", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound", L"Keys", L"More keys", L"Weapon keys" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" } };
+            {L"Look",L"Preview"}, {L"Moves",L"Extra moves",L"Behaviour",L"Strength",L"Game mode",L"Helpers"}, {L"Controls"}, {L"Display",L"On-screen info"},
+            { L"Co-op", L"Co-op style", L"Together" }, { L"Blizzard", L"Blizzard creatures", L"FPS moves", L"Weapon view", L"Fine tune", L"Crosshair", L"Blizzard sound", L"Keys", L"More keys", L"Weapon keys" }, { L"Mod Options" }, { L"Play Blizzard" }, { L"Play" },{L"Volume",L"Soundtrack"},{L"Camera"} };
         for (size_t k = 0; k < v.size(); ++k)
             for (const wchar_t* nm : of[k])
                 for (size_t i = 0; i < Pages().size(); ++i)
@@ -1344,17 +1642,61 @@ ListView SlotActList() {
 }
 ListView HubList() {
     ListView l{ L"All settings", {}, {}, -1 };
-    const int groups = core::HasBlizzard(Cfg()) ? kAllGroups : kBlizzardGroup;   // v65: the last one is Blizzard's, where that is installed
-    const auto diff = core::styles::Changes(Cfg());
-    for (int i = 0; i < groups; ++i) {
-        const Category& k = Categories()[size_t(i)];
-        const bool star = GroupMarked(diff, i);
-        l.names.push_back(Star(k.name, star));
-        l.helps.push_back(HubHelp(k));
+    if(Cfg().fpsShell){
+        l.title=L"Settings";
+        for(int i:{0,1,2,3,4,5,9}){const auto& cat=Categories()[i];l.names.push_back(cat.name);l.helps.push_back(cat.blurb);}
+        return l;
+    }
+    l.title=L"Settings";
+    for(int i:platformGroups){
+        auto& cat=Categories()[i];
+        l.names.push_back(cat.name);l.helps.push_back(cat.blurb);
     }
     return l;
 }
-bool IsList() { return g_view == View::Hub || g_view == View::Slots || g_view == View::SlotAct; }
+bool PickingLevel(){return g_view==View::Campaign || g_view==View::Chapter || g_view==View::Stage;}
+int CampaignId(int chapter){
+    static constexpr int base[]={0,10,0,20,30};
+    if(!g_playSet)return 0;
+    const int id=base[g_playSet]+chapter;
+    return scit::random::HardExists(id)?id:0;
+}
+int ListBase() { return g_view==View::Stage ? kStage0 : PickingLevel() ? kSet0 : kHub0; }
+ListView LevelList(){
+    namespace rc=gameplay::random_chapter;
+    ListView l;
+    if(g_view==View::Campaign){
+        l.title=L"Play Blizzard";
+        for(int i=0;i<5;++i){
+            l.names.push_back(SetName(LevelSet(i)));
+            l.helps.push_back(SetInfo(LevelSet(i)));
+        }
+    }else if(g_view==View::Chapter){
+        l.title=SetName(g_playSet);
+        for(int c=1;c<=5;++c){
+            int id=CampaignId(c);
+            auto name=rc::HardChapterName(id?id:c);
+            if(name.empty())name=L"Chapter "+std::to_wstring(c);
+            const auto* original = !g_playSet ? GameString(kStrChapter1 + c - 1) : nullptr;
+            l.names.push_back(original ? *original : std::to_wstring(c)+L". "+name);
+            l.helps.push_back(id?name+L"  -  "+rc::HardStatus(id):g_playSet?
+                L"This chapter is unavailable. Choose another chapter.":L"All four levels are open. Select a starting point.");
+        }
+    }else{
+        const int c=g_playChapter+1,id=CampaignId(c);
+        const auto* original = !g_playSet ? GameString(kStrChapter1 + c - 1) : nullptr;
+        l.title=original ? *original : id ? rc::HardChapterName(id) : L"Chapter "+std::to_wstring(c);
+        for(int i=1;i<=4;++i){
+            auto number=std::to_wstring(c)+L"-"+std::to_wstring(i);
+            auto name=id>10?rc::HardStageName(id,i):L"Level "+number;
+            l.names.push_back(id>10?number+L"  "+name:name);
+            l.helps.push_back(id && rc::HardStatus(id)!=L"Ready"?rc::HardStatus(id):
+                c==1 && i==1?L"Begin Blizzard with the starting weapons.":L"Start here with weapons from previous levels already loaded.");
+        }
+    }
+    return l;
+}
+bool IsList() { return PickingLevel() || g_view == View::Hub || g_view == View::Slots || g_view == View::SlotAct; }
 ListView g_list;   // the one on screen
 
 uint8_t* ElemPtr(int idx) {
@@ -1424,7 +1766,7 @@ int PagesHere() {   // of this group, with something to show
 }
 Hint HintNow() {
     if (g_view == View::Sets) return Hint::Sets;
-    if (g_view == View::Hub) return Hint::List;
+    if (PickingLevel() || g_view == View::Hub) return Hint::List;
     if (IsList()) return Hint::Sets;
     return g_cat == kMainGroup || g_cat == kNewGameGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
 }
@@ -1444,15 +1786,23 @@ void Refresh() {
         ShowElem(kSet0 + i, sets);
         if (sets) { SetText(kSet0 + i, SetName(LevelSet(i))); order.push_back(kSet0 + i); }
     }
+    for(int i=0;i<4;++i) ShowElem(kStage0+i,false);
+    ShowElem(kFrameStages,g_view==View::Stage);
+    ShowElem(kFrameChapters,PickingLevel() && g_view!=View::Stage);
     if (hub || sets) {
-        if (hub) g_list = g_view == View::Slots ? SlotsList() : g_view == View::SlotAct ? SlotActList() : HubList();
+        if (hub) g_list = PickingLevel()?LevelList():g_view == View::Slots ? SlotsList() : g_view == View::SlotAct ? SlotActList() : HubList();
         rows = hub ? std::min(int(g_list.names.size()), kHubRows) : 0;
         for (int i = 0; i < kHubRows; ++i) {
-            ShowElem(kHub0 + i, i < rows);
-            if (i < rows) { SetText(kHub0 + i, i == g_list.now ? NowMark(g_list.names[size_t(i)]) : g_list.names[size_t(i)]); order.push_back(kHub0 + i); }
+            ShowElem(kHub0 + i, !PickingLevel() && i < rows);
+            if (i < rows) {
+                const int button=ListBase()+i;
+                ShowElem(button,true);
+                SetText(button,i == g_list.now ? NowMark(g_list.names[size_t(i)]) : g_list.names[size_t(i)]);
+                order.push_back(button);
+            }
         }
         for (int r = 0; r < kNativeRows; ++r) { ShowElem(kLabel0 + r, false); ShowElem(kValue0 + r, false); }
-        SetText(sets ? kTitleSets : kTitle, sets ? std::wstring(L"Choose your levels") : g_list.title);
+        SetText(sets || PickingLevel() ? kTitleSets : kTitle, sets ? std::wstring(L"Choose your levels") : g_list.title);
     } else {
         for (int i = 0; i < kHubRows; ++i) ShowElem(kHub0 + i, false);
         Page& page = Pages()[size_t(g_page)];
@@ -1470,7 +1820,7 @@ void Refresh() {
         if (count > 1) order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
         for (int r = 0; r < kNativeRows; ++r) {
             const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
-            ShowElem(kLabel0 + r, row != nullptr);
+            ShowElem(kLabel0 + r, row && !row->sliderValue && !row->readRail);
             ShowElem(kValue0 + r, row != nullptr);
             if (!row) continue;
             SetText(kLabel0 + r, Star(LabelOf(*row), g_cat != kCreaturesGroup && Marked(diff, row->label)));
@@ -1490,13 +1840,13 @@ void Refresh() {
             if (on) { SetText(kBtn0 + i, LabelOf(*g_buttons[size_t(k)])); order.push_back(kBtn0 + i); }
         }
     order.push_back(kBack);
-    if (const std::wstring* s = GameString(sets ? kStrCancel : kStrConfirm)) SetText(kBack, *s);
-    ShowElem(kTitle, !sets);
-    ShowElem(kTitleSets, sets);
+    if (const std::wstring* s = GameString(sets || PickingLevel() ? kStrCancel : kStrConfirm)) SetText(kBack, *s);
+    ShowElem(kTitle, !sets && !PickingLevel());
+    ShowElem(kTitleSets, sets || PickingLevel());
     ShowElem(kFrameSets, sets);
     ShowElem(kPages, g_view == View::Page && PagesHere() > 1);
     rows = std::max(rows, 1);
-    for (int n = 1; n <= kHubRows; ++n) ShowElem(kFrameHub1 + n - 1, hub && n == rows);
+    for (int n = 1; n <= kHubRows; ++n) ShowElem(kFrameHub1 + n - 1, hub && !PickingLevel() && n == rows);
     for (int n = 1; n <= kNativeRows; ++n) ShowElem(kFramePage1 + n - 1, g_view == View::Page && n == rows);
     SetNote();
     ShowElem(kNote, true);
@@ -1507,7 +1857,7 @@ void Refresh() {
 std::wstring HelpText(int f) {
     if (g_view == View::Sets) return f >= kSet0 && f < kSet0 + kSetRows ? SetInfo(LevelSet(f - kSet0)) : L"";
     if (IsList()) {
-        const int i = f - kHub0;
+        const int i = f - ListBase();
         return i >= 0 && i < int(g_list.helps.size()) ? g_list.helps[size_t(i)] : std::wstring(L"Every setting applies at once and is saved when you leave.");
     }
     if (f >= kBtn0 && f < kBtn0 + kButtons) {
@@ -1532,13 +1882,13 @@ void UpdateHelp() {
 void ShowHub(int focusRow) {
     g_view = View::Hub;
     Refresh();
-    g_lastFocus = kHub0 + std::clamp(focusRow, 0, kAllGroups - 1);
+    g_lastFocus = kHub0 + std::clamp(focusRow, 0, Cfg().fpsShell?6:7);
     FocusElem(g_lastFocus);
 }
 void ShowList(View v, int focusRow = -1) {   // v48: on the choice that is set now
     g_view = v;
     Refresh();
-    g_lastFocus = kHub0 + std::clamp(focusRow >= 0 ? focusRow : g_list.now, 0, int(g_list.names.size()) - 1);
+    g_lastFocus = ListBase() + std::clamp(focusRow >= 0 ? focusRow : g_list.now, 0, int(g_list.names.size()) - 1);
     FocusElem(g_lastFocus);
 }
 void ShowSlots() { ShowList(View::Slots, std::max(0, g_list.now)); }
@@ -1586,6 +1936,7 @@ void ChangePage(int dir, bool arrows = false) {
         at = Wrap(at + dir, int(pages.size()));
         if (Shows(pages[size_t(at)])) break;
     }
+    audio::music::EndPreview();
     ShowPage(pages[size_t(at)]);
     if (arrows) { g_lastFocus = kPages; FocusElem(kPages); }   // the arrows keep the focus for the next press
     PlayMenuSound(3);
@@ -1672,6 +2023,8 @@ bool Create() {
             *reinterpret_cast<int*>(b + 0x168) = kCmdRow + 2 * i + 1;
             b[0x16C] = 1;
         }
+        for(int i=0;i<4;++i)
+            if(auto* b=ElemPtr(kStage0+i)) *reinterpret_cast<int*>(b+0x164)=1;
         MakePageArrows(static_cast<uint8_t*>(Fn<void*(__fastcall*)(void*, void*, int)>(kRvaElem)(win + 0x50, nullptr, kPages)));
         // v17: the lists' arrows stand at the row's edges and point inwards, as on New Game's chapters (its
         // factory 0x448EC0 gives them mode 1; the plain factory's 0 puts the arrows tight around the text).
@@ -1956,6 +2309,8 @@ bool __fastcall HookNewGameCmd(void* win, void* edx, int a, int cmd, int param) 
 
 void Close(bool save) {
     if (!g_open) return;
+    audio::music::EndPreview();
+    UndoDisplay();
     g_open = false;
     const bool options = g_view != View::Sets;
     SetWindowVisible(false);
@@ -1963,7 +2318,7 @@ void Close(bool save) {
     PlayMenuSound(0);
     ApplyDisplayNow();
     NormalizeMasters(Cfg());
-    if (save) PresetsEnd();
+    if (save && !Cfg().fpsShell) PresetsEnd();
     if (save) core::PluginMain::Instance().SaveConfig();
     g_holdKeys.Begin(Now());   // the closing Esc / B must not reach the game
     g_holdPad.Begin(Now());
@@ -1979,17 +2334,26 @@ bool Open(bool fromPause, bool sets = false) {   // sets: "Choose your levels" i
     if (!SetWindowVisible(true)) { SetGameMenusEnabled(true); return false; }
     g_open = true;
     g_openedAt = Now();
+    if(sets)g_hubFrom=kNewGameGroup;
     if (sets) {   // v74: the Play screen, on its Start
         PresetsBegin();
         ShowPageButton(kNewGameGroup, L"Start");
         Log("Play: style, levels and difficulty");
         return true;
     }
-    PresetsBegin();
-    ShowFirst();
-    PlayMenuSound(0);
-    Log("Mod Options opened from the %s menu", fromPause ? "pause" : "main");
-    return true;
+    if(!Cfg().fpsShell){g_hubFrom=kMainGroup;g_coopFromFirst=false;PresetsBegin();}
+    {
+        auto& c=Cfg();
+        if(!c.unifiedAudio){
+            int index=0;
+            for(float* v:{&c.interface_volume,&c.fx_volume,&c.ambient_volume,&c.music_volume,&c.voices_volume})
+                *v=std::sqrt(std::clamp(audio::AudioMixer::Instance().Effective(index++),0.f,1.f));
+            c.unifiedAudio=true;
+            for(float* v:{&c.blizzard_snd_weapons,&c.blizzard_snd_hits,&c.blizzard_snd_pickups}) *v*=c.blizzard_snd_all;
+            c.blizzard_snd_all=1;
+        }
+        ShowHub(0);return true;
+    }
 }
 // v41: a set was chosen: the game's own New Game window opens with its chapters.
 void PickSet(int row) {
@@ -2036,6 +2400,10 @@ bool RowCommand(int cmd) {
             row->step(dir);
             return true;
         }
+        if(row->display){
+            if(!displayUntil)oldDisplay=Cfg();
+            displayUntil=Now()+15.;
+        }
         row->step(dir);
         NormalizeMasters(Cfg());
         if (row->display) { g_displayDirty = true; g_displayChangedAt = Now(); }
@@ -2072,7 +2440,7 @@ void PickSlot(int i) {
 }
 void PickSlotAct(int i) {
     if (i == 0) {
-        core::styles::Go(Cfg(), g_presets, g_shelf, { 1, g_slot });
+        { const auto before=Cfg(); core::styles::Go(Cfg(), g_presets, g_shelf, { 1, g_slot }); core::CopyShared(Cfg(),before); }
         Applied();
         Log("My style %s chosen", std::to_string(g_slot + 1).c_str());
         ShowPageButton(g_listFrom, L"My styles");
@@ -2086,15 +2454,27 @@ void PickSlotAct(int i) {
 // Back / B / Esc, v40: always one step: a page to the list under All settings, that list and Co-op to the first page; v48: a question to the one
 // before it. The first page and the choice of levels close.
 void GoBack() {
+    if(g_view==View::Stage){ShowList(View::Chapter,g_playChapter);return;}
+    if(g_view==View::Chapter){ShowList(View::Campaign,SetRowOf(g_playSet));return;}
+    if(g_view==View::Campaign){Close(false);return;}
+    if(Cfg().fpsShell){
+        audio::music::EndPreview();
+        if(displayUntil){UndoDisplay();ApplyDisplayNow();}
+        if(g_view==View::Hub || g_cat==kPlayGroup) Close(true);
+        else ShowHub(g_cat==9?6:g_cat);
+        return;
+    }
     if (g_view == View::Sets) { Close(false); return; }
-    if (g_view == View::Page && g_cat == kMainGroup) { Close(true); return; }
+    audio::music::EndPreview();
+    if(displayUntil){UndoDisplay();ApplyDisplayNow();}
+    if(g_view==View::Hub && g_hubFrom!=kNewGameGroup){Close(true);return;}
     if (g_view == View::Page && (g_cat == kPlayGroup || g_cat == kNewGameGroup)) { Close(true); return; }   // v68: back to the main menu
     if (g_view == View::Hub) ShowPageButton(g_hubFrom, g_hubFrom == kNewGameGroup ? L"Customise" : L"All settings");
     else if (g_view == View::Slots) ShowPageButton(g_listFrom, L"My styles");
     else if (g_view == View::SlotAct) ShowList(View::Slots, g_slot);
     else if (g_cat == kCoopGroup && g_coopFromFirst) ShowFirst(L"Co-op");
     else if (core::BlizzardOnly(Cfg())) ShowFirst(Categories()[size_t(g_cat)].name);   // v64: it has no list, its first page has the buttons
-    else ShowHub(g_cat);
+    else ShowHub(int(std::find(std::begin(platformGroups),std::end(platformGroups),g_cat)-std::begin(platformGroups))%8);
     PlayMenuSound(0);
 }
 
@@ -2102,9 +2482,31 @@ bool HubCommand(int i) {
     if (g_view == View::Sets) { if (i >= 0 && i < kSetRows) PickSet(i); return true; }
     if (!IsList() || i < 0 || i >= int(g_list.names.size())) return true;
     switch (g_view) {
+    case View::Campaign:
+        if(g_playSet!=LevelSet(i))g_playChapter=g_playLevel=0;
+        g_playSet=LevelSet(i);
+        ShowList(View::Chapter,g_playChapter);
+        break;
+    case View::Chapter:
+        if(g_playSet && !CampaignId(i+1)){PlayMenuSound(4);return true;}
+        if(g_playChapter!=i)g_playLevel=0;
+        g_playChapter=i;
+        ShowList(View::Stage,g_playLevel);
+        break;
+    case View::Stage:{
+        int id=CampaignId(g_playChapter+1);
+        if(g_playSet && (!id || gameplay::random_chapter::HardStatus(id)!=L"Ready")){
+            if(id)gameplay::random_chapter::StartHard(id);
+            Refresh();PlayMenuSound(4);return true;
+        }
+        g_playLevel=i;
+        Close(true);
+        LaunchBlizzard();
+        return true;
+    }
     case View::Slots: PickSlot(i); break;
     case View::SlotAct: PickSlotAct(i); break;
-    default: g_coopFromFirst = false; OpenGroup(i);
+    default: g_coopFromFirst = false; OpenGroup(Cfg().fpsShell?(i==6?9:i):platformGroups[i]);
     }
     PlayMenuSound(0);
     return true;
@@ -2123,22 +2525,34 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         if (g_available) Open(cmd == kCmdModOptionsPause);
         return true;
     }
+    if(!Cfg().fpsShell && cmd==0x45 && g_available)return Open(false,true);
+    if(!Cfg().fpsShell && cmd==0x44 && g_available){if(Open(true))OpenGroup(2);return true;}
+    if(cmd==0x43 && game::InLevel())return RequestRestartLevel();
+    if(Cfg().fpsShell && (cmd==0x44 || cmd==3) && g_available){
+        if(Open(game::InLevel()))OpenGroup(2);
+        return true;
+    }
     if (cmd == kCmdBlizzard) {   // v54: the shooter mode, from the main menu
         Log("Blizzard chosen in the main menu");
-        if (g_available && Open(false)) OpenGroup(kPlayGroup);   // v68: which level first
+        if (g_available && Open(false)) ShowList(View::Campaign,SetRowOf(g_playSet));   // v68: which level first
         else shooter::Begin();
         return true;
     }
     // v41: Start Game asks which levels first, and the chapters' Cancel comes back to that.
     if (cmd == kCmdNewGame) {
         g_fromSets = false;
-        if (!core::BlizzardOnly(Cfg()) && g_available && g_realNewGameCmd && ChapterWindow() && gameplay::random_chapter::HaveChapters() && Open(false, true)) return true;
+        if (!core::BlizzardOnly(Cfg()) && g_available && g_realNewGameCmd && ChapterWindow() && gameplay::random_chapter::HaveChapters() && Open(false, true)){StartPlay();g_fromSets=false;return true;}
         Cfg().chapter_levels = 0;   // nothing to choose from: the original levels, as ever
         DressChapters(true, true);
     }
     if (cmd == kCmdChapter || cmd == kCmdClassic || cmd == kCmdPlayLevel) g_fromSets = false;
     const bool chapters = cmd == kCmdBack && g_fromSets && Submenu() == 1;
     const bool r = g_realCmd(desk, edx, a, cmd, param);
+    if(originalOpen && cmd==kCmdBack){
+        ReadOriginalMix();
+        originalOpen=false;
+        core::PluginMain::Instance().SaveConfig();
+    }
     if (chapters) BackToSets();
     return r;
 }
@@ -2489,8 +2903,92 @@ void Install(bool native_window) {
 
 bool Available() { return g_available; }
 bool IsOpen() { return g_open; }
+bool PreviewSanta(SantaView& v){
+    if(!g_open || !g_win || g_view!=View::Page || Cfg().fpsShell || g_cat!=0 ||
+       wcscmp(Pages()[g_page].name,L"Preview"))return false;
+    const auto* desk=*reinterpret_cast<uint8_t**>(g_win+0x4C);
+    if(!desk)return false;
+    const auto* r=reinterpret_cast<const short*>(desk+12);
+    if(r[3]<=r[1])return false;
+    v={previewAction,previewAngle,190.f/(r[3]-r[1])};
+    return true;
+}
+static std::atomic<int> wheel{0};
+void SliderWheel(int steps){wheel.fetch_add(steps);}
+static int grabbed=-1;
+bool WeaponTracks(ViewTracks& t) {
+    if(!g_open || !g_win || g_view!=View::Page || g_shown.empty()) return false;
+    const auto* desk=*reinterpret_cast<uint8_t**>(g_win+0x4C);
+    if(!desk) return false;
+    const auto* rect=reinterpret_cast<const short*>(desk+0x0C);
+    const int w=rect[2]-rect[0],h=rect[3]-rect[1];
+    if(w<=0 || h<=0) return false;
+    // Match CreateWindow's centred 1024 x 700 template, including its 18-unit inset.
+    const float x=float((w-1024)/2+18),y=float((h-700)/2+18);
+    t.left=(x+128)/w;
+    t.right=(x+462)/w;
+    t.top=(y+166)/h;
+    t.pitch=44.f/h;
+    t.active=grabbed>=0?grabbed:FocusedElem()-kValue0;
+    for(int i=0;i<std::min(8,int(g_shown.size()));++i){
+        const Row& r=*g_shown[i];
+        if(!r.sliderValue && !r.readRail) continue;
+        t.mask|=1<<i;
+        t.fraction[i]=r.range.Fraction(r.readRail?r.readRail():*r.sliderValue);
+        t.normal[i]=r.range.Fraction(r.resetValue);
+    }
+    return t.mask!=0;
+}
+
+static void DragWeaponView(){
+    static bool held=false;
+    const bool down=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
+    const bool press=down&&!held;
+    held=down;
+    ViewTracks t;
+    const int scroll=wheel.exchange(0);
+    if(!down)grabbed=-1;
+    if((!down && !scroll) || !WeaponTracks(t)){grabbed=-1;return;}
+    HWND win=GetForegroundWindow();
+    DWORD pid=0;
+    POINT pt{};
+    RECT area{};
+    if(!win || !GetWindowThreadProcessId(win,&pid) || pid!=GetCurrentProcessId() ||
+       !GetCursorPos(&pt) || !ScreenToClient(win,&pt) || !GetClientRect(win,&area) || !area.right || !area.bottom){
+        grabbed=-1;return;
+    }
+    const float x=float(pt.x)/area.right,y=float(pt.y)/area.bottom;
+    const float along=(x-t.left)/(t.right-t.left);
+    static double clicked=-1;
+    static int last=-1;
+    static bool resetting=false;
+    if(press || scroll){
+        grabbed=core::weapon_view::Pick(along,(y-t.top)/t.pitch);
+        if(grabbed>=0 && !(t.mask&(1<<grabbed))) grabbed=-1;
+        if(grabbed>=0){
+            resetting=press && last==grabbed && Now()-clicked<GetDoubleClickTime()*.001;
+            clicked=resetting?-1:Now();last=grabbed;
+            FocusElem(kValue0+grabbed);
+            PlayMenuSound(3);
+        }
+    }
+    if(grabbed<0 || !(t.mask&(1<<grabbed))) return;
+    Row& r=*g_shown[grabbed];
+    const float current=r.readRail?r.readRail():*r.sliderValue;
+    const float value=scroll?r.range.Clamp(current+scroll*r.range.step):resetting?r.resetValue:r.range.At(along);
+    if((r.readRail?r.readRail():*r.sliderValue)!=value){
+        if(r.writeRail)r.writeRail(value);else *r.sliderValue=value;
+        if(Cfg().fpsShell && g_cat==9)audio::AudioMixer::Instance().Apply(Cfg());
+        SetText(kValue0+grabbed,r.value());
+    }
+}
+
+int PreviewWeapon() { return previewWeapon; }
+bool WeaponPanel() {
+    return g_open && g_view == View::Page && Cfg().fpsShell && g_cat == 3;
+}
 int BlizzardPage() {
-    if (!g_open || g_view != View::Page || !g_fromPause || !game::InLevel() || g_cat != kBlizzardGroup) return 0;
+    if (!g_open || g_view != View::Page || !g_fromPause || !game::InLevel() || (Cfg().fpsShell ? (g_cat!=3 && g_cat!=4 && g_cat!=2) : g_cat!=kBlizzardGroup)) return 0;
     return wcscmp(Pages()[size_t(g_page)].name, L"Crosshair") == 0 ? 2 : 1;
 }
 float TryLeft() { return g_tryStage == 1 ? float(std::max(0.0, g_tryUntil - Now())) : 0.f; }
@@ -2561,11 +3059,21 @@ void BindTick() {
 bool Binding() { return g_bindAction >= 0 || Now() - g_bindDone < 0.3; }
 
 void OnFrame() {
+    if(originalOpen)ReadOriginalMix();
     BindTick();
+    DragWeaponView();
+    if(!g_open || g_view!=View::Page || g_page!=audition.page) audition.remaining=0;
+    if(audition.remaining && Now()>=audition.due){
+        using namespace scit::shooter::sfx;
+        const bool reload=audition.sample==20;
+        Play(reload?Id(13-audition.remaining):audition.sample==18?Id::ShotSmg:Id::ShotRifle);
+        --audition.remaining;
+        audition.due=Now()+(reload?.38:audition.sample==18?.075:.16);
+    }
     // v11: a live page (Co-op) shows changes as they happen.
     static double lastLive = 0;
     if (g_open && g_view == View::Sets && game::InLevel()) Close(false);   // v41: a co-op partner started a level
-    if (g_open && g_view == View::Page && Pages()[size_t(g_page)].live && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
+    if (g_open && ((PickingLevel() && g_playSet) || (g_view == View::Page && Pages()[size_t(g_page)].live)) && Now() - lastLive > 0.5) { lastLive = Now(); Refresh(); }
     if (g_open) {
         TrackInput();
         if (g_usingPad != g_notePad) SetNote();
@@ -2609,6 +3117,7 @@ void OnFrame() {
     wasBack = back;
     // Leaving the level / main menu behind the window's back (e.g. the game's own focus-loss pause):
     // nothing to do, the window stays modal until Back.
+    if(displayUntil && Now()>=displayUntil){UndoDisplay();ApplyDisplayNow();if(g_open)Refresh();}
     if (g_displayDirty && Now() - g_displayChangedAt > 0.7) ApplyDisplayNow();
     RunRestart();
 
@@ -2693,7 +3202,7 @@ std::vector<MenuText> AllTexts() {
         for (int i = 0; i < core::presets::Count(); ++i) {   // v21: the line with how it is set
             core::presets::Apply(Cfg(), i);
             for (int m = 0; m < gameplay::modes::kModeCount; ++m) { Cfg().game_mode = m; out.push_back({ MenuText::Help, HubHelp(c) }); }
-            Cfg().santa_anims = 2 - Cfg().santa_anims;
+            Cfg().santa_anims = (Cfg().santa_anims+1)%4;
             Cfg().creature_speed = 1.75f;
             Cfg().creature_fight = 2;
             Cfg().creature_where = 1;

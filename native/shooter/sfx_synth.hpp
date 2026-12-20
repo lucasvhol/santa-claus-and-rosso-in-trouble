@@ -356,4 +356,22 @@ inline std::vector<int16_t> Make(Id id) {
     return std::vector<int16_t>(size_t(kRate / 20), 0);
 }
 
+// A short reflection and two parallel low-pass paths soften the transient.
+inline std::vector<int16_t> Refined(Id id) {
+    auto x=Make(id);
+    constexpr float cutoff[]={.14f,.31f,.35f,.74f,.24f,.49f,.40f,.29f,.27f};
+    const int n=int(id);
+    const float a=n<9?cutoff[n]:.44f;
+    float low=0,body=0;
+    const size_t delay=n==0?570:910;
+    for(size_t i=0;i<x.size();++i){
+        low+=a*(x[i]-low);
+        body+=.065f*(low-body);
+        const float echo=i>=delay?x[i-delay]*.065f:0.f;
+        float y=low*.95f+body*(n==0?.30f:.11f)+echo;
+        if(n==0) y*=.34f+.60f*std::exp(-float(i)/2400.f);
+        x[i]=int16_t(std::clamp(y,-32500.f,32500.f));
+    }
+    return x;
+}
 } // namespace scit::shooter::sfx

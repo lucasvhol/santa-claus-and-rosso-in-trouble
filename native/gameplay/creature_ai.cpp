@@ -164,6 +164,14 @@ std::vector<WarpEvent> g_warpEvents;
 int g_warps = 0;
 brain::Rules RulesOf(const Slot& s) {
     brain::Rules r = g_rules;
+    if (shooter::Experimental()) {
+        using shooter::enemy::Role;
+        const auto role=shooter::enemy::RoleOf(s.id,false);
+        r.deferAttack=shooter::WarningBusy();
+        if (role==Role::Rusher) r.extraRecovery=.15f;
+        if (role==Role::Leaper) r.extraLanding=.18f;
+        if (role==Role::Thrower) r.extraToss=.12f;
+    }
     if (shooter::Active()) shooter::enemy::RoleRules(shooter::enemy::RoleOf(s.id, false), r);
     if (shooter::Active()) {
         // v68: in Blizzard every one of them throws, and often: from 6 m on whenever it sees him, sooner again while
@@ -459,7 +467,10 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         }
         const bool follows = Follows(s, pos, dt);
         s.b.pos = s.last = pos;
+        const auto before=s.b.st;
         brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
+        if (before==brain::St::Chase && (s.b.st==brain::St::Windup || s.b.st==brain::St::Throw || s.b.st==brain::St::Leap))
+            shooter::StartWarning();
         if (s.elem == g_traceElem && g_traceFor > 0.f && (o.restore || !follows || s.b.st == brain::St::Return))
             Log("trace %u: restore %d, place %d, follows %d, state %d, cue %d, crumbs %d, t %.1f, hunt %.1f, unseen %.1f, blocked %.1f", s.id, int(o.restore), int(o.place), int(follows), int(s.b.st), int(o.cue),
                 int(s.b.nCrumbs), double(s.b.t), double(s.b.hunt), double(s.b.unseen), double(s.b.blocked));

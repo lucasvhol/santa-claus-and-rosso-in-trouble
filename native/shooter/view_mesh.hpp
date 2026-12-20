@@ -25,7 +25,7 @@ M34 RotY(float deg);
 M34 RotZ(float deg);
 M34 Scale(float x, float y, float z);
 
-enum PartId : int { kFixed = 0, kHammer = 1, kSlide = 2, kFlash = 3, kClip = 4, kParts = 5 };   // v64 kClip: what is changed in a reload
+enum PartId : int { kFixed = 0, kHammer = 1, kSlide = 2, kFlash = 3, kClip = 4, kTrim = 5, kDetail = 6, kParts = 7 };   // v64 kClip: what is changed in a reload
 struct Part {
     int id = kFixed;
     bool glow = false;                                // drawn at its own colour, without light (the flash)
@@ -35,8 +35,7 @@ struct Part {
     std::vector<Vtx> v;
     std::vector<uint16_t> ix;
 };
-struct Model {
-    std::vector<Part> parts;
+struct RigData {
     float muzzle[3] = { 0.f, 0.f, 0.3f };             // where the shot leaves, in the weapon's own space
     float hold[3] = { 0.f, 0.f, 0.f };                // where it is held, from the pistol's place (m, before the size)
     float turn = 0.f;                                 // degrees its front is turned in toward the middle
@@ -61,6 +60,7 @@ struct Model {
     float slideTurn = 0.f;                            // degrees a bolt handle is lifted first, about the line through ...
     float slideAxis[2] = { 0.f, 0.f };                // ... (x, y)
 };
+struct Model : RigData { std::vector<Part> parts; };
 const Model& Weapon(math::Gun g);                     // built once
 // v64: which set of models: 0 the ones in the game, 1 the second look (real outlines, the game's colours), which is
 // only shown in pictures until it is agreed.
@@ -127,7 +127,7 @@ struct Drawn {
     std::vector<Vtx> v;
     std::vector<uint16_t> ix;
     size_t glowFrom = 0;      // index into ix
-    struct Batch { int mat; bool glow; size_t first, count; };   // v58: runs of ix with one surface
+    struct Batch { int mat; bool glow; size_t first, count; bool powder = false; };   // v58: runs of ix with one surface
     std::vector<Batch> batches;
 };
 // v58: Santa's own arms, cut from the game's model (santa_arms.hpp). Until they are given, and where the game's files
@@ -145,8 +145,8 @@ void Build(math::Gun g, const Anim& a, const Look& look, Drawn& out);
 void BuildLoose(math::Gun g, const M34& at, Drawn& out);
 void BuildBox(math::Ammo kind, const M34& at, Drawn& out);
 // v72: a thing of a fight (shooter.hpp Item::fx), 1 m large before `at` sizes it; `t` s it has been there.
-constexpr int kFxKinds = 19;   // v78: 17 the glint of a weak spot, 18 coals; v79: 19 a star sparkle
-void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn = 0.f);   // turn: degrees about the upright, for those that lie along something
+constexpr int kFxKinds = 23;   // v78: 17 the glint of a weak spot, 18 coals; v79: 19 a star sparkle
+void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn = 0.f, const float* ground=nullptr);   // turn: degrees about the upright, for those that lie along something
 void BuildGlow(const float centre[3], float radius, uint32_t colour, Drawn& out);
 void BuildBeam(const float foot[3], const float up[3], float height, float width, uint32_t colour, Drawn& out);   // v63
 // Closes `out` after several of the above: the batches by surface, what glows last.

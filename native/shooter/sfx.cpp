@@ -1,3 +1,4 @@
+#include "shooter/baked.hpp"
 #include "shooter/sfx.hpp"
 
 #include "audio/audio_config.hpp"
@@ -17,7 +18,7 @@ constexpr int kVoices = 14;
 IXAudio2* g_engine = nullptr;
 IXAudio2MasteringVoice* g_master = nullptr;
 std::array<IXAudio2SourceVoice*, kVoices> g_voice{};
-std::array<std::vector<int16_t>, size_t(Id::Count)> g_pcm;
+std::array<std::vector<int16_t>, size_t(Id::Count)> g_pcm, g_soft;
 int g_state = 0;        // 0 not tried, 1 there, -1 not to be had
 int g_next = 0, g_started = 0;
 
@@ -53,7 +54,10 @@ bool Init() {
     if (g_state) return g_state > 0;
     g_state = -1;
     if (!InitDevice()) return false;
-    for (int i = 0; i < int(Id::Count); ++i) g_pcm[size_t(i)] = Make(Id(i));
+    for (int i = 0; i < int(Id::Count); ++i)
+        if (!baked::resource(700+i).array(g_pcm[size_t(i)])) g_pcm[size_t(i)] = Make(Id(i));
+    for(int i=0;i<=16;++i)
+        if(!baked::resource(800+i).array(g_soft[i])) g_soft[i]=Refined(Id(i));
     g_state = 1;
     Log("the mode's own sounds are ready");
     {
@@ -107,7 +111,8 @@ void Play(Id id, float volume, float pitch) {
     if (int(id) < 0 || id >= Id::Count || !Init()) return;
     const float vol = std::clamp(volume, 0.f, 1.5f) * GroupVolume(id);
     if (vol <= 0.004f) return;
-    const std::vector<int16_t>& pcm = g_pcm[size_t(id)];
+    const std::vector<int16_t>& pcm = (int(id)<=16 && core::PluginMain::Instance().GetConfig().blizzard_tone ? g_soft : g_pcm)[size_t(id)];
+    if(id==Id::Swing && pitch>1.4f && core::PluginMain::Instance().GetConfig().blizzard_tone) pitch=1.04f;
     if (pcm.empty()) return;
     // The next voice in turn that is free; all busy: the next in turn anyway (the oldest sound is cut).
     IXAudio2SourceVoice* use = nullptr;

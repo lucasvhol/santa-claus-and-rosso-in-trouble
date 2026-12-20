@@ -1604,7 +1604,23 @@ Clip MakeGlide(const Clip& idle,const std::vector<Bone>& bones,float way) {
     return c;
 }
 
-Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id) {
+Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id,bool plus) {
+    if(plus && id==kStBreathe)return Standing(idle,bones,241,15.f,true,[](float u){
+        Body b;
+        float breath=std::sin(10*pi*u), shift=std::sin(4*pi*u);
+        auto pulse=[u](float start,float end){
+            float mid=(start+end)*.5f;
+            return Smooth(start,mid,u)*(1-Smooth(mid,end,u));
+        };
+        float glance=pulse(.17f,.4f), shrug=pulse(.61f,.72f), settle=pulse(.69f,.81f);
+        b.down=.015f-.008f*breath+.022f*shrug;
+        b.right=.033f*shift; b.roll=2.4f*shift-4*shrug;
+        b.chest=-2.5f*breath+5*shrug; b.arms=4*breath+13*shrug-4*settle;
+        b.headPitch=-2*breath+8*shrug-5*glance;
+        b.headYaw=9*shift-23*glance+12*shrug;
+        b.hat=4*std::sin(10*pi*u-.8f)+9*settle;
+        return b;
+    });
     if(id==kStBreathe) return Standing(idle,bones,97,6.f,true,[](float u){
         // Two breaths a loop, the weight once from one boot to the other, and a slow look around.
         const float breath=std::sin(4.f*pi*u), shift=std::sin(2.f*pi*u);
@@ -1623,27 +1639,36 @@ Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id) {
         return b;
     });
     const bool hard=id==kStLandHard;
-    return Standing(idle,bones,33,hard?0.42f:0.26f,false,[hard](float u){
+    return Standing(idle,bones,33,hard?0.42f:0.26f,false,[hard,plus](float u){
         // The knees give and push back up, with a small rise past rest.
         const float k=Smooth(0.f,hard?0.28f:0.32f,u)*(1.f-Smooth(hard?0.4f:0.38f,0.85f,u)), over=Smooth(0.6f,0.82f,u)*(1.f-Smooth(0.82f,1.f,u));
-        const float deep=hard?1.f:0.6f;
+        const float deep=plus?(hard?1.1f:.7f):(hard?1.f:0.6f);
         Body b;
         b.down=0.13f*deep*k-0.006f*over; b.ahead=-0.02f*deep*k; b.pitch=20.f*deep*k-1.5f*over; b.chest=6.f*deep*k; b.headPitch=4.f*deep*k;
         b.arms=(hard?42.f:30.f)*std::max(k,1.f-Smooth(0.f,0.3f,u))*(1.f-Smooth(0.5f,1.f,u)); b.hat=18.f*deep*std::sin(pi*std::min(1.f,u*1.3f))*(u<0.5f?1.f:-0.6f)*(u<0.77f?1.f:0.f);
+        if(plus){
+            b.hat=deep*23*std::sin(2*pi*u)*(1-u);
+            b.roll=3*deep*k;b.headPitch-=7*over;
+        }
         return b;
     });
 }
 
 // v19: the jump, its phase set by the vertical speed: 0 take-off, 0.5 the top, 1 falling as fast as he took off. Boots
 // are placed from the hips: the push, one knee up and the other leg trailing, gathered at the top, reaching for the floor.
-Clip MakeJump(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones) {
+Clip MakeJump(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,bool plus) {
     struct Key { float u, leadAhead,leadDown,leadHeel, trailAhead,trailDown,trailHeel, pitch,chest,headPitch; };
-    static const Key keys[]={
+    Key keys[]={
         {0.00f, -0.02f,0.335f,48.f, -0.12f,0.325f,62.f, 10.f,  4.f, -4.f},
         {0.22f,  0.16f,0.165f,14.f, -0.19f,0.265f,74.f,  7.f, -6.f, -9.f},
         {0.50f,  0.17f,0.195f, 4.f, -0.15f,0.205f,66.f,  4.f, -2.f,  2.f},
         {0.75f,  0.16f,0.270f,-8.f, -0.06f,0.255f,30.f,  3.f,  2.f,  9.f},
         {1.00f,  0.12f,0.300f,-12.f, 0.00f,0.290f, 8.f,  6.f,  3.f, 12.f}};
+    if(plus){
+        keys[0].pitch=14; keys[1].leadDown=.14f;keys[1].trailHeel=82;
+        keys[2].pitch=1;keys[2].leadAhead=.20f;keys[2].trailDown=.18f;
+        keys[3].headPitch=12;keys[3].trailAhead=-.09f;
+    }
     constexpr int n=int(sizeof keys/sizeof keys[0]);
     auto at=[&](float u,float Key::*m) {   // smooth through the keys
         int i=0; while(i<n-2 && u>keys[i+1].u) ++i;

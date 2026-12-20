@@ -197,6 +197,16 @@ Model Rifle() {
     met.RBox(0.f, 0.0470f, 0.606f, 0.0045f, 0.0150f, 0.0090f, 0.0018f, kStD, 0.03f);           // the sight tower
     for (float side : { -1.f, 1.f }) met.RBox(side * 0.0048f, 0.0660f, 0.606f, 0.0012f, 0.0060f, 0.0050f, 0.0008f, kStD, 0.02f);
     met.RBox(0.f, 0.0640f, 0.606f, 0.0008f, 0.0050f, 0.0010f, 0.0005f, kAu, 0.02f);
+    for(float side : {-1.f,1.f}) {
+        met.Bar(side*.0104f,.043f,-.050f,.147f,.0015f,.0015f,kAu,12);
+        met.RBox(side*.0116f,.022f,.115f,.0011f,.006f,.034f,.001f,kStD);
+        for(float z : {-.036f,.067f,.163f,.184f})
+            met.Ball(side*.012f,.027f,z,.0017f,.0024f,.0024f,kAg,10,6);
+        wood.RBox(side*.012f,.026f,.295f,.005f,.012f,.077f,.0045f,kW);
+        for(int j=0;j<5;++j)
+            met.RBox(side*.0169f,.030f,.240f+.027f*j,.0009f,.0027f,.008f,.0008f,kStD);
+    }
+    for(float z : {.217f,.367f}) met.Ring(0,.0555f,z,.0106f,.0014f,kAu,24,6);
     // The handguard, lower and upper, in a cane's stripes: wound round it.
     // v80: many thin slices, each a little further round: the red and the cream wind as on a cane (they were squares).
     lac.Bar(0.f, 0.0285f, 0.207f, 0.388f, 0.0150f, 0.0138f, kR, 28, true, true, kCr, 64, 2.2f);

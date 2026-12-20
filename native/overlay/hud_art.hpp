@@ -12,7 +12,7 @@
 namespace scit::overlay::hudart {
 
 enum Style : int { kGreen, kGrey, kRed, kGold, kStyles };                            // the presents' numbers, the clock's, late, best
-enum Icon : int { kDanger, kHeart, kHeartLost, kNext0, kNext1, kNext2, kNext3, kPiece, kIcons };
+enum Icon : int { kDanger, kHeart, kHeartLost, kNext0, kNext1, kNext2, kNext3, kPiece, kShield, kIcons };
 
 struct Sprite { float u0 = 0, v0 = 0, u1 = 0, v1 = 0, w = 0, h = 0; };                // w, h in texture pixels
 struct Digit { Sprite s; float x = 0, y = 0, advance = 0; };                         // x, y from the pen and the line's top, in HUD pixels

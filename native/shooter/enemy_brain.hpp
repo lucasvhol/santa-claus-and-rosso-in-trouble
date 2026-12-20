@@ -49,7 +49,8 @@ inline const Stats& Of(Role r) { return kStats[std::clamp(int(r), 0, int(Role::C
 // v76: the later chapters on Hard took whole clips for one creature (a brute of chapter 3: 936, of chapter 5: 1152).
 // A chapter adds 7 % now, not 15; the difficulty 80 / 100 / 110 / 120 % (Nightmare had Hard's); the brute starts lower.
 constexpr int kBlizzardHealth[int(Role::Count)] = { 180, 130, 100, 520, 140, 40 };   // a raven: one shot of anything
-inline int HealthAt(Role r, int chapter, int level) {
+inline int HealthAt(Role r, int chapter, int level, bool trial=false) {
+    if (trial && r==Role::Flyer && level==1) return 40;
     static constexpr int kLevel[4] = { 80, 100, 110, 120 };
     const int c = std::clamp(chapter, 1, 5);
     return kBlizzardHealth[std::clamp(int(r), 0, int(Role::Count) - 1)] * (100 + 7 * (c - 1)) / 100 * kLevel[std::clamp(level, 0, 3)] / 100;
@@ -98,6 +99,12 @@ inline void Squad(gameplay::brain::Rules& r, int level) {
 // v62: one clear job each, on top of the rules above (the first play had every troll running, leaping, charging and
 // throwing from 28 m all at once). The ones the game itself makes throw (snowmen, yetis) are not the brain's: they stay
 // where they are and throw, which is their job.
+// Shared only by new attack warnings. In-flight attacks and parry timing stay intact.
+struct WarningGap {
+    double next=0;
+    bool Busy(double now) const { return now<next; }
+    void Start(double now) { next=now+.24; }
+};
 inline void RoleRules(Role role, gameplay::brain::Rules& r) {
     switch (role) {
     case Role::Rusher:                      // runs at him and strikes; gets up to him where it must; never throws
@@ -139,7 +146,7 @@ inline int Rolled(int damage) { return std::max(1, damage * 3 / 10); }
 struct HitBy { math::Gun gun = math::Gun::Pistol; bool blast = false, stab = false; };
 struct HitOn { Role role = Role::Rusher; bool head = false, walks = false, rolled = false, opening = false, back = false; float dist = 0.f; };
 constexpr float kSnowFar = 10.f, kShotgunNear = 6.f, kOpenFor = 2.f, kUncurlFor = 1.6f;
-inline int Dealt(int damage, const HitBy& by, const HitOn& on, bool* weak = nullptr) {
+inline int Dealt(int damage, const HitBy& by, const HitOn& on, bool* weak = nullptr, bool trial=false) {
     bool w = false;
     float d = float(damage);
     const bool icicle = by.gun == math::Gun::Icicle && !by.blast;
@@ -148,7 +155,7 @@ inline int Dealt(int damage, const HitBy& by, const HitOn& on, bool* weak = null
     case Role::Thrower: {
         const bool breaks = by.blast || (by.gun == math::Gun::Shotgun && on.dist <= kShotgunNear);
         if (breaks) { d *= 1.5f; w = true; }
-        else if (!icicle && !on.head) d *= on.walks ? 2.f / 3.f : on.dist > kSnowFar ? 0.5f : 1.f;
+        else if (!icicle && !on.head) d *= on.walks ? 2.f / 3.f : on.dist > kSnowFar ? (trial ? 2.f/3.f : 0.5f) : 1.f;
         break;
     }
     case Role::Roller:

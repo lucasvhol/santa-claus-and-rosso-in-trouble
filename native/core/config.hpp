@@ -29,6 +29,9 @@ enum class FramePacingMode {
 };
 
 struct ModConfig {
+    bool combinedMenu=false, unifiedAudio=false, fpsShell=false;
+    float hudSize=1, hudAlpha=1, barTime=1.8f, swayAmount=1;
+    bool damageArrows=true, hitMarkers=true;
     // [General]
     int schema_version = 3;   // 3 (v74): creature_attacks belongs to the Adventurer preset
     bool enabled = true;
@@ -107,6 +110,7 @@ struct ModConfig {
     int creature_rush = 0;         // v38: runs at Santa that throw him: 0 off, 1 sometimes, 2 often
     // v57 Blizzard, the first-person mode (native/shooter). Its own: no play style or preset of the platform game
     // touches these, and they change nothing outside that mode.
+    int blizzard_balance = 0;   // 0 Current, 1 Experimental, applied on level entry
     int blizzard_level = 1;        // 0 easy, 1 normal, 2 hard: how the creatures fight and how hard they hit
     int blizzard_weapon = 0;       // the weapon in the picture: 0 right, 1 middle, 2 not shown
     bool blizzard_bob = true;      // it sways with his steps
@@ -137,6 +141,7 @@ struct ModConfig {
     int blizzard_effects = 0;
     struct BlizzardKeys { int v[bkeys::kCount]; BlizzardKeys() { bkeys::SetDefaults(v); } };
     BlizzardKeys blizzard_keys;   // v80: a key or mouse button for every action of Blizzard (core/blizzard_keys.hpp)
+    int blizzard_tone = 1;
     int blizzard_flourish = 0;    // v80: the knife drawn with a trick: 0 thrown or spun, 1 a short spin only, 2 none
     int blizzard_style = 0;       // v81: the weapons' look: 0 Festive (Christmas things, round and rich), 1 Minimal (real outlines, plain)
     bool blizzard_rim = true;     // v81: the Festive weapons' drawn dark rim
@@ -158,6 +163,7 @@ struct ModConfig {
     bool exp_slide = false;        // B / Left Ctrl on the ground: belly slide, faster down slopes, long jump
     bool exp_wall_run = false;     // run along a wall in the air for a moment
     bool pit_rescue = false;       // v17.1: back on the last safe ground instead of dying in a pit
+    bool plusSuit=false;
     int santa_anims = 0;           // Santa's own run, jump, idle...: 0 the game's, 1 Enhanced, 2 Enhanced as in v20 (before the new steps)
     bool feet_ground = false;      // v22.1: his boots fit slopes and steps (looks only)
     int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
@@ -169,7 +175,7 @@ struct ModConfig {
     // original game with the fixes, and none of the platform mod's changes or menus. v65: not in the file: each mod has
     // its own installer, and the game sees which is there by their lists (core/plugin_main.cpp).
     int edition = 0;
-    float ta_target_factor = 1.0f; // Time Attack: x the computed target times (file only)
+    float ta_target_factor = 1.0f; // Time Attack: x the computed target times
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
     int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward (v50)
@@ -246,10 +252,38 @@ inline ActiveMoves ResolveMoves(const ModConfig& c) {
 // v17.1 Adventure and v38 Nightmare: hearts, lock-on, pieces, creatures that fight.
 inline bool AdventureLike(int mode) { return mode == 4 || mode == 5; }
 inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
+inline void CopyShared(ModConfig& to,const ModConfig& from){
+    to.window_mode=from.window_mode;
+    to.monitor_index=from.monitor_index;
+    to.width=from.width;
+    to.height=from.height;
+    to.refresh_rate=from.refresh_rate;
+    to.vsync=from.vsync;
+    to.high_dpi_aware=from.high_dpi_aware;
+    to.msaa_samples=from.msaa_samples;
+    to.anisotropy=from.anisotropy;
+    to.fps_limit=from.fps_limit;
+    to.frame_pacing=from.frame_pacing;
+    to.show_fps_counter=from.show_fps_counter;
+    to.hud_corner=from.hud_corner;
+    to.show_frametime_graph=from.show_frametime_graph;
+    to.fx_volume=from.fx_volume;
+    to.music_volume=from.music_volume;
+    to.interface_volume=from.interface_volume;
+    to.ambient_volume=from.ambient_volume;
+    to.voices_volume=from.voices_volume;
+    to.music_source=from.music_source;
+    to.music_shuffle=from.music_shuffle;
+    to.combinedMenu=from.combinedMenu;
+    to.unifiedAudio=from.unifiedAudio;
+}
 inline bool BlizzardOnly(const ModConfig& c) { return c.edition == 2; }
 inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
 // v65: Blizzard's own settings, which it keeps in a file of its own.
 inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
+    to.hudSize=from.hudSize; to.hudAlpha=from.hudAlpha; to.barTime=from.barTime;
+    to.swayAmount=from.swayAmount; to.damageArrows=from.damageArrows; to.hitMarkers=from.hitMarkers;
+    to.blizzard_balance = from.blizzard_balance;
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
     to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_dash = from.blizzard_dash; to.blizzard_slide = from.blizzard_slide; to.blizzard_ledge = from.blizzard_ledge; to.blizzard_fov = from.blizzard_fov;
@@ -257,7 +291,7 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
-    to.blizzard_parry_key = from.blizzard_parry_key; to.blizzard_keys = from.blizzard_keys; to.blizzard_finder = from.blizzard_finder; to.blizzard_flourish = from.blizzard_flourish; to.blizzard_style = from.blizzard_style; to.blizzard_rim = from.blizzard_rim;
+    to.blizzard_parry_key = from.blizzard_parry_key; to.blizzard_keys = from.blizzard_keys; to.blizzard_finder = from.blizzard_finder; to.blizzard_tone = from.blizzard_tone; to.blizzard_flourish = from.blizzard_flourish; to.blizzard_style = from.blizzard_style; to.blizzard_rim = from.blizzard_rim;
     to.blizzard_effects = from.blizzard_effects; to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
     to.blizzard_snd_hits = from.blizzard_snd_hits; to.blizzard_snd_pickups = from.blizzard_snd_pickups;
     to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;

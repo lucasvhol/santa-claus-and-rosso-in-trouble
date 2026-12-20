@@ -99,6 +99,8 @@ inline bool Walker(uint32_t id) {
 }
 
 struct Rules {
+    bool deferAttack=false;
+    float extraRecovery=0.f, extraLanding=0.f, extraToss=0.f;
     bool on = true;
     bool wait = false;                       // v40: nobody notices him yet
     bool roused = false;                     // v66: it was shot from afar: it knows where he is without seeing him, and weaves on its way
@@ -472,6 +474,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
             const bool stuck = b.noWay > 0.f || (b.los || (dy >= 1.5f && b.unseen < 1.5f)) && (dy >= 1.5f || b.blocked > 0.1f || from > r.Leash() + 3.f);
             b.cant = stuck ? b.cant + dt : std::max(0.f, b.cant - 2.f * dt);
             if (stuck && b.token && b.cant > 0.3f) { b.token = false; --active; }
+            if (b.leapOk && r.deferAttack) { hold(to,.3f); break; }
             if (b.leapOk) {
                 const V landing = b.leapTo;
                 Set(b, St::Leap, active);
@@ -482,7 +485,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
             }
             if (r.jump && stuck && !b.leapAsk && b.cant > r.leapAfter && b.leapWait <= 0.f && b.nCrumbs + 2 <= Body::kCrumbs) { b.leapAsk = true; b.leapTry = 0; }
             const bool onTheWay = r.tossNear > 0.f && d > r.tossNear;   // v58
-            if (r.toss && ((stuck && b.cant > r.tossAfter) || onTheWay) && b.los && b.tossWait <= 0.f && !b.leapAsk && d > 1.f && d < r.tossFrom && (b.token || r.attackers <= 0 || active < r.attackers)) {
+            if (!r.deferAttack && r.toss && ((stuck && b.cant > r.tossAfter) || onTheWay) && b.los && b.tossWait <= 0.f && !b.leapAsk && d > 1.f && d < r.tossFrom && (b.token || r.attackers <= 0 || active < r.attackers)) {
                 if (!b.token) { b.token = true; ++active; }
                 Set(b, St::Throw, active);
                 b.tossWait = r.TossPause();
@@ -503,13 +506,14 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         const float turnFrom = std::max(reach + 2.6f, rush ? r.rushFrom : r.fierce ? kChargeFrom : 0.f);
         if (!b.token && (!tries || b.cant <= 0.3f) && d < turnFrom && (r.attackers <= 0 || active < r.attackers)) { b.token = true; ++active; }
         else if (b.token && d > std::max(reach + 4.f, rush ? r.rushFrom + 2.f : r.fierce ? kChargeFrom + 2.f : 0.f)) { b.token = false; --active; }
+        if (r.deferAttack && b.token && close) { hold(to,.3f); break; }
         if (b.token && close && (!uneven || (b.wayOk && b.wayAge > 0.f && b.noWay <= 0.f))) {
             Set(b, St::Windup, active);
             hold(to, 2.2f);
             o.cue = Cue::Warn;
             break;
         }
-        if (rush && b.token && b.los && d > reach + kChargeMin && d < r.rushFrom && dy < 1.f) {
+        if (!r.deferAttack && rush && b.token && b.los && d > reach + kChargeMin && d < r.rushFrom && dy < 1.f) {
             Set(b, St::Windup, active);
             b.charging = b.rushing = true;
             b.rushWait = RushRest(r.rush);
@@ -518,7 +522,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
             o.cue = Cue::Charge;
             break;
         }
-        if (r.fierce && b.token && b.chargeWait <= 0.f && b.los && d > reach + kChargeMin && d < kChargeFrom && dy < 1.f) {
+        if (!r.deferAttack && r.fierce && b.token && b.chargeWait <= 0.f && b.los && d > reach + kChargeMin && d < kChargeFrom && dy < 1.f) {
             Set(b, St::Windup, active);
             b.charging = true;
             b.chargeWait = kChargeRest;
@@ -654,7 +658,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
     case St::Leap:                           // v26: crouches, leaps, catches its breath
         if (b.tossed) {
             hold(to, 0.3f);
-            if (b.t >= kLanded) Set(b, St::Chase, active);
+            if (b.t >= kLanded + r.extraLanding) Set(b, St::Chase, active);
             break;
         }
         hold(HDir(b.pos, b.leapTo), 0.2f);
@@ -668,15 +672,15 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         break;
     case St::Throw:
         hold(to, b.tossed ? 0.5f : 1.8f);
-        if (!b.tossed && b.t >= kTossWarn) { b.tossed = true; o.toss = b.los; }
-        if (b.t >= kTossEnd) {
+        if (!b.tossed && b.t >= kTossWarn + r.extraToss) { b.tossed = true; o.toss = b.los; }
+        if (b.t >= kTossEnd + r.extraToss) {
             if (b.token) { b.token = false; --active; }
             Set(b, St::Chase, active);
         }
         break;
     case St::Recover:
         hold(to, 0.3f);
-        if (b.t >= (r.fierce ? kOpen : kRecover)) Set(b, St::Chase, active);
+        if (b.t >= (r.fierce ? kOpen : kRecover) + r.extraRecovery) Set(b, St::Chase, active);
         break;
     case St::Stagger:
         if (b.push > 0.f) {

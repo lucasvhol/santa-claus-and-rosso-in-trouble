@@ -59,49 +59,76 @@ void Bow(Maker& lac, float y, float z, uint32_t c, uint32_t dark, float size = 1
     lac.Ball(0.f, y + 0.0030f * size, z, 0.0060f * size, 0.0058f * size, 0.0060f * size, dark, 12, 8);
 }
 
-// The Cracker Pistol: a party cracker with a grip. A red sleeve with a gold foil band slides on a cream tube; each end
-// is tied with a green ribbon and opens into a crimped paper frill. The shot leaves by the front frill.
+// Silent Night. The threaded barrel stays fixed under the cycling slide.
 Model Pistol() {
     Model mo;
     mo.parts.reserve(96);
     mo.parts.resize(3);
-    Part& fixed = mo.parts[0];
-    mo.parts[1].id = kSlide;
-    mo.ink = true;
-    const float lean = -13.f;
-    constexpr float by = 0.0330f;   // the cracker's middle line
-    constexpr uint32_t kPaper = 0xFFF6EFE0, kPaperD = 0xFFE2D6BE, kFoil = 0xFFE8B43A, kFoilL = 0xFFF6D46A, kRib = 0xFF1F8A44, kRibD = 0xFF146030, kRed = 0xFFD2281E, kRedD = 0xFFA81C16;
-    const Kit k{ mo };
-    Maker met = k(paint::kMetal), lac = k(paint::kLacquer), plain = k(paint::kPlain);
-    // v82, made again: a pistol first, a cracker second. The barrel inside is gold; at its front the cracker's one
-    // twist: tied in with a green ribbon and a bow, then opening into a cream frill with a red edge. Nothing frilly
-    // at the back, where his eye is: the tube ends there in a clean red cap.
-    {
-        static constexpr Maker::Turned kBarrel[] = { { -0.040f, 0.0112f, kFoil, 0.f }, { 0.130f, 0.0112f, kFoil, 0.f } };
-        met.Lathe(0.f, by, kBarrel, 2, 28, 0, false, false);
-        static constexpr Maker::Turned kFront[] = {
-            { 0.116f, 0.0178f, kPaper, 0.f }, { 0.124f, 0.0170f, kPaper, 0.f }, { 0.134f, 0.0100f, kPaper, 0.02f }, { 0.141f, 0.0086f, kPaper, 0.03f },
-            { 0.149f, 0.0110f, kPaper, 0.05f }, { 0.160f, 0.0162f, kPaper, 0.08f }, { 0.171f, 0.0204f, kRed, 0.10f }, { 0.178f, 0.0220f, kRed, 0.11f } };
-        lac.Lathe(0.f, by, kFront, 8, 48, 8, true, false);
-        static constexpr Maker::Turned kMouth[] = { { 0.152f, 0.0080f, 0xFF14161C, 0.f }, { 0.1525f, 0.0001f, 0xFF14161C, 0.f } };
-        plain.Lathe(0.f, by, kMouth, 2, 16, 0, false, false);
-        lac.Ring(0.f, by, 0.141f, 0.0094f, 0.0028f, kRib, 28, 10);
-        for (float side : { -1.f, 1.f }) {
-            lac.Ball(side * 0.0125f, by + 0.0135f, 0.141f, 0.0110f, 0.0062f, 0.0044f, kRib, 16, 10);
-            lac.Ball(side * 0.0075f, by + 0.0030f, 0.146f, 0.0032f, 0.0105f, 0.0026f, kRibD, 10, 8);
+    Part& fixed=mo.parts[0];
+    mo.parts[1].id=kSlide;
+    mo.ink=true;
+    constexpr float lean=-13.f, by=.033f;
+    constexpr uint32_t kFoil=0xffbc823a,kFoilL=0xffffd784,kRedD=0xff173c33,kRed=0xff633123,kPaper=0xff995330;
+    constexpr uint32_t pine=0xff20634d, dark=0xff102829, ivory=0xffffedd0;
+    const Kit k{mo};
+    Maker met=k(paint::kMetal), lac=k(paint::kLacquer);
+    Maker sl=k(paint::kLacquer,kSlide), sm=k(paint::kMetal,kSlide);
+    constexpr uint32_t berry=0xffb52330, garnet=0xff761321;
+    sl.RBox(0,by,.028f,.013f,.015f,.087f,.004f,berry);
+    sl.RBox(0,.047f,.028f,.009f,.0015f,.083f,.001f,garnet);
+    for(float side:{-1.f,1.f}){
+        sl.RBox(side*.0129f,by,.031f,.0006f,.0085f,.047f,.0005f,garnet);
+        for(float y:{.024f,.042f}) sm.RBox(side*.0132f,y,.037f,.0005f,.00055f,.059f,.0004f,kFoilL);
+        for(int j=0;j<3;++j){
+            Maker inlay{sm.part,Mul(Move(side*.0137f,by,.009f+.019f*j),RotY(90))};
+            inlay.Star(0,0,0,j==1?.006f:.0036f,.0018f,4,ivory,kFoil);
         }
-        lac.Ball(0.f, by + 0.0120f, 0.141f, 0.0052f, 0.0050f, 0.0052f, kRibD, 12, 8);
-        met.Ball(0.f, by - 0.0170f, 0.141f, 0.0062f, 0.0066f, 0.0062f, kFoilL, 14, 10);          // a small gold bell under the ribbon
-        met.Ball(0.f, by - 0.0238f, 0.141f, 0.0022f, 0.0022f, 0.0022f, kFoil, 8, 6);
     }
-    // The frame under it and the grip: round, red, with a gold ring for a guard and a gold trigger.
+    sm.RBox(0,.020f,.028f,.0132f,.001f,.086f,.0007f,kFoil);
+    sm.RBox(0,by,-.059f,.010f,.012f,.001f,.001f,kFoil);
+    sl.RBox(0,by,-.060f,.0087f,.0107f,.0007f,.0006f,pine);
+    sm.Star(0,by,-.061f,.006f,.0024f,6,kFoilL,kFoil);
+    sm.RBox(.007f,.044f,.054f,.0063f,.0043f,.017f,.002f,dark);
+    sm.RBox(.007f,.044f,.054f,.005f,.0045f,.014f,.002f,kFoil);
+    sm.RBox(.013f,.036f,.032f,.001f,.002f,.009f,.001f,dark);
+    for(float side:{-1.f,1.f}) {
+        for(int i=0;i<7;++i) {
+            Maker groove{sm.part,Mul(Move(side*.01345f,by,-.049f+.004f*i),RotX(-16))};
+            groove.RBox(0,0,0,.00075f,.009f,.001f,.0005f,dark);
+        }
+        met.RBox(side*.012f,.014f,-.008f,.002f,.003f,.014f,.001f,kFoil);
+        sm.RBox(.006f*side,.050f,-.048f,.003f,.003f,.004f,.001f,dark);
+        sm.Ball(.006f*side,.051f,-.052f,.0015f,.0015f,.001f,ivory);
+        for(int j=0;j<3;++j) {
+            Maker line{sm.part,Mul(Move(side*.0132f,by,.086f),RotX(j*60.f))};
+            line.RBox(0,0,0,.0004f,.007f,.0006f,.0003f,kFoilL);
+        }
+    }
+    sm.RBox(0,.050f,.104f,.0018f,.003f,.004f,.001f,kFoilL);
+    met.Bar(0,by,.074f,.136f,.008f,.008f,dark,24);
+    met.Bar(0,by,.119f,.132f,.010f,.012f,kFoil,24);
+    lac.Bar(0,by,.131f,.253f,.014f,.014f,kRedD,32);
+    for(float z:{.133f,.141f,.237f,.249f})
+        met.Ring(0,by,z,.014f,.0011f,kFoilL,32);
+    for(int i=0;i<5;++i){
+        float z=.151f+i*.017f;
+        lac.Bar(0,by,z,z+.003f,.0142f,.0142f,i%2?ivory:berry,32);
+    }
+    met.Ring(0,by,.253f,.009f,.004f,dark,32);
+    met.Bar(0,by,.253f,.2535f,.006f,.006f,0xff090c0b);
     lac.RBox(0.f, 0.0100f, 0.030f, 0.0108f, 0.0092f, 0.0620f, 0.0080f, kRedD, 0.003f);
-    lac.RBox(0.f, 0.0135f, -0.050f, 0.0095f, 0.0055f, 0.0110f, 0.0050f, kRedD, 0.003f);        // the tang over his hand
-    { Maker g{ met.part, Mul(Move(0.f, -0.0085f, 0.046f), RotY(90.f)) }; g.Ring(0.f, 0.f, 0.f, 0.0205f, 0.0034f, kFoil, 28, 10, 170.f, 370.f); }
-    { Maker t = k(paint::kMetal, kFixed, Mul(Move(0.f, -0.006f, 0.044f), RotX(-14.f))); t.RBox(0.f, -0.008f, 0.f, 0.0026f, 0.0105f, 0.0032f, 0.0022f, kFoilL, 0.003f); }
+    lac.RBox(0.f, 0.0125f, -0.039f, 0.0095f, 0.0075f, 0.0220f, 0.0040f, kRedD, 0.003f);        // the tang over his hand
+    lac.RBox(0,.006f,-.006f,.010f,.009f,.024f,.006f,kRedD);
+    // Closed bow joins the front strap to the dust cover. The trigger pivots under the frame.
+    lac.RBox(0,-.011f,.063f,.005f,.015f,.003f,.002f,kRedD);
+    lac.RBox(0,-.024f,.036f,.005f,.003f,.029f,.0025f,kRedD);
+    met.RBox(0,-.026f,.037f,.0048f,.001f,.026f,.0008f,kFoil);
+    Maker trigger{met.part,Mul(Move(0,-.005f,.048f),RotY(90))};
+    trigger.Ring(0,0,0,.011f,.0021f,kFoilL,18,8,-69.f,48.f);
+    met.RBox(0,0,.037f,.004f,.005f,.004f,.002f,kFoil);
     {
         const M34 at = RotX(lean);
-        Maker g = k(paint::kLacquer, kFixed, at), m = k(paint::kMetal, kFixed, at);
+        Maker g = k(paint::kWood, kFixed, at), m = k(paint::kMetal, kFixed, at);
         g.RBox(0.f, -0.052f, 0.f, 0.0120f, 0.0560f, 0.0200f, 0.0105f, kRed, 0.003f);
         m.RBox(0.f, -0.110f, 0.f, 0.0130f, 0.0040f, 0.0212f, 0.0036f, kFoil, 0.003f);           // a gold foot
         for (float side : { -1.f, 1.f }) {
@@ -110,33 +137,14 @@ Model Pistol() {
             st.Star(0.f, 0.f, 0.f, 0.0100f, 0.0044f, 5, kFoilL, kFoil, kPi * 0.5f);
         }
     }
-    met.Ball(0.f, by, -0.0640f, 0.0052f, 0.0052f, 0.0040f, kFoilL, 12, 8);                      // a gold button in the middle of the cap
     // The magazine in the grip: its plate is seen; in a reload all of it.
     { Maker mg = k(paint::kMetal, kClip, RotX(lean)); mg.RBox(0.f, -0.064f, 0.001f, 0.0080f, 0.0520f, 0.0150f, 0.0040f, kAg, 0.004f); mg.RBox(0.f, -0.1175f, 0.002f, 0.0122f, 0.0035f, 0.0205f, 0.0030f, kFoilL, 0.004f); }
     RightArm(fixed, lean);
     LeftArm(fixed, -0.072f, 0.004f, 2);
-    // The slide is the cracker's tube: cream paper, a wide red band round its middle with gold stars on it and a
-    // gold line each side, a round red cap at the back. It slides on the gold barrel.
-    {
-        Maker sl = k(paint::kLacquer, kSlide), sm = k(paint::kMetal, kSlide);
-        static constexpr Maker::Turned kTube[] = {
-            { -0.062f, 0.0060f, kRedD, 0.f }, { -0.059f, 0.0120f, kRed, 0.f }, { -0.053f, 0.0164f, kRed, 0.f }, { -0.044f, 0.0186f, kRed, 0.f }, { -0.036f, 0.0188f, kRed, 0.f },
-            { -0.0355f, 0.0188f, kPaper, 0.f }, { 0.004f, 0.0188f, kPaper, 0.f }, { 0.0045f, 0.0194f, kRed, 0.f }, { 0.066f, 0.0194f, kRed, 0.f }, { 0.0665f, 0.0188f, kPaper, 0.f },
-            { 0.106f, 0.0188f, kPaper, 0.f }, { 0.114f, 0.0178f, kPaperD, 0.f }, { 0.117f, 0.0150f, kPaperD, 0.f } };
-        sl.Lathe(0.f, by, kTube, 13, 48);
-        for (float z : { -0.036f, 0.004f, 0.066f }) sm.Ring(0.f, by, z, 0.0190f, 0.0014f, kFoilL, 48, 8);
-        for (int n = 0; n < 5; ++n) {   // stars round the band; one of them looks at him from the left side
-            const float a = (180.f + 72.f * float(n)) * kPi / 180.f;
-            Maker st{ sm.part, Mul(Move(std::cos(a) * 0.0198f, by + std::sin(a) * 0.0198f, 0.035f), Mul(RotZ(a * 180.f / kPi - 180.f), RotY(90.f))) };
-            st.Star(0.f, 0.f, 0.f, 0.0125f, 0.0054f, 5, kFoilL, kFoil, kPi * 0.5f);
-        }
-        sm.Ball(0.f, by + 0.0192f, 0.100f, 0.0018f, 0.0036f, 0.0032f, kFoilL, 10, 8);            // sights: a bead, two beads
-        for (float side : { -1.f, 1.f }) sm.Ball(side * 0.0052f, by + 0.0188f, -0.042f, 0.0020f, 0.0034f, 0.0028f, kFoilL, 10, 8);
-    }
-    Flash(mo.parts[2], 6, 0.9f);
-    mo.muzzle[0] = 0.f; mo.muzzle[1] = by; mo.muzzle[2] = 0.182f;
+    Flash(mo.parts[2], 5, .32f);
+    mo.muzzle[2]=.258f; mo.muzzle[1]=by; mo.muzzle[0]=0;
     mo.hold[0] = -0.012f; mo.hold[1] = 0.004f; mo.hold[2] = 0.010f;
-    mo.turn = 4.f; mo.flash = 0.9f; mo.lift = 7.f; mo.back = 0.030f;
+    mo.turn = 4.f; mo.flash = .35f; mo.lift = 4.f; mo.back = .018f;
     mo.port[0] = 0.014f; mo.port[1] = 0.042f; mo.port[2] = 0.060f;
     mo.clip[0] = 0.f; mo.clip[1] = -0.120f; mo.clip[2] = -0.020f;
     mo.slideBack = 0.040f;
@@ -144,7 +152,7 @@ Model Pistol() {
     return mo;
 }
 
-Model Knife() { Model mo = MakeSack(); mo.ink = true; return mo; }
+Model Knife() { Model mo = MakeSack(true); mo.ink = true; return mo; }
 
 // The Tinsel SMG: a garland reel. A turned green body, a handguard of crimped gold tinsel, a short red bell of a mouth,
 // a round drum for a magazine wound with tinsel, a turned stock with candy bands and a big red bow where it joins.
@@ -184,9 +192,13 @@ Model Smg() {
         Maker st{ lac.part, back };
         static constexpr Maker::Turned kStock[] = { { -0.226f, 0.0140f, kR, 0.f }, { -0.218f, 0.0186f, kR, 0.f }, { -0.204f, 0.0192f, kGD, 0.f }, { -0.100f, 0.0150f, kGD, 0.f }, { -0.010f, 0.0112f, kGD, 0.f }, { 0.014f, 0.0100f, kGD, 0.f } };
         st.Lathe(0.f, -0.004f, kStock, 6, 32);
+        for (int j=0; j<5; ++j)
+            st.Ring(0,-.004f,-.19f+.016f*float(j),.0188f-.0006f*float(j),.0022f,
+                    j%2 ? 0xffffeccc : 0xffefba55,24);
         for (int i = 0; i < 3; ++i) st.Bar(0.f, -0.004f, -0.158f + 0.014f * float(i), -0.146f + 0.014f * float(i), 0.0180f - 0.0006f * float(i), 0.0175f - 0.0006f * float(i), i == 1 ? 0xFFF4F0E8 : kR, 32, false, false);
     }
-    Bow(lac, 0.0520f, -0.098f, kR, kRD, 1.15f);
+    Maker ribbon = k(paint::kLacquer, kDetail);
+    Bow(ribbon, 0.0520f, -0.098f, kR, kRD, 1.15f);
     Holly(lac, -0.0176f, 0.0340f, 0.030f);
     Guard(mo, 0.045f, kAu);
     GripOf(k, lean, 0.0114f, 0.108f, 0.0195f, paint::kLacquer, kR, kAu);
@@ -263,7 +275,8 @@ Model Rifle() {
     met.Ball(0.f, 0.0150f, 0.612f, 0.0024f, 0.0024f, 0.0024f, kAuD, 8, 6);
     met.Ball(0.f, 0.0560f, 0.150f, 0.0040f, 0.0048f, 0.0040f, kAu, 10, 8);                     // the back sight: a bead
     plain.Box(-0.0118f, 0.0300f, 0.085f, 0.0004f, 0.0030f, 0.0500f, kBk);                      // the slot the handle runs in
-    Bow(lac, 0.0560f, -0.020f, 0xFF1F8A44, 0xFF146030, 1.1f);
+    Maker ribbon = k(paint::kLacquer, kDetail);
+    Bow(ribbon, 0.0560f, -0.020f, 0xFF1F8A44, 0xFF146030, 1.1f);
     Holly(lac, -0.0124f, 0.0170f, 0.020f);
     Guard(mo, 0.045f, kAu);
     GripOf(k, lean, 0.0114f, 0.104f, 0.0180f, paint::kLacquer, kG, kAu);
@@ -329,6 +342,11 @@ Model Shotgun() {
         Maker st = k(paint::kWood, kFixed, back), band = k(paint::kLacquer, kFixed, back), bp = k(paint::kMetal, kFixed, back);
         st.RBox(0.f, -0.006f, -0.135f, 0.0112f, 0.0220f, 0.1350f, 0.0100f, kW, 0.004f);
         st.RBox(0.f, -0.016f, -0.215f, 0.0112f, 0.0300f, 0.0550f, 0.0100f, kW, 0.004f);
+        for (int j=0; j<3; ++j) {
+            const float z = -.045f-.052f*float(j);
+            band.RBox(0,-.006f,z,.0122f,.023f,.004f,.003f,0xff246349);
+            bp.Ball(-.012f,-.004f,z,.002f,.003f,.003f,0xffffcc61);
+        }
         bp.RBox(0.f, -0.016f, -0.273f, 0.0118f, 0.0320f, 0.0040f, 0.0030f, kStD, 0.004f);
         band.RBox(0.f, -0.006f, -0.088f, 0.0127f, 0.0234f, 0.0062f, 0.0020f, kR, 0.003f);
         band.RBox(0.f, -0.006f, -0.100f, 0.0127f, 0.0234f, 0.0062f, 0.0020f, 0xFFF4F0E8, 0.003f);
@@ -343,10 +361,11 @@ Model Shotgun() {
         pl.Lathe(0.f, 0.0210f, kLeg, 4, 32, 0, false, false);
         for (float z : { 0.360f, 0.484f }) { const Maker::Turned cuff[] = { { z, 0.0130f, kSn, 0.04f }, { z + 0.004f, 0.0172f, kSn, 0.05f }, { z + 0.012f, 0.0172f, kSn, 0.05f }, { z + 0.016f, 0.0130f, kSn, 0.04f } }; pf.Lathe(0.f, 0.0210f, cuff, 4, 36, 9); }
         for (float side : { -1.f, 1.f }) pm.RBox(side * 0.0092f, 0.0210f, 0.270f, 0.0012f, 0.0035f, 0.0920f, 0.0008f, kAg, 0.03f);
-        pl.Ball(0.f, -0.0130f, 0.5080f, 0.0070f, 0.0150f, 0.0070f, kR, 14, 10);                 // the small stocking: leg, foot, cuff, toe
-        pl.Ball(0.f, -0.0270f, 0.5140f, 0.0068f, 0.0062f, 0.0125f, kR, 14, 10);
+        Maker sock = k(paint::kLacquer,kDetail);
+        sock.Ball(0.f, -0.0130f, 0.5080f, 0.0070f, 0.0150f, 0.0070f, kR, 14, 10);                 // the small stocking: leg, foot, cuff, toe
+        sock.Ball(0.f, -0.0270f, 0.5140f, 0.0068f, 0.0062f, 0.0125f, kR, 14, 10);
         pf.Ball(0.f, 0.0010f, 0.5080f, 0.0086f, 0.0044f, 0.0086f, kSn, 12, 8);
-        pf.Ball(0.f, -0.0270f, 0.5250f, 0.0050f, 0.0048f, 0.0048f, kSn, 10, 8);
+        k(paint::kFur,kDetail).Ball(0.f, -0.0270f, 0.5250f, 0.0050f, 0.0048f, 0.0048f, kSn, 10, 8);
     }
     LeftArm(pump, 0.004f, 0.430f);
     Flash(mo.parts[2], 8, 1.7f);
@@ -411,13 +430,15 @@ Model Icicle() {
     met.Bar(0.f, sy, -0.060f, 0.196f, 0.0124f, 0.0124f, kAu, 24);
     met.Bar(0.f, sy, -0.096f, -0.060f, 0.0150f, 0.0124f, kAuD, 24, true, false);
     met.Bar(0.f, sy, -0.122f, -0.094f, 0.0158f, 0.0158f, kAu, 24);
+    met.Ring(0,sy,-.121f,.0154f,.0022f,0xffffdf89,32);
+    for (float z : {-.095f,-.073f,-.05f}) lac.Ring(0,sy,z,.0145f,.0026f,0xff44729a,24);
     ice.Ball(0.f, sy, -0.1215f, 0.0134f, 0.0134f, 0.0040f, kFrost, 14, 8);
     static constexpr Maker::Turned kFoot[] = { { 0.190f, 0.0128f, kRD, 0.f }, { 0.200f, 0.0190f, kR, 0.f }, { 0.212f, 0.0236f, kR, 0.f }, { 0.220f, 0.0240f, kAu, 0.f }, { 0.226f, 0.0226f, kAu, 0.f } };
     lac.Lathe(0.f, sy, kFoot, 5, 32, 0, true, false);
     ice.Ball(0.f, sy, 0.2500f, 0.0290f, 0.0290f, 0.0290f, kGlass, 24, 16);                     // the globe
     for (int n = 0; n < 12; ++n) {   // snow against its glass
         const float a = float(n) * 2.4f, h = -0.6f + 0.13f * float(n % 7), r = 0.0292f * std::sqrt(std::max(0.05f, 1.f - h * h));
-        frost.Ball(std::cos(a) * r, sy + h * 0.0292f, 0.2500f + std::sin(a) * r, 0.0026f, 0.0026f, 0.0026f, 0xFFFFFFFF, 8, 6);
+        k(paint::kFur,kDetail).Ball(std::cos(a) * r, sy + h * 0.0292f, 0.2500f + std::sin(a) * r, 0.0026f, 0.0026f, 0.0026f, 0xFFFFFFFF, 8, 6);
     }
     frost.Ball(0.f, sy - 0.0230f, 0.2500f, 0.0180f, 0.0070f, 0.0180f, 0xFFFFFFFF, 14, 8);      // ... and lying in it
     met.Bar(0.f, sy + 0.0130f, 0.057f, 0.073f, 0.0064f, 0.0064f, kR, 14);                      // its two knobs
@@ -476,7 +497,7 @@ Model Bauble() {
     plain.Bar(0.f, ty, 0.3980f, 0.3985f, 0.0370f, 0.0370f, 0xFF14161C, 24);                    // the mouth
     for (int n = 0; n < 12; ++n) {   // his teeth round it
         const float a = 2.f * kPi * (float(n) + 0.5f) / 12.f;
-        lac.Ball(std::cos(a) * 0.0350f, ty + std::sin(a) * 0.0350f, 0.4020f, 0.0058f, 0.0058f, 0.0052f, kTooth, 10, 8);
+        k(paint::kLacquer,n >= 6 ? kDetail : kFixed).Ball(std::cos(a) * 0.0350f, ty + std::sin(a) * 0.0350f, 0.4020f, 0.0058f, 0.0058f, 0.0052f, kTooth, 10, 8);
     }
     glass.Ball(0.f, ty, 0.392f, 0.0280f, 0.0280f, 0.0180f, 0xFFD2281E, 16, 10);                // the next bauble, seen in it
     for (float side : { -1.f, 1.f }) {   // eyes with black pupils and brows, on top of his head near the front
@@ -497,6 +518,8 @@ Model Bauble() {
     met.RBox(0.f, 0.086f, 0.100f, 0.0060f, 0.0050f, 0.0040f, 0.0012f, kSteel, 0.03f);
     wood.RBox(0.f, 0.026f, -0.090f, 0.0130f, 0.0160f, 0.045f, 0.0100f, kWood, 0.004f);         // a short stock
     met.RBox(0.f, 0.026f, -0.137f, 0.0140f, 0.0180f, 0.0040f, 0.0030f, kBraid, 0.004f);
+    met.RBox(0,.026f,-.091f,.0142f,.0174f,.012f,.006f,0xffba2629);
+    for (float side : {-1.f,1.f}) met.Ball(side*.014f,.027f,-.091f,.002f,.005f,.005f,kBraid);
     Guard(mo, 0.045f, kBraid);
     Grip(mo, lean, kWood, kDarkWood, kBraid);
     RightArm(fixed, lean);
@@ -564,6 +587,8 @@ Model Star() {
     static constexpr Maker::Turned kEye[] = { { -0.150f, 0.0110f, kBrD, 0.f }, { -0.146f, 0.0150f, kBr, 0.f }, { -0.132f, 0.0150f, kBr, 0.f }, { -0.128f, 0.0120f, kBrD, 0.f } };
     wood.RBox(0.f, 0.030f, -0.095f, 0.0140f, 0.0180f, 0.040f, 0.0100f, kDarkWood, 0.004f);     // a short stock, with the eyepiece behind
     met.Lathe(0.f, 0.030f, kEye, 4, 28);
+    for (float z : {-.077f,-.116f}) met.RBox(0,.03f,z,.015f,.019f,.004f,.003f,kBr);
+    met.RBox(0,.03f,-.096f,.0146f,.0185f,.015f,.009f,0xff244282);
     Guard(mo, 0.045f, kBr);
     Grip(mo, lean, kDarkWood, kWood, kBr);
     RightArm(fixed, lean);
@@ -587,3 +612,158 @@ Model Star() {
 }
 
 } // namespace look3
+
+// Workshop shells. Locations are in grip space, before hand and camera transforms.
+namespace workshop {
+void Shape(Model& model, math::Gun gun) {
+    constexpr uint32_t cranberry=0xffb92d38, pine=0xff126451, cream=0xffffedc8,
+        honey=0xffdf9844, gold=0xffffc759, navy=0xff293563, cherry=0xff792931,
+        snow=0xffebf7ff, sky=0xff74bede;
+    Kit kit{model};
+    Maker wood=kit(paint::kWood), coat=kit(paint::kLacquer), brass=kit(paint::kMetal),
+          wool=kit(paint::kWool), glass=kit(paint::kIce), moving=kit(paint::kMetal,kTrim);
+    const auto badge = [&](float y,float z,float r,uint32_t base) {
+        brass.Bar(0,y,z,z+.009f,r,r,gold,24);
+        coat.Bar(0,y,z-.002f,z,r*.85f,r*.85f,base,24);
+        brass.Ring(0,y,z-.002f,r*.86f,r*.055f,honey,32,6);
+        for(int j=0;j<10;++j)
+            brass.Ball(r*.765f*std::cos(j*.628319f), y+r*.765f*std::sin(j*.628319f), z-.002f,
+                       r*.042f,r*.042f,r*.042f,cream,8,4);
+        brass.Star(0,y,z-.0023f,r*.71f,r*.33f,5,cream,gold,1.57f);
+    };
+    const auto scallop = [&](float x,float y,float z,float step,int count) {
+        for (int i=0;i<count;++i)
+            wool.Ball(x,y+.002f*std::sin(float(i)*2),z+step*i,.010f,.008f,.013f,snow,10,6);
+    };
+    switch(gun) {
+    case math::Gun::Sack: break;
+    case math::Gun::Pistol: break;
+    case math::Gun::Smg:
+        wood.RBox(0,.026f,.013f,.031f,.036f,.072f,.022f,honey);
+        coat.RBox(0,.032f,.012f,.033f,.027f,.066f,.017f,pine);
+        // Scalloped clockwork housing and a moving enamel dial.
+        for(int j=0;j<10;++j) {
+            const float a=j*.6283185f;
+            coat.Ball(.027f*std::cos(a),.032f+.027f*std::sin(a),-.049f,.009f,.009f,.014f,j%2 ? pine : 0xff388464);
+            moving.Ball(.019f*std::cos(a),.032f+.019f*std::sin(a),-.068f,.002f,.002f,.002f,cream,7,4);
+        }
+        badge(.032f,-.064f,.023f,cranberry);
+        moving.Bar(0,.032f,-.087f,-.061f,.005f,.005f,gold);
+        for (float side : {-1.f,1.f}) {
+            moving.Ring(side*.014f,.032f,-.087f,.012f,.004f,gold,18,6);
+            Maker gear=kit(paint::kMetal,kFixed,Mul(Move(side*.034f,.033f,.011f),RotY(90)));
+            gear.Ring(0,0,0,.019f,.004f,gold);
+            for(int n=0;n<10;++n) gear.Ball(.021f*std::cos(n*.628f),.021f*std::sin(n*.628f),0,.005f,.005f,.004f,honey,8,4);
+        }
+        break;
+    case math::Gun::Rifle:
+        // Recessed enamel side panels and a rolled edge around the striped upper cover.
+        for (float side : {-1.f,1.f}) {
+            brass.RBox(side*.0134f,.023f,.112f,.0015f,.012f,.080f,.0014f,navy);
+            coat.RBox(side*.0149f,.021f,.112f,.0012f,.007f,.073f,.0011f,cherry);
+            brass.Bar(side*.013f,.034f,.030f,.193f,.0017f,.0017f,gold,12);
+            for(float z : {.047f,.119f,.175f})
+                brass.Ball(side*.016f,.020f,z,.0016f,.0025f,.0025f,gold,10,6);
+            wood.RBox(side*.012f,.018f,.296f,.007f,.013f,.080f,.006f,cherry);
+            for(int j=0;j<5;++j)
+                brass.RBox(side*.0187f,.022f,.240f+.027f*j,.001f,.003f,.009f,.001f,0xff48202a);
+            brass.Bar(side*.018f,.014f,.222f,.370f,.0013f,.0013f,honey,10);
+        }
+        for(float z : {.213f,.376f}) {
+            brass.Bar(0,.023f,z-.005f,z+.005f,.023f,.022f,navy,24);
+            brass.Ring(0,.023f,z,.0225f,.0014f,gold,24,6);
+        }
+        wood.RBox(0,.016f,-.052f,.023f,.026f,.089f,.016f,cherry);
+        coat.RBox(0,.026f,-.052f,.024f,.012f,.086f,.011f,pine);
+        for(float side : {-1.f,1.f}) {
+            Maker runner=kit(paint::kMetal,kFixed,Mul(Move(side*.021f,.009f,-.139f),RotY(90)));
+            runner.Ring(0,0,0,.027f,.005f,gold,24,6,0,290);
+            runner.RBox(-.075f,-.027f,0,.076f,.004f,.005f,.003f,gold);
+            moving.Ball(side*.029f,.005f,-.120f,.011f,.013f,.011f,gold);
+            moving.Ball(side*.029f,-.008f,-.120f,.004f,.004f,.004f,cherry);
+        }
+        // Painted parcel tied down on the sleigh bed.
+        coat.RBox(0,.048f,-.096f,.020f,.013f,.024f,.005f,cranberry);
+        brass.RBox(0,.048f,-.096f,.004f,.014f,.025f,.003f,gold);
+        brass.RBox(0,.048f,-.096f,.021f,.014f,.004f,.003f,gold);
+        look3::Bow(coat,.062f,-.096f,cream,honey,.68f);
+        badge(.018f,-.149f,.019f,pine);
+        break;
+    case math::Gun::Shotgun:
+        wood.RBox(0,.036f,.012f,.034f,.037f,.063f,.009f,cherry);
+        for(float side : {-1.f,1.f}) {
+            for(int row=0;row<3;++row) for(int j=0;j<3;++j)
+                coat.RBox(side*.033f,.017f+.019f*row,-.025f+.039f*j,.005f,.0085f,.018f,.003f,
+                          (j+row)%2 ? 0xffb94732 : 0xffda6942);
+            scallop(side*.030f,.082f,-.047f,.020f,7);
+        }
+        wood.RBox(0,.074f,.012f,.044f,.008f,.073f,.006f,honey);
+        coat.RBox(0,.032f,-.052f,.026f,.024f,.005f,.005f,0xff382331);
+        for(int n=-2;n<=2;++n)
+            moving.Ball(.008f*n,.026f,-.059f,.005f,.014f-.003f*std::abs(n),.003f,0xffff9c32);
+        break;
+    case math::Gun::Icicle:
+        coat.RBox(0,.026f,-.022f,.026f,.021f,.088f,.014f,navy);
+        for(float side : {-1.f,1.f}) {
+            scallop(side*.022f,.044f,-.087f,.019f,8);
+            for(int n=0;n<5;++n) {
+                Maker crystal=kit(paint::kIce,kFixed,Mul(Move(side*.023f,.026f,-.081f+.034f*n),RotX(68)));
+                crystal.Bar(0,0,0,.052f-.006f*n,.010f,.0005f,n%2?sky:snow,6);
+            }
+        }
+        glass.Ball(0,.093f,-.101f,.025f,.025f,.030f,0xff407699,24,12);
+        brass.Ring(0,.093f,-.127f,.020f,.003f,cream,24);
+        // A little snowbound fir framed by the scope. Flakes move independently.
+        wool.Ball(0,.084f,-.131f,.015f,.005f,.0025f,snow);
+        for(int j=0;j<3;++j) {
+            Maker fir=kit(paint::kLacquer,kFixed,Mul(Move(-.003f,.086f+j*.0045f,-.132f),RotX(90)));
+            fir.Bar(0,0,0,.010f,.008f-j*.0015f,.0002f,pine,7);
+        }
+        brass.Star(-.003f,.105f,-.133f,.0035f,.0017f,5,cream,gold);
+        for(int n=0;n<9;++n) {
+            const float r=.009f+.001f*n;
+            moving.Ball(r*std::cos(n*2.4f),.093f+r*std::sin(n*2.4f),-.135f,.0012f,.0012f,.001f,snow,6,4);
+        }
+        break;
+    case math::Gun::Bauble:
+        coat.RBox(0,.034f,-.056f,.034f,.039f,.050f,.016f,cranberry);
+        wool.RBox(0,.065f,-.056f,.037f,.009f,.053f,.007f,navy);
+        for(float side : {-1.f,1.f}) {
+            brass.Ball(side*.034f,.056f,-.045f,.018f,.009f,.038f,gold);
+            for(int n=0;n<4;++n)
+                wool.Ball(side*.042f,.044f,-.069f+.016f*n,.005f,.014f,.006f,cream,8,5);
+        }
+        // Ribboned crown and a working miniature ornament wheel.
+        for(int j=-2;j<=2;++j) {
+            const float h=.009f+.003f*(2-std::abs(j));
+            Maker tooth=kit(paint::kMetal,kFixed,Mul(Move(j*.013f,.071f,-.064f),RotX(90)));
+            tooth.Bar(0,0,0,h,.009f,.003f,gold,6);
+            tooth.Ball(0,0,h,.004f,.004f,.004f,j%2 ? cranberry : pine);
+        }
+        for(int j=0;j<6;++j) {
+            const float a=j*1.0472f;
+            moving.Ball(.019f*std::cos(a),.041f+.019f*std::sin(a),-.119f,.006f,.006f,.006f,
+                        j%3==0 ? sky : j%3==1 ? cranberry : pine);
+        }
+        badge(.041f,-.115f,.026f,navy);
+        moving.Star(0,.041f,-.118f,.014f,.008f,8,cream,gold);
+        break;
+    case math::Gun::Star:
+        coat.Ball(0,.041f,-.014f,.049f,.052f,.077f,navy,24,14);
+        for(int j=0;j<2;++j) {
+            Maker orbit=kit(paint::kMetal,kTrim,Mul(Move(0,.041f,-.014f),RotY(j?42.f:-42.f)));
+            orbit.Ring(0,0,0,.062f,.003f,gold,36,6);
+            orbit.Ball(.062f,0,0,.009f,.009f,.009f,j?sky:cranberry);
+        }
+        for (int n=0;n<12;++n) {
+            const float a=n*.523599f;
+            moving.Star(.034f*std::cos(a),.041f+.034f*std::sin(a),-.072f,.006f,.002f,4,cream,gold,a);
+            moving.Ball(.034f*std::cos(a),.041f+.034f*std::sin(a),-.069f,.003f,.003f,.009f,gold,8,5);
+        }
+        moving.Ring(0,.041f,-.070f,.034f,.0017f,gold,32,5);
+        badge(.044f,-.100f,.029f,navy);
+        break;
+    default: break;
+    }
+}
+} // namespace workshop

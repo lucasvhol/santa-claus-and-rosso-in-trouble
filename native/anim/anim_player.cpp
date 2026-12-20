@@ -102,7 +102,9 @@ float g_sideSpeed[2] = { 1.6f, 4.5f }, g_sideRate = 1.f, g_leftPlant = 0.2f;
 santa_anim::RuntimeClip g_back[2], g_stand[santa_anim::kStCount], g_jump, g_flip;
 // v22: the gaits ahead twice: 0 with the new footwork, 1 as they were in v20 (santa_anims 1 and 2).
 struct AheadSet { santa_anim::RuntimeClip clip[4]; santa_anim::LeanTrack lean[4]; float leaned[4] = {}; };
-AheadSet g_ahead[2];
+AheadSet g_ahead[3];
+bool plusMotion=false;
+santa_anim::RuntimeClip plusJump,plusStand[santa_anim::kStCount];
 santa_anim::RuntimeClip g_turnStep[2], g_stop[2];   // left, right; the right boot ahead, the left
 bool g_steps = false;                               // the new footwork is on
 santa_anim::RuntimeClip g_ledge[santa_anim::kLeCount];   // v19.1
@@ -171,11 +173,15 @@ bool EnsureClips(void* object) {
                 rc.Bind("mod_loco");
                 return true;
             };
-            const santa_anim::SideGait ahead[2][4] = { { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() },
+            santa_anim::SideGait ahead[3][4] = { { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() },
                                                        { santa_anim::AheadWalk(), santa_anim::AheadJog(), santa_anim::AheadRun(), santa_anim::AheadSprint() } };
             const santa_anim::SideGait back[2] = { santa_anim::BackWalk(), santa_anim::BackRun() };
             g_enhBuilt = true;
-            for (int k = 0; k < 2; ++k)
+            for(int i=0;i<4;++i){
+                auto& gait=ahead[2][i]; gait=ahead[0][i];
+                gait=santa_anim::PlusGait(gait,i);
+            }
+            for (int k = 0; k < 3; ++k)
                 for (int i = 0; i < 4; ++i) {
                     g_aheadSpeed[i] = ahead[k][i].speed;   // the same in both
                     g_enhBuilt &= ready(g_ahead[k].clip[i], santa_anim::MakeSideGait(walk, g_idle, g_bones, 0.f, ahead[k][i]), "run");
@@ -190,6 +196,9 @@ bool EnsureClips(void* object) {
                 g_enhBuilt &= ready(g_back[i], santa_anim::MakeSideGait(walk, g_idle, g_bones, 180.f, back[i]), "walk back");
             }
             for (int i = 0; i < santa_anim::kStCount; ++i) g_enhBuilt &= ready(g_stand[i], santa_anim::MakeStand(g_idle, g_bones, i), "stand");
+            for(int i=0;i<santa_anim::kStCount;++i)
+                g_enhBuilt &= ready(plusStand[i],santa_anim::MakeStand(g_idle,g_bones,i,true),"plus stand");
+            g_enhBuilt &= ready(plusJump,santa_anim::MakeJump(walk,g_idle,g_bones,true),"plus jump");
             g_enhBuilt &= ready(g_jump, santa_anim::MakeJump(walk, g_idle, g_bones), "jump");
             g_enhBuilt &= ready(g_flip, santa_anim::MakeMove(santa_anim::kMvJump3, g_idle, g_bones), "double jump");
             g_ledgeBuilt = true;
@@ -274,7 +283,7 @@ void PrepareVanilla(void* object) {
 void CallWithIdle(void* object, int state, float dt) {
     auto** table = reinterpret_cast<santa_anim::NativeClip**>(static_cast<uint8_t*>(object) + kPlayerTable);
     santa_anim::NativeClip* own = table[5];
-    table[5] = &g_stand[santa_anim::kStBreathe].native;
+    table[5] = &(plusMotion?plusStand:g_stand)[santa_anim::kStBreathe].native;
     CallOriginal(object, state, dt);
     table[5] = own;
 }
@@ -317,7 +326,7 @@ bool PlayEnhanced(void* object, int state, float dt, uint8_t* player, const game
     case loco::Pose::Ahead:
     case loco::Pose::Back: {
         const bool ahead = o.pose == loco::Pose::Ahead;
-        AheadSet& set = g_ahead[g_steps ? 0 : 1];
+        AheadSet& set = g_ahead[plusMotion ? 2 : g_steps ? 0 : 1];
         santa_anim::RuntimeClip& rc = ahead ? set.clip[o.gait] : g_back[o.gait];
         const float want = std::clamp(m.ground / (ahead ? g_aheadSpeed : g_backSpeed)[o.gait], 0.45f, 1.7f);
         static float rate = 1.f;
@@ -344,14 +353,14 @@ bool PlayEnhanced(void* object, int state, float dt, uint8_t* player, const game
     case loco::Pose::Jump: {
         static float phase = 0.f;   // eased: a bounce throws the speed (and so the pose) right back to the take-off
         phase = fresh ? o.phase : phase + (o.phase - phase) * (1.f - std::exp(-dt / 0.035f));
-        ok = PlayCustom(object, &g_jump.native, false, fresh, 1.f, phase, 0.1f);
+        ok = PlayCustom(object, &(plusMotion?plusJump:g_jump).native, false, fresh, 1.f, phase, 0.1f);
         break;
     }
     case loco::Pose::Flip:
     case loco::Pose::Land:
     case loco::Pose::LandHard:
     case loco::Pose::Settle: {
-        santa_anim::RuntimeClip& one = o.pose == loco::Pose::Flip ? g_flip : g_stand[o.pose == loco::Pose::Land ? santa_anim::kStLand
+        santa_anim::RuntimeClip& one = o.pose == loco::Pose::Flip ? g_flip : (plusMotion?plusStand:g_stand)[o.pose == loco::Pose::Land ? santa_anim::kStLand
                                     : o.pose == loco::Pose::LandHard ? santa_anim::kStLandHard : santa_anim::kStSettle];
         santa_anim::RuntimeClip& rc = o.pose == loco::Pose::Settle && g_steps ? g_stop[leftAhead ? 1 : 0] : one;
         ok = PlayCustom(object, &rc.native, false, fresh || o.serial != g_lastSerial, rc.clip.duration / o.length, o.phase,
@@ -391,7 +400,7 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         // Build the clips once a level runs (not in the middle of a move; the log says how long it took).
         if (!g_tried) EnsureClips(object);
     }
-    g_steps = c.santa_anims == 1;
+    plusMotion=c.santa_anims==3; g_steps = c.santa_anims == 1 || plusMotion;
     gameplay::moves::Motion motion;
     loco::Output step;
     if (playing && c.santa_anims && g_enhBuilt) {
@@ -429,7 +438,13 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         Log(LogLevel::Warn, "custom playback failed; stock animations from now on");
     }
     const bool wasSide = object == g_lastObject && g_lastClip >= santa_anim::kMvCount && g_lastClip < kLedgeIds;
-    const int way = req.side && g_loaded && g_sideBuilt ? lockm::SideClip(req.angle, wasSide ? g_sideClip : -1) : -1;
+    int way = req.side && g_loaded && g_sideBuilt ? lockm::SideClip(req.angle, wasSide ? g_sideClip : -1) : -1;
+    // Filter brief reversals in pose selection only. Movement follows the keys immediately.
+    static float reverseTime = 0.f;
+    if (wasSide && way >= 0 && (way < 5) != (g_sideClip < 5)) {
+        reverseTime += std::max(dt, 0.f);
+        if (reverseTime < 0.075f) way = g_sideClip;
+    } else reverseTime = 0.f;
     if (way >= 0) {   // v18.1
         g_sideRun = req.ground > (wasSide ? (g_sideRun ? 2.1f : 2.7f) : 2.4f);
         const int gait = g_sideRun ? 1 : 0, id = santa_anim::kMvCount + gait * 10 + way;

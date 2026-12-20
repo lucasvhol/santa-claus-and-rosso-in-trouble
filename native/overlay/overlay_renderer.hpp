@@ -156,6 +156,7 @@ private:
     IDirect3DTexture9* atlas_ = nullptr;
     IDirect3DTexture9* skin_tex_ = nullptr;   // the game's menu atlas (managed pool)
     IDirect3DTexture9* font_tex_ = nullptr;   // the game's menu font, repacked (managed pool)
+    IDirect3DTexture9* preview_tex_ = nullptr;
     IDirect3DTexture9* hud_tex_ = nullptr;
     bool skin_upload_failed_ = false;
     IDirect3DTexture9* cur_tex_ = nullptr;

@@ -1,3 +1,4 @@
+#include "core/weapon_view.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
@@ -164,7 +165,7 @@ int TestConfigAndLeaderboard() {
         CHECK(std::fabs(back.config.camera_smoothing - 0.33f) < 1e-4f);
         {   // v80: the cane's tricks: it leaves his fist and is back in it exactly, after whole turns; never below his fist
             namespace vm = scit::shooter::vm;
-            for (int trick = 1; trick <= 2; ++trick) {
+            for (int trick = 1; trick <= 4; ++trick) {
                 float top = 0.f;
                 for (int n = 0; n <= 400; ++n) {
                     vm::Anim a;
@@ -175,7 +176,7 @@ int TestConfigAndLeaderboard() {
                     top = std::max(top, c.up);
                     if (n == 0 || n == 400) CHECK(c.up < 0.002f && c.slide < 0.01f && (std::fabs(c.turn) < 2.f || std::fabs(std::fmod(c.turn, 360.f)) < 2.f || std::fabs(std::fmod(c.turn, 360.f)) > 358.f));
                 }
-                CHECK(trick == 1 ? top > 0.12f : top == 0.f);
+                CHECK(trick == 1 ? top > 0.12f : trick==4 ? top>.08f : top == 0.f);
             }
             vm::Anim none;
             CHECK(vm::CaneTrick(none).up == 0.f && vm::CaneTrick(none).turn == 0.f);
@@ -560,6 +561,23 @@ int TestMenuFiles() {
         CHECK(alone.ok && alone.native_window && !alone.mode_button && u1.find(button) == std::string::npos && r.mode_button && cuiOut.find(button) != std::string::npos);
         CHECK(u1.find(std::string("\x0A\0\0\0ModOptions", 14)) != std::string::npos);
         CHECK(scit::menu::BuildMenuFiles(ctx, cui, c3, u3, 2).mode_button && u3 == cuiOut && c3 == ctxOut);
+        CHECK(scit::menu::BuildMenuFiles(ctx, cui, c3, u3, 3).ok);
+        auto fps=windows(u3);
+        for(int edition:{4,5}){
+            CHECK(scit::menu::BuildMenuFiles(ctx,cui,c3,u3,edition).ok);
+            auto platform=windows(u3);
+            CHECK(platform["MainMenu"].size()==(edition==4?8:9));
+            for(auto& e:platform["MainMenu"]){
+                if(e.name=="Options")CHECK(e.cmd==scit::menu::kCmdModOptionsMain);
+                if(e.name=="ModOptions")CHECK(e.cmd==0x45);
+            }
+        }
+        CHECK(fps["MainMenu"].size()==6);
+        for(const auto& e:fps["MainMenu"]){
+            CHECK(e.name!="Leaderboards" && e.name!="ModOptions");
+            if(e.name=="NewGame") CHECK(e.cmd==scit::menu::kCmdBlizzard);
+            if(e.name=="Options") CHECK(e.cmd==scit::menu::kCmdModOptionsMain);
+        }
     }
     return 0;
 }
@@ -1286,6 +1304,13 @@ int TestMoveClips() {
                     for (int k = 0; k <= 60; ++k) {
                         const auto was = skin(clips[ci], float(k) / 60.f * 0.9999f);
                         CHECK(ff::IsSkeleton(was, bind));
+                        if(!ci && !scene && !k){
+                            auto body=was;body.resize(ff::kBones);
+                            ff::Tailor(body,bind);
+                            CHECK(ff::ScaleOf(body[26])>ff::ScaleOf(was[26]));
+                            for(int j:{7,20,26,40,45})
+                                CHECK(ff::Len(ff::At(body[j],bind[j])-ff::At(was[j],bind[j]))<.0001f);
+                        }
                         ff::Ground g[2];
                         for (int s = 0; s < 2; ++s) {
                             const ff::Leg leg = ff::LegOf(was, bind, s);
@@ -1563,7 +1588,7 @@ int TestStylesV7() {
         // Start from another style: a preset must reset everything it covers.
         ps::Apply(c, (i + 3) % ps::Count());
         c.free_move = !c.free_move;
-        c.santa_anims = 2 - c.santa_anims;
+        c.santa_anims = (c.santa_anims+1)%4;
         c.santa_dash = (c.santa_dash + 1) % 3;
         c.creature_speed = 1.5f;
         c.music_source = 2;
@@ -1573,11 +1598,11 @@ int TestStylesV7() {
         CHECK(got == i && ps::Base(c) == i && ps::Find(c.preset) == i);
         CHECK(!c.exp_super_bounce || c.stomp_kills);                 // super bounce needs bounce kills
         if (i == 0) CHECK(!c.free_move && !c.santa_anims && c.music_source == 0 && !c.AnyMove());
-        else CHECK(c.free_move == (i != ps::kClassicAnims) && c.santa_anims == 1 && c.feet_ground);
+        else CHECK(c.free_move == (i != ps::kClassicAnims) && c.santa_anims == 3 && c.plusSuit && c.feet_ground);
         if (i == ps::kClassicAnims) CHECK(!c.AnyMove() && c.creature_where == 0 && scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible);   // v33: looks only
         if (i == ps::kClassicAnims || i == ps::kClassicPlus) {   // the original game but for those
             c.free_move = false;
-            c.santa_anims = 0;
+            c.santa_anims = 0; c.plusSuit=false;
             c.feet_ground = false;
             CHECK(ps::Detect(c) == 0);
             ps::Apply(c, i);
@@ -2513,6 +2538,11 @@ int TestCreatures() {
         namespace sfx = scit::shooter::sfx;
         for (int i = 0; i < int(sfx::Id::Count); ++i) {
             const std::vector<int16_t> pcm = sfx::Make(sfx::Id(i));
+            if(i<=16){
+                const auto soft=sfx::Refined(sfx::Id(i));
+                CHECK(soft.size()==pcm.size() && soft!=pcm);
+                CHECK(std::all_of(soft.begin(),soft.end(),[](int v){return std::abs(v)<=32500;}));
+            }
             int peak = 0; double sum = 0;
             for (int16_t v : pcm) { peak = std::max(peak, std::abs(int(v))); sum += double(v) * v; }
             CHECK(pcm.size() > size_t(sfx::kRate / 25) && pcm.size() < size_t(sfx::kRate * 7 / 4));
@@ -2557,22 +2587,23 @@ int TestCreatures() {
         size_t rows = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8);
-            if (m.page == L"Mod Options") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
+            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
             else if (m.page == L"Play") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v74: what New Game opens
             else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v68: Start
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
             for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op" && m.group != L"Your style") {
                 const std::wstring key = m.group + L"/" + row;
+                if(std::find(seen.begin(),seen.end(),key)!=seen.end())std::fprintf(stderr,"Duplicate: %ls\n",key.c_str());
                 CHECK(std::find(seen.begin(), seen.end(), key) == seen.end());
                 seen.push_back(key);
                 ++rows;
             }
         }
-        for (const wchar_t* k : { L"Rules/Mode", L"Mod Options/Difficulty", L"Mod Options/Style", L"Mod Options/My styles", L"Mod Options/Animations", L"Rules/Race your best run", L"Mod Options/Co-op",
-                                  L"Mod Options/Restart level", L"Mod Options/All settings", L"Santa/Animations", L"Santa/Dash style", L"Santa/Bunny hop", L"Creatures/Bounce kills",
-                                  L"Creatures/Where", L"Creatures/Rush", L"Creatures/Toughness", L"Creatures/Own attacks", L"Rules/Pit rescue", L"Santa/Vibration", L"Screen & sound/Window", L"Screen & sound/Ranks",
-                                  L"Screen & sound/Chapter colours", L"Screen & sound/Lock-on cues", L"Screen & sound/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
+        for (const wchar_t* k : { L"Gameplay/Mode", L"General/Difficulty", L"General/Style", L"General/My styles", L"Santa/Suit finish", L"Gameplay/Race your best run", L"General/Levels",
+                                  L"General/Original options", L"General/Blizzard", L"Santa/Animations", L"Gameplay/Dash style", L"Gameplay/Bunny hop", L"Gameplay/Bounce kills",
+                                  L"Gameplay/Where", L"Gameplay/Rush", L"Gameplay/Toughness", L"Gameplay/Own attacks", L"Gameplay/Pit rescue", L"Controls/Vibration", L"Graphics/Window", L"Graphics/Ranks",
+                                  L"Graphics/Chapter colours", L"Graphics/Lock-on cues", L"Audio/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
                                   L"Play/Customise", L"Play/My styles" })
             CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
         std::printf("  menu: %d settings\n", int(rows));
@@ -2672,6 +2703,8 @@ int TestModesV8() {
     namespace mm = scit::gameplay::modemath;
     CHECK(mm::RankFromShare(1.f) == mm::kS && mm::RankFromShare(0.95f) == mm::kA && mm::RankFromShare(0.8f) == mm::kB &&
           mm::RankFromShare(0.5f) == mm::kC && mm::RankFromShare(0.2f) == mm::kD);
+    CHECK(mm::MixedRank(4,10,0,0)==mm::kD && mm::MixedRank(0,0,5,10)==mm::kC);
+    CHECK(mm::MixedRank(9,10,10,10)==mm::kA && mm::MixedRank(10,10,10,10)==mm::kS);
     CHECK(mm::RankFromBoth(1.f, 1.f) == mm::kS && mm::RankFromBoth(1.f, 0.99f) == mm::kA && mm::RankFromBoth(0.5f, 0.5f) == mm::kC);
     CHECK(mm::RankFromTime(60, 60) == mm::kS && mm::RankFromTime(70, 60) == mm::kA && mm::RankFromTime(85, 60) == mm::kB &&
           mm::RankFromTime(110, 60) == mm::kC && mm::RankFromTime(200, 60) == mm::kD && mm::RankFromTime(10, 0) == mm::kD);
@@ -3552,10 +3585,32 @@ static int TestInstaller() {
         CHECK(st::Install(dir, files(dll), b, err) && st::Uninstall(dir, true, err, st::Part::Blizzard) && FolderNow(dir) == vanilla);
         // Blizzard's own rows, and only those, are what its file adds beside the platform mod.
         scit::core::ModConfig x, y;
+        CHECK(x.blizzard_balance==0);
+        y.blizzard_balance=1; y.hudSize=1.2f; y.unifiedAudio=true; y.combinedMenu=true;
         y.blizzard_level = 0; y.blizzard_fov = 120.f; y.blizzard_gun_fov = 60.f; y.blizzard_gun_x = 2.f; y.blizzard_left = true; y.santa_speed = 2.f;
         scit::core::CopyBlizzard(x, y);
+        CHECK(x.blizzard_balance==1);
         CHECK(x.blizzard_level == 0 && x.blizzard_fov == 120.f && x.blizzard_gun_fov == 60.f && x.blizzard_gun_x == 2.f && x.blizzard_left && x.santa_speed == 1.f);
         const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(y)).config;
+        CHECK(back.blizzard_balance==1); CHECK(back.hudSize==1.2f && back.unifiedAudio && back.combinedMenu);
+        {
+            namespace view = scit::core::weapon_view;
+            CHECK(view::Pick(.5f,1.2f)==1 && view::Pick(.2f,3.1f)==3);
+            CHECK(view::Pick(.2f,8.f)<0 && view::Pick(-.1f,2.f)<0 && view::Pick(.5f,.5f)<0);
+            for(auto rail:{view::side,view::height,view::distance,view::lens}){
+                CHECK(rail.At(-1.f)==rail.low && rail.At(2.f)==rail.high);
+                for(int n=0;n<=334;++n){
+                    const float position=n/334.f;
+                    CHECK(std::abs(rail.Fraction(rail.At(position))-position)<=rail.step/(rail.high-rail.low));
+                }
+            }
+            auto custom=y;
+            custom.blizzard_gun_x=10.3f; custom.blizzard_gun_y=-8.7f;
+            custom.blizzard_gun_z=18.4f; custom.blizzard_gun_fov=83.5f;
+            const auto read=scit::core::ParseConfigToml(scit::core::SerializeConfigToml(custom)).config;
+            CHECK(read.blizzard_gun_x==10.3f && read.blizzard_gun_y==-8.7f);
+            CHECK(read.blizzard_gun_z==18.4f && read.blizzard_gun_fov==83.5f);
+        }
         CHECK(back.blizzard_gun_fov == 60.f && back.blizzard_gun_x == 2.f && back.blizzard_left && back.edition == 0);
         scit::core::ModConfig c;
         c.edition = 2;
@@ -3932,6 +3987,20 @@ static int TestShooter() {
         // v61, the balance. On Normal in the first chapter the pistol needs about a second and a half for the common one
         // (the first play: under a second, and none ever reached him), the brute is a fight of several seconds with it,
         // and every weapon found later is quicker than the pistol at what it is for.
+        {
+            en::WarningGap gap;
+            gap.Start(1.);
+            CHECK(gap.Busy(1.23) && !gap.Busy(1.25));
+            CHECK(en::HealthAt(en::Role::Flyer,5,1)==51);
+            CHECK(en::HealthAt(en::Role::Flyer,5,1,true)==40);
+            CHECK(en::HealthAt(en::Role::Flyer,5,2,true)==en::HealthAt(en::Role::Flyer,5,2));
+            en::HitOn snow{en::Role::Thrower};
+            snow.dist=12.f;
+            CHECK(en::Dealt(40,{},snow)==20);
+            CHECK(en::Dealt(40,{},snow,nullptr,true)==27);
+            snow.dist=10.f;
+            CHECK(en::Dealt(40,{},snow,nullptr,true)==40);
+        }
         const int rusher = en::HealthAt(en::Role::Rusher, 1, 1), leaper = en::HealthAt(en::Role::Leaper, 1, 1), big = en::HealthAt(en::Role::Brute, 1, 1);
         CHECK(en::TimeToKill(sm::Gun::Pistol, rusher) > 1.2f && en::TimeToKill(sm::Gun::Pistol, rusher) < 2.0f);
         CHECK(en::TimeToKill(sm::Gun::Pistol, big) > 4.5f && en::TimeToKill(sm::Gun::Shotgun, big) < en::TimeToKill(sm::Gun::Pistol, big));
@@ -4365,6 +4434,51 @@ static int TestShooter() {
         centre.centre = true;
         vm::Muzzle(sm::Gun(g), {}, centre, mid);
         if (g != int(sm::Gun::Sack)) CHECK(std::fabs(mid[0]) < 0.02f);   // (v64: the knife has no mouth and is held with its blade turned in)
+    }
+    const int oldLook = vm::LookNow();
+    vm::SetLook(2);
+    {
+        const auto gun=sm::Gun::Pistol;
+        const auto grip=vm::LeftHand(gun,{});
+        CHECK(std::abs(grip.r[1][3])<.1f);
+        vm::Anim anim;
+        anim.inspect=.5f;
+        CHECK(vm::LeftHand(gun,anim).r[1][3]<-.25f);
+        anim.inspect=-1.f;
+        for(float time:{0.f,.9999f}){
+            anim.reload=time;
+            const auto hand=vm::LeftHand(gun,anim);
+            for(int j=0;j<3;++j) for(int k=0;k<4;++k)
+                CHECK(std::abs(hand.r[j][k]-grip.r[j][k])<.001f);
+        }
+    }
+    for (int gun=0; gun<int(sm::Gun::Count); ++gun) {
+        vm::Anim action;
+        action.shot = .04f;
+        action.shots = 1;
+        vm::Drawn pose;
+        vm::Build(sm::Gun(gun),action,{},pose);
+        CHECK(!pose.v.empty() && pose.v.size() < 60000);
+        for (auto index : pose.ix) CHECK(index < pose.v.size());
+        for (const auto& v : pose.v)
+            CHECK(std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]));
+    }
+    vm::SetLook(oldLook);
+    {
+        float terrain[24]{};
+        terrain[2]=99.f;
+        vm::Drawn ring;
+        vm::BuildFx(16,vm::Move(0,0,5),.4f,ring,.5f,terrain);
+        vm::Finish(ring);
+        CHECK(ring.ix.size()==22*3);
+        for(auto index:ring.ix) CHECK(index!=3);
+    }
+    for (int kind=1; kind<=vm::kFxKinds; ++kind) {
+        vm::Drawn effect;
+        vm::BuildFx(kind,vm::Move(0,0,5),.2f,effect,45.f);
+        vm::Finish(effect);
+        CHECK(!effect.v.empty() && !effect.ix.empty());
+        for (auto index : effect.ix) CHECK(index < effect.v.size());
     }
     return 0;
 }

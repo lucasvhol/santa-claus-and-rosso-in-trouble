@@ -2106,13 +2106,13 @@ AnimRequest GetAnimRequest() {
     if (g_dodge) return make(g_dodge == 3 ? santa_anim::kMvBack : g_dodge == 2 ? santa_anim::kMvSideHopR : santa_anim::kMvSideHopL, g_dodgeAt, g_dodgeLen, true);
     if (g_atk == 5) return g_diveLanded ? make(santa_anim::kMvJumpAtkLand, g_diveLandAt, kDiveLand, true) : make(santa_anim::kMvJumpAtk, g_atkAt, 0.2f, true);
     // v23: the dash on the ground. A long one holds the glide; a hop that the game didn't take glides too.
-    if (g_dash == DashState::Ground && g_dashClip >= 0 && Cfg().santa_anims == 1 && (!g_dashHop || g_dashTime > 0.08f)) {
+    if (g_dash == DashState::Ground && g_dashClip >= 0 && (Cfg().santa_anims == 1 || Cfg().santa_anims == 3) && (!g_dashHop || g_dashTime > 0.08f)) {
         AnimRequest r = make(g_dashClip, g_dashAt, 0.28f, true);
         r.phase = AdvDash() ? std::clamp(g_dashTime / std::max(0.01f, g_dashLimit), 0.f, 0.999f) : std::min(g_dashTime / 0.28f, 0.6f);
         return r;
     }
     // v44: the dash in the air is a dive; after it the clip brings him back into the fall, unless he does something else.
-    if (santa_anim::IsDive(g_dashClip) && Cfg().santa_anims == 1) {
+    if (santa_anim::IsDive(g_dashClip) && (Cfg().santa_anims == 1 || Cfg().santa_anims == 3)) {
         const bool out = g_dash == DashState::None && g_diveEnd >= 0.0 && now - g_diveEnd < santa_anim::kDiveOut && AirTime() > 0.f &&
                          g_exp == Exp::None && g_atk == 0 && !g_guard && g_jumpPressAt < g_dashAt;
         if (g_dash == DashState::Air || out) {

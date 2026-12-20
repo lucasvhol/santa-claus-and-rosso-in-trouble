@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <set>
+#include <mutex>
 
 namespace scit::display {
 
@@ -145,7 +146,10 @@ void DisplayManager::ApplyWindowStyleForMode(HWND hwnd, const core::ModConfig& c
     if (!hwnd || cfg.window_mode == core::WindowMode::Vanilla) return;
     if (monitors_.empty()) RefreshMonitors();
 
-    if (!saved_.valid || saved_.hwnd != hwnd) {
+    // The game waits for activation before presenting its title. Only the initial
+    // window setup may activate it. Resets must leave the foreground app alone.
+    const bool firstWindow = !saved_.valid || saved_.hwnd != hwnd;
+    if (firstWindow) {
         saved_.valid = true;
         saved_.hwnd = hwnd;
         saved_.style = GetWindowLongPtrW(hwnd, GWL_STYLE);
@@ -170,12 +174,12 @@ void DisplayManager::ApplyWindowStyleForMode(HWND hwnd, const core::ModConfig& c
 
         SetWindowPos(
             hwnd,
-            HWND_TOP,
+            firstWindow ? HWND_TOP : HWND_NOTOPMOST,
             monRect.left,
             monRect.top,
             monW,
             monH,
-            SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            SWP_FRAMECHANGED | SWP_NOOWNERZORDER | (firstWindow ? 0 : SWP_NOACTIVATE) | (IsIconic(hwnd) ? 0 : SWP_SHOWWINDOW));
     } else if (cfg.window_mode == core::WindowMode::Windowed) {
         LONG_PTR style = (saved_.style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
@@ -219,10 +223,12 @@ void DisplayManager::RestoreWindowStyle() {
 // v46: Windows is only asked when something changed. ClipCursor waits for every other program that is busy with windows or the
 // mouse; asked for every picture, it could hold the game up.
 void DisplayManager::UpdateCursorConfinement(HWND hwnd, bool confine, bool overlay_open) {
+    static std::recursive_mutex cursorMutex;
+    std::lock_guard<std::recursive_mutex> lock(cursorMutex);
     static bool s_held = false;
     static RECT s_want{}, s_got{};
     static ULONGLONG s_checked = 0;
-    if (!confine || overlay_open || !hwnd || GetForegroundWindow() != hwnd) {
+    if (!confine || overlay_open || !hwnd || IsIconic(hwnd) || GetForegroundWindow() != hwnd) {
         if (s_held) ClipCursor(nullptr);
         s_held = false;
         return;

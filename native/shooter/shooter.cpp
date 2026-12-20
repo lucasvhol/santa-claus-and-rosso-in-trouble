@@ -1,3 +1,4 @@
+#include "core/weapon_view.hpp"
 // See shooter.hpp.
 #include "shooter/shooter.hpp"
 #include "gameplay/random_chapter.hpp"
@@ -65,6 +66,7 @@ bool Bound(int action) { const int vk = KeyOf(action); return vk != 0 && Key(vk)
 bool Arrow(int vk) { return bk::Clash(core::PluginMain::Instance().GetConfig().blizzard_keys.v, -1, vk) < 0 && Key(vk); }
 bk::Swap g_swap;
 double g_flourishAt = -1.0;           // v80: the cane's trick as it is drawn began then (-1: none)
+int g_inspectStyle = 0;
 int g_trick = 0;                      // the weapon before this one
 int32_t g_savedJump = 0, g_savedJumpAlt = 0;
 bool g_hidJump = false;
@@ -129,7 +131,7 @@ struct GameBall { uint8_t* elem; uint8_t* thrower; bool red; V3 pos, vel; bool h
 std::vector<GameBall> g_gameBalls;
 struct Post { uint8_t* elem; float wait; bool here; };
 // v71: every kind has an attack of its own beside the snowball, and each asks for one thing: the parry or his feet.
-struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; bool seen = true; bool cued = false; };
+struct Zone { V3 at; float radius, age, warn, life; int kind, damage; bool hit; float grow, tick; bool seen = true; bool cued = false; float ground[24]{}; };
 bool g_flat = false;
 std::vector<Zone> g_zones;
 struct Act { uint8_t* elem; float wait; V3 last; bool air, here; float tell = 0.f; int told = 0; };   // v77 tell: s until what it began happens
@@ -150,7 +152,17 @@ bool GroundY(V3 p, float& y) {
 void AddZone(V3 at, float radius, float warn, float life, int kind, int damage, float grow = 0.f) {
     float y = at.y;
     if (GroundY(at, y)) at.y = y;
-    if (g_zones.size() < 28) g_zones.push_back({ at, radius, 0.f, warn, life, kind, damage, false, grow, 0.f });
+    if (g_zones.size() >= 28) return;
+    g_zones.push_back({ at, radius, 0.f, warn, life, kind, damage, false, grow, 0.f });
+    if (kind==2 || !g_ctl || !game::ray::Usable()) return;
+    // Probe once per stationary zone. A gap or a step to another platform cuts the marking.
+    for (int j=0;j<24;++j) {
+        const float a=float(j)*6.2831853f/24;
+        const V3 edge{at.x+radius*std::cos(a),at.y,at.z+radius*std::sin(a)};
+        float height=0;
+        g_zones.back().ground[j]=GroundY(edge,height) && std::fabs(height-at.y)<.55f ?
+            (height-at.y)/radius : 99.f;
+    }
 }
 std::vector<Post> g_posts;
 double g_parryAt = -10.0, g_deathAskAt = -1.0;
@@ -173,8 +185,11 @@ uint32_t g_keysPrev = 0;
 math::Rng g_rng;
 int g_shotsQueued = 0;
 // v61: a creature shot goes down before it is gone: thrown back from him and sinking into the snow.
-struct Falling { uint8_t* elem; V3 from, ball; V2 dir; float t, back, sink, speed; bool pop; };
+struct Falling { uint8_t* elem; V3 from, ball; V2 dir; float t, back, sink, speed; bool pop; enemy::Role role; };
 std::vector<Falling> g_fall;
+struct Flake { V3 origin, velocity; float born, life, size, gravity; int kind; };
+Flake g_flakes[64]{};
+unsigned g_nextFlake = 0;
 constexpr float kFallTime = 0.5f;
 // What one shot did to those that survived it, so that a whole load of the shotgun counts as one hard hit.
 struct ShotHit { uint8_t* elem; enemy::Role role; int damage; };
@@ -274,6 +289,8 @@ void MouseScale(uint8_t* manager, bool plain) {
 struct LevelCount { int creatures = 0; uint32_t shots = 0, hits = 0, kills = 0; float time = 0.f; bool done = false; };
 LevelCount g_lvl;
 Summary g_summary;
+bool g_trial=false;
+enemy::WarningGap g_gap;
 int g_episode = 0, g_levelNo = 0;
 int g_countsAs = 0;   // v75: a chapter of the mod (episode 6) stands for this chapter: its weapons, its creatures' health
 int Chapter() { return g_episode > 5 && g_countsAs ? g_countsAs : g_episode; }
@@ -343,7 +360,7 @@ std::vector<Shy> g_birdShy;
 
 void ResetForLevel() {
     g_vel = g_wish = g_meant = {};
-    g_swap = {};
+
     g_flourishAt = -1.0;
     g_presentsSeen = -1;
     g_hp.clear();
@@ -352,6 +369,8 @@ void ResetForLevel() {
     g_shades.clear();
     gameplay::creature_ai::ClearShades();
     g_fall.clear();
+    for (auto& f : g_flakes) f.life = 0.f;
+    g_nextFlake = 0;
     g_boxes.clear();
     g_birds.clear();   // (another level: its things are gone with it)
     g_birdAsk = {};
@@ -477,7 +496,21 @@ float Fx() {
     const int e = core::PluginMain::Instance().GetConfig().blizzard_effects;
     return e <= 0 ? 1.f : e == 1 ? 0.55f : 0.25f;
 }
-void Burst(V3 at, int n) {
+void Burst(V3 at, int n, enemy::Role role = enemy::Role::Count, bool special = false) {
+    const float amount = Fx();
+    const int count = int(float(n*3+2)*amount);
+    const bool flying = role == enemy::Role::Flyer;
+    const float spread = role == enemy::Role::Brute ? 4.f : role == enemy::Role::Roller ? 3.3f : 2.2f;
+    for (int i=0; i<count; ++i) {
+        const float a = 2.4f*float(g_nextFlake%97);
+        const float h = float((g_nextFlake*7)%11)*.1f;
+        const float speed = spread*(1.f-.65f*h);
+        const float lift = role == enemy::Role::Leaper ? 5.f : role == enemy::Role::Roller ? 1.4f : 3.f;
+        const int kind = special && i%3 == 0 ? 19 : flying ? 22 :
+                         role == enemy::Role::Thrower || i%4 == 1 ? 21 : 20;
+        g_flakes[g_nextFlake++%64] = {at,{speed*std::cos(a),.6f+lift*h,speed*std::sin(a)},
+            g_time,.29f+.22f*h+(flying?.22f:0.f), (kind==19?.17f:.095f)*(.65f+h),flying?6.f:15.f,kind};
+    }
     n = std::max(1, int(std::lround(float(n) * Fx())));
     for (int i = 0; i < n; ++i) {
         const float a = float(i) * 2.0944f;
@@ -524,13 +557,13 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false, enemy::
         on.back = o->second.dir.x * (t.ball[0].x - eye.x) + o->second.dir.z * (t.ball[0].z - eye.z) > 0.f;   // he is behind it
     }
     bool weak = false;
-    damage = enemy::Dealt(damage, by, on, &weak);
+    damage = enemy::Dealt(damage, by, on, &weak, g_trial);
     if (weak && Now() - g_weakNoteAt > 1.2) { g_weakNoteAt = Now(); Note(false, on.opening && t.role == enemy::Role::Brute && on.back ? "In the back" : "Weak to it"); }
     head = head || weak;                                // it sounds and shows as a hit that counted
     g_lastHitHead = head;
     auto it = g_hp.find(t.elem);
     if (it == g_hp.end()) {
-        it = g_hp.emplace(t.elem, enemy::HealthAt(t.role, Chapter(), core::PluginMain::Instance().GetConfig().blizzard_level)).first;
+        it = g_hp.emplace(t.elem, enemy::HealthAt(t.role, Chapter(), core::PluginMain::Instance().GetConfig().blizzard_level, g_trial)).first;
         if (++g_met[int(t.role)] <= 3) Log("a %s (ball %.2f m, %d health)", enemy::kRoleName[int(t.role)], double(t.radius[0] - 0.12f), it->second);
     }
     it->second -= damage;
@@ -552,6 +585,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false, enemy::
         const float l = math::Len(away);
         f.dir = l > 0.05f ? V2{ away.x / l, away.z / l } : V2{ std::sin(g_view.yaw * math::kDeg), std::cos(g_view.yaw * math::kDeg) };
         f.back = g_knock * (head ? 1.5f : 1.f);
+        f.role = t.role;
         f.pop = head;   // v62: a hit in the head lifts it off its feet first
         f.sink = std::clamp((t.radius[0] - 0.12f) * 2.f + 0.5f, 1.0f, 4.f);
         game::ReadF(t.elem + game::kElemSpeed, sp);
@@ -563,7 +597,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false, enemy::
         ++g_kills;
         ++g_gunKills[std::clamp(int(by.blast ? by.gun : g_gun), 0, int(math::Gun::Count) - 1)];
         if (core::PluginMain::Instance().GetConfig().blizzard_level < 3) g_health = std::max(g_health, std::min(math::kHealth, g_health + math::kHealthPerKill));   // v69 Nightmare: only a parry gives any back
-        Burst(at, 4);
+        Burst(at, 4, t.role, true);
         audio::music::ArmPitch(0.8f);
         game::PlaySound("Jumper_Action", &gat, 1.0f);
         audio::music::DisarmPitch();
@@ -574,7 +608,7 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false, enemy::
             g_boxes.push_back({ { f.from.x, f.from.y + 0.45f, f.from.z }, d.kind, core::PluginMain::Instance().GetConfig().blizzard_level >= 3 ? std::max(1, d.count / 2) : d.count, 0.f, false });
         return true;
     }
-    Burst(at, damage >= 60 ? 3 : 1);
+    Burst(at, damage >= 60 ? 3 : 1, t.role, head);
     audio::music::ArmPitch(1.5f);
     game::PlaySound("Jumper_Action", &gat, 0.5f);
     audio::music::DisarmPitch();
@@ -668,7 +702,9 @@ void StepFalling(float dt) {
         f.t += dt / kFallTime;
         const float k = std::min(1.f, f.t), out = 1.f - (1.f - k) * (1.f - k);
         if (k < 1.f) {
-            const float lift = f.pop ? 0.7f * std::sin(std::min(1.f, k * 2.f) * 3.14159f) : 0.f;
+            constexpr float bounce[] = {.28f,.19f,.48f,.09f,.14f,.38f};
+            const float peak = bounce[int(f.role)] + (f.pop ? .55f : 0.f);
+            const float lift = peak*std::sin(std::min(1.f,k*1.85f)*3.14159f);
             WritePos(f.elem + game::kElemPos, { f.from.x + f.dir.x * f.back * out, f.from.y + lift - f.sink * k * k, f.from.z + f.dir.z * f.back * out });
             ++i;
             continue;
@@ -677,7 +713,7 @@ void StepFalling(float dt) {
         WritePos(f.elem + game::kElemPos, f.from);
         game::WriteF(f.elem + game::kElemSpeed, f.speed);
         game::WriteU32(f.elem + game::kElemFlags, flags | 1u);
-        Burst({ f.from.x + f.dir.x * f.back, f.from.y + 0.2f, f.from.z + f.dir.z * f.back }, 5);
+        Burst({ f.from.x + f.dir.x * f.back, f.from.y + 0.2f, f.from.z + f.dir.z * f.back }, 5, f.role, f.pop);
         g_downed.push_back({ f.elem, f.ball, Now() });
         g_fall.erase(g_fall.begin() + i);
     }
@@ -767,6 +803,7 @@ void StepBirds(float dt, bool alive, V3 head) {
         g_birdAsk = {};
     }
     if (g_birdAsk.state == 2) {
+        if (WarningBusy()) { g_birdAsk={}; return; }
         const float d = math::Len(math::Sub(g_birdAsk.home, head));
         Bird b{ g_birdAsk.elem, {}, head, 0.f, 0.f, enemy::DiveTime(d) };
         const bool lifted = g_birdAsk.lifted;
@@ -783,6 +820,7 @@ void StepBirds(float dt, bool alive, V3 head) {
             b.len = enemy::DiveTime(8.f);
             if (++g_birdLifts <= 10) Log("a raven has no line from its path: it goes over to above him and dives from there (%u so far)", g_birdLifts);
         }
+        StartWarning();
         g_birds.push_back(b);
         g_birdRest = enemy::kDiveRest / float(most);
         const game::Vec3 from{ b.home.x, b.home.y, b.home.z };
@@ -1255,7 +1293,7 @@ void StepOpenings(const std::vector<Target>& targets) {
             const V2 d{ t.ball[0].x - o.last.x, t.ball[0].z - o.last.z };
             const float l = math::Len(d);
             if (l > 0.02f) { o.dir = { d.x / l, d.z / l }; o.last = t.ball[0]; }
-        } else if (o.busy) o.until = Now() + double(t.role == enemy::Role::Brute ? enemy::kOpenFor : enemy::kUncurlFor);
+        } else if (o.busy) o.until = Now() + double(t.role == enemy::Role::Brute ? enemy::kOpenFor : enemy::kUncurlFor) + (g_trial ? .25 : 0.);
         o.busy = busy;
     }
     // Through the scope the weak spots glint: a head, a hedgehog just uncurled, the back of a brute that ran past.
@@ -1317,7 +1355,7 @@ void StepThrown(void* controller, float dt) {
     {
         static double metAt = -1.0;   // one answer for one press, however much it met on the ground
         StepZones(dt, Alive() ? sinceParry : 99.f, [&](V3 at, const char* what) {
-            if (metAt == g_parryAt) { Burst(at, 3); return; }
+            if (metAt == g_parryAt) { Burst(at, 3, enemy::Role::Count, true); return; }
             metAt = g_parryAt;
             parried(at, 2, what);
         });
@@ -1325,10 +1363,10 @@ void StepThrown(void* controller, float dt) {
     if (!gameplay::creature_ai::Quiet()) StepActs(targets, dt); else g_tells.clear();
     // v71: a parry that meets a penguin or a little yeti before him (on its slide, in its leap) throws it on its back.
     {
-        static double flipped = -1.0;
-        if (parrying && flipped != g_parryAt)
+        static double flipped = -1.0, struck = -1.0;
+        if (parrying && flipped != g_parryAt && struck != g_parryAt)
             for (Target& t : targets) {
-                if (t.role != enemy::Role::Leaper) continue;
+                if (!t.elem || t.role != enemy::Role::Leaper) continue;
                 const V3 d = math::Sub(t.ball[0], eye);
                 const float l = math::Len(d);
                 if (l > 2.9f || (l > 0.8f && (d.x * ahead.x + d.y * ahead.y + d.z * ahead.z) / l < 0.2f)) continue;
@@ -1340,7 +1378,7 @@ void StepThrown(void* controller, float dt) {
             }
         // v72: and one that meets a creature's own strike (a troll's swing, a charge, a hedgehog rolling in, a raven's
         // dive) stops it: it staggers, the next hit on it counts double, and it lets something fall.
-        static double struck = -1.0;
+
         if (parrying && struck != g_parryAt && flipped != g_parryAt)
             for (Target& t : targets) {
                 if (!t.elem) continue;
@@ -1370,6 +1408,28 @@ void StepThrown(void* controller, float dt) {
                 parried(at, perfect ? 2 : 1, perfect ? "Perfect parry" : "Parried");
                 break;
             }
+        // Give attack counters priority. An ordinary swat creates a short opening without ammo or drops.
+        if (parrying && flipped != g_parryAt && struck != g_parryAt) {
+            Target* nearest = nullptr;
+            float reach = 2.1f;
+            for (Target& t : targets) {
+                if (!t.elem) continue;
+                const V3 d = math::Sub(t.ball[0], eye);
+                const float l = math::Len(d);
+                if (l - t.radius[0] >= reach || (l > .8f && d.x*ahead.x + d.y*ahead.y + d.z*ahead.z < .5f*l)) continue;
+                nearest = &t;
+                reach = l - t.radius[0];
+            }
+            if (nearest) {
+                Target& t = *nearest;
+                struck = g_parryAt;
+                const V3 at = t.ball[0];
+                if (!gameplay::creature_ai::Shove(t.elem, .75f, .85f) && Damage(t, 15, at, math::Len(math::Sub(at, eye)))) t.elem = nullptr;
+                if (t.elem) { g_openElem = t.elem; g_openUntil = Now() + .85; }
+                Burst(at, 3, enemy::Role::Count, true);
+                sfx::Play(sfx::Id::Parry);
+            }
+        }
     }
     // The game's own snowballs: a snowman's. Which is whose is seen once, by who stands where it came from.
     for (GameBall& b : g_gameBalls) b.here = false;
@@ -1598,9 +1658,14 @@ static void CallLookAt(uint8_t* self, const float* eye, const float* target) {
 }
 
 bool On() { return g_on; }
+bool Experimental() { return g_trial && Active(); }
+bool WarningBusy() { return Experimental() && g_gap.Busy(Now()); }
+void StartWarning() { if (Experimental()) g_gap.Start(Now()); }
 bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
-math::Gun CurrentGun() { return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
+math::Gun CurrentGun() {
+    if (menu::WeaponPanel() && !Active()) return math::Gun(menu::PreviewWeapon());
+    return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
 // v77 "Extra creatures": one of those shot is set down again ahead of him: where presents still lie (that is where he has
 // not been), 15 to 45 m away, on ground, and not where he can see it. The further he is in the level the more there
@@ -1677,7 +1742,7 @@ void StepExtra(float dt, bool playing) {
         uint32_t id = 0;
         if (math::Len(math::Sub(d.at, feet)) < enemy::kExtraNear || !hidden(d.at) || !game::ReadElement(d.elem, e, next) || !game::ReadU32(e.type + game::kTypeId, id)) continue;
         if (e.behaviour != 9 && e.behaviour != 13) continue;
-        cands.push_back({ i, enemy::HealthAt(enemy::RoleOf(id, false), Chapter(), level) });
+        cands.push_back({ i, enemy::HealthAt(enemy::RoleOf(id, false), Chapter(), level, g_trial) });
     }
     if (cands.empty()) return;
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.health < b.health; });
@@ -1771,6 +1836,7 @@ void Begin(int episode, int level, int countsAs) {
     g_armour = 0;
     g_gun = g_wantGun = math::Gun::Pistol;
     g_kit = {};
+    g_swap = {};
     g_noteAt = g_barAt = -10.0;
     g_level = nullptr;
     g_shots = g_hits = g_kills = g_flinches = g_blastJumps = 0;
@@ -1822,6 +1888,9 @@ void Frame(double dtIn) {
     if (void* lvl = game::Level(); lvl != g_level || e != g_episode || l != g_levelNo || again) {
         g_level = lvl;
         ResetForLevel();
+        g_trial=core::PluginMain::Instance().GetConfig().blizzard_balance==1;
+        g_gap={};
+        Log("balance profile: %s",g_trial?"Experimental":"Current");
         g_episode = e;
         g_levelNo = l;
         // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
@@ -1879,11 +1948,12 @@ void Frame(double dtIn) {
         wchar_t key[32], val[64];
         swprintf_s(key, L"%d-%d-%d", g_episode > 5 ? 100 + gameplay::random_chapter::CurrentHard() : g_episode, g_levelNo, std::clamp(core::PluginMain::Instance().GetConfig().blizzard_level, 0, 3));
         const std::wstring path = RecordsPath();
-        s.best = float(GetPrivateProfileIntW(L"best_ms", key, 0, path.c_str())) / 1000.f;
+        const wchar_t* section=g_trial ? L"experimental_ms" : L"best_ms";
+        s.best = float(GetPrivateProfileIntW(section, key, 0, path.c_str())) / 1000.f;
         s.record = s.best <= 0.f || s.time < s.best;
         if (s.record) {
             swprintf_s(val, L"%d", int(s.time * 1000.f));
-            WritePrivateProfileStringW(L"best_ms", key, val, path.c_str());
+            WritePrivateProfileStringW(section, key, val, path.c_str());
         }
         g_summary = s;
         Log("level %d-%d done in %.1f s (best before %.1f): %d of %d creatures, %d%% of %u shots hit, %d of %d presents", g_episode, g_levelNo, double(s.time),
@@ -1910,7 +1980,7 @@ void Frame(double dtIn) {
         if (g_gun == math::Gun::Sack && playing) {   // v80: the cane comes up with a trick: thrown, or spun by its crook
             static unsigned draws = 0;
             const int how = core::PluginMain::Instance().GetConfig().blizzard_flourish;
-            g_trick = how == 0 ? (++draws % 3 == 0 ? 2 : 1) : how == 1 ? 2 : 0;
+            g_trick = how == 0 ? (1 + draws++ % 4) : how == 1 ? 2 : 0;
             if (g_trick) { g_flourishAt = Now() + 0.10; sfx::Play(sfx::Id::Swing, 0.35f, 1.5f); }
         }
         g_shotAt = -10.0;
@@ -2073,7 +2143,7 @@ void BeforeKeyboard(uint8_t* m) {
     if (!m || !Active()) return;
     int32_t x = 0, y = 0;
     float scale = 1.f;
-    const bool playing = Playing();
+    const bool playing = Playing() && Focused();
     if (!game::ReadI32(m + kMgrMouseX, x) || !game::ReadI32(m + kMgrMouseY, y) || !game::ReadI32(m + kMgrLeft, g_savedLeft) ||
         !game::ReadI32(m + kMgrRight, g_savedRight)) return;
     if (game::ReadF(m + kMgrMouseScale, scale) && scale > 0.01f && scale < 100.f) g_mouseScale = scale;   // what these counts were made with
@@ -2134,9 +2204,14 @@ void Input(uint32_t* out) {
             y *= kk;
         };
         float lx = 0.f, ly = 0.f, rx = 0.f, ry = 0.f;
-        stick(pad.sThumbLX, pad.sThumbLY, std::max(0.1f, cfg.left_stick_deadzone), lx, ly);
-        stick(pad.sThumbRX, pad.sThumbRY, std::max(0.1f, cfg.right_stick_deadzone), rx, ry);
+        stick(pad.sThumbLX, pad.sThumbLY, std::max(cfg.fpsShell ? 0.f : 0.1f, cfg.left_stick_deadzone), lx, ly);
+        stick(pad.sThumbRX, pad.sThumbRY, std::max(cfg.fpsShell ? 0.f : 0.1f, cfg.right_stick_deadzone), rx, ry);
         const bool focused = Focused();
+        if (!focused) {
+            g_mouseX = g_mouseY = 0;
+            g_fireHeld = false;
+            g_wheel = 0;
+        }
         if (focused) {
             float kx = 0.f, ky = 0.f;
             if (Bound(bk::kForward) || Arrow(VK_UP)) ky += 1.f;
@@ -2153,7 +2228,7 @@ void Input(uint32_t* out) {
         const float dy = float(g_mouseY) * perCount * invY - ry * math::kStickDegrees * 0.6f * stickSens * invY * g_zoomK * dt;
         g_mouseX = g_mouseY = 0;
         const math::View before = g_view;
-        math::Turn(g_view, dx, dy);
+        math::Turn(g_view, cfg.fpsShell && cfg.invert_camera_x ? -dx : dx, dy);
         g_turnX += math::WrapDeg(g_view.yaw - before.yaw);
         g_turnY += g_view.pitch - before.pitch;
         if (uint8_t* pl = game::Player()) {
@@ -2220,7 +2295,7 @@ void Input(uint32_t* out) {
         {
             static bool was = false;
             const int mode = core::PluginMain::Instance().GetConfig().blizzard_finder;
-            const bool ask = (focused && Bound(bk::kFinder)) || (pad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) != 0;
+            const bool ask = (focused && !Key(VK_MENU) && Bound(bk::kFinder)) || (pad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) != 0;
             if (ask && !was && mode > 0) gameplay::moves::FinderAsk(mode == 1);
             was = ask;
         }
@@ -2260,7 +2335,14 @@ void Input(uint32_t* out) {
         {
             static bool prev = false;
             const bool ask = (focused && Bound(bk::kInspect)) || (pad.wButtons & XINPUT_GAMEPAD_Y) != 0;
-            if (ask && !prev && g_inspectAt < 0.0 && g_wantGun == g_gun && g_raise >= 1.f && g_reloadAt < 0.0 && g_zoomWant == 0 && now >= g_nextShot) g_inspectAt = now;
+            if (ask && !prev && g_inspectAt < 0.0 && g_wantGun == g_gun && g_raise >= 1.f && g_reloadAt < 0.0 && g_zoomWant == 0 && now >= g_nextShot) {
+                g_inspectAt = now;
+                if(g_gun==math::Gun::Sack){
+                    static unsigned inspections=0;
+                    const int how=core::PluginMain::Instance().GetConfig().blizzard_flourish;
+                    g_inspectStyle=how==2?-2:how==1?-1:((++inspections%2)?0:-1);
+                }
+            }
             prev = ask;
             if (g_inspectAt >= 0.0 && (now - g_inspectAt >= double(vm::InspectTime(g_gun)) || g_zoomWant != 0 || g_wantGun != g_gun)) g_inspectAt = g_flourishAt = -1.0;
         }
@@ -2566,7 +2648,7 @@ Hud GetHud() {
         h.gun = math::Gun(pv - 1);
         h.ammo = math::Def(h.gun).ammo == math::Ammo::None ? -1 : 48;
         h.hit = 0.6f;
-        h.have = 0x3F; h.ready = 0x2F;
+        h.have = 0xFF; h.ready = 0xEF;
         h.bar = 0.2f;
         std::snprintf(h.note, sizeof h.note, "%s", math::Def(h.gun).name);
         h.noteAge = 0.6f; h.noteBig = true;
@@ -2687,19 +2769,21 @@ vm::Anim WeaponAnim() {
         else if (k >= 0.f) { a.flourish = k; a.trick = g_trick; }
     }
     { const float k = float((Now() - g_parryAt) / 0.34); a.parry = k >= 0.f && k < 1.f ? k : -1.f; }   // v68
+    if(g_inspectAt>=0 && g_gun==math::Gun::Sack) a.trick=g_inspectStyle;
     a.inspect = g_inspectAt >= 0.0 ? std::clamp(float((Now() - g_inspectAt) / double(vm::InspectTime(g_gun))), 0.f, 0.999f) : -1.f;
     a.reload = g_reloadAt >= 0.0 ? std::clamp(float((Now() - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 0.999f) : -1.f;
     return a;
 }
 vm::Look WeaponLook() {
-    const auto& cfg = core::PluginMain::Instance().GetConfig();
+    auto& plugin = core::PluginMain::Instance();
+    const auto& cfg = menu::WeaponPanel() ? plugin.UserConfig() : plugin.GetConfig();
     vm::Look l;
     l.centre = cfg.blizzard_weapon == 1;
-    l.bobScale = cfg.blizzard_bob ? 1.f : 0.f;
-    l.fovY = std::clamp(cfg.blizzard_gun_fov, 40.f, 75.f);   // v65
-    l.ofs[0] = std::clamp(cfg.blizzard_gun_x, -8.f, 8.f) * 0.01f;
-    l.ofs[1] = std::clamp(cfg.blizzard_gun_y, -6.f, 6.f) * 0.01f;
-    l.ofs[2] = std::clamp(cfg.blizzard_gun_z, -12.f, 12.f) * 0.01f;
+    l.bobScale = cfg.blizzard_bob ? cfg.swayAmount : 0.f;
+    l.fovY = core::weapon_view::lens.Clamp(cfg.blizzard_gun_fov);   // v65
+    l.ofs[0] = core::weapon_view::side.Clamp(cfg.blizzard_gun_x) * 0.01f;
+    l.ofs[1] = core::weapon_view::height.Clamp(cfg.blizzard_gun_y) * 0.01f;
+    l.ofs[2] = core::weapon_view::distance.Clamp(cfg.blizzard_gun_z) * 0.01f;
     l.left = cfg.blizzard_left;
     vm::SetLook(cfg.blizzard_style == 0 ? 2 : 1);   // v81: Festive or Minimal
     l.noInk = !cfg.blizzard_rim;
@@ -2742,10 +2826,10 @@ int Items(Item* out, int most) {
     for (const Box& b : g_boxes)
         if (b.seen && (b.age < kBoxLife - 5.f || std::fmod(b.age, 0.4f) < 0.25f)) put(b.at, math::Gun::Count, b.kind, b.age);   // it blinks before it goes
     // v72: what flies and what lies or runs on the ground, as things in the world.
-    const auto fx = [&](V3 at, int kind, float size, float age, float turn = 0.f) {
+    const auto fx = [&](V3 at, int kind, float size, float age, float turn = 0.f, const float* ground=nullptr) {
         const int was = n;
         put(at, math::Gun::Count, math::Ammo::None, age);
-        if (n > was) { out[was].fx = kind; out[was].size = size; out[was].turn = turn; }
+        if (n > was) { out[was].fx = kind; out[was].size = size; out[was].turn = turn; out[was].ground=ground; }
     };
     // v77: a warp. Where it leaves: the column of snow thins and lifts over the warning. Where it comes out: a ring on
     // the ground closes first, then the column rises out of it.
@@ -2759,7 +2843,7 @@ int Items(Item* out, int most) {
             if (!w.landed) fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 0.4f + 1.5f * k, w.t);   // v78: the frost star grows
             else {
                 const float s = std::clamp(since / 0.45f, 0.f, 1.f);
-                fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 1.9f - 1.1f * s, w.t);
+                fx({ w.to.x, w.to.y + 0.05f, w.to.z }, 11, 1.9f * (1.f - .98f*s), w.t);
                 if (s < 1.f) fx({ w.to.x, w.to.y + 0.9f * s, w.to.z }, 12, 0.5f + 0.9f * std::sin(s * 3.14159f), w.t);
             }
         }
@@ -2806,7 +2890,7 @@ int Items(Item* out, int most) {
         case 0: case 4: {
             if (z.hit) break;
             const float k = std::clamp(z.age / z.warn, 0.f, 1.f);
-            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius * (1.25f - 0.25f * k), z.age);   // v78: the rope tightens to how far it will reach
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age, k, z.ground);
             fx({ z.at.x, z.at.y + 0.06f, z.at.z }, 15, z.radius * (0.15f + 0.8f * k), z.age);   // and its shadow, growing as it falls
             fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 0.9f, z.at.z }, 5, z.kind == 0 ? 1.f : 0.7f, z.age);
             if (z.cued) fx({ z.at.x, z.at.y + 16.f * (1.f - k) * (1.f - k) + 1.0f, z.at.z }, 19, 0.7f, z.age * 3.f);   // v83: now
@@ -2814,14 +2898,14 @@ int Items(Item* out, int most) {
             break;
         }
         case 1:
-            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 18, z.radius, z.age);                       // v78: coals round a scorched middle
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 18, z.radius, z.age, 0, z.ground);                       // v78: coals round a scorched middle
             around(z.radius * 0.75f, 5, z.age * 0.3f, 7, z.age > z.life - 0.8f ? 0.55f * (z.life - z.age) / 0.8f : 0.55f, 0.f);
             around(z.radius * 0.3f, 3, -z.age * 0.4f, 7, z.age > z.life - 0.8f ? 0.75f * (z.life - z.age) / 0.8f : 0.75f, 0.f);
             break;
         case 2: {                                    // v77: a low wave: ridges side by side, each along the ring
             const float r = z.grow * z.age;
             const int count = std::clamp(int(r * 6.2832f / 1.5f) + 1, 6, 40);
-            const float piece = std::clamp(r * 6.2832f / float(count) / 2.0f, 0.35f, 1.0f) * (1.f - 0.3f * std::clamp(z.age / z.life, 0.f, 1.f));   // v79: it thins as it runs out
+            const float piece = std::clamp(r * 6.2832f / float(count) / 2.0f, 0.35f, 1.0f);   // v79: it thins as it runs out
             for (int k = 0; k < count; ++k) {
                 const float a = float(k) * 6.2832f / float(count);
                 fx({ z.at.x + std::cos(a) * r, z.at.y + 0.05f, z.at.z + std::sin(a) * r }, 8, piece, z.age, -a / math::kDeg);
@@ -2834,9 +2918,45 @@ int Items(Item* out, int most) {
             break;
         }
         default:
-            fx(z.at, 6, z.radius, 0.f);
-            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 16, z.radius, z.age);                       // v77: and how near is too near
+            fx(z.at, 6, z.radius, z.age);
+            fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 23, z.radius, z.age, 0, z.ground);                       // v77: and how near is too near
             break;
+        }
+    }
+    // Cosmetic pieces use only slots left over after warnings and gameplay objects.
+    const float density = Fx();
+    // Wisps at the boundary of a hazard never displace a gameplay cue.
+    if (density > .3f) for (const Zone& z : g_zones) {
+        if (!z.seen || n>=most || z.kind>4 || z.kind==3) continue;
+        const bool falling = z.kind==0 || z.kind==4;
+        if (falling && z.hit) continue;
+        const float radius = z.kind==2 ? z.grow*z.age : z.radius;
+        const int count = density>.8f ? 8 : 4;
+        for (int j=0; j<count; ++j) {
+            const float phase = std::fmod(z.age*1.65f+.382f*float(j),1.f);
+            const float angle = float(j)*6.283185f/float(count)+z.age*.7f;
+            const float y = falling ? 1.f-phase : phase;
+            const float size = .105f*std::sin(phase*3.14159f);
+            if (size>.01f) fx({z.at.x+radius*std::cos(angle),z.at.y+.1f+y*.65f,z.at.z+radius*std::sin(angle)},
+                              falling ? 21 : z.kind==1 ? 19 : 20,size,z.age,angle*57.f);
+        }
+    }
+    for (const auto& f : g_flakes) {
+        const float t = g_time-f.born;
+        if (t<0 || t>=f.life || n>=most) continue;
+        V3 pos = math::Add(f.origin,math::Mul(f.velocity,t));
+        pos.y -= .5f*f.gravity*t*t;
+        const float k = t/f.life;
+        fx(pos,f.kind,f.size*(1.f-k*k),t,f.velocity.x*70.f);
+    }
+    for (const Thrown& p : g_thrown) {
+        if (!p.seen || density < .3f || n>=most) continue;
+        for (int i=1; i<=int(6.f*density); ++i) {
+            const float lag = float(i)*.018f;
+            if (lag>p.age) break;
+            V3 pos = math::Sub(p.pos,math::Mul(p.vel,lag));
+            pos.y -= .5f*p.grav*lag*lag;
+            fx(pos,p.back || p.kind==1 || p.kind==2 ? 19 : 20,p.radius*.48f/(1.f+.55f*float(i)),p.age-lag);
         }
     }
     return n;

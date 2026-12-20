@@ -112,7 +112,7 @@ void Apply(ModConfig& c, int i) {
     c.camera_distance = s.dist;
     c.camera_height = s.height;
     c.camera_smoothing = s.smooth;
-    c.santa_anims = s.anims ? 1 : 0;
+    c.santa_anims = s.anims ? 3 : 0; c.plusSuit=s.anims;
     c.feet_ground = i != 0;   // v22.1
     c.free_move = s.analog;
     c.key_strafe = false;
@@ -158,7 +158,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     if (i < 0 || i >= kCount) return d;
     const Style& s = kStyles[i];
     const auto is = [&d](bool same, const wchar_t* what) { if (!same) d.push_back(what); };
-    is(c.santa_anims == (s.anims ? 1 : 0), L"Animations");
+    is(c.santa_anims == (s.anims ? 3 : 0) && c.plusSuit==s.anims, L"Animations");
     is(c.feet_ground == (i != 0), L"Feet on the ground");
     is(c.free_move == s.analog && (c.free_move || !c.key_strafe), L"Movement");
     is(Eq(c.santa_speed, s.speed), L"Speed");
@@ -218,7 +218,7 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
     to.infinite_lives = from.infinite_lives;
     to.fov_degrees = from.fov_degrees;
     to.camera_distance = from.camera_distance; to.camera_height = from.camera_height; to.camera_smoothing = from.camera_smoothing;
-    to.santa_anims = from.santa_anims; to.feet_ground = from.feet_ground;
+    to.plusSuit=from.plusSuit; to.santa_anims = from.santa_anims; to.feet_ground = from.feet_ground;
     to.free_move = from.free_move;
     to.key_strafe = from.key_strafe;
     to.santa_dash = from.santa_dash; to.santa_dash_style = from.santa_dash_style;

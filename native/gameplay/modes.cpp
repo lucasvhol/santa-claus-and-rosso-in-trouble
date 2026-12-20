@@ -274,7 +274,7 @@ void Finish(int mode) {
     case 2:
     case 4:
     case 5:
-    case kTrueNightmare: v.rank = mm::RankFromBoth(ps, cs); break;
+    case kTrueNightmare: v.rank = mm::MixedRank(v.presents_found,v.presents_total,v.creatures_defeated,v.creatures_total); break;
     case 3: v.rank = mm::RankFromTime(v.time, v.target); break;
     default: v.rank = mm::RankFromShare(ps); break;
     }

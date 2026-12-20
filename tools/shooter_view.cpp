@@ -63,10 +63,10 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
         static constexpr float kS[18] = { 0.15f, 0.12f, 0.16f, 0.17f, 0.17f, 0.26f, 0.20f, 0.20f, 0.26f, 0.13f, 0.20f, 0.16f, 0.17f, 0.17f, 0.20f, 0.20f, 0.14f, 0.20f };
         const bool more = std::atoi(std::getenv("SCIT_FX")) == 2;   // v77: 2 = the new ones (8, 11 .. 16), tilted so that what lies is seen
         static constexpr int kNew[8] = { 16, 15, 18, 8, 11, 13, 14, 17 };   // v78: the ground first, then what stands
-        for (int i = 0; i < (more ? 8 : 10); ++i) {
-            const int kind = more ? kNew[i] : i + 1;
+        if (std::atoi(std::getenv("SCIT_FX")) != 3) for (int i = 0; i < (more ? 8 : 10); ++i) {
+            const int kind = std::atoi(std::getenv("SCIT_FX")) == 4 ? 14+i : more ? kNew[i] : i + 1;
             const float x = more ? -0.9f + 0.6f * float(i % 4) : -0.92f + 0.46f * float(i % 5), y = more ? (i < 4 ? 0.28f : -0.32f) : i < 5 ? 0.24f : -0.26f;
-            const float s = kS[kind - 1] * (more ? 1.25f : 1.f);
+            const float s = kind > 18 ? .12f : kS[kind - 1] * (more ? 1.25f : 1.f);
             const vm::M34 tilt = more ? vm::RotX(-24.f) : vm::M34{};
             vm::BuildFx(kind, vm::Mul(vm::Move(x, y, 2.4f), vm::Mul(tilt, vm::Scale(s, s, s))), a.time + 0.37f * float(i), d, 35.f);
         }
@@ -78,7 +78,7 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
             };
             const float t = a.time + 0.4f;
             // 1: where an icicle will fall: the rope, the shadow growing in it, the icicle on its way
-            put(16, -4.2f, 0.04f, 7.5f, 1.6f * 1.1f, t); put(15, -4.2f, 0.06f, 7.5f, 1.6f * 0.6f, t);
+            put(16, -4.2f, 0.04f, 7.5f, 1.6f, t, .7f); put(15, -4.2f, 0.06f, 7.5f, 1.6f * 0.6f, t);
             // 2: a burning patch
             put(18, -0.9f, 0.04f, 7.0f, 1.7f, t);
             for (int k = 0; k < 5; ++k) put(7, -0.9f + std::cos(1.26f * float(k)) * 1.2f, 0.f, 7.0f + std::sin(1.26f * float(k)) * 1.2f, 0.55f, t + float(k));
@@ -86,11 +86,11 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
             // 3: where a creature will come out of a warp, with the column of snow
             put(11, 2.6f, 0.05f, 7.0f, 1.6f, t); put(12, 2.6f, 0.5f, 7.0f, 0.8f, t);
             // 4: a small trap ring, as round what lies on the ground
-            put(16, 5.6f, 0.04f, 7.5f, 0.75f, t); put(6, 5.6f, 0.f, 7.5f, 0.75f, 0.f);
+            put(23, 5.0f, 0.04f, 7.5f, 0.75f, t); put(6, 5.0f, 0.f, 7.5f, 0.75f, 0.f);
             // 5: the wave of a slam, a part of its ring, coming at him
             for (int k = 0; k < 9; ++k) {
                 const float ang = (-40.f + 10.f * float(k)) * math::kDeg, r = 5.f;
-                put(8, 0.5f + std::sin(ang) * r, 0.05f, 9.5f - std::cos(ang) * r, 0.5f, t, -(270.f - (-40.f + 10.f * float(k))) );
+                put(8, 0.5f + std::sin(ang) * r, 0.05f, 9.5f - std::cos(ang) * r, 0.5f, t, 90.f - (-40.f + 10.f * float(k)) );
             }
             // 6: over creatures (grey balls stand in for them): parry it, get away, and the weak spot through the scope
             static constexpr float kX[3] = { -3.2f, 0.2f, 3.4f };
@@ -161,7 +161,7 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
                 const float z = wa * sz[ia] + wb * sz[ib] + wc * sz[ic];
                 float& zb = im.z[size_t(y) * im.w + x];
                 if (z >= zb) continue;
-                if (!glow) zb = z;   // what glows is added to the picture and hides nothing
+                if (!glow && matOf[t/3]<scit::shooter::paint::kFrostMark) zb = z;   // what glows is added to the picture and hides nothing
                 float n[3], c[3];
                 for (int k = 0; k < 3; ++k) n[k] = wa * d.v[ia].n[k] + wb * d.v[ib].n[k] + wc * d.v[ic].n[k];
                 const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
@@ -180,6 +180,11 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
                     const float qa = wa / sz[ia], qb = wb / sz[ib], qc = wc / sz[ic], q = qa + qb + qc;
                     const float u = (qa * d.v[ia].u + qb * d.v[ib].u + qc * d.v[ic].u) / q, v = (qa * d.v[ia].v + qb * d.v[ib].v + qc * d.v[ic].v) / q;
                     const uint32_t texel = tex[mat][size_t(int((v - std::floor(v)) * float(th[mat])) % int(th[mat])) * tw[mat] + size_t(int((u - std::floor(u)) * float(tw[mat])) % int(tw[mat]))];
+                    if (mat>=scit::shooter::paint::kFrostMark) {
+                        const float alpha=float(texel>>24)*float(ca>>24)/65025.f;
+                        for(int j=0;j<3;++j) o[j]=uint8_t((1-alpha)*o[j]+alpha*float((texel>>(16-8*j))&255));
+                        continue;
+                    }
                     c[0] *= float((texel >> 16) & 255) / 127.5f; c[1] *= float((texel >> 8) & 255) / 127.5f; c[2] *= float(texel & 255) / 127.5f;
                     // The highlight: light and eye halfway.
                     const float px3[3] = { (fx - float(ox) - W * 0.5f) / (0.5f * f * float(H)) * z, -(fy - float(oy) - H * 0.5f) / (0.5f * f * float(H)) * z, z };

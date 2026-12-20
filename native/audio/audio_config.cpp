@@ -46,13 +46,18 @@ float Scale(int cat) {
     return v * v;
 }
 
+float Mixed(int cat){
+    const auto& c=core::PluginMain::Instance().GetConfig();
+    return (c.unifiedAudio?1.f:g_gameVolume[cat])*Scale(cat);
+}
+
 int __stdcall HookCreateGroup(void* system, const char* name, void** out_group) {
     const int r = reinterpret_cast<PFN_CreateGroup>(g_origCreate)(system, name, out_group);
     if (r == 0 && name && out_group && !_stricmp(name, "playlist")) g_playlist = *out_group;
     const int cat = CategoryOf(name);
     if (r == 0 && cat >= 0 && out_group && *out_group) {
         g_groups[cat] = *out_group;
-        if (Scale(cat) < 0.999f) reinterpret_cast<PFN_SetVolume>(g_origSetVolume)(*out_group, g_gameVolume[cat] * Scale(cat));
+        if (Scale(cat) < 0.999f) reinterpret_cast<PFN_SetVolume>(g_origSetVolume)(*out_group, Mixed(cat));
     }
     return r;
 }
@@ -61,7 +66,7 @@ int __stdcall HookSetVolume(void* control, float volume) {
     for (int i = 0; i < AudioMixer::kCategories; ++i) {
         if (control && control == g_groups[i]) {
             g_gameVolume[i] = volume;
-            volume *= Scale(i);
+            volume = Mixed(i);
             break;
         }
     }
@@ -129,14 +134,14 @@ void AudioMixer::Apply(const core::ModConfig& cfg) {
     (void)cfg;
     if (!installed_) return;
     for (int i = 0; i < kCategories; ++i) {
-        if (g_groups[i]) reinterpret_cast<PFN_SetVolume>(g_origSetVolume)(g_groups[i], g_gameVolume[i] * Scale(i));
+        if (g_groups[i]) reinterpret_cast<PFN_SetVolume>(g_origSetVolume)(g_groups[i], Mixed(i));
     }
 }
 
 void* AudioMixer::PlaylistGroup() const { return g_playlist; }
 
 float AudioMixer::GameVolume(int category) const { return category >= 0 && category < kCategories ? g_gameVolume[category] : 1.f; }
-float AudioMixer::Effective(int category) const { return category >= 0 && category < kCategories ? g_gameVolume[category] * Scale(category) : 1.f; }
+float AudioMixer::Effective(int category) const { return category >= 0 && category < kCategories ? Mixed(category) : 1.f; }
 bool AudioMixer::GroupCaptured(int category) const {
     return category >= 0 && category < kCategories && g_groups[category] != nullptr;
 }

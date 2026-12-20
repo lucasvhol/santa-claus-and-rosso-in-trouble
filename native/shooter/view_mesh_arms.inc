@@ -90,7 +90,7 @@ struct Skin {
 
 // The sleeve from the wrist over the elbow to the shoulder, and the fur cuff around its end at the wrist.
 // `r`: how thick the glove is where the sleeve begins.
-inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff) {
+inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff, float compression) {
     const Solved s = Solve(side, wrist, back);
     const V3 fore = Unit(s.elbow - s.wrist), upper = Unit(s.shoulder - s.elbow);
     const V3 inner = Len(upper - fore) > 1e-4f ? Unit(upper - fore) : V3{ 0.f, -1.f, 0.f };             // the side of the elbow the arm folds toward
@@ -146,7 +146,7 @@ inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff)
     sk.Put(sleeve, 0xFFB22A1Du, 4.f);
 
     // The cuff: a thick roll of white fur around the sleeve's end, a little uneven all over, as fur is.
-    constexpr int kProfile = 9, kCuffAround = 22;
+    constexpr int kProfile = 9, kCuffAround = 36;
     Skin cf;
     cf.rings = kProfile; cf.around = kCuffAround;
     cf.p.resize(size_t(kProfile * kCuffAround)); cf.shade.resize(cf.p.size()); cf.v.resize(size_t(kProfile));
@@ -154,7 +154,7 @@ inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff)
     if (Len(c1) < 0.05f) c1 = Cross(fore, V3{ 1.f, 0.f, 0.f });
     c1 = Unit(c1);
     const V3 c2 = Cross(fore, c1);
-    const float half = r0 * 0.95f, thick = r0 * 0.52f;   // along the arm, and out from the sleeve
+    const float half = r0 * (0.95f-.12f*compression), thick = r0 * (.52f+.065f*compression);   // along the arm, and out from the sleeve
     for (int i = 0; i < kProfile; ++i) {
         const float a = float(i) / float(kProfile - 1) * kPi;         // from the hand's side over the top to the arm's side
         const float z = -std::cos(a) * half + half * 0.55f, up = std::pow(std::max(0.f, std::sin(a)), 0.55f);
@@ -162,13 +162,14 @@ inline void Make(int side, V3 wrist, V3 back, float r, Part& sleeve, Part& cuff)
         for (int j = 0; j < kCuffAround; ++j) {
             const float th = float(j) / float(kCuffAround) * 2.f * kPi;
             const V3 out = c1 * std::cos(th) + c2 * std::sin(th);
-            const float tuft = (Hash(i * 7 + side, j) - 0.5f) * 0.20f * up;
+            const float tuft = (.065f*std::cos(9*th+.33f*std::sin(a*2)) +
+                                .028f*std::cos(5*th+side) + (Hash(i*7+side,j)-.5f)*.086f)*up;
             const float rr = r0 * 0.86f + thick * (up + tuft);
             cf.p[size_t(i * kCuffAround + j)] = s.wrist + fore * (z + (Hash(j, i + 40) - 0.5f) * half * 0.14f * up) + out * rr;
             cf.shade[size_t(i * kCuffAround + j)] = std::clamp(0.70f + 0.30f * up + 1.1f * tuft, 0.55f, 1.06f);
         }
     }
-    cf.Put(cuff, 0xFFECE7DDu, 5.f);
+    cf.Put(cuff, 0xFFF2F1EEu, 4.f);
 }
 
 } // namespace arm2

@@ -96,6 +96,7 @@ add_dependencies(scit_coop scit_coop_build)
 
 # Core shared library (static) for unit testing and proxy inclusion
 add_library(scit_core STATIC
+    native/shooter/baked.cpp
     native/core/version_detect.cpp
     native/core/aob_scanner.cpp
     native/core/config.cpp
@@ -150,6 +151,7 @@ add_library(scit_core STATIC
     native/gameplay/team.cpp
     native/gameplay/fun.cpp
     native/rendering/suit.cpp
+    native/rendering/santa_preview.cpp
     native/overlay/overlay_renderer.cpp
     native/game/game_api.cpp
     native/menu/menu_files.cpp
@@ -163,6 +165,16 @@ add_library(scit_core STATIC
     native/night/night.cpp
 )
 
+find_program(SCIT_FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/x86")
+if(SCIT_FXC)
+    set(toy_ps "${CMAKE_CURRENT_BINARY_DIR}/gen/toy_ps.h")
+    add_custom_command(OUTPUT "${toy_ps}"
+        COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E main /Fh "${toy_ps}" /Vn toyBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/shooter/toy.hlsl"
+        DEPENDS native/shooter/toy.hlsl VERBATIM)
+    target_sources(scit_core PRIVATE "${toy_ps}")
+    target_include_directories(scit_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
+    target_compile_definitions(scit_core PRIVATE SCIT_TOY_LIGHT)
+endif()
 target_include_directories(scit_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native
     ${SCIT_GEN_DIR}
@@ -183,7 +195,16 @@ target_link_libraries(scit_core PUBLIC
 )
 
 # x86 d3d9.dll proxy
+add_executable(scit_bake_blizzard tools/bake_blizzard.cpp)
+target_link_libraries(scit_bake_blizzard PRIVATE scit_core)
+set(blizzard_dir "${CMAKE_CURRENT_BINARY_DIR}/gen/blizzard")
+file(MAKE_DIRECTORY "${blizzard_dir}")
+add_custom_command(OUTPUT "${blizzard_dir}/blizzard.rc"
+    COMMAND scit_bake_blizzard
+    WORKING_DIRECTORY "${blizzard_dir}"
+    DEPENDS scit_bake_blizzard VERBATIM)
 add_library(scit_d3d9_proxy SHARED
+    "${blizzard_dir}/blizzard.rc"
     native/proxy/d3d9_proxy.cpp
     native/proxy/d3d9_wrappers.cpp
     native/proxy/d3d9.def
