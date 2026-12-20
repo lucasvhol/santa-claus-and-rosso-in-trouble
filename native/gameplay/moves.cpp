@@ -1315,7 +1315,7 @@ std::vector<uint8_t*> g_headHits;   // v49: jumped on since he last stood on the
 // v20 Toughness) are only stunned until then. False = its memory couldn't be written.
 bool HitCreature(uint8_t* elem, uint32_t flags, const game::Vec3& at, int damage) {
     if (!adventure::Strike(elem, at, damage, creature_ai::TakeOpen(elem), !creature_ai::Fierce(elem))) {
-        snow::Emit(at, snow::Event::Hit, GetTickCount64());
+        snow::Emit(at, damage>=2 && Cfg().game_mode==4 ? snow::Event::Finisher : snow::Event::Hit, GetTickCount64());
         creature_ai::Hit(elem);   // v20: a walker staggers back
         return true;
     }
@@ -1351,6 +1351,7 @@ bool TrySwingParry(uint8_t* elem, float dx, float dz) {   // from Santa to the c
     if (game::GetPos(feet)) {
         const float k = l > 0.05f ? std::min(1.f, l * 0.5f) / l : 0.f;
         const game::Vec3 at{ feet.x + dx * k, feet.y + 1.f, feet.z + dz * k };
+        if (Cfg().game_mode == 4) snow::Emit(at,snow::Event::Parry,GetTickCount64());
         for (int i = 0; i < 6; ++i) {
             const float a = float(i) * 1.0472f;
             game::SpawnPresentSparkle({ at.x + std::cos(a) * 0.45f, at.y + 0.35f * std::sin(2.f * a), at.z + std::sin(a) * 0.45f }, i % 3);
@@ -1400,6 +1401,7 @@ bool TryReturnBall(uint8_t* elem, const game::Vec3& at, const game::Vec3& feet) 
         g_balls.push_back({ elem, who, false, Now() });
         b = &g_balls.back();
     }
+    if (Cfg().game_mode == 4) snow::Emit(at,snow::Event::Parry,GetTickCount64());
     b->back = true;
     b->at = Now();
     game::WriteF(elem + game::kElemLife, 3.f);
@@ -1803,6 +1805,11 @@ void AttackHits() {
     if (!game::GetPos(feet)) return;
     const bool haveFacing = Facing(fx, fz);
     const float reach = adv::Reach(g_atk, AdvSack());
+    if (Cfg().game_mode == 4 && haveFacing && g_atk <= 4) {
+        const float phase = float((t-adv::HitFrom(g_atk))/(adv::HitTo(g_atk)-adv::HitFrom(g_atk)));
+        snow::Swing({{feet.x,feet.y+.83f,feet.z},23+g_atk,reach,phase,
+                     std::atan2(fx,fz)*57.29578f},GetTickCount64());
+    }
     game::ForEachElement([&](const game::Element& e) {
         if (e.behaviour == game::kBehaviourBullet && !(e.flags & 3)) {   // v26
             const float bx = e.pos.x - feet.x, bz = e.pos.z - feet.z;
@@ -1847,13 +1854,19 @@ void AttackFrame(bool held, bool airborne) {
     if (g_atk != 0) {
         if (blocked) { g_atk = 0; return; }
         if (g_atk == 5) {   // v17.2: until the landing, then the blow
-            if (!airborne && !g_diveLanded) { g_diveLanded = true; g_diveLandAt = Now(); }
+            if (!airborne && !g_diveLanded) {
+                g_diveLanded = true;
+                g_diveLandAt = Now();
+                game::Vec3 feet{};
+                if (Cfg().game_mode == 4 && game::GetPos(feet))
+                    snow::Emit(feet,snow::Event::Pound,GetTickCount64());
+            }
             AttackHits();
             if (g_diveLanded ? Now() - g_diveLandAt >= kDiveLand : Now() - g_atkAt >= kDiveMax) g_atk = 0;
             return;
         }
         const double t = SwingTime();
-        if (press && (g_atk == 1 || (g_atk == 2 && AdvSack())) && t > 0.35 * g_atkLen) g_atkQueued = true;
+        if (press && adv::QueueSwing(g_atk,AdvSack(),Cfg().game_mode==4,t,g_atkLen)) g_atkQueued = true;
         AttackHits();
         // v19.3: the follow-through gives way to the next swing or a jump.
         const bool cut = AdvSack() && g_atk != 3 && t >= double(adv::kSwingCut * g_atkLen) && (airborne || g_atkQueued);
@@ -2287,9 +2300,21 @@ bool HazardHit(float fromX, float fromY, float fromZ) {
         return true;
     }
     bool knock = false;
-    adventure::Absorb(nullptr, feet, from, (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0, knock, 1);
+    const bool safe = (g_dash != DashState::None && adv::DashSafe(g_dashTime)) || g_dodge != 0;
+    if (!adventure::Absorb(nullptr, feet, from, safe, knock, 1)) {
+        // Hazards have no native collision handler to finish a lethal hit.
+        team::OnDie();
+        return true;
+    }
     if (knock) StartKnock(feet, from, how);
     return knock;
+}
+
+bool ParryReady() {
+    if (!SackOn() || g_dodge || g_knockLeft > 0.f || OnLedge() || Pounding() ||
+        g_dash != DashState::None || g_exp == Exp::Slide || g_exp == Exp::WallRun) return false;
+    if (g_atk == 0) return !g_atkHeldPrev && Now()-g_swingPress >= brain::kParryGap;
+    return g_atk <= 4 && brain::Parries(Now(),g_swingPress,g_swingBefore,ParryWindow());
 }
 
 SwingView Swing() {
@@ -2298,6 +2323,7 @@ SwingView Swing() {
     return { t >= adv::HitFrom(g_atk) && t <= adv::HitTo(g_atk), adv::Reach(g_atk, AdvSack()) };
 }
 void HazardReward(float x, float y, float z) {
+    if (Cfg().game_mode == 4) snow::Emit({x,y+.55f,z},snow::Event::Parry,GetTickCount64());
     g_hazardSafeUntil = Now() + 1.0;
     g_airDashUsed = false;
     const game::Vec3 at{ x, y, z };

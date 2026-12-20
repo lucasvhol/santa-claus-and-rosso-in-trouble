@@ -863,6 +863,27 @@ int TestAdventureV171() {
     CHECK(h.max == a::kMaxHearts && h.pieces == 0);
     uint32_t seed = 12345;
     int drops = 0;
+    a::Recovery recovery;
+    for(int i=0;i<3;++i) CHECK(!recovery.Award(false,1,true));
+    CHECK(recovery.Award(false,1,true));
+    CHECK(!recovery.Award(false,1,true));
+    CHECK(recovery.Award(true,1,true) && recovery.misses==0);
+    for(int i=0;i<10;++i) CHECK(!recovery.Award(false,1,false));
+    CHECK(!recovery.Award(true,0,true));
+    CHECK(!recovery.Award(false,2,true) && recovery.misses==0);
+    CHECK(!a::QueueSwing(1,true,true,.08,.4f));
+    CHECK(a::QueueSwing(1,true,true,.10,.4f));
+    CHECK(!a::QueueSwing(1,true,false,.10,.4f));
+    CHECK(a::QueueSwing(2,true,true,.1,.4f));
+    CHECK(!a::QueueSwing(2,false,true,.2,.4f));
+    CHECK(!a::QueueSwing(4,true,true,.4,.4f));
+    scit::gameplay::brain::Rules timing;
+    CHECK(timing.Sign()==scit::gameplay::brain::kSign);
+    timing.adventureTiming=true;
+    for(float pace : {1.f,1.25f,1.6f}) {
+        timing.pace=pace;
+        CHECK(std::abs(timing.Sign()/pace-.25f)<.001f);
+    }
     for (int i = 0; i < 4000; ++i) drops += a::DropsHeart(seed) ? 1 : 0;
     CHECK(drops > 850 && drops < 1150);
     // Soft aim, facing +z.
@@ -2235,28 +2256,31 @@ int TestCreatures() {
         }
         for (float radius : {.3f, 4.f, 10.f}) {
             int pieces = 0;
+            bool aligned = true;
             hazards::Models({{},radius,2,.5f}, [&](scit::shooter::math::V3 at,int mesh,float size,float,float) {
-                CHECK(mesh == 8 && size > 0.f && size <= 1.f);
-                CHECK(std::abs(std::hypot(at.x,at.z)-radius) < .001f);
+                aligned &= mesh == 8 && size > 0.f && size <= 1.f;
+                aligned &= std::abs(std::hypot(at.x,at.z)-radius) < .001f;
                 ++pieces;
             });
-            CHECK(pieces >= 6 && pieces <= 40);
+            CHECK(aligned && pieces >= 10 && pieces <= 40);
         }
         for (int kind : {0,1,3,4,6,7}) {
             int models = 0;
+            bool validModels = true;
             hazards::Models({{},1.f,kind,.5f}, [&](scit::shooter::math::V3,int mesh,float size,float,float) {
                 ++models;
-                CHECK(mesh > 0 && mesh <= 23 && size > 0.f);
+                validModels &= mesh > 0 && mesh <= 23 && size > 0.f;
             });
-            CHECK(models > 0);
+            CHECK(validModels && models > 0);
         }
         namespace snow = scit::gameplay::snow;
         snow::Pool pool;
         pool.Emit({}, snow::Event::Pound, 1000);
         int visible = 0, rim = 0, stars = 0;
+        bool finite = true;
         auto inspect = [&](scit::game::Vec3 point, int mesh, float size, float, float) {
             ++visible;
-            CHECK(size > 0.f && std::isfinite(point.y));
+            finite &= size > 0.f && std::isfinite(point.y);
             if (std::abs(std::hypot(point.x, point.z) - 1.08f) < .001f) ++rim;
             if (mesh == 19) ++stars;
         };
@@ -2273,7 +2297,24 @@ int TestCreatures() {
         CHECK(visible == 96);
         visible = 0;
         pool.Visit(1900, inspect);
-        CHECK(visible == 0);
+        CHECK(visible == 0 && finite);
+        pool.Emit({}, snow::Event::Parry, 2000);
+        stars = visible = 0;
+        pool.Visit(2050,inspect);
+        CHECK(visible == 16 && stars == 8 && finite);
+        pool.signals.Add({{},14,.3f});
+        pool.signalsUntil=2510;
+        pool.swing={{},24,2.6f,.4f};
+        pool.swingUntil=2520;
+        visible=0;
+        pool.Visit(2500,inspect);
+        CHECK(visible==2);
+        visible=0;
+        pool.Visit(2515,inspect);
+        CHECK(visible==1);
+        visible=0;
+        pool.Visit(2520,inspect);
+        CHECK(visible==0 && finite);
 
         // Each attack begins on the ground. A chained bounce is tested separately below.
         for (int tough = 0; tough <= 2; ++tough) {
@@ -4530,6 +4571,15 @@ static int TestShooter() {
         CHECK(!pose.v.empty() && pose.v.size() < 60000);
         for (auto index : pose.ix) CHECK(index < pose.v.size());
         for (const auto& v : pose.v)
+            CHECK(std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]));
+    }
+    for(int kind=24;kind<=27;++kind) {
+        vm::Drawn trail;
+        vm::BuildFx(kind,vm::Move(0,0,5),.75f,trail,45.f);
+        vm::Finish(trail);
+        CHECK(!trail.ix.empty() && trail.glowFrom<trail.ix.size());
+        for (auto index:trail.ix) CHECK(index<trail.v.size());
+        for (const auto& v:trail.v)
             CHECK(std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]));
     }
     vm::SetLook(oldLook);

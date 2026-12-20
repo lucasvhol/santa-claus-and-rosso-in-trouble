@@ -60,7 +60,16 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
     vm::Look lk = look;
     if (const char* e = std::getenv("SCIT_NOARMS")) lk.noArms = std::atoi(e) == 2 ? 2 : 1;
     vm::Build(gun, a, lk, d);
-    if (const char* ms = std::getenv("SCIT_POUND_MS")) {
+    if (const char* combo=std::getenv("SCIT_SWING")) {
+        d={};
+        const int step=std::clamp(std::atoi(combo),1,4);
+        const auto camera=vm::Mul(vm::RotX(24.f),vm::Move(0,-3.2f,6.f));
+        const float radius=step==4 ? 3.2f : 2.6f;
+        vm::BuildFx(23+step,vm::Mul(camera,vm::Scale(radius,radius,radius)),.78f,d,0);
+        vm::BuildFx(14,vm::Mul(vm::Move(-1.f,1.f,6.f),vm::Scale(.29f,.29f,.29f)),.15f,d);
+        vm::BuildFx(19,vm::Mul(vm::Move(1.f,1.f,6.f),vm::Scale(.39f,.39f,.39f)),.35f,d);
+        vm::Finish(d);
+    } else if (const char* ms = std::getenv("SCIT_POUND_MS")) {
         d = {};
         const vm::M34 camera = vm::Mul(vm::RotX(25.f),vm::Move(0.f,-3.4f,0.f));
         const auto put = [&](math::V3 p,int mesh,float size,float age,float spin) {

@@ -41,6 +41,7 @@ double Now() {
 }
 
 adv::Hearts g_hearts;
+adv::Recovery g_recovery;
 int g_episode = -1, g_level = -1;
 double g_protectUntil = 0.0, g_hurtAt = -100.0, g_noteAt = -100.0;
 const char* g_note = "";
@@ -116,7 +117,8 @@ bool Strike(uint8_t* elem, const game::Vec3& at, int damage, bool twice, bool st
     g_foes.erase(elem);
     if (!On()) return true;
     if (!g_seed) g_seed = GetTickCount() | 1u;
-    if (adv::DropsHeart(g_seed) && g_hearts.Heal()) {
+    const bool regular = core::PluginMain::Instance().GetConfig().game_mode == 4;
+    if (g_recovery.Award(adv::DropsHeart(g_seed), g_hearts.now, regular) && g_hearts.Heal()) {
         Note("+1 heart");
         game::PlaySound("Player_Extralife", &at, 0.6f);
         game::SpawnPresentSparkle(at, 2);
@@ -157,6 +159,7 @@ void Frame(bool newLevel, int episode, int level) {
         if (episode != g_episode || level == 1) { g_hearts = adv::Hearts{}; g_taken.clear(); }
         g_episode = episode;
         g_level = level;
+        g_recovery = {};
         g_hearts.Refill();
         g_foes.clear();
         g_pieces.clear();
@@ -169,6 +172,7 @@ void Frame(bool newLevel, int episode, int level) {
     uint8_t* pl = game::Player();
     const bool dead = pl && game::ReadF(pl + game::kPlayerDeath, death) && death >= 0.f;
     if (dead && On()) g_hearts.now = 0;
+    if (dead || g_hearts.now != 1 || !On()) g_recovery = {};
     if (!dead && g_wasDead) { g_hearts.Refill(); g_foes.clear(); g_protectUntil = Now() + adv::kProtect; }
     g_wasDead = dead;
     if (!On()) return;

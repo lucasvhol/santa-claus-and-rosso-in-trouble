@@ -1,5 +1,7 @@
 // See creature_ai.hpp.
 #include "gameplay/creature_ai.hpp"
+#include "gameplay/snow_fx.hpp"
+#include <windows.h>
 
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
@@ -380,6 +382,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_rules.toss = (set.reach & 2) != 0 && game::CanThrowSnowball();
     g_rules.attackers = set.attackers;
     g_rules.pace = brain::PaceOf(set.quick);
+    g_rules.adventureTiming = c.game_mode == 4 && !together && !shooter::Active() && !night::Active();
     brain::Climb(g_rules, set.quick);   // v49
     if (set.nightmare) brain::Hunt(g_rules, game::MoveSpeed());
     if (shooter::Active()) { shooter::enemy::Rules(g_rules, game::MoveSpeed(), c.blizzard_level); shooter::enemy::Squad(g_rules, c.blizzard_level); }   // v58: the first-person mode's own
@@ -421,6 +424,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_scanWait -= dt;
     if (g_rules.on && g_scanWait <= 0.0) { g_scanWait = 0.4; Scan(); }
     StepSets(float(dt));
+    snow::Signals cues;
     bool outOfReach = false, struckAt = false;   // v49
     for (size_t i = 0; i < g_slots.size();) {
         Slot& s = g_slots[i];
@@ -482,11 +486,26 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             s.b.hunt = s.b.unseen = s.b.blocked = 0.f;
         }
         Write(s, o);
+        if (g_rules.adventureTiming && (g_rules.fierce || s.b.rushing) &&
+            brain::HDist(s.b.pos,g_santa) < 14.f) {
+            game::Vec3 head{s.b.pos.x,s.b.pos.y+std::min(2.2f,.8f+s.reach*.6f)+.42f,s.b.pos.z};
+            if (s.b.st == brain::St::Stagger && s.b.open) {
+                for (int j=0;j<3;++j) {
+                    const float a=s.b.t*6.f+j*2.0944f;
+                    cues.Add({{head.x+.32f*std::cos(a),head.y,head.z+.32f*std::sin(a)},19,.115f,s.b.t});
+                }
+            } else if (brain::Danger(s.b)) {
+                if (brain::Parryable(s.b) && moves::ParryReady())
+                    cues.Add({head,19,.39f,s.b.t});
+                else cues.Add({head,14,.29f,s.b.t});
+            }
+        }
         outOfReach = outOfReach || brain::OutOfReach(s.b, g_santa);
         struckAt = struckAt || s.b.st == brain::St::Lunge || s.b.st == brain::St::Charge;
         if (!s.b.engaged && s.roused <= 0.f && (!g_rules.on || brain::HDist(pos, g_santa) > std::max(30.f, g_rules.sight + 12.f))) { Drop(i); continue; }
         ++i;
     }
+    if (g_rules.adventureTiming) snow::Publish(cues,GetTickCount64());
     const brain::Perch was = g_perch;
     g_perch.Tick(outOfReach, struckAt, dt);
     if (was.t >= 2.f && g_perch.t == 0.f) Log("he stood out of reach for %.1f s at y %.1f: %d throws, %d leaps", double(was.t), double(g_santa.y), was.throws, was.leaps);

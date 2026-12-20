@@ -29,6 +29,12 @@ inline float Reach(int swing, bool adventure) {
 }
 inline double HitFrom(int swing) { return swing >= 3 ? 0.08 : 0.10; }
 inline double HitTo(int swing) { return swing >= 3 ? 0.40 : 0.25; }
+// Accept the next tap from first contact, including during hit stop.
+// The cut point and attack speed are unchanged.
+inline bool QueueSwing(int kind, bool wide, bool adventure, double time, float length) {
+    if (kind != 1 && !(kind == 2 && wide)) return false;
+    return adventure ? time >= .085 : time > .35*length;
+}
 inline float StepTo(float distance) { return std::clamp(distance - kAimStop, 0.f, kAimStep); }
 // Time into a swing, without the moment he held still (hit < 0: nothing hit yet).
 inline double SwingTime(double now, double start, double hit) {
@@ -123,6 +129,21 @@ inline bool DropsHeart(uint32_t& seed) {
     seed = seed * 1664525u + 1013904223u;
     return ((seed >> 16) & 3u) == 0;
 }
+
+// On the last heart only, cap the dry streak. Full health and Nightmare
+// never bank credit for the next encounter.
+struct Recovery {
+    int misses = 0;
+    bool Award(bool rolled, int health, bool adventure) {
+        if (!adventure || health != 1 || rolled) {
+            misses = 0;
+            return rolled && health > 0;
+        }
+        if (++misses < 4) return false;
+        misses = 0;
+        return true;
+    }
+};
 
 // Soft aim: the creature a swing turns to (offsets from Santa on the ground plane, his facing a unit vector);
 // near and straight ahead wins. -1 = none.

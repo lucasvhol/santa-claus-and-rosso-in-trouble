@@ -1,3 +1,4 @@
+#include <array>
 #include "shooter/baked.hpp"
 // See view_mesh.hpp.
 #include "shooter/view_mesh.hpp"
@@ -2241,6 +2242,50 @@ const Model& FxModel(int kind) {
 }
 }
 void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn, const float* ground) {
+    // Adventure sack swings. The transform carries the contact height and reach,
+    // turn is Santa's facing, and t is the fraction of the active hit window.
+    if (kind >= 24 && kind <= 27) {
+        const bool spin=kind>=26, finish=kind==27;
+        const float phase=std::clamp(t,0.f,1.f);
+        const float span=spin ? 2*kPi : 2*kPi/3;
+        const float direction=kind==25 ? -1.f : 1.f;
+        const M34 frame=Mul(at,RotY(turn));
+        const auto point=[&](float u,float radius) {
+            const float a=(u-.5f)*span*direction;
+            return std::array<float,3>{radius*std::sin(a),.095f*std::sin(a*1.5f),radius*std::cos(a)};
+        };
+        Part trail,light;
+        light.glow=true;
+        const float length=std::min(phase,spin?.39f:.7f);
+        const float fade=std::min(1.f,(1.f-phase)*6.f);
+        if(length<=0 || fade<=0) return;
+        for(int j=0;j<=28;++j) {
+            const float w=float(j)/28.f;
+            const float u=phase-length*(1.f-w);
+            const float width=std::sin(w*kPi)*fade*(finish?.065f:.045f);
+            for(Part* piece:{&trail,&light}) {
+                for(int k=-1;k<=1;++k) {
+                    const auto p=point(u,.96f+float(k)*width*(piece->glow?2.2f:1.f));
+                    const uint32_t color=piece->glow ? (k ? 0xff000000u : finish ? 0xffb46717u : 0xff24658du)
+                        : k<0 ? (finish ? 0xffae4328u : 0xff267cb5u)
+                        : k>0 ? (finish ? 0xffffbb43u : 0xff84e3ffu) : 0xfffff8e1u;
+                    const auto v=uint16_t(piece->v.size());
+                    piece->v.push_back({{p[0],p[1],p[2]},{0,1,0},color,0,0});
+                    if(j && k>-1) piece->ix.insert(piece->ix.end(),
+                        {uint16_t(v-4),uint16_t(v-1),v,uint16_t(v-4),v,uint16_t(v-3)});
+                }
+            }
+        }
+        AddPart(trail,frame,out);
+        AddPart(light,frame,out);
+        for(int i=0;i<5;++i) {
+            const float w=float(i+1)*.2f;
+            const auto p=point(phase-length*(1.f-w),.95f+.08f*std::sin(7.f*i+phase*4.f));
+            const float r=(.013f+.034f*w)*fade;
+            BuildFx(finish || i==4 ? 19 : 21,Mul(frame,Mul(Move(p[0],p[1]+.06f*(1.f-w),p[2]),Scale(r,r,r))),phase,out,i*71.f);
+        }
+        return;
+    }
     if (kind==11 || kind==15 || kind==16 || kind==18 || kind==23) {
         Part mark;
         mark.mat=kind==11 ? paint::kPortal : kind==15 ? paint::kShadow : kind==18 ? paint::kScorch :

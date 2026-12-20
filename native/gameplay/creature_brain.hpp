@@ -111,7 +111,12 @@ struct Rules {
     bool jump = false, toss = false;         // v26: leaps to another floor, throws snowballs
     float pace = 1.f;                        // v37: how fast warnings and rests pass
     int rush = 0;                            // v38: 0 off, 1 sometimes, 2 often, 3 Nightmare
-    float Sign() const { return pace > 1.5f ? 0.2f * pace : kSign; }   // v38: the flash before a strike never gets shorter
+    bool adventureTiming = false;
+    float Sign() const {
+        // Windup runs on the paced clock. Keep a real response window even on fast enemies.
+        if (adventureTiming) return .25f * pace;
+        return pace > 1.5f ? 0.2f * pace : kSign;
+    }   // v38: the flash before a strike never gets shorter
     // v39 the hunt (Nightmare): as fast as Santa really is, and no high ground is safe. Everywhere else the numbers above.
     float run = 0.f;                         // Santa's own running speed; 0 = no hunt
     float leapUp = kLeapUp, leapDown = kLeapDown, leapFar = kLeapFar, leapAfter = kLeapAfter, leapRest = kLeapRest;

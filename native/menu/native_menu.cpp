@@ -1079,7 +1079,8 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(HelpFn(Choice(L"Fighting", { L"Calm", L"Normal", L"Fierce" }, [&c] { return c.creature_fight; }, [&c](int i) { c.creature_fight = i; }), [&c] {
             return std::wstring(c.creature_fight == 0 ? L"Creatures keep to their own paths." :
                                 c.creature_fight == 1 ? L"The ones on foot chase Santa and strike once after a warning." :
-                                SackNow(c) ? L"They charge and strike in a row. Swing (X / F) at the bright flash to parry; the next hit counts double."
+                                SackNow(c) ? (c.game_mode == 4 ? L"Watch the ornament. Swing (X / F) on the gold star to parry. Hit again while stars circle for double damage."
+                                                     : L"They charge and strike in a row. Swing (X / F) at the bright flash to parry. The next hit counts double.")
                                            : L"They charge and strike in a row. Parrying needs the Sack: turn it on under Santa > Moves."); }));
         Row where = HelpEach(Choice(L"Where", { L"In Adventure", L"Every mode" }, [&c] { return c.creature_where; }, [&c](int i) { c.creature_where = i; }),
                              [&c] { return c.creature_where; },
