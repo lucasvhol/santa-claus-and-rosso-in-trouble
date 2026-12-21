@@ -1,3 +1,4 @@
+#include "audio/music_player.hpp"
 #include "gameplay/snow_fx.hpp"
 #include <windows.h>
 #include "gameplay/hazards.hpp"
@@ -32,15 +33,55 @@ struct Zone { Vec3 at; float radius, age, warn, life; int kind; bool hit; float 
 struct Act { uint8_t* elem; float wait; Vec3 last; bool air, here, other; };
 struct Roll { Vec3 at; float dx, dz, left, spin; };                 // v74: a yeti's snowball on the ground: jump it, dash or swing through it
 struct Volley { uint8_t* elem; Vec3 from; int left; float wait; };  // v74: a walking snowman's three in a row
+// Raven swoop-dive state in Platform mode: shares the smooth SwoopAt path and dual-yaw fix with Blizzard.
+struct BirdAct {
+    uint8_t* elem = nullptr;
+    Vec3 home{}, real{}, to{}, origPrev{}, origTarget{}, upFrom{}, lastPos{};
+    float origSpeed = 0.f, origYaw = 0.f, yaw = 0.f, side = 1.f, groundY = 0.f;
+    int phase = 0;   // 0 warn hover, 1 swoop dive, 2 climb return
+    float t = 0.f, len = 1.5f;
+    bool hit = false, hasGround = false;
+};
+struct BirdCue { Vec3 at; float left = 0.f; };   // brief overhead tell when a raven drops an icicle
 std::vector<Zone> g_zones;
 std::vector<Act> g_acts;
 std::vector<Roll> g_rolls;
 std::vector<Volley> g_volleys;
+std::vector<BirdAct> g_birdActs;
+std::vector<BirdCue> g_birdCues;
 constexpr float kRollSpeed = 6.f, kRollRadius = 0.8f, kBall = 15.f;
+constexpr float kBirdWarnSec = 0.78f, kBirdReturnSec = 0.9f, kBirdAimStop = 0.32f;
 std::mutex g_mu;
 std::atomic<bool> visible{};
 std::vector<shooter::ZoneView> g_views;
 unsigned g_seed = 0x2468ACE1u, g_logs = 0;
+
+bool ReadV3(const uint8_t* p, Vec3& out) { return game::ReadF(p, out.x) && game::ReadF(p + 4, out.y) && game::ReadF(p + 8, out.z); }
+void WriteV3(uint8_t* p, const Vec3& v) { game::WriteF(p, v.x); game::WriteF(p + 4, v.y); game::WriteF(p + 8, v.z); }
+void SetBirdPose(uint8_t* elem, const Vec3& pos, float yaw) {
+    WriteV3(elem + game::kElemPos, pos);
+    const float rad = (180.f - yaw) * shooter::math::kDeg;
+    const Vec3 fwd{ std::sin(rad), 0.f, std::cos(rad) };
+    WriteV3(elem + game::kElemPrev, pos);
+    WriteV3(elem + game::kElemTarget, { pos.x + fwd.x, pos.y, pos.z + fwd.z });
+    game::WriteF(elem + game::kElemYaw, yaw);
+    game::WriteF(elem + game::kElemYawTo, yaw);
+}
+void RestoreBirdAct(const BirdAct& b) {
+    uint32_t flags = 0;
+    if (!b.elem || !game::ReadU32(b.elem + game::kElemFlags, flags)) return;
+    WriteV3(b.elem + game::kElemPos, b.real);
+    WriteV3(b.elem + game::kElemPrev, b.origPrev);
+    WriteV3(b.elem + game::kElemTarget, b.origTarget);
+    game::WriteF(b.elem + game::kElemSpeed, b.origSpeed);
+    game::WriteF(b.elem + game::kElemYaw, b.origYaw);
+    game::WriteF(b.elem + game::kElemYawTo, b.origYaw);
+}
+void RestoreAllBirds() {
+    for (const BirdAct& b : g_birdActs) RestoreBirdAct(b);
+    g_birdActs.clear();
+    g_birdCues.clear();
+}
 
 float Chance() { g_seed = g_seed * 1664525u + 1013904223u; return float(g_seed >> 8) / 16777216.f; }
 void Log(const char* fmt, ...) {
@@ -107,6 +148,29 @@ void Publish() {
                             falls || warns ? std::clamp(z.age / z.warn, 0.f, 1.f) : std::clamp((z.age - z.warn) / std::max(0.1f, z.life - z.warn), 0.f, 1.f) });
     }
     for (const Roll& r : g_rolls) g_views.push_back({ { r.at.x, r.at.y, r.at.z }, kRollRadius, 6, r.spin });
+    for (const BirdAct& b : g_birdActs) {
+        if (b.phase == 0 && g_views.size() < 24) {
+            g_views.push_back({ { b.lastPos.x, b.lastPos.y + 1.05f, b.lastPos.z }, 0.46f, 8, std::clamp(b.t, 0.f, 0.99f) });
+            if (g_views.size() < 24) {
+                const float gy = b.hasGround ? b.groundY : b.to.y - 0.9f;
+                g_views.push_back({ { b.to.x, gy, b.to.z }, 1.1f, 9, std::clamp(b.t, 0.f, 1.f) });
+            }
+        } else if (b.phase == 1 && b.t < 0.65f && g_views.size() < 24) {
+            g_views.push_back({ { b.lastPos.x, b.lastPos.y + (b.t >= 0.14f ? 0.f : 0.95f), b.lastPos.z },
+                                b.t >= 0.14f ? 0.55f : 0.42f, 8, b.t >= 0.14f ? 1.4f : 0.95f });
+            if (g_views.size() < 24) {
+                const float gy = b.hasGround ? b.groundY : b.to.y - 0.9f;
+                g_views.push_back({ { b.to.x, gy, b.to.z }, 1.05f, 9, std::clamp(b.t / 0.5f, 0.f, 1.f) });
+            }
+            if (g_views.size() < 24) {
+                const Vec3 trail{ b.lastPos.x, b.lastPos.y + 0.1f, b.lastPos.z };
+                g_views.push_back({ { trail.x, trail.y, trail.z }, 0.18f, 10, b.t });
+            }
+        }
+    }
+    for (const BirdCue& c : g_birdCues) {
+        if (g_views.size() < 24) g_views.push_back({ { c.at.x, c.at.y + 1.05f, c.at.z }, 0.44f, 8, 2.0f });
+    }
     visible.store(!g_views.empty());
 }
 
@@ -115,6 +179,7 @@ void Publish() {
 bool HasViews() { return visible.load(); }
 
 void Leave() {
+    RestoreAllBirds();
     g_zones.clear();
     g_acts.clear();
     g_rolls.clear();
@@ -131,8 +196,11 @@ int Views(shooter::ZoneView* out, int most) {
 }
 
 void Frame(bool newLevel, bool paused, double dtReal) {
-    if (newLevel) { g_zones.clear(); g_acts.clear(); g_rolls.clear(); g_volleys.clear(); g_logs = 0; }
-    if (!On()) { if (!g_zones.empty() || !g_acts.empty() || !g_rolls.empty() || !g_volleys.empty()) Leave(); return; }
+    if (newLevel) { RestoreAllBirds(); g_zones.clear(); g_acts.clear(); g_rolls.clear(); g_volleys.clear(); g_logs = 0; }
+    if (!On()) {
+        if (!g_zones.empty() || !g_acts.empty() || !g_rolls.empty() || !g_volleys.empty() || !g_birdActs.empty() || !g_birdCues.empty()) Leave();
+        return;
+    }
     Vec3 feet{};
     if (paused || dtReal <= 0.0 || dtReal > 0.25 || !game::GetPos(feet)) return;
     const float dt = float(dtReal);
@@ -211,10 +279,108 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (v.left <= 0) { g_volleys[i] = g_volleys.back(); g_volleys.pop_back(); } else ++i;
     }
 
+    // Ravens swoop-diving in Platform mode: warn hover -> smooth forward SwoopAt -> climb return.
+    for (size_t i = 0; i < g_birdCues.size();) {
+        g_birdCues[i].left -= dt;
+        if (g_birdCues[i].left <= 0.f) { g_birdCues[i] = g_birdCues.back(); g_birdCues.pop_back(); } else ++i;
+    }
+    for (size_t i = 0; i < g_birdActs.size();) {
+        BirdAct& b = g_birdActs[i];
+        uint32_t flags = 0;
+        if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u)) {
+            g_birdActs[i] = g_birdActs.back();
+            g_birdActs.pop_back();
+            continue;
+        }
+        const auto turnTo = [&](Vec3 dir, float rate) {
+            if (std::hypot(dir.x, dir.z) > 0.005f)
+                b.yaw = shooter::enemy::TurnYaw(b.yaw, shooter::enemy::RavenYaw({ dir.x, 0.f, dir.z }), rate * dt);
+        };
+        if (b.phase == 0) {
+            b.t += dt / kBirdWarnSec;
+            b.to = { feet.x, feet.y + 0.9f, feet.z };
+            b.groundY = feet.y;
+            b.hasGround = true;
+            const float k = std::min(1.f, b.t);
+            const Vec3 at{ b.real.x, b.real.y + 0.65f * std::sin(k * 1.5707963f), b.real.z };
+            turnTo({ b.to.x - at.x, 0.f, b.to.z - at.z }, 540.f);
+            b.lastPos = at;
+            SetBirdPose(b.elem, at, b.yaw);
+            if (b.t >= 1.f) {
+                b.phase = 1;
+                b.home = at;
+                b.t = 0.f;
+                const float d = std::sqrt((b.to.x - at.x) * (b.to.x - at.x) + (b.to.y - at.y) * (b.to.y - at.y) + (b.to.z - at.z) * (b.to.z - at.z));
+                b.len = std::clamp(shooter::enemy::DiveTime(d), 1.45f, 2.3f);
+                audio::music::ArmPitch(1.85f);
+                game::PlaySound("Goblin_Idle", &at, 0.85f);
+                audio::music::DisarmPitch();
+                game::SpawnPresentSparkle(at, 1);
+            }
+            ++i;
+        } else if (b.phase == 1) {
+            b.t += dt / b.len;
+            if (b.t < kBirdAimStop) {
+                b.to = { feet.x, feet.y + 0.9f, feet.z };
+                b.groundY = feet.y;
+                b.hasGround = true;
+            }
+            const auto pos3 = shooter::enemy::SwoopAt({ b.home.x, b.home.y, b.home.z }, { b.to.x, b.to.y, b.to.z }, b.t, b.side);
+            const Vec3 at{ pos3.x, pos3.y, pos3.z };
+            turnTo({ at.x - b.lastPos.x, 0.f, at.z - b.lastPos.z }, 600.f);
+            b.lastPos = at;
+            SetBirdPose(b.elem, at, b.yaw);
+            const float dist = std::sqrt((feet.x - at.x) * (feet.x - at.x) + (feet.y + 0.9f - at.y) * (feet.y + 0.9f - at.y) + (feet.z - at.z) * (feet.z - at.z));
+            bool knocked = false;
+            if (b.t > 0.1f && b.t < 0.72f) {
+                if (swing.open && dist < swing.reach + 1.15f) {
+                    knocked = true;
+                    moves::HazardReward(at.x, at.y, at.z);
+                    Log("he swats a diving raven out of the air");
+                } else if (moves::Dash().dashing && dist < 1.5f) {
+                    knocked = true;
+                    moves::HazardReward(at.x, at.y, at.z);
+                    Log("he dashes through a diving raven");
+                } else if (!b.hit && b.t > 0.14f && b.t < 0.64f && dist < 1.05f) {
+                    b.hit = true;
+                    if (moves::HazardHit(at.x, at.y, at.z)) Log("a diving raven strikes him");
+                }
+            }
+            if (knocked) {
+                Burst(at);
+                b.phase = 2;
+                b.upFrom = at;
+                b.t = 0.f;
+            } else if (b.t >= 1.f) {
+                RestoreBirdAct(b);
+                g_birdActs[i] = g_birdActs.back();
+                g_birdActs.pop_back();
+                continue;
+            }
+            ++i;
+        } else {
+            b.t += dt / kBirdReturnSec;
+            const float k = std::min(1.f, b.t), s = k * k * (3.f - 2.f * k);
+            if (k >= 1.f) {
+                RestoreBirdAct(b);
+                g_birdActs[i] = g_birdActs.back();
+                g_birdActs.pop_back();
+                continue;
+            }
+            const Vec3 at{ b.upFrom.x + (b.real.x - b.upFrom.x) * s,
+                         b.upFrom.y + (b.real.y - b.upFrom.y) * s + 1.0f * std::sin(k * 3.14159265f),
+                         b.upFrom.z + (b.real.z - b.upFrom.z) * s };
+            turnTo({ at.x - b.lastPos.x, 0.f, at.z - b.lastPos.z }, 540.f);
+            b.lastPos = at;
+            SetBirdPose(b.elem, at, b.yaw);
+            ++i;
+        }
+    }
+
     // What each kind does by itself. Slower and with longer warnings than in Blizzard: he has no gun here.
     // v74: no more of the large ones at once than creatures may attack at once (Creatures > Attackers).
     const int attackers = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), false).attackers;
-    int large = int(g_rolls.size() + g_volleys.size());
+    int large = int(g_rolls.size() + g_volleys.size() + g_birdActs.size());
     for (const Zone& z : g_zones) large += z.kind == 0 || z.kind == 1 || z.kind == 4 || (z.kind == 2 && z.radius > 5.f);
     if (!creature_ai::Quiet()) {
         for (Act& a : g_acts) a.here = false;
@@ -266,13 +432,46 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     if (lying < 8) Add(at, 0.75f, 0.f, 5.f, 3);
                 }
             } else if (role == Role::Flyer) {
+                bool diving = false;
+                for (const BirdAct& b : g_birdActs) diving = diving || b.elem == e.elem;
+                if (diving) return true;
                 if (room && a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f) {
                     a->wait = 8.f + 4.f * Chance();
                     Add(feet, 1.4f, 1.3f, 1.8f, 4);
                     creature_ai::StartSpecial(e.elem, 0.f);
+                    // Turn the raven to face its drop point and show a matching overhead tell mark.
+                    const float y = shooter::enemy::RavenYaw({ feet.x - at.x, 0.f, feet.z - at.z });
+                    game::WriteF(e.elem + game::kElemYaw, y);
+                    game::WriteF(e.elem + game::kElemYawTo, y);
+                    if (g_birdCues.size() < 8) g_birdCues.push_back({ at, 1.1f });
                     ++large;
                     game::PlaySound("Shoot_01", &at, 0.6f);
                     if (++g_logs <= 20) Log("a raven lets an icicle fall from %.0f m above", double(up));
+                } else if (room && a->wait <= 0.f && hd >= 4.f && hd <= 15.f && std::fabs(up) < 12.f && g_birdActs.size() < 2 &&
+                           Sees(at, { feet.x, feet.y + 1.0f, feet.z })) {
+                    BirdAct b;
+                    b.elem = e.elem;
+                    if (ReadV3(e.elem + game::kElemPos, b.real) && game::ReadF(e.elem + game::kElemSpeed, b.origSpeed)) {
+                        ReadV3(e.elem + game::kElemPrev, b.origPrev);
+                        ReadV3(e.elem + game::kElemTarget, b.origTarget);
+                        if (!game::ReadF(e.elem + game::kElemYaw, b.origYaw))
+                            b.origYaw = shooter::enemy::RavenYaw({ b.origTarget.x - b.origPrev.x, 0.f, b.origTarget.z - b.origPrev.z });
+                        b.yaw = b.origYaw;
+                        b.home = b.lastPos = b.real;
+                        b.to = { feet.x, feet.y + 0.9f, feet.z };
+                        b.groundY = feet.y;
+                        b.hasGround = true;
+                        b.side = Chance() < 0.5f ? -1.f : 1.f;
+                        game::WriteF(e.elem + game::kElemSpeed, 0.f);
+                        g_birdActs.push_back(b);
+                        a->wait = 9.f + 4.f * Chance();
+                        creature_ai::StartSpecial(e.elem, 0.f);
+                        ++large;
+                        audio::music::ArmPitch(1.65f);
+                        game::PlaySound("Goblin_Idle", &at, 0.85f);
+                        audio::music::DisarmPitch();
+                        if (++g_logs <= 20) Log("a raven prepares a swoop dive (%.0f m)", double(hd));
+                    }
                 }
             } else if (yeti && a->other) {   // v74: a yeti's turns: a snowball along the ground, then icicles
                 if (room && a->wait <= 0.f && hd > 5.f && hd < 18.f && std::fabs(up) < 1.5f) {

@@ -39,6 +39,21 @@ template<class Put> void Models(const shooter::ZoneView& z, Put put) {
     case 3: at(.04f,23,r); at(0.f,6,r); break;
     case 6: at(.04f,15,r); at(r,4,r); break;
     case 7: at(.04f,16,r,k); break;
+    case 8:   // Raven overhead cue: k<1 blue snowflake swelling, 1..1.8 gold parry glint, >=1.8 icicle warning bauble.
+        if (k >= 1.8f) at(0.f, 14, r * 0.95f);
+        else if (k >= 1.f) at(0.f, 19, r * 1.45f, k * 3.f);
+        else {
+            const float sw = 1.f + 0.42f * std::sin(std::clamp((k - 0.65f) / 0.35f, 0.f, 1.f) * 3.14159265f);
+            at(0.f, 13, r * sw);
+        }
+        break;
+    case 9:   // Raven dive ground cue: soft frost target ring and growing shadow.
+        at(.04f, 16, r * (1.f - 0.22f * std::clamp(k, 0.f, 1.f)), k);
+        at(.06f, 15, r * (0.4f + 0.55f * std::clamp(k, 0.f, 1.f)));
+        break;
+    case 10:  // Subtle wind/feather trail puff behind a swooping raven.
+        at(0.f, 20, r, k * 140.f);
+        break;
     }
 }
 } // namespace scit::gameplay::hazards

@@ -4685,6 +4685,19 @@ static int TestShooter() {
         for (float u = 0.02f; u <= 0.5f; u += 0.02f) { const float y = en::DiveAt(from, to, u).y; CHECK(y <= lastY + 1e-4f); lastY = y; }   // down all the way, never back up
         CHECK(en::DiveTime(5.f) >= 1.4f && en::DiveTime(20.f) > en::DiveTime(10.f) && en::DiveTime(100.f) <= 3.2f);
         CHECK(en::DivesAtOnce(0) == 1 && en::DivesAtOnce(2) == 3);
+        // Forward swoop path: starts and ends at `from`, hits `to` at 0.5, continues FORWARD past `to` after 0.5 (never whips backward).
+        const sm::V3 sw0 = en::SwoopAt(from, to, 0.f, 1.f), swh = en::SwoopAt(from, to, 0.5f, 1.f), sw1 = en::SwoopAt(from, to, 1.f, 1.f);
+        CHECK(sm::Len(sm::Sub(sw0, from)) < 1e-3f && sm::Len(sm::Sub(sw1, from)) < 1e-3f && sm::Len(sm::Sub(swh, to)) < 1e-3f);
+        const sm::V3 swPast = en::SwoopAt(from, to, 0.55f, 1.f);
+        CHECK(swPast.x < to.x);   // moving forward past Santa (-x) during pull-up
+        // Both wing sides mirror cleanly.
+        const sm::V3 swL = en::SwoopAt(from, to, 0.72f, 1.f), swR = en::SwoopAt(from, to, 0.72f, -1.f);
+        CHECK(std::fabs(swL.z + swR.z) < 1e-3f && std::fabs(swL.z) > 1.f);
+        // RavenYaw matches engine convention (180 - atan2(dx, dz)) and TurnYaw takes the shortest wrapped arc.
+        CHECK(std::fabs(en::RavenYaw({ 0.f, 0.f, 1.f }) - 180.f) < 1e-2f);
+        CHECK(std::fabs(en::RavenYaw({ 1.f, 0.f, 0.f }) - 90.f) < 1e-2f);
+        CHECK(std::fabs(en::TurnYaw(350.f, 10.f, 15.f) - 5.f) < 1e-2f);
+        CHECK(std::fabs(en::TurnYaw(10.f, 350.f, 15.f) - 355.f) < 1e-2f);
     }
     // v61: the new motions. Every weapon takes its own time to come up, the heavy ones longest; all the way up, looked
     // over, knocked by a hit, shaken by an empty click or (the sack) stopped on what it met, it is still in the picture.

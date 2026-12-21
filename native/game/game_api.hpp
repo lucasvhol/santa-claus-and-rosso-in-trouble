@@ -86,6 +86,7 @@ constexpr uint32_t kElemPos       = 0x18;    // vec3
 constexpr uint32_t kElemPrev      = 0x24;    // vec3, the waypoint a creature comes from
 constexpr uint32_t kElemTarget    = 0x30;    // vec3, the one it walks to
 constexpr uint32_t kElemSpeed     = 0x58;    // m/s along previous -> target
+constexpr uint32_t kElemYaw       = 0x5C;    // current facing degrees: 180 - atan2(dx, dz)
 constexpr uint32_t kElemYawTo     = 0x64;    // degrees it turns to: 180 - atan2(dx, dz)
 constexpr uint32_t kElemFlags     = 0x54;    // bit 0 collected / defeated (reset on respawn), bit 1 inactive
 constexpr uint32_t kTypeFlags     = 0x00;    // bit 28: has animations (creatures only)

@@ -212,6 +212,35 @@ inline math::V3 DiveAt(math::V3 from, math::V3 to, float u) {
     const float side = std::sin(u * 6.2831853f) * kDiveSide;               // out to one side going down, the other coming up
     return { from.x + d.x * k - d.z / l * side, from.y + d.y * k, from.z + d.z * k + d.x / l * side };
 }
+// Smooth raven facing helpers (engine convention: 180 - atan2(dx, dz) degrees, wrapped to [0, 360)).
+inline float RavenYaw(math::V3 dir) {
+    const float y = 180.f - std::atan2(dir.x, dir.z) / math::kDeg;
+    return y < 0.f ? y + 360.f : y >= 360.f ? y - 360.f : y;
+}
+inline float TurnYaw(float current, float target, float maxStep) {
+    const float diff = std::remainder(target - current, 360.f);
+    float y = current + std::clamp(diff, -maxStep, maxStep);
+    return y < 0.f ? y + 360.f : y >= 360.f ? y - 360.f : y;
+}
+// Forward swoop-through flight path: dives smoothly into `to` at u=0.5, continues FORWARD past `to`
+// during pull-up, then banks gently back up to `from` so the bird never whips sideways or flies backward.
+inline math::V3 SwoopAt(math::V3 from, math::V3 to, float u, float side = 1.f) {
+    u = std::clamp(u, 0.f, 1.f);
+    const math::V3 d = math::Sub(to, from);
+    const float hDist = std::max(0.5f, std::hypot(d.x, d.z));
+    const float fx = d.x / hDist, fz = d.z / hDist;
+    const float rx = -fz * (side >= 0.f ? 1.f : -1.f), rz = fx * (side >= 0.f ? 1.f : -1.f);
+    const float pi = 3.14159265f;
+    const float s = std::sin(u * pi);
+    const float down = s * s;                                               // 0 -> 1 at u=0.5 -> 0
+    const float overshoot = u > 0.5f ? std::sin((u - 0.5f) * 2.f * pi) * std::min(5.f, hDist * 0.42f) : 0.f;
+    const float bank = u <= 0.5f ? std::sin(u * 2.f * pi) * 0.85f
+                                 : std::sin((u - 0.5f) * 2.f * pi) * std::min(3.8f, 1.6f + hDist * 0.18f);
+    return { from.x + d.x * down + fx * overshoot + rx * bank,
+             from.y + d.y * down,
+             from.z + d.z * down + fz * overshoot + rz * bank };
+}
+constexpr float kRavenWarn = 0.62f;
 // A creature shot comes back after this long (s), once he is this far (m) from its place; 0: it stays down.
 inline float BackAfter(int level) { return level <= 0 ? 0.f : level == 1 ? 50.f : level == 2 ? 30.f : 12.f; }   // v69 Nightmare: soon, once, as a frost shade
 constexpr float kBackFrom = 18.f;

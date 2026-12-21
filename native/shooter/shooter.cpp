@@ -346,7 +346,14 @@ void Found() {
 // v64: `clear`: nothing stands between it and him right now (asked in his own move, where the rays are); `up` >= 0: it
 // has broken off and climbs back from `upFrom`.
 // v69: `over` 0 .. 1: on its way from its path (`real`) to a place above him with a free line (`home`); 2: there.
-struct Bird { uint8_t* elem; V3 home, to; float speed, t, len; bool clear = true; float up = -1.f; V3 upFrom{}; float over = -1.f; V3 real{}; };
+// `warn` 0 .. 1: hovers facing him before stooping; `yaw` tracks flight velocity cleanly with both kElemYaw and kElemYawTo.
+struct Bird {
+    uint8_t* elem = nullptr;
+    V3 home{}, to{}, real{}, origPrev{}, origTarget{}, upFrom{}, lastPos{};
+    float speed = 0.f, origYaw = 0.f, yaw = 0.f, side = 1.f, groundY = 0.f;
+    float t = 0.f, len = 1.8f, over = -1.f, warn = -1.f, up = -1.f, trailWait = 0.f;
+    bool clear = true, hasGround = false;
+};
 struct NoLine { uint8_t* elem; int count; };
 std::vector<NoLine> g_birdNoLine;
 unsigned g_birdLifts = 0;
@@ -539,17 +546,42 @@ void Burst(V3 at, int n, enemy::Role role = enemy::Role::Count, bool special = f
 
 // v63: the ravens' dives (enemy_brain.hpp). One that dives is taken off its path (its speed 0) and set along the dive
 // picture by picture; at the end it is back where it left, with its speed.
-bool BirdTaken(uint8_t* elem, float& speed) {   // it was shot on its dive: what it flew at before
+void SetBirdPose(uint8_t* elem, V3 pos, float yaw) {
+    WritePos(elem + game::kElemPos, pos);
+    const float rad = (180.f - yaw) * math::kDeg;
+    const V3 fwd{ std::sin(rad), 0.f, std::cos(rad) };
+    WritePos(elem + game::kElemPrev, pos);
+    WritePos(elem + game::kElemTarget, { pos.x + fwd.x, pos.y, pos.z + fwd.z });
+    game::WriteF(elem + game::kElemYaw, yaw);
+    game::WriteF(elem + game::kElemYawTo, yaw);
+}
+void RestoreBird(const Bird& b) {
+    WritePos(b.elem + game::kElemPos, b.over >= 0.f ? b.real : b.home);
+    WritePos(b.elem + game::kElemPrev, b.origPrev);
+    WritePos(b.elem + game::kElemTarget, b.origTarget);
+    game::WriteF(b.elem + game::kElemSpeed, b.speed);
+    game::WriteF(b.elem + game::kElemYaw, b.origYaw);
+    game::WriteF(b.elem + game::kElemYawTo, b.origYaw);
+}
+bool BirdTaken(uint8_t* elem, float& speed) {   // it was shot on its dive: restore its patrol state
     for (size_t i = 0; i < g_birds.size(); ++i)
-        if (g_birds[i].elem == elem) { speed = g_birds[i].speed; g_birds.erase(g_birds.begin() + i); return true; }
+        if (g_birds[i].elem == elem) {
+            const Bird& b = g_birds[i];
+            speed = b.speed;
+            WritePos(b.elem + game::kElemPrev, b.origPrev);
+            WritePos(b.elem + game::kElemTarget, b.origTarget);
+            game::WriteF(b.elem + game::kElemYaw, b.origYaw);
+            game::WriteF(b.elem + game::kElemYawTo, b.origYaw);
+            g_birds.erase(g_birds.begin() + i);
+            return true;
+        }
     return false;
 }
 void EndDives() {
     for (const Bird& b : g_birds) {
         uint32_t flags = 0;
         if (!game::ReadU32(b.elem + game::kElemFlags, flags)) continue;
-        WritePos(b.elem + game::kElemPos, b.home);
-        game::WriteF(b.elem + game::kElemSpeed, b.speed);
+        RestoreBird(b);
     }
     g_birds.clear();
 }
@@ -734,58 +766,128 @@ void StepFalling(float dt) {
     }
 }
 
-// v63: the ravens, once a picture.
+// v63: the ravens, once a picture. Smooth forward swoop path, continuous velocity-aligned yaw (kElemYaw + kElemYawTo),
+// and clear telegraph hover before stooping.
 void StepBirds(float dt, bool alive, V3 head) {
     if (!alive) { EndDives(); return; }
+    game::Vec3 feet{};
+    const bool haveFeet = game::GetPos(feet);
+    const auto faceToward = [&](Bird& b, V3 dir, float rate) {
+        if (std::hypot(dir.x, dir.z) > 0.005f) b.yaw = enemy::TurnYaw(b.yaw, enemy::RavenYaw(dir), rate * dt);
+    };
+    const auto emitTrail = [&](Bird& b, V3 at, int count, float size) {
+        for (int k = 0; k < count; ++k) {
+            if (g_flakes[g_nextFlake].life > 0.f && g_time - g_flakes[g_nextFlake].born < g_flakes[g_nextFlake].life) {
+                g_nextFlake = (g_nextFlake + 1) % 64;
+            }
+            const float jitter = float(g_rng.Next()) - 0.5f;
+            const float jitterZ = float(g_rng.Next()) - 0.5f;
+            g_flakes[g_nextFlake] = { at, { jitter * 1.4f, 0.35f + float(g_rng.Next()) * 0.7f, jitterZ * 1.4f },
+                                      g_time, 0.38f + 0.16f * float(g_rng.Next()), size, 1.4f, k == 0 ? 22 : 20, 0.25f };
+            g_nextFlake = (g_nextFlake + 1) % 64;
+        }
+        (void)b;
+    };
     for (size_t i = 0; i < g_birds.size();) {
         Bird& b = g_birds[i];
         uint32_t flags = 0;
         if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u)) { g_birds.erase(g_birds.begin() + i); continue; }
-        if (b.up >= 0.f) {   // v64: broken off: straight back up to its place
+        if (b.up >= 0.f) {   // broken off or returning from vantage: smooth climb facing along velocity
             b.up += dt / 0.9f;
             const float k = std::min(1.f, b.up), s = k * k * (3.f - 2.f * k);
             if (k >= 1.f) {
-                WritePos(b.elem + game::kElemPos, b.home);
-                game::WriteF(b.elem + game::kElemSpeed, b.speed);
+                RestoreBird(b);
                 g_birds.erase(g_birds.begin() + i);
             } else {
-                WritePos(b.elem + game::kElemPos, { b.upFrom.x + (b.home.x - b.upFrom.x) * s, b.upFrom.y + (b.home.y - b.upFrom.y) * s, b.upFrom.z + (b.home.z - b.upFrom.z) * s });
+                const V3 dest = b.over >= 0.f ? b.real : b.home;
+                const V3 at{ b.upFrom.x + (dest.x - b.upFrom.x) * s,
+                             b.upFrom.y + (dest.y - b.upFrom.y) * s + 1.1f * std::sin(k * 3.14159265f),
+                             b.upFrom.z + (dest.z - b.upFrom.z) * s };
+                faceToward(b, math::Sub(at, b.lastPos), 540.f);
+                b.lastPos = at;
+                SetBirdPose(b.elem, at, b.yaw);
                 ++i;
             }
             continue;
         }
-        if (b.over >= 0.f && b.over < 1.f) {   // v69: up and over to the place it dives from
+        if (b.over >= 0.f && b.over < 1.f) {   // flying over to vantage above him, facing along its flight path
             b.over += dt / 1.1f;
             const float k = std::min(1.f, b.over), s = k * k * (3.f - 2.f * k);
-            WritePos(b.elem + game::kElemPos, { b.real.x + (b.home.x - b.real.x) * s, b.real.y + (b.home.y - b.real.y) * s + 2.f * std::sin(k * 3.14159f), b.real.z + (b.home.z - b.real.z) * s });
-            if (k >= 1.f) { b.over = 2.f; b.to = head; }
+            const V3 at{ b.real.x + (b.home.x - b.real.x) * s,
+                         b.real.y + (b.home.y - b.real.y) * s + 2.f * std::sin(k * 3.14159265f),
+                         b.real.z + (b.home.z - b.real.z) * s };
+            faceToward(b, math::Sub(at, b.lastPos), 500.f);
+            b.lastPos = at;
+            SetBirdPose(b.elem, at, b.yaw);
+            if (k >= 1.f) {
+                b.over = 2.f;
+                b.warn = 0.f;
+                b.to = head;
+                if (haveFeet) { b.groundY = feet.y; b.hasGround = true; }
+            }
+            ++i;
+            continue;
+        }
+        if (b.warn >= 0.f && b.warn < 1.f) {   // telegraph hover: rises slightly, locks gaze on Santa before stooping
+            if (!b.clear) {
+                b.up = 0.f;
+                b.upFrom = b.lastPos;
+                if (++g_divesOff <= 8) Log("a raven breaks off its warning: no free line (%u so far)", g_divesOff);
+                continue;
+            }
+            b.warn += dt / enemy::kRavenWarn;
+            b.to = head;
+            if (haveFeet) { b.groundY = feet.y; b.hasGround = true; }
+            const float k = std::min(1.f, b.warn);
+            const V3 at{ b.home.x, b.home.y + 0.72f * std::sin(k * 1.5707963f), b.home.z };
+            faceToward(b, math::Sub(b.to, at), 620.f);
+            b.lastPos = at;
+            SetBirdPose(b.elem, at, b.yaw);
+            if (b.warn >= 1.f) {
+                b.warn = -1.f;
+                b.home = at;
+                b.t = 0.f;
+                b.trailWait = 0.f;
+                const game::Vec3 from{ at.x, at.y, at.z };
+                audio::music::ArmPitch(1.9f);
+                game::PlaySound("Goblin_Idle", &from, 0.9f);
+                audio::music::DisarmPitch();
+                emitTrail(b, at, 3, 0.16f);
+            }
             ++i;
             continue;
         }
         if (!b.clear && b.t < 0.5f) {   // something has come between them on the way down
             b.up = 0.f;
-            b.upFrom = enemy::DiveAt(b.home, b.to, b.t);
-            if (b.over >= 0.f) b.home = b.real;
+            b.upFrom = b.lastPos;
             if (++g_divesOff <= 8) Log("a raven breaks its dive off: something in the way (%u so far)", g_divesOff);
             continue;
         }
         b.t += dt / b.len;
-        if (b.t < enemy::kDiveAim) b.to = head;   // it still follows him
-        if (b.t >= 1.f && b.over >= 0.f) {     // v69: from above him back to its own path
+        if (b.t < enemy::kDiveAim) {
+            b.to = head;   // still tracks him early in the dive
+            if (haveFeet) { b.groundY = feet.y; b.hasGround = true; }
+        }
+        if (b.t >= 1.f && b.over >= 0.f) {     // from above him back to its own path
             b.up = 0.f;
-            b.upFrom = b.home;
-            b.home = b.real;
+            b.upFrom = b.lastPos;
             continue;
         }
         if (b.t >= 1.f) {
-            WritePos(b.elem + game::kElemPos, b.home);
-            game::WriteF(b.elem + game::kElemSpeed, b.speed);
+            RestoreBird(b);
             g_birds.erase(g_birds.begin() + i);
             continue;
         }
-        const V3 at = enemy::DiveAt(b.home, b.to, b.t), next = enemy::DiveAt(b.home, b.to, std::min(1.f, b.t + 0.03f));
-        WritePos(b.elem + game::kElemPos, at);
-        if (std::hypot(next.x - at.x, next.z - at.z) > 0.01f) game::WriteF(b.elem + game::kElemYawTo, 180.f - std::atan2(next.x - at.x, next.z - at.z) / math::kDeg);
+        const V3 at = enemy::SwoopAt(b.home, b.to, b.t, b.side);
+        const V3 vel = math::Sub(at, b.lastPos);
+        faceToward(b, vel, 620.f);
+        b.lastPos = at;
+        SetBirdPose(b.elem, at, b.yaw);
+        b.trailWait -= dt;
+        if (b.trailWait <= 0.f && b.t < 0.85f) {
+            b.trailWait = b.t < 0.55f ? 0.055f : 0.10f;
+            emitTrail(b, at, b.t < 0.55f ? 2 : 1, b.t < 0.55f ? 0.13f : 0.09f);
+        }
         ++i;
     }
     g_birdRest -= dt;
@@ -820,29 +922,42 @@ void StepBirds(float dt, bool alive, V3 head) {
     if (g_birdAsk.state == 2) {
         if (WarningBusy()) { g_birdAsk={}; return; }
         const float d = math::Len(math::Sub(g_birdAsk.home, head));
-        Bird b{ g_birdAsk.elem, {}, head, 0.f, 0.f, enemy::DiveTime(d) };
+        Bird b{};
+        b.elem = g_birdAsk.elem;
+        b.to = head;
+        b.len = enemy::DiveTime(d);
+        b.side = (g_dives & 1u) ? -1.f : 1.f;
+        if (haveFeet) { b.groundY = feet.y; b.hasGround = true; }
         const bool lifted = g_birdAsk.lifted;
         const V3 above = g_birdAsk.home;
         g_birdAsk = {};
         uint32_t flags = 0;
         if (!game::ReadU32(b.elem + game::kElemFlags, flags) || (flags & 3u) || IsFalling(b.elem)) return;
         if (!ReadPos(b.elem + game::kElemPos, b.home) || !game::ReadF(b.elem + game::kElemSpeed, b.speed)) return;
+        ReadPos(b.elem + game::kElemPrev, b.origPrev);
+        ReadPos(b.elem + game::kElemTarget, b.origTarget);
+        if (!game::ReadF(b.elem + game::kElemYaw, b.origYaw)) b.origYaw = enemy::RavenYaw(math::Sub(b.origTarget, b.origPrev));
+        b.yaw = b.origYaw;
+        b.lastPos = b.home;
         game::WriteF(b.elem + game::kElemSpeed, 0.f);
-        if (lifted) {                             // v69
+        if (lifted) {                             // fly over to vantage first, then warn & dive
             b.real = b.home;
             b.home = above;
             b.over = 0.f;
+            b.warn = -1.f;
             b.len = enemy::DiveTime(8.f);
             if (++g_birdLifts <= 10) Log("a raven has no line from its path: it goes over to above him and dives from there (%u so far)", g_birdLifts);
+        } else {                                  // telegraph hover right on its vantage point before diving
+            b.warn = 0.f;
         }
         StartWarning();
         g_birds.push_back(b);
         g_birdRest = enemy::kDiveRest / float(most);
-        const game::Vec3 from{ b.home.x, b.home.y, b.home.z };
-        audio::music::ArmPitch(1.7f);
-        game::PlaySound("Goblin_Idle", &from, 1.0f);   // its cry as it leaves its path
+        const game::Vec3 from{ b.lastPos.x, b.lastPos.y, b.lastPos.z };
+        audio::music::ArmPitch(1.6f);
+        game::PlaySound("Goblin_Idle", &from, 0.85f);   // initial warning cry as it locks on
         audio::music::DisarmPitch();
-        if (++g_dives <= 12) Log("a raven dives from %.0f m (%.1f s; %u so far)", double(d), double(b.len), g_dives);
+        if (++g_dives <= 12) Log("a raven prepares to dive from %.0f m (%.1f s; %u so far)", double(d), double(b.len), g_dives);
         return;
     }
     if (g_birdLook > 0.f) return;
@@ -1275,6 +1390,16 @@ void StepActs(const std::vector<Target>& targets, float dt) {
             break;
         }
         case enemy::Role::Flyer:                        // above him: an icicle let fall, its mark on the ground first
+            if (a->tell > 0.f) {
+                const V3 look{ feet.x - at.x, 0.f, feet.z - at.z };
+                if (std::hypot(look.x, look.z) > 0.1f) {
+                    float curYaw = 0.f;
+                    if (!game::ReadF(t.elem + game::kElemYaw, curYaw)) curYaw = enemy::RavenYaw(look);
+                    const float nextYaw = enemy::TurnYaw(curYaw, enemy::RavenYaw(look), 420.f * dt);
+                    game::WriteF(t.elem + game::kElemYaw, nextYaw);
+                    game::WriteF(t.elem + game::kElemYawTo, nextYaw);
+                }
+            }
             if (a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f && gameplay::creature_ai::CanSpecial(t.elem)) {
                 gameplay::creature_ai::StartSpecial(t.elem, 0.f);
                 a->wait = kWait[level] * (0.6f + 0.3f * chance());
@@ -2586,7 +2711,12 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
         };
         if (g_birdAsk.state == 1) g_birdAsk.state = freeFrom(g_birdAsk.home) && sees(g_birdAsk.home) ? 2 : 3;
         for (Bird& b : g_birds)
-            if (b.up < 0.f && b.t < 0.5f) b.clear = freeFrom(enemy::DiveAt(b.home, b.to, b.t));
+            if (b.up < 0.f && b.t < 0.5f) {
+                const V3 from = (b.warn >= 0.f && b.warn < 1.f) ? b.lastPos
+                              : (b.over >= 0.f && b.over < 1.f) ? b.lastPos
+                              : enemy::SwoopAt(b.home, b.to, b.t, b.side);
+                b.clear = freeFrom(from);
+            }
         if (!g_boxes.empty()) { Box& b = g_boxes[g_boxLook++ % g_boxes.size()]; b.seen = sees(b.at); }
     }
     StepFlying(controller, dt);
@@ -2678,7 +2808,7 @@ int Touch(uint8_t* type, const float* pos) {
     if (creature && gameplay::creature_ai::Walled(elem)) { if (++g_walled <= 8) Log("a touch through a wall is not counted (%u so far)", g_walled); return 1; }
     if (creature)
         for (const Bird& b : g_birds)
-            if (b.elem == elem && (!b.clear || b.up >= 0.f)) return 1;
+            if (b.elem == elem && (!b.clear || b.up >= 0.f || (b.over >= 0.f && b.over < 1.f) || (b.warn >= 0.f && b.warn < 1.f) || b.t > 0.72f)) return 1;
     int damage = how == game::kBehaviourBullet ? math::kBallDamage : math::kTrapDamage;
     if (creature) {
         uint32_t id = 0;
@@ -2986,6 +3116,17 @@ int Items(Item* out, int most) {
         int count = 0;
         const auto mark = [&](V3 at, int kind, float size) { if (count < 16) marks[count++] = { at, kind, size, math::Len(math::Sub(at, g_camEye)) }; };
         for (const Tell& m : g_tells) mark(m.at, 14, 0.42f * swell(m.in));
+        for (const Bird& b : g_birds) {
+            if (b.up >= 0.f) continue;
+            if (b.warn >= 0.f && b.warn < 1.f) {
+                const float left = (1.f - b.warn) * enemy::kRavenWarn;
+                mark({ b.lastPos.x, b.lastPos.y + 1.05f, b.lastPos.z }, 13, 0.48f * swell(left));
+            } else if (b.over >= 0.f && b.over < 1.f && b.over > 0.35f) {
+                mark({ b.lastPos.x, b.lastPos.y + 1.05f, b.lastPos.z }, 13, 0.36f);
+            } else if (b.t < 0.58f) {
+                mark({ b.lastPos.x, b.lastPos.y + 0.95f, b.lastPos.z }, 13, 0.44f);
+            }
+        }
         for (int i = 0; i < g_threatCount; ++i) {
             bool red = false;
             for (const Tell& m : g_tells) red = red || (std::fabs(m.at.x - g_threats[i].at.x) < 0.5f && std::fabs(m.at.z - g_threats[i].at.z) < 0.5f);
@@ -2993,6 +3134,21 @@ int Items(Item* out, int most) {
         }
         std::sort(marks, marks + count, [](const Mark& a, const Mark& b) { return a.far_ < b.far_; });
         for (int i = 0; i < std::min(count, 3); ++i) fx(marks[i].at, marks[i].kind, marks[i].size, g_time);
+    }
+    // Ground target rings, shadows, and parry glint stars for diving ravens.
+    for (const Bird& b : g_birds) {
+        if (b.up >= 0.f || (b.over >= 0.f && b.over < 1.f)) continue;
+        const float gy = b.hasGround ? b.groundY : b.to.y - 1.5f;
+        if (b.warn >= 0.f && b.warn < 1.f) {
+            fx({ b.to.x, gy + 0.05f, b.to.z }, 16, 0.95f + 0.35f * (1.f - b.warn), g_time, b.warn);
+            fx({ b.to.x, gy + 0.06f, b.to.z }, 15, 0.45f + 0.55f * b.warn, g_time);
+        } else if (b.t < 0.62f) {
+            const float k = std::clamp(b.t / 0.5f, 0.f, 1.f);
+            fx({ b.lastPos.x, gy + 0.05f, b.lastPos.z }, 15, 0.55f + 0.95f * k, g_time);
+            if (b.t < 0.48f) fx({ b.to.x, gy + 0.04f, b.to.z }, 16, 1.05f - 0.25f * k, g_time, k);
+            if (b.t >= 0.12f && b.t <= 0.56f && math::Len(math::Sub(b.lastPos, g_camEye)) < 6.5f)
+                fx(b.lastPos, 19, 0.85f, g_time * 3.f);
+        }
     }
     if (g_demoTellsLeft > 0.f) for (const Tell& m : g_demoTells) fx(m.at, m.red ? 14 : 13, (m.red ? 0.42f : 0.46f) * swell(g_demoTellsLeft - 1.f), g_time);
     for (const Thrown& p : g_thrown) {
