@@ -81,8 +81,12 @@ inline bool KindOf(const std::string& name, Kind& k) {
     return false;
 }
 // v89: the cut trunk pieces (blueprint_dress.inc Column, the forest chapters): Tree_Top*, Tree, Tree_Small, Tree_Big, Tree_End*.
+// v95: and the short pieces (Tree_Short, _Small, _Big): stumps standing on the floor under a cut top (2-2, 3-1).
+// Left out, the top alone looked like a trunk hanging over the floor, and a base or the game's trunk went on down
+// through the stump: brown logs lying on the floor.
 inline bool TrunkPiece(const std::string& name) {
-    return StartsWith(name, "Tree_Top") || StartsWith(name, "Tree_End") || name == "Tree" || name == "Tree_Small" || name == "Tree_Big";
+    return StartsWith(name, "Tree_Top") || StartsWith(name, "Tree_End") || StartsWith(name, "Tree_Short") || name == "Tree" || name == "Tree_Small" ||
+           name == "Tree_Big";
 }
 
 // The mesh box of an element at a record, turned by its quarter turns (as levelwalk::BoxesAt turns collision boxes).

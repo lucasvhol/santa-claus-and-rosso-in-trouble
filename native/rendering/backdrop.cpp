@@ -698,7 +698,9 @@ void DrawScenery(IDirect3DDevice9* dev) {
             };
             for (const plan::Range& r : g_ranges) {
                 if (!PropShown(r.prop)) continue;
-                if (r.kind == plan::Base::Trunk && g_template[0].block) continue;   // v94: the game's own trunk goes on down
+                // v94: the game's own trunk goes on down. v95: a level with a middle piece waits for its first draw:
+                // till then the plain bark columns stood under the trunks as brown logs.
+                if (r.kind == plan::Base::Trunk && (g_template[0].block || (g_plan && !g_plan->plan.trunkMids.empty()))) continue;
                 if (count && from + count != r.first) flush();
                 if (!count) from = r.first;
                 count += r.count;

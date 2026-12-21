@@ -30,6 +30,13 @@
   parts: its bark, and the ring disc of a cut end. The copy was taken from the first part drawn at the trunk's place.
   In some levels (2-2) that is the disc, so flat brown rings stood where the trunk should go on into the mist. The
   copy is now always taken from the largest part, the bark (69 corners, 80 triangles).
+- **Stumps are trunks that stand on the floor.** The short trunk pieces (`Tree_Short`, `_Small`, `_Big`: stumps
+  under a cut top, in 2-2, 3-1 and the Remix of 3-1) were not counted as trunk pieces. The flat top alone looked like
+  a trunk hanging over the floor, and a plain brown column (3-1) or copies of the trunk (2-2) went on down
+  through the stump. Every original level and every level of the mod's chapters was checked with the level tool:
+  no flat trunk tops are left.
+- A level with trunks no longer draws the plain brown columns under them while it waits for its first trunk draw;
+  they only stand in where a level has no middle piece to copy.
 - Developer: a `SCIT_CHECK_VIEWS` line of `0 0 0 yaw pitch dark` looks round from where Santa stands (the start),
   and the log says where that is.
 

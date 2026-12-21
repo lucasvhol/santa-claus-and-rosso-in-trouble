@@ -5299,6 +5299,30 @@ int TestBackdrop() {
         bool endCopied = false;
         for (const auto& e : echoes) if (std::fabs(e.rows[0][3] - 90.f) < 0.1f && e.rows[1][3] < 36.f && e.rows[1][3] > 36.f - bd::plan::kTrunkEnd * 8.4f) endCopied = true;
         CHECK(endCopied);
+        // v95: a stump (Tree_Short_Small) on the ground floor under its cut top (as in 2-2 and 3-1): one trunk that
+        // stands on the floor, with nothing on down under it. Before, the flat top alone hung 3.5 m up, and a brown
+        // base or the game's trunk went on down through the stump.
+        level::Level tw3 = tw;
+        levelwalk::ElementInfo stump = mid, cut = top;
+        stump.name = "Tree_Short_Small"; stump.visual = { 0, 0, 2.f, 2.f, -4.f, 0.f }; stump.boxes = { { 0, 0, 2.f, 2.f, -4.f, 0.f } };
+        cut.name = "Tree_Top_Small"; cut.visual = { 0, 0, 2.f, 2.f, 0.f, 0.f };
+        el.info[403] = stump;
+        el.info[404] = cut;
+        const auto putT3 = [&](uint32_t id, float x, float y, float z) { level::Record r; r.element = id; r.a = { x, y, z }; r.b = r.a; tw3.records.push_back(r); };
+        putT3(404, 3.f, 3.5f, 0.f);
+        putT3(403, 3.f, 3.5f, 0.f);
+        const bd::plan::Plan t3 = bd::plan::Make(tw3, el);
+        int stumps = 0;
+        for (const auto& pr : t3.props) {
+            if (pr.kind != bd::plan::Kind::Trunk || std::fabs(pr.pos.x - 3.f) > 0.1f) continue;
+            CHECK(!pr.floating && pr.capped && pr.stack.size() == 2 && std::fabs(pr.box.y0 + 0.5f) < 0.01f && pr.scale == 4.2f);
+            ++stumps;
+        }
+        CHECK(stumps == 1);
+        bd::plan::Echoes(t3, mist, nullptr, true, echoes);
+        for (const auto& e : echoes) CHECK(std::fabs(e.rows[0][3] - 3.f) > 0.1f);
+        CHECK(bd::plan::TrunkPiece("Tree_Short") && bd::plan::TrunkPiece("Tree_Short_Big") && bd::plan::TrunkPiece("Tree_Top_Big"));
+        CHECK(!bd::plan::TrunkPiece("Tree_Small_Short_Rotating") && !bd::plan::TrunkPiece("Capsule_Tree_A") && !bd::plan::TrunkPiece("Fir_Tree"));
     }
     // The mist under the route.
     bd::mist::Fog own{};
