@@ -3,6 +3,7 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "rendering/camera_math.hpp"
+#include "rendering/backdrop.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -30,6 +31,7 @@ using SetCameraFn = void(__thiscall*)(uint8_t* renderer, const float* place, flo
 SetCameraFn g_setCamera = nullptr;
 
 void __fastcall HookSetCamera(uint8_t* renderer, void*, const float* place, float fov) {
+    backdrop::GameFrame();   // before the game's snow field and world are drawn
     g_setCamera(renderer, place, fov);
     Mat proj{};
     memcpy(proj.m, renderer + 0x34, sizeof proj.m);

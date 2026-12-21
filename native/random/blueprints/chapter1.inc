@@ -3,6 +3,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Twin Towers. A spiral is learned on the first tower, turned round on the second, and the way out passes over the start.
 level 601 like 101 time 420 face 0 name Twin Towers
+open
+lamps 0.14
+look yard
 floor -2 -2 5 5 1 d6
 rail w -2 -2 5 1
 rail s -2 -2 5 1
@@ -85,6 +88,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The High Wall. First the way leads under a rampart, then up a tower and back along the top of it.
 level 602 like 102 time 480 face 0 name The High Wall
+open
+lamps 0.14
+look yard
 floor -1 -1 3 3 1 d6
 rail s -1 -1 3 1
 road 1 0 2 0 4 d2
@@ -177,6 +183,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Great Tower. One tower, three laps around it, each above the last: balconies, stepping stones, islands in the air.
 level 603 like 103 time 600 face 0 name The Great Tower
+open
+lamps 0.14
+look street
 floor -1 -2 3 4 1 d6
 rail s -1 -2 3 1
 road 1 0 2 0 3 d2
@@ -267,6 +276,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Castle. Four corner towers, a wall between each two with its own danger, and the keep in the middle holds the exit.
 level 604 like 104 time 660 face 0 name The Castle
+open
+lamps 0.16
+look clearing
 floor -1 -1 3 3 1 d6
 rail s -1 -1 3 1
 road 1 0 2 0 5 d2

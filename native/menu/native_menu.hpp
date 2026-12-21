@@ -25,6 +25,7 @@ bool WeaponTracks(ViewTracks& tracks);
 // v66 Blizzard: the open page is one of Blizzard's while a level is behind it: 1 the weapon stays up and shows every
 // change, 2 the crosshair's page (it is shown in a box of its own). 0 otherwise.
 int PreviewWeapon();
+int PreviewMotion();
 bool WeaponPanel();
 int BlizzardPage();
 // "Try it": the seconds left before the settings come back; 0 when none is running.

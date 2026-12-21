@@ -24,6 +24,7 @@
 #include "performance/frame_limiter.hpp"
 #include "performance/hitches.hpp"
 #include "rendering/world_camera.hpp"
+#include "rendering/backdrop.hpp"
 
 #include <sstream>
 
@@ -187,6 +188,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         gameplay::ride::Install();
         gameplay::strafe::Install();
         rendering::world_camera::Install();
+        rendering::backdrop::Install();
         anim::Install();
         gameplay::travel::Install();
         gameplay::random_chapter::Install();

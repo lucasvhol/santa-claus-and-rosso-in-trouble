@@ -146,7 +146,7 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint
         data.append(reinterpret_cast<const char*>(mode.data()), mode.size() * 2);
         if(fps){
             unsigned id=maxId;
-            for(const std::u16string text:{u"Restart level",u"Controls",u"Play",u"Game Modes"}){
+            for(const std::u16string text:{u"Restart level",u"Controls",edition==5?u"Play Platform":u"Play",edition==5?u"Platform setup":u"Game Modes"}){
                 if(edition==3 && id==maxId+2)break;
                 data+=Le32(++id)+Le32(uint32_t(text.size()));
                 data.append(reinterpret_cast<const char*>(text.data()),text.size()*2);
@@ -271,10 +271,11 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
         add(FrameElement("FrameHub" + std::to_string(n), 184, 136, 656, uint16_t(16 + 44 * n)));   // like the chapter list (v13: 44 apart, as the pages)
     for (int n = 1; n <= kNativeRows; ++n)
         add(FrameElement("FramePage" + std::to_string(n), 84, 136, 856, uint16_t(16 + 44 * n)));
-    // New Game's own places: title 106, rows from 176 every 52, the frame 8 around them.
-    add(FrameElement("FrameSets", 184, 168, 656, uint16_t(8 + 52 * kSetRows)));
+    // New Game's own places: title 106, rows from 176 every 47, the frame 8 around them.
+    add(FrameElement("FrameSets", 184, 168, 656, uint16_t(8 + 47 * kSetRows)));
     add(FrameElement("FrameStages", 184, 226, 656, 258));
-    add(FrameElement("FrameChapters", 184, 168, 656, 268));
+    add(FrameElement("FrameChapters", 184, 168, 656, 8 + 47 * 5));
+    add(FrameElement("FrameCampaign", 184, 168, 656, 8 + 47 * 6));
     for (int i=0;i<4;++i)
         add(Element(2,0x10,9,3,3,"Stage"+std::to_string(i),192,uint16_t(234+66*i),640,44,textId,uint32_t(kCmdHub+i),1,uint32_t(i)));
     // v41: the buttons' box, 16 below the settings' box.
@@ -294,7 +295,7 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
         add(Element(2, 0x10, 9, 3, 3, "Hub" + std::to_string(i), 192, uint16_t(144 + 44 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
     for (int i = 0; i < kSetRows; ++i)
-        add(Element(2, 0x10, 9, 3, 3, "Set" + std::to_string(i), 192, uint16_t(176 + 52 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
+        add(Element(2, 0x10, 9, 3, 3, "Set" + std::to_string(i), 192, uint16_t(176 + 47 * i), 640, 44, textId, uint32_t(kCmdHub + i), 1,
                     uint32_t(i)));
     for (int s = 0; s < kButtonSets; ++s)
         for (int k = 0; k < kButtonMost[s]; ++k) {
@@ -478,13 +479,18 @@ MenuFilesResult BuildMenuFiles(const std::string& ctx_in, const std::string& cui
         };
         if(edition>=4){
             auto id=U32(ctx,8);
-            int offset=edition==5?56:0;
+            constexpr int offset=0;
             if(!patch("MainMenu","NewGame",164,id-1,0) ||
-               !patch("MainMenu","ModOptions",220+offset,id,0x45) ||
+               !(edition==5?patch("MainMenu","ModOptions",-1,0,0):patch("MainMenu","ModOptions",220,id,0x45)) ||
                !patch("MainMenu","Options",276+offset,r.string_id,kCmdModOptionsMain) ||
                !patch("IngameMenu","Options",445,r.string_id,kCmdModOptionsPause) ||
                !patch("IngameMenu","Help",383,id-3,0x43) ||
                !patch("IngameMenu","ModOptions",507,id-2,0x44))return r;
+            if(edition==5){
+                Button exitButton;
+                if(!FindButton(cui,FindWindow(cui,"MainMenu"),"QuitGame",exitButton))return r;
+                PutU16(cui,exitButton.after+4,500);
+            }
             Button board;
             if(!FindButton(cui,FindWindow(cui,"MainMenu"),"Leaderboards",board))return r;
             PutU16(cui,board.after+4,uint16_t(332+offset));

@@ -79,6 +79,7 @@ struct Anim {
     float swayY = 0.f;        // -1 .. 1: he looks up
     float fall = 0.f;         // -1 falling fast .. 1 rising fast
     float land = 0.f;         // 1 right after a landing .. 0
+    float dash = 0.f, slide = 0.f, strafe = 0.f;
     float interval = 0.f;     // s between this weapon's shots as it is played (0: the table's)
     unsigned shots = 0;       // how many shots so far: each kicks a little differently
     // v61
@@ -147,6 +148,15 @@ void BuildBox(math::Ammo kind, const M34& at, Drawn& out);
 // v72: a thing of a fight (shooter.hpp Item::fx), 1 m large before `at` sizes it; `t` s it has been there.
 constexpr int kFxKinds = 23;   // v78: 17 the glint of a weak spot, 18 coals; v79: 19 a star sparkle
 void BuildFx(int kind, const M34& at, float t, Drawn& out, float turn = 0.f, const float* ground=nullptr);   // turn: degrees about the upright, for those that lie along something
+// A zero reach is a flying round. A positive reach is its impact radius.
+constexpr float kLauncherBlastTime=.35f;
+struct LauncherFx {
+    math::Gun gun=math::Gun::Count;
+    math::V3 velocity{}, offset{};
+    float gravity=0.f, reach=0.f;
+    bool showTrails=true;
+};
+void BuildLauncherFx(const LauncherFx& shot,const M34& at,float age,float amount,Drawn& out);
 void BuildGlow(const float centre[3], float radius, uint32_t colour, Drawn& out);
 void BuildBeam(const float foot[3], const float up[3], float height, float width, uint32_t colour, Drawn& out);   // v63
 // Closes `out` after several of the above: the batches by surface, what glows last.

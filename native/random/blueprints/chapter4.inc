@@ -3,6 +3,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Outer Wall. Along the wall, down into the yard behind it, and out again over a road high above the first steps.
 level 601 like 401 time 660 face 0 name The Outer Wall
+open
+lamps 0.14
+look yard
 floor -2 -2 5 5 1 d6
 rail s -2 -2 5 1
 road 1 0 3 0 5 d2
@@ -92,6 +95,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Long Bridge. Out beneath it, from pier to pier; up the tower at its end; and home along the top.
 level 602 like 402 time 720 face 90 name The Long Bridge
+open
+lamps 0.14
+look ridge
 floor -2 -2 5 5 1 d6
 rail w -2 -2 5 1
 road 1 3 0 8 0 ice d4
@@ -174,6 +180,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Courtyards. Four of them, each higher, each with another host; then over the first on a road in the sky.
 level 603 like 403 time 780 face 0 name The Courtyards
+open
+lamps 0.14
+look roofs
 floor -1 -1 3 3 1 d6
 rail s -1 -1 3 1
 road 1 0 2 0 4 d2
@@ -265,7 +274,10 @@ woods 43 95 9 -6 hills 5
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Keep. Three open halls, one on top of the other. The way up is always outside, on another side each time.
-level 604 like 404 time 900 face 0 name The Keep
+level 604 like 404 time 700 face 0 name The Keep
+open
+lamps 0.16
+look yard
 floor -2 -2 5 5 1 d6
 rail s -2 -2 5 1
 hop stone d4 0 4 2.6

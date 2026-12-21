@@ -1,4 +1,4 @@
-// Homeward, chapter 1, "Last Rounds" (v50): the last chimney, and out of town at sunset. Gentle; the town gets smaller behind you.
+// Homeward, chapter 1, "Dusk Over Town": the last chimney, and out of town at sunset. Gentle; the town gets smaller behind you.
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Chimney. It starts on the last roof, goes down into the market square and up its clock tower.
@@ -345,19 +345,20 @@ spin S 60.4 52.6 34.7
 hop ground 63.4 52.2 35.9
 hop ground 66 52.9 37.1
 road 37.7 68.2 52.6 72.2 52.6 d6
-foe Ice_Prick_A 70.6 52.6 37.7 s
-log 38.3 72.2 54.6 72.2 58.6
-line Raven_Elevator 69.7 56.6 39.9  74.7 56.6 39.9
+spike dark 70.6 52.6 37.7 s
+fan 75.8 52.6 38.4
+log 38.3 76.2 56.6 76.2 60.6
+line Raven_Elevator 73.7 58.6 39.9  78.7 58.6 39.9
 look clearing
-floor 70.2 60.7 5 4 38.9 d8
-save 72.2 61.7
-walk Yeti_Little 70.2 63.7 38.9  73.2 63.7 38.9
+floor 74.2 62.7 5 4 38.9 d8
+save 76.2 63.7
+walk Yeti_Little 74.2 65.7 38.9  77.2 65.7 38.9
 look forest
-road 38.9 72.2 64.7 72.2 66.7 d6
-hop treeS 72.5 69 40.1
-hop tree 71.8 72 41.4
-hop treeB 72.5 75.6 42.7
-exit 72.2 75.6 42.7
+road 38.9 76.2 66.7 76.2 68.7 73.2 68.7 d6
+hop treeS 72.2 71.0 40.1
+hop tree 71.5 74.0 41.4
+hop treeB 72.2 77.6 42.7
+exit 72.2 77.6 42.7
 look clearing
 base snow
 # the stream

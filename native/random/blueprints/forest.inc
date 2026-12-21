@@ -199,6 +199,12 @@ look clearing
 floor -9 20 3 2 1 d6
 c -9 21  -7 21
 b -8 21  -8 16  -8 12
+# only with a dash
+side
+hop ground -12.2 21 1.6
+hop snowS -15.1 21 2.0
+c -15.1 21
+endside
 fill
 woods 33 50 0 -9 hills 16 giants 12
 )PLAN",

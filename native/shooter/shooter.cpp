@@ -122,7 +122,7 @@ struct Extra { uint8_t* elem; double since; V3 home; };
 std::vector<Extra> g_extraAlive;                 // those of them still about
 std::vector<uint8_t*> g_shades;                  // v69 Nightmare: those that came back once
 std::vector<Downed> g_downed;                    // v58: shot, and when: they come back
-struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; };
+struct Shot { V3 pos, vel; math::Gun gun; float age; std::vector<uint8_t*> done; V3 offset{}; bool seen=true; };
 std::vector<Shot> g_flying;
 // v68: what creatures throw (see StepThrown)
 struct Thrown { V3 pos, vel; float age, life, grav, radius; int kind, damage; uint8_t* from; bool back, seen; float burst; int volley = 0; bool roll = false; int hp = 0; float floorY = 0.f; bool floor = false, cued = false; };   // v83: the ground under it (its shadow), and whether its moment was rung   // v71: one of three; a snowball that rolls and can be shot apart
@@ -152,6 +152,7 @@ bool GroundY(V3 p, float& y) {
 void AddZone(V3 at, float radius, float warn, float life, int kind, int damage, float grow = 0.f) {
     float y = at.y;
     if (GroundY(at, y)) at.y = y;
+    else if ((kind == 1 || kind == 3) && g_ctl && game::ray::Usable()) return;
     if (g_zones.size() >= 28) return;
     g_zones.push_back({ at, radius, 0.f, warn, life, kind, damage, false, grow, 0.f });
     if (kind==2 || !g_ctl || !game::ray::Usable()) return;
@@ -187,7 +188,7 @@ int g_shotsQueued = 0;
 // v61: a creature shot goes down before it is gone: thrown back from him and sinking into the snow.
 struct Falling { uint8_t* elem; V3 from, ball; V2 dir; float t, back, sink, speed; bool pop; enemy::Role role; };
 std::vector<Falling> g_fall;
-struct Flake { V3 origin, velocity; float born, life, size, gravity; int kind; };
+struct Flake { V3 origin, velocity; float born, life, size, gravity; int kind; float curl; };
 Flake g_flakes[64]{};
 unsigned g_nextFlake = 0;
 constexpr float kFallTime = 0.5f;
@@ -237,6 +238,7 @@ bool g_dying = false;
 std::unordered_map<uint8_t*, int> g_hp;
 Tracer g_tracers[16];
 int g_tracerAt = 0;
+int g_deferHitCue = -1;                          // -1: play hit cue at once; 0..3: deferred highest cue for the active shot
 uint32_t g_shots = 0, g_hits = 0, g_kills = 0;
 // v78: the same per weapon (shots, shots that met a creature, creatures down), for the log: which weapon misses.
 uint32_t g_gunShots[int(math::Gun::Count)] = {}, g_gunMet[int(math::Gun::Count)] = {}, g_gunKills[int(math::Gun::Count)] = {};
@@ -496,23 +498,39 @@ float Fx() {
     const int e = core::PluginMain::Instance().GetConfig().blizzard_effects;
     return e <= 0 ? 1.f : e == 1 ? 0.55f : 0.25f;
 }
-void Burst(V3 at, int n, enemy::Role role = enemy::Role::Count, bool special = false) {
-    const float amount = Fx();
+float HitFxScale() {
+    const int e = core::PluginMain::Instance().GetConfig().blizzard_hit_effects;
+    return e <= 0 ? 1.f : e == 1 ? 0.5f : e == 2 ? 0.25f : 0.f;
+}
+void Burst(V3 at, int n, enemy::Role role = enemy::Role::Count, bool special = false, bool shotImpact = false) {
+    const float base = Fx();
+    const float hitScale = shotImpact ? HitFxScale() : 1.f;
+    const float amount = base * hitScale;
+    if (amount <= 0.001f) return;
     const int count = int(float(n*3+2)*amount);
     const bool flying = role == enemy::Role::Flyer;
     const float spread = role == enemy::Role::Brute ? 4.f : role == enemy::Role::Roller ? 3.3f : 2.2f;
+    const float sizeScale = shotImpact ? (0.55f + 0.45f * hitScale) : 1.f;
     for (int i=0; i<count; ++i) {
         const float a = 2.4f*float(g_nextFlake%97);
         const float h = float((g_nextFlake*7)%11)*.1f;
-        const float speed = spread*(1.f-.65f*h);
+        const bool ring=role==enemy::Role::Brute && i%2==0;
+        const bool spray=role==enemy::Role::Thrower;
+        const float speed = ring?4.7f:spread*(1.f-.65f*h);
         const float lift = role == enemy::Role::Leaper ? 5.f : role == enemy::Role::Roller ? 1.4f : 3.f;
-        const int kind = special && i%3 == 0 ? 19 : flying ? 22 :
+        const int kind = (special && (!shotImpact || hitScale > 0.5f) && i%3 == 0) ? 19 : flying ? 22 :
                          role == enemy::Role::Thrower || i%4 == 1 ? 21 : 20;
-        g_flakes[g_nextFlake++%64] = {at,{speed*std::cos(a),.6f+lift*h,speed*std::sin(a)},
-            g_time,.29f+.22f*h+(flying?.22f:0.f), (kind==19?.17f:.095f)*(.65f+h),flying?6.f:15.f,kind};
+        const float vertical=ring?.45f:flying?1.4f+h:.6f+lift*h;
+        const float size=(kind==19?.15f:ring?.13f:.088f)*(.7f+h)*sizeScale;
+        const float curl=flying?.19f:spray?.035f:0.f;
+        g_flakes[g_nextFlake++%64] = {at,{speed*std::cos(a),vertical,speed*std::sin(a)},
+            g_time,ring?.24f:.31f+.22f*h+(flying?.25f:0.f),size,ring?4.f:flying?6.f:15.f,kind,curl};
     }
-    n = std::max(1, int(std::lround(float(n) * Fx())));
-    for (int i = 0; i < n; ++i) {
+    // SpawnPresentSparkle creates the bright pink/white fog burst. Never force it on Minimal/Reduced/Off.
+    const int sparkles = shotImpact
+        ? (hitScale >= 0.99f && base >= 0.99f ? std::max(1, int(std::lround(float(n) * amount))) : hitScale >= 0.5f ? int(std::floor(float(n) * amount * 0.5f)) : 0)
+        : (base >= 0.5f ? std::max(1, int(std::lround(float(n) * base))) : 0);
+    for (int i = 0; i < sparkles; ++i) {
         const float a = float(i) * 2.0944f;
         const float r = i ? 0.35f : 0.f;
         game::SpawnPresentSparkle({ at.x + std::cos(a) * r, at.y + 0.15f * float(i % 2), at.z + std::sin(a) * r }, i % 3);
@@ -596,23 +614,20 @@ bool Damage(Target& t, int damage, V3 at, float dist, bool head = false, enemy::
         g_fall.push_back(f);
         ++g_kills;
         ++g_gunKills[std::clamp(int(by.blast ? by.gun : g_gun), 0, int(math::Gun::Count) - 1)];
-        if (core::PluginMain::Instance().GetConfig().blizzard_level < 3) g_health = std::max(g_health, std::min(math::kHealth, g_health + math::kHealthPerKill));   // v69 Nightmare: only a parry gives any back
-        Burst(at, 4, t.role, true);
-        audio::music::ArmPitch(0.8f);
-        game::PlaySound("Jumper_Action", &gat, 1.0f);
-        audio::music::DisarmPitch();
-        sfx::Play(sfx::Id::Kill);
+        if (core::PluginMain::Instance().GetConfig().blizzard_level < 3) g_health = std::max(g_health, std::min(math::kHealth, g_health + enemy::RecoveryFor(t.role,core::PluginMain::Instance().GetConfig().blizzard_level,g_health)));   // v69 Nightmare: only a parry gives any back
+        Burst(at, 4, t.role, true, true);
+        if (g_deferHitCue >= 0) g_deferHitCue = std::max(g_deferHitCue, 3);
+        else sfx::Play(sfx::Id::Kill);
         if (g_kills <= 30) Log("%s down at %.1f m (%u so far), thrown %.1f m%s", enemy::kRoleName[int(t.role)], double(dist), g_kills, double(f.back), head ? ", in the head" : "");
         // v62: what it leaves: a box of what he is shortest of.
         if (const math::Dropped d = math::Drop(g_kit, g_gun == math::Gun::Sack ? 0.f : g_rng.Next(), g_rng.Next(), t.role == enemy::Role::Brute); d.kind   /* v72: the knife always gets something */ != math::Ammo::None && g_boxes.size() < 24)
             g_boxes.push_back({ { f.from.x, f.from.y + 0.45f, f.from.z }, d.kind, core::PluginMain::Instance().GetConfig().blizzard_level >= 3 ? std::max(1, d.count / 2) : d.count, 0.f, false });
         return true;
     }
-    Burst(at, damage >= 60 ? 3 : 1, t.role, head);
-    audio::music::ArmPitch(1.5f);
-    game::PlaySound("Jumper_Action", &gat, 0.5f);
-    audio::music::DisarmPitch();
-    sfx::Play(head ? sfx::Id::Head : sfx::Id::Hit, 1.f, 0.94f + 0.12f * std::clamp(float(g_rng.Next()), 0.f, 1.f));
+    Burst(at, damage >= 60 ? 3 : 1, t.role, head, true);
+    const int cue = head ? 2 : 1;
+    if (g_deferHitCue >= 0) g_deferHitCue = std::max(g_deferHitCue, cue);
+    else sfx::Play(head ? sfx::Id::Head : sfx::Id::Hit, 1.f, head ? 1.f : 0.94f + 0.12f * std::clamp(float(g_rng.Next()), 0.f, 1.f));
     // What it does to one that lives is decided once the whole shot is known (React).
     for (ShotHit& h : g_shotHits) if (h.elem == t.elem) { h.damage += damage; return false; }
     g_shotHits.push_back({ t.elem, t.role, damage });
@@ -713,7 +728,7 @@ void StepFalling(float dt) {
         WritePos(f.elem + game::kElemPos, f.from);
         game::WriteF(f.elem + game::kElemSpeed, f.speed);
         game::WriteU32(f.elem + game::kElemFlags, flags | 1u);
-        Burst({ f.from.x + f.dir.x * f.back, f.from.y + 0.2f, f.from.z + f.dir.z * f.back }, 5, f.role, f.pop);
+        Burst({ f.from.x + f.dir.x * f.back, f.from.y + 0.2f, f.from.z + f.dir.z * f.back }, 5, f.role, f.pop, true);
         g_downed.push_back({ f.elem, f.ball, Now() });
         g_fall.erase(g_fall.begin() + i);
     }
@@ -861,9 +876,9 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
         const float d = math::HitBall(from, dir, p.pos, p.radius);
         if (d < 0.f || d >= wall) continue;
         p.hp -= math::AtRange(def, d);
-        Burst(math::Add(from, math::Mul(dir, d)), 2);
+        Burst(math::Add(from, math::Mul(dir, d)), 2, enemy::Role::Count, false, true);
         if (!def.through) wall = d;
-        if (p.hp <= 0) { Burst(p.pos, 6); sfx::Play(sfx::Id::Break, 0.8f, 0.7f); g_thrown.erase(g_thrown.begin() + i); Note(false, "Shot apart"); }
+        if (p.hp <= 0) { Burst(p.pos, 6, enemy::Role::Count, false, true); sfx::Play(sfx::Id::Break, 0.8f, 0.7f); g_thrown.erase(g_thrown.begin() + i); Note(false, "Shot apart"); }
         break;
     }
     bool any = false;
@@ -902,8 +917,8 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
     if (!def.through && any) wall = last;
     if (!any && wall < def.range) {
         const V3 met = math::Add(from, math::Mul(dir, std::max(0.f, wall - 0.05f)));
-        Burst(met, 1);   // snow off the wall
-        if (def.range > 5.f) { g_marks[g_markAt] = { met, 0.f }; g_markAt = (g_markAt + 1) % 24; }   // v62: and a mark where it went in
+        Burst(met, 1, enemy::Role::Count, false, true);   // snow off the wall or floor
+        if (def.range > 5.f && core::PluginMain::Instance().GetConfig().blizzard_bullet_holes) { g_marks[g_markAt] = { met, 0.f }; g_markAt = (g_markAt + 1) % 24; }   // v62: and a mark where it went in
     }
     AddTracer(tracerFrom, math::Add(from, math::Mul(dir, def.through ? wall : last)));
     return any;
@@ -912,11 +927,12 @@ bool FireLine(void* controller, const math::GunDef& def, V3 from, V3 dir, std::v
 // ---- things that fly: the bauble and the star ----
 
 // It bursts at `at`: every creature in reach, and he himself is thrown away from it (the blast jump).
-void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
+void BlastAt(V3 at, math::Gun gun, std::vector<Target>& targets) {
+    const auto& def=math::Def(gun);
     for (Target& t : targets) {
         if (!t.elem) continue;
         const float d = std::max(0.f, math::Len(math::Sub(t.ball[0], at)) - (t.radius[0] - 0.12f));
-        if (const int dmg = enemy::BlastDamage(def.damage, d, def.blast)) Damage(t, dmg, t.ball[0], d, false, { def.through ? math::Gun::Star : math::Gun::Bauble, true, false });
+        if (const int dmg = enemy::BlastDamage(def.damage, d, def.blast)) Damage(t, dmg, t.ball[0], d, false, { gun, true, false });
     }
     React(1.f, 0.8f, 2.5f);   // whatever lives through a burst is thrown
     game::Vec3 feet{};
@@ -939,8 +955,8 @@ void BlastAt(V3 at, const math::GunDef& def, std::vector<Target>& targets) {
             if (g_blastJumps <= 5) Log("his own burst %.1f m away throws him: %.1f m/s up, %.1f along, %d damage", double(d), double(push.up), double(push.along), push.damage);
         }
     }
-    Burst(at, 6);
-    g_blasts[g_blastAt] = { at, def.blast, 0.f };
+    Burst(at, 6, enemy::Role::Count, false, true);
+    g_blasts[g_blastAt] = { at, def.blast, 0.f, gun };
     g_blastAt = (g_blastAt + 1) % 6;
     const game::Vec3 gat{ at.x, at.y, at.z };
     (void)gat;
@@ -1228,9 +1244,16 @@ void StepActs(const std::vector<Target>& targets, float dt) {
         if (a->tell > 0.f && g_tells.size() < 8) g_tells.push_back({ { at.x, at.y + t.radius[0] + 0.65f, at.z }, true, a->tell });
         switch (t.role) {
         case enemy::Role::Rusher:                       // off its path and near: it slams the ground, a ring runs out, he jumps it
-            if (a->wait <= 0.f && a->tell <= 0.f && !due && gameplay::creature_ai::Managed(t.elem) && hd > 3.f && hd < 11.f && std::fabs(up) < 2.f) {
+            if (a->wait <= 0.f && a->tell <= 0.f && !due && gameplay::creature_ai::Managed(t.elem) &&
+                hd > 3.f && hd < 11.f && std::fabs(up) < 2.f && gameplay::creature_ai::CanSpecial(t.elem) &&
+                !gameplay::creature_ai::Walled(t.elem)) {
                 a->tell = kTell[level];
+                gameplay::creature_ai::StartSpecial(t.elem, a->tell + .12f);
                 sfx::Play(sfx::Id::WarpOut, std::clamp(1.0f - hd / 20.f, 0.3f, 0.7f), 1.9f);
+            }
+            if (due && (gameplay::creature_ai::Harmless(t.elem) || gameplay::creature_ai::Walled(t.elem))) {
+                a->wait = 2.f;
+                break;
             }
             if (due) {
                 a->wait = kWait[level] * (0.8f + 0.4f * chance());
@@ -1243,7 +1266,7 @@ void StepActs(const std::vector<Target>& targets, float dt) {
         case enemy::Role::Roller: {                     // where it rolls it leaves spines lying
             const float moved = math::Len(math::Sub(at, a->last));
             if (moved > 30.f) a->last = at;
-            else if (moved > 2.2f && gameplay::creature_ai::Managed(t.elem)) {
+            else if (moved > 2.2f && gameplay::creature_ai::Charging(t.elem)) {
                 a->last = at;
                 int lying = 0;
                 for (const Zone& z : g_zones) lying += z.kind == 3;
@@ -1252,7 +1275,8 @@ void StepActs(const std::vector<Target>& targets, float dt) {
             break;
         }
         case enemy::Role::Flyer:                        // above him: an icicle let fall, its mark on the ground first
-            if (a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f) {
+            if (a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f && gameplay::creature_ai::CanSpecial(t.elem)) {
+                gameplay::creature_ai::StartSpecial(t.elem, 0.f);
                 a->wait = kWait[level] * (0.6f + 0.3f * chance());
                 AddZone({ feet.x, feet.y, feet.z }, 1.4f, 1.0f, 1.5f, 4, 16);
                 a->tell = 1.0f;                         // (only the mark: the icicle is on its way)
@@ -1580,7 +1604,7 @@ void StepFlying(void* controller, float dt) {
         }
         s.age += dt;
         if (burst || s.age > fl.life) {
-            BlastAt(math::Add(s.pos, math::Mul(dir, std::max(0.f, std::min(stop, len) - 0.05f))), def, targets);
+            BlastAt(math::Add(s.pos, math::Mul(dir, std::max(0.f, std::min(stop, len) - 0.05f))), s.gun, targets);
             g_flying.erase(g_flying.begin() + i);
             continue;
         }
@@ -1604,16 +1628,26 @@ void FireQueued(void* controller) {
     g_shotPunchUp = g_shotPunchSide = 0.f;
     ++g_gunShots[std::clamp(int(g_gun), 0, int(math::Gun::Count) - 1)];
     float mz[3];
-    vm::Muzzle(g_gun, WeaponAnim(), WeaponLook(), mz);
+    const auto weaponLook=WeaponLook();
+    vm::Muzzle(g_gun, WeaponAnim(), weaponLook, mz);
     const V3 muzzle = math::Add(eye, math::Add(math::Mul(math::Right(aim), mz[0]), math::Add(math::Mul(math::Up(aim), mz[1]), math::Mul(math::Ahead(aim), mz[2]))));
     if (def.flies) {   // it leaves the muzzle and goes its own way from here
         const enemy::Flight fl = enemy::FlightOf(g_gun);
         V3 v = math::Mul(math::Ahead(aim), fl.speed);
         v.y += fl.speed * fl.lift;
-        if (g_flying.size() < 12) g_flying.push_back({ math::Add(eye, math::Mul(math::Ahead(aim), 0.5f)), v, g_gun, 0.f, {} });
+        if (g_flying.size() < 12) {
+            const V3 origin=math::Add(eye,math::Mul(math::Ahead(aim),.5f));
+            Shot shot{origin,v,g_gun,0.f,{}};
+            if(WeaponShown()) {
+                // Match the muzzle's apparent position through the world's lens.
+                const float fov=Fov(core::PluginMain::Instance().GetConfig().blizzard_fov)*.5f;
+                const float ratio=std::tan(fov*.5f*math::kDeg)/std::tan(weaponLook.fovY*.5f*math::kDeg);
+                const auto side=math::Add(math::Mul(math::Right(aim),mz[0]),math::Mul(math::Up(aim),mz[1]));
+                shot.offset=math::Add(math::Sub(muzzle,origin),math::Mul(side,ratio-1.f));
+            }
+            g_flying.push_back(shot);
+        }
         ++g_shots;
-        const game::Vec3 from{ eye.x, eye.y, eye.z };
-        (void)from;
         sfx::Play(g_gun == math::Gun::Star ? sfx::Id::ShotStar : sfx::Id::ShotBauble);
         return;
     }
@@ -1622,10 +1656,13 @@ void FireQueued(void* controller) {
     if (melee)   // a swing takes whatever is in front of him, not only what the middle of the picture is on
         for (Target& t : targets) { t.radius[0] += 0.6f; if (t.radius[1] > 0.f) t.radius[1] += 0.6f; }
     bool any = false;
+    g_deferHitCue = 0;
     for (int i = 0; i < def.pellets; ++i) {
         std::vector<Target> left = targets;
         any = FireLine(controller, def, eye, math::Line(aim, g_shotSpread, g_rng), left, muzzle) || any;
     }
+    const int hitCue = g_deferHitCue;
+    g_deferHitCue = -1;
     ++g_shots;
     if (any) ++g_gunMet[std::clamp(int(g_gun), 0, int(math::Gun::Count) - 1)];
     // v61: the sack and the icicle always hit hard; the shotgun when half its load or more went into one of them.
@@ -1640,8 +1677,12 @@ void FireQueued(void* controller) {
     static constexpr sfx::Id kShot[int(math::Gun::Count)] = { sfx::Id::Swing, sfx::Id::ShotPistol, sfx::Id::ShotSmg, sfx::Id::ShotRifle, sfx::Id::ShotShotgun,
                                                               sfx::Id::ShotIcicle, sfx::Id::ShotBauble, sfx::Id::ShotStar };
     const float vary = 0.96f + 0.08f * std::clamp(float(g_rng.Next()), 0.f, 1.f);
-    if (melee) { sfx::Play(g_stab ? sfx::Id::Stab : sfx::Id::Swing, 1.f, vary); if (any) sfx::Play(sfx::Id::Hurt, 0.7f, 1.3f); }
+    if (melee) sfx::Play(g_stab ? sfx::Id::Stab : sfx::Id::Swing, 1.f, vary);
     else sfx::Play(kShot[int(g_gun)], 1.f, vary);
+    // Play the highest-priority hit confirmation cleanly after the shot voice.
+    if (hitCue == 3) sfx::Play(sfx::Id::Kill);
+    else if (hitCue == 2) sfx::Play(sfx::Id::Head);
+    else if (hitCue == 1) sfx::Play(sfx::Id::Hit, 1.f, 0.94f + 0.12f * std::clamp(float(g_rng.Next()), 0.f, 1.f));
     if (!melee) {                             // v69: a shot is heard: those within 28 m know where he is, wall or fence between or not
         static double heardAt = -10.0;
         if (Now() - heardAt > 0.4) { heardAt = Now(); const float p[3] = { eye.x, eye.y - 1.2f, eye.z }; gameplay::creature_ai::RouseAround(p, 28.f, 10.f); }
@@ -1659,12 +1700,15 @@ static void CallLookAt(uint8_t* self, const float* eye, const float* target) {
 
 bool On() { return g_on; }
 bool Experimental() { return g_trial && Active(); }
-bool WarningBusy() { return Experimental() && g_gap.Busy(Now()); }
-void StartWarning() { if (Experimental()) g_gap.Start(Now()); }
+bool WarningBusy() { return Active() && g_gap.Busy(Now()); }
+void StartWarning() {
+    const int level = core::PluginMain::Instance().GetConfig().blizzard_level;
+    g_gap.Start(Now(), Experimental() ? .24 : level >= 2 ? .15 : .21);
+}
 bool Active() { return g_on && g_armed && game::InLevel(); }
 bool Playing() { return Active() && !game::Paused() && !menu::IsOpen() && Alive() && !Finished(); }
 math::Gun CurrentGun() {
-    if (menu::WeaponPanel() && !Active()) return math::Gun(menu::PreviewWeapon());
+    if (menu::WeaponPanel()) return math::Gun(menu::PreviewWeapon());
     return Preview() && Preview() < 100 ? math::Gun(Preview() - 1) : g_previewGun != math::Gun::Count ? g_previewGun : g_gun; }
 
 // v77 "Extra creatures": one of those shot is set down again ahead of him: where presents still lie (that is where he has
@@ -1678,7 +1722,7 @@ void StepExtra(float dt, bool playing) {
     if ((g_extraWait -= dt) > 0.f) return;
     g_extraWait = 2.5f;                                   // nothing to do now: looked at again soon
     game::Vec3 f{};
-    if (g_downed.empty() || !game::GetPos(f)) return;
+    if (!game::GetPos(f)) return;
     const int level = std::clamp(c.blizzard_level, 0, 3);
     for (size_t i = 0; i < g_extraAlive.size();) {
         const Extra x = g_extraAlive[i];
@@ -1694,8 +1738,14 @@ void StepExtra(float dt, bool playing) {
         }
         if (gone) { g_extraAlive[i] = g_extraAlive.back(); g_extraAlive.pop_back(); } else ++i;
     }
-    if (int(g_extraAlive.size()) >= enemy::ExtraAtOnce(c.blizzard_extra, level)) return;
+    if (g_downed.empty() || int(g_extraAlive.size()) >= enemy::ExtraAtOnce(c.blizzard_extra, level)) return;
     const V3 feet{ f.x, f.y, f.z }, eye = Eye(), look = math::Ahead(g_view);
+    std::vector<Target> alive;
+    Targets(alive);
+    int nearby = 0;
+    for (const auto& t : alive)
+        if (math::Len(math::Sub(t.ball[0], feet)) < 19.f) ++nearby;
+    if (nearby >= enemy::ExtraAtOnce(c.blizzard_extra, level) + 1) return;
     int all = 0, taken = 0;
     struct Spot { V3 at; float d; };
     std::vector<Spot> spots;
@@ -1717,15 +1767,25 @@ void StepExtra(float dt, bool playing) {
         game::ray::Hit hit;
         return game::ray::Cast(g_ctl, eye.x, eye.y, eye.z, d.x / l, d.y / l, d.z / l, l - 0.6f, hit) == 1;
     };
-    std::sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.d < b.d; });
+    // Prefer a screened approach in the direction of travel. Spread the
+    // search over the full route when the nearest gifts are in plain sight.
+    const auto score = [&](const Spot& s) {
+        const V3 dir = math::Sub(s.at, feet);
+        const float forward = dir.x*look.x + dir.z*look.z;
+        return std::fabs(s.d-23.f) - 9.f*forward/s.d;
+    };
+    std::sort(spots.begin(), spots.end(), [&](const Spot& a, const Spot& b) { return score(a) < score(b); });
     V3 to{};
     bool found = false;
     int tried = 0;
     for (const Spot& s : spots) {
-        if (++tried > 10) break;
+        if (++tried > 16) break;
         float y = 0.f;
         if (!GroundY(s.at, y) || s.at.y - y > 3.5f) continue;
         const V3 p{ s.at.x, y, s.at.z };
+        if (std::any_of(alive.begin(), alive.end(), [&](const Target& t) {
+            return math::Len(math::Sub(t.ball[0], p)) < 4.5f;
+        })) continue;
         if (!hidden(p)) continue;
         to = p;
         found = true;
@@ -1764,15 +1824,35 @@ void StepExtra(float dt, bool playing) {
     g_downed.erase(g_downed.begin() + pick.at);
     g_extraAlive.push_back({ d.elem, Now(), d.at });
     ++g_extraMade;
-    g_extraWait = enemy::ExtraGap(c.blizzard_extra, level);
+    g_extraWait = enemy::ExtraGap(c.blizzard_extra, level, nearby);
     if (g_extraMade <= 12) Log("an extra creature (%d so far, health %d, %.0f %% of the presents taken): %.0f m ahead, out of sight", g_extraMade, pick.health, double(progress * 100.f), double(math::Len(math::Sub(to, feet))));
 }
 
 std::vector<Tell> g_demoTells;
 float g_demoTellsLeft = 0.f;
+void CheckView(float yaw, float pitch) {
+    g_view.yaw = math::WrapDeg(yaw);
+    g_view.pitch = std::clamp(pitch, -math::kPitchLimit, math::kPitchLimit);
+}
+
 void Demo(int what) {
     game::Vec3 f{};
     if (!Active() || !game::GetPos(f)) return;
+    // Optional rifle sequence for the built-in SCIT_CHECK screenshots.
+    if (std::getenv("SCIT_RIFLE_CHECK")) {
+        if (what==0) {
+            math::Give(g_kit,math::Gun::Icicle);
+            Select(math::Gun::Icicle);
+        } else if (what==2) {
+            g_zoomWant=1;
+            g_scopeAt=Now();
+        } else if (what==3) {
+            g_zoomWant=0;
+        } else if (what==4) {
+            g_inspectAt=Now();
+        }
+        return;
+    }
     math::View flat = g_view;
     flat.pitch = 0.f;
     const V3 a = math::Ahead(flat), r = math::Right(flat), feet{ f.x, f.y, f.z };
@@ -1812,7 +1892,7 @@ void Demo(int what) {
     } else {
         AddZone(at(6.f, -3.f), 1.6f, 2.5f, 3.f, 0, 0);
         AddZone(at(9.f, 0.f), 6.f, 0.f, 3.f, 2, 0, 1.6f);
-        AddZone(at(5.f, 3.f), 1.8f, 0.f, 4.f, 1, 0);
+        AddZone(at(5.f, 1.2f), 1.8f, 0.f, 4.f, 1, 0);
         AddZone(at(3.5f, 0.5f), 0.75f, 0.f, 4.f, 3, 0);
         g_demoTells.clear();
         V3 p = at(7.f, -1.2f); p.y += 1.7f; g_demoTells.push_back({ p, true });
@@ -1890,7 +1970,7 @@ void Frame(double dtIn) {
         ResetForLevel();
         g_trial=core::PluginMain::Instance().GetConfig().blizzard_balance==1;
         g_gap={};
-        Log("balance profile: %s",g_trial?"Experimental":"Current");
+        Log("balance profile: %s",g_trial?"Experimental":"Balanced");
         g_episode = e;
         g_levelNo = l;
         // v61: the weapons come with the levels. What the levels before held is his; this one may hide the next.
@@ -2491,6 +2571,9 @@ void StepBefore(void* controller, float* d, float dt, bool grounded) {
             return game::ray::Cast(controller, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, len - 0.4f, hit) != 1;
         };
         if (g_pick.on && !g_pick.taken) g_pick.seen = sees(g_pick.at);
+        for(auto& s:g_flying) s.seen=sees(s.pos);
+        for(auto& b:g_blasts)
+            if(b.gun!=math::Gun::Count && b.age<vm::kLauncherBlastTime) b.seen=sees(b.at);
         // v64: the ravens: is the way free? For the one that would dive next, from its place; for those on their way
         // down, from where they are now.
         const auto freeFrom = [&](V3 from) {
@@ -2589,7 +2672,7 @@ int Touch(uint8_t* type, const float* pos) {
     if (creature && IsFalling(elem)) return 1;   // v61: going down
     // The creature brain's own rules first: nothing of theirs right after a start, and a staggered one is harmless.
     if ((creature || how == game::kBehaviourBullet) && gameplay::creature_ai::Sheltered()) return 1;
-    if (creature && gameplay::creature_ai::Harmless(elem)) return 1;
+    if (creature && (gameplay::creature_ai::Harmless(elem) || gameplay::creature_ai::Preparing(elem))) return 1;
     // v64: nothing hits him through a wall: not one that has run round a house and reached through it, not a raven
     // that lost its line or is on its way back up.
     if (creature && gameplay::creature_ai::Walled(elem)) { if (++g_walled <= 8) Log("a touch through a wall is not counted (%u so far)", g_walled); return 1; }
@@ -2698,12 +2781,13 @@ Hud GetHud() {
     h.hurt = float(std::clamp(1.0 - (now - g_hurtAt) / 0.5, 0.0, 1.0));
     h.hit = float(std::clamp(1.0 - (now - g_hitAt) / 0.18, 0.0, 1.0));
     h.kill = g_lastHitKilled;
-    for (const Tracer& t : g_tracers)
-        if (t.age < 0.07f) h.tracer[h.tracers++] = t;
+    if (core::PluginMain::Instance().GetConfig().blizzard_traces >= 2)
+        for (const Tracer& t : g_tracers)
+            if (t.age < 0.07f) h.tracer[h.tracers++] = t;
     for (const Shot& s : g_flying)
-        if (h.flying < 12) h.fly[h.flying++] = { s.pos, s.gun, s.age };
+        if (h.flat && s.seen && h.flying < 12) h.fly[h.flying++] = { s.pos, s.gun, s.age };
     for (const Blast& b : g_blasts)
-        if (b.age < 0.35f) h.blast[h.blasts++] = b;
+        if (b.age<vm::kLauncherBlastTime && b.seen && (h.flat || b.gun==math::Gun::Count)) h.blast[h.blasts++] = b;
     // v61: where the danger is, as angles from the way he looks (0 ahead, 90 to his right).
     if (Alive()) {
         const V3 eye = Eye();
@@ -2725,8 +2809,9 @@ Hud GetHud() {
         h.pickDist = math::Len(math::Sub(g_pick.at, { feet.x, feet.y + 0.9f, feet.z }));
     }
     // v62
-    for (const Hud::Mark& m : g_marks)
-        if (m.age < kMarkLife && math::Len(math::Sub(m.at, g_camEye)) < 45.f) h.mark[h.marks++] = m;
+    if (core::PluginMain::Instance().GetConfig().blizzard_bullet_holes)
+        for (const Hud::Mark& m : g_marks)
+            if (m.age < kMarkLife && math::Len(math::Sub(m.at, g_camEye)) < 45.f) h.mark[h.marks++] = m;
     if (math::Clipped(g_kit, g_gun)) { h.clip = g_kit.clip[int(g_gun)]; h.ammo = math::Stored(g_kit, g_gun); }
     h.reload = g_reloadAt >= 0.0 ? std::clamp(float((now - g_reloadAt) / double(std::max(0.1f, math::FeelOf(g_gun).reload))), 0.f, 1.f) : -1.f;
     h.spread = g_gun == math::Gun::Sack || math::Def(g_gun).flies ? 0.f
@@ -2746,13 +2831,22 @@ Summary GetSummary() {
 
 vm::Anim WeaponAnim() {
     vm::Anim a;
-    if (Preview()) { a.shot = 0.02f; return a; }
+    if (Preview()) {
+        a.shot=.02f;
+        if(const char* ms=std::getenv("SCIT_LAUNCH_MS"))
+            a.shot=.001f*std::clamp(std::atoi(ms),0,1000);
+        return a;
+    }
     a.time = g_time;
     a.shot = float(std::min(10.0, Now() - g_shotAt));
     a.shots = g_kicks;
     a.raise = g_raise;
     a.bob = g_bob;
     a.bobAmount = g_bobAmount;
+    const V2 right = math::Wish(g_view.yaw, 0.f, 1.f);
+    a.strafe = std::clamp((g_vel.x*right.x + g_vel.z*right.z) / std::max(1.f, game::MoveSpeed()*g_tune.run), -1.f, 1.f);
+    a.slide = math::Duck(g_moves);
+    if (g_moves.dash >= 0.f) a.dash = std::sin(g_moves.dash / math::kDashTime * 3.141593f);
     a.swayX = g_swayX;
     a.swayY = g_swayY;
     a.fall = g_grounded ? 0.f : std::clamp(g_vy / 9.f, -1.f, 1.f);
@@ -2798,6 +2892,23 @@ float Fov(float base) {
 void WorldFailed() { g_flat = true; }
 int Items(Item* out, int most) {
     int n = 0;
+    // Synthetic D3D scene. Follow a shot for 230 ms, then show the burst.
+    if(Preview() && most>0 && std::getenv("SCIT_LAUNCH_MS") && math::Def(CurrentGun()).flies) {
+        const auto gun=CurrentGun();
+        const auto flight=enemy::FlightOf(gun);
+        const float age=WeaponAnim().shot, t=std::min(.23f,age);
+        if(age>=.23f+vm::kLauncherBlastTime) return 0;
+        const float vy=flight.lift*flight.speed;
+        const V3 pos{0,vy*t-.5f*flight.gravity*t*t,.5f+flight.speed*t};
+        out[0]={pos,math::Gun::Count,math::Ammo::None,age<.23f?t:age-.23f,0,0,{}};
+        const auto look=WeaponLook();
+        float mz[3];
+        vm::Muzzle(gun,{},look,mz);
+        const float lens=std::tan(35.f*math::kDeg)/std::tan(.5f*look.fovY*math::kDeg);
+        out[0].launcher={gun,{0,vy-flight.gravity*t,flight.speed},{mz[0]*lens,mz[1]*lens,mz[2]-.5f},
+                         flight.gravity,age<.23f?0.f:math::Def(gun).blast};
+        return 1;
+    }
     if (Preview() && std::getenv("SCIT_FX") && most >= 10) {    // for the pictures: every thing of a fight in two rows
         static constexpr float kSizes[10] = { 0.22f, 0.14f, 0.36f, 1.0f, 1.0f, 0.75f, 0.55f, 0.4f, 1.f, 0.4f };
         for (int i = 0; i < 10; ++i) {
@@ -2822,6 +2933,20 @@ int Items(Item* out, int most) {
         if (z < 0.3f || z > 90.f) return;
         out[n++] = { { math::Dot(d, r), math::Dot(d, u), z }, gun, kind, age, g_camView.yaw, g_camView.pitch, at };
     };
+    // Reserve room for live rounds before optional scenery and sparks.
+    const auto launch=[&](V3 pos,float age,const vm::LauncherFx& shot) {
+        const int was=n;
+        put(pos,math::Gun::Count,math::Ammo::None,age);
+        if(n>was) out[was].launcher=shot;
+    };
+    if(!g_flat) {
+        const bool trails = core::PluginMain::Instance().GetConfig().blizzard_traces >= 1;
+        for(const Shot& s:g_flying)
+            if(s.seen) launch(s.pos,s.age,{s.gun,s.vel,s.offset,enemy::FlightOf(s.gun).gravity,0.f,trails});
+        for(const Blast& b:g_blasts)
+            if(b.gun!=math::Gun::Count && b.age<vm::kLauncherBlastTime && b.seen)
+                launch(b.at,b.age,{b.gun,{},{},0,b.reach,false});
+    }
     if (g_pick.on && !g_pick.taken && g_pick.seen) put(g_pick.at, g_pick.gun, math::Ammo::None, g_time);
     for (const Box& b : g_boxes)
         if (b.seen && (b.age < kBoxLife - 5.f || std::fmod(b.age, 0.4f) < 0.25f)) put(b.at, math::Gun::Count, b.kind, b.age);   // it blinks before it goes
@@ -2883,7 +3008,9 @@ int Items(Item* out, int most) {
         const auto around = [&](float radius, int count, float turn, int kind, float size, float lift) {
             for (int k = 0; k < count; ++k) {
                 const float a = turn + float(k) * 6.2832f / float(count);
-                fx({ z.at.x + std::cos(a) * radius, z.at.y + lift, z.at.z + std::sin(a) * radius }, kind, size, z.age + float(k));
+                float slope = 0.f;
+                if (kind == 7 && !math::FloorOffset(z.ground, a, radius, slope)) continue;
+                fx({ z.at.x + std::cos(a) * radius, z.at.y + lift + slope, z.at.z + std::sin(a) * radius }, kind, size, z.age + float(k));
             }
         };
         switch (z.kind) {
@@ -2899,8 +3026,9 @@ int Items(Item* out, int most) {
         }
         case 1:
             fx({ z.at.x, z.at.y + 0.04f, z.at.z }, 18, z.radius, z.age, 0, z.ground);                       // v78: coals round a scorched middle
-            around(z.radius * 0.75f, 5, z.age * 0.3f, 7, z.age > z.life - 0.8f ? 0.55f * (z.life - z.age) / 0.8f : 0.55f, 0.f);
-            around(z.radius * 0.3f, 3, -z.age * 0.4f, 7, z.age > z.life - 0.8f ? 0.75f * (z.life - z.age) / 0.8f : 0.75f, 0.f);
+            if (Fx()>.3f) around(z.radius * .68f, 5, .2f, 7, .42f*std::clamp((z.life-z.age)/.8f,0.f,1.f), 0.f);
+            around(z.radius * .3f, 3, 1.f, 7, .58f*std::clamp((z.life-z.age)/.8f,0.f,1.f), 0.f);
+            fx(z.at,7,.50f*std::clamp((z.life-z.age)/.8f,0.f,1.f),z.age);
             break;
         case 2: {                                    // v77: a low wave: ridges side by side, each along the ring
             const float r = z.grow * z.age;
@@ -2937,7 +3065,9 @@ int Items(Item* out, int most) {
             const float angle = float(j)*6.283185f/float(count)+z.age*.7f;
             const float y = falling ? 1.f-phase : phase;
             const float size = .105f*std::sin(phase*3.14159f);
-            if (size>.01f) fx({z.at.x+radius*std::cos(angle),z.at.y+.1f+y*.65f,z.at.z+radius*std::sin(angle)},
+            float slope=0.f;
+            if (z.kind!=2 && !math::FloorOffset(z.ground,angle,radius,slope)) continue;
+            if (size>.01f) fx({z.at.x+radius*std::cos(angle),z.at.y+slope+.1f+y*.65f,z.at.z+radius*std::sin(angle)},
                               falling ? 21 : z.kind==1 ? 19 : 20,size,z.age,angle*57.f);
         }
     }
@@ -2947,7 +3077,15 @@ int Items(Item* out, int most) {
         V3 pos = math::Add(f.origin,math::Mul(f.velocity,t));
         pos.y -= .5f*f.gravity*t*t;
         const float k = t/f.life;
-        fx(pos,f.kind,f.size*(1.f-k*k),t,f.velocity.x*70.f);
+        const float flutter=f.curl*std::sin(k*9.f)*k;
+        pos.x-=f.velocity.z*flutter;
+        pos.z+=f.velocity.x*flutter;
+        const float spin=f.velocity.x*70.f+flutter*240.f;
+        fx(pos,f.kind,f.size*(1.f-k*k),t,spin);
+        if(f.kind==19 && k<.38f && density>.8f && n<most){
+            const V3 tail=math::Sub(pos,math::Mul(f.velocity,.045f*k/.38f));
+            fx(tail,20,f.size*.48f*(1.f-k/.38f),t,spin);
+        }
     }
     for (const Thrown& p : g_thrown) {
         if (!p.seen || density < .3f || n>=most) continue;

@@ -125,6 +125,15 @@ struct ModConfig {
     // where it is held beside its usual place in centimetres (right, up, away), and the hand it is held in.
     float blizzard_gun_fov = 54.f;
     int blizzard_gun_light = 80;   // v83: how bright the weapons are drawn, per cent (100: as before v83)
+    bool blizzard_sky = true;      // the whole sky round the level and snow above and below him (rendering/backdrop)
+    int blizzard_mist = 1;         // the black below the level as mist: 0 off, 1 soft, 2 bright
+    bool blizzard_solid = true;    // platforms, houses and mushrooms drawn from both sides (no see-through undersides)
+    int blizzard_light = 1;        // v85: a floor for the baked light (black corners): 0 off, 1 some, 2 more
+    bool blizzard_bases = true;    // v85: floating houses, trees and mushrooms stand on bases into the mist
+    bool blizzard_mist_layers = true;   // v85: soft drifting sheets where the mist begins
+    bool blizzard_strays = false;  // v85: floating props far from the route are hidden
+    bool blizzard_dark_mist = false;
+    bool blizzard_valley = true;   // v86: a snowy valley floor under the background houses and trees
     bool blizzard_in_world = true; // v83: effects and things lying in the level are hidden by walls and floors (the game's depth buffer)
     float blizzard_gun_x = 0.f, blizzard_gun_y = 0.f, blizzard_gun_z = 0.f;
     bool blizzard_left = false;
@@ -139,6 +148,9 @@ struct ModConfig {
     // v67: how much show there is around a shot and a hit (0 full, 1 soft, 2 minimal), and the mode's own sounds:
     // all of them, and its three groups on top (0 .. 1).
     int blizzard_effects = 0;
+    int blizzard_hit_effects = 1; // 0 full, 1 reduced, 2 minimal, 3 off (enemy hit bursts & sparkles)
+    int blizzard_traces = 1;      // 0 off, 1 launcher only (3D trails), 2 all (includes 2D bullet tracers)
+    bool blizzard_bullet_holes = false; // legacy 2D wall circles (no depth check)
     struct BlizzardKeys { int v[bkeys::kCount]; BlizzardKeys() { bkeys::SetDefaults(v); } };
     BlizzardKeys blizzard_keys;   // v80: a key or mouse button for every action of Blizzard (core/blizzard_keys.hpp)
     int blizzard_tone = 1;
@@ -178,7 +190,7 @@ struct ModConfig {
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
-    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward (v50)
+    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward, 5 Machinations
     bool chapter_tone = true;      // v29: Hard and Remix chapters have their own light, sky, fog and snowfall (false: the original level's)
     bool hard_new = true;          // v27: the Hard list shows the new levels (false: Remix, the original levels made longer)
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
@@ -212,8 +224,10 @@ struct ModConfig {
     float interface_volume = -1.0f;
     float ambient_volume = -1.0f;
     float voices_volume = -1.0f;
-    int music_source = 0;          // 0 game OST, 1 classic, 2 classic + game, 3 Christmas MIDI, 4 everything, 5 custom, 6 carols by place (v52)
+    int music_source = 0;          // 0 Original OST, 1 Classic 2002, 2 Classic+Original, 3 MIDI, 4 Everything, 5 Custom, 6 Starlight, 7 Nocturne, 8 Fireside
     bool music_shuffle = true;     // random order (never the same track twice in a row)
+    bool music_mute = false;       // quick mute without losing music_volume
+    float music_midi_boost = 1.0f; // extra loudness multiplier on top of per-pack MIDI normalization (0.5..2.0)
 
     // [Interface]
     std::string overlay_hotkey = "F10";
@@ -274,6 +288,8 @@ inline void CopyShared(ModConfig& to,const ModConfig& from){
     to.voices_volume=from.voices_volume;
     to.music_source=from.music_source;
     to.music_shuffle=from.music_shuffle;
+    to.music_mute=from.music_mute;
+    to.music_midi_boost=from.music_midi_boost;
     to.combinedMenu=from.combinedMenu;
     to.unifiedAudio=from.unifiedAudio;
 }
@@ -287,12 +303,13 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
     to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_dash = from.blizzard_dash; to.blizzard_slide = from.blizzard_slide; to.blizzard_ledge = from.blizzard_ledge; to.blizzard_fov = from.blizzard_fov;
-    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
+    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_sky = from.blizzard_sky; to.blizzard_mist = from.blizzard_mist; to.blizzard_solid = from.blizzard_solid; to.blizzard_light = from.blizzard_light; to.blizzard_bases = from.blizzard_bases; to.blizzard_mist_layers = from.blizzard_mist_layers; to.blizzard_strays = from.blizzard_strays; to.blizzard_valley = from.blizzard_valley; to.blizzard_dark_mist = from.blizzard_dark_mist; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
     to.blizzard_parry_key = from.blizzard_parry_key; to.blizzard_keys = from.blizzard_keys; to.blizzard_finder = from.blizzard_finder; to.blizzard_tone = from.blizzard_tone; to.blizzard_flourish = from.blizzard_flourish; to.blizzard_style = from.blizzard_style; to.blizzard_rim = from.blizzard_rim;
-    to.blizzard_effects = from.blizzard_effects; to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
+    to.blizzard_effects = from.blizzard_effects; to.blizzard_hit_effects = from.blizzard_hit_effects; to.blizzard_traces = from.blizzard_traces; to.blizzard_bullet_holes = from.blizzard_bullet_holes;
+    to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
     to.blizzard_snd_hits = from.blizzard_snd_hits; to.blizzard_snd_pickups = from.blizzard_snd_pickups;
     to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;
 }

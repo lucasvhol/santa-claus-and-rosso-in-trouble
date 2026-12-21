@@ -15,6 +15,18 @@ namespace scit::shooter::math {
 
 constexpr float kDeg = 0.017453292f;
 
+// Interpolate the same radial floor samples as the hazard decal. A missing
+// endpoint means the wedge ends at a ledge and cannot carry an effect.
+inline bool FloorOffset(const float (&ground)[24], float angle, float radius, float& height) {
+    const float turn = angle / (360.f*kDeg);
+    const float sector = (turn-std::floor(turn))*24.f;
+    const int j = std::min(23,int(sector));
+    const float a = ground[j], b = ground[(j+1)%24];
+    if (a >= 90.f || b >= 90.f) return false;
+    height = radius * (a + (b-a)*(sector-j));
+    return true;
+}
+
 struct V2 { float x = 0.f, z = 0.f; };
 struct V3 { float x = 0.f, y = 0.f, z = 0.f; };
 inline float Len(V2 v) { return std::sqrt(v.x * v.x + v.z * v.z); }
@@ -156,15 +168,15 @@ struct GunDef {
 // rifle is the one for the middle distance and eats two pellets a shot; the shotgun is the strongest thing there is at
 // arm's length and nothing beyond a room; the icicle is one line through everything in a row; the last two burst.
 constexpr GunDef kGuns[int(Gun::Count)] = {
-    { "Candy Knife",     Ammo::None,    0, 0.55f, true,  1, 0.f,  70,  2.6f, 0.f,  false, true,  0.f },
+    { "Candy Knife",     Ammo::None,    0, 0.52f, true,  1, 0.f,  82,  2.6f, 0.f,  false, true,  0.f },
     // v76: the later creatures took too many shots: the SMG and the rifle hit harder and keep their strength further out.
-    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.25f, 40, 60.f, 1.4f, false, false, 0.f, 18.f, 0.60f },
-    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.3f, 15, 24.f,  0.5f, false, false, 0.f, 11.f, 0.55f },
-    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.35f, 36, 70.f, 0.9f, false, false, 0.f, 20.f, 0.50f },
-    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 6.0f, 20, 14.f,  4.0f, false, false, 0.f, 6.f, 0.40f },
-    { "Icicle Rifle",    Ammo::Icicles, 1, 1.40f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f, 8.f, 450.f / 350.f, 30.f },
-    { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 220, 60.f,  2.5f, true,  false, 3.5f },
-    { "Star Cannon",     Ammo::Stars,   1, 1.60f, false, 1, 0.f, 500, 90.f,  3.5f, true,  true,  5.f },
+    { "Cracker Pistol",  Ammo::None,    0, 0.38f, false, 1, 0.20f, 40, 60.f, 1.15f, false, false, 0.f, 18.f, 0.60f },
+    { "Tinsel SMG",      Ammo::Pellets, 1, 0.075f, true, 1, 1.15f, 16, 24.f,  0.5f, false, false, 0.f, 10.f, 0.50f },
+    { "Candy Cane Rifle", Ammo::Pellets, 2, 0.16f, true, 1, 0.32f, 38, 70.f, 0.9f, false, false, 0.f, 20.f, 0.50f, 68.f },
+    { "Chimney Shotgun", Ammo::Shells,  1, 0.95f, false, 8, 5.1f, 20, 14.f,  4.0f, false, false, 0.f, 7.f, 0.40f },
+    { "Icicle Rifle",    Ammo::Icicles, 1, 1.30f, false, 1, 0.f, 350, 150.f, 3.0f, false, true,  0.f, 8.f, 450.f / 350.f, 30.f },
+    { "Bauble Launcher", Ammo::Baubles, 1, 0.95f, false, 1, 0.f, 235, 60.f,  2.5f, true,  false, 3.8f },
+    { "Star Cannon",     Ammo::Stars,   1, 1.50f, false, 1, 0.f, 500, 90.f,  3.5f, true,  true,  5.f },
 };
 inline const GunDef& Def(Gun g) { return kGuns[std::clamp(int(g), 0, int(Gun::Count) - 1)]; }
 // v66: what a line of this weapon does at `dist` m.
@@ -450,7 +462,6 @@ inline float HitBall(V3 from, V3 dir, V3 centre, float radius) {
 }
 
 // ---- health -------------------------------------------------------------------------------------------
-constexpr int kHealthPerKill = 5;             // a creature down gives a little back, up to kHealth
 // v83: two quick moves. The dodge dash: a short fast step the way he wants to go (straight ahead if he wants none),
 // on the ground and once in the air; nothing hurts him in its first fifth of a second; then a rest. The slide: from a
 // run, low and fast, slowing; it goes under what is thrown and under a wave of snow. Times since each began, s; below

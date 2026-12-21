@@ -208,6 +208,29 @@ DirectionalLightColor, DirectionalLightAngles, EnvironmentCubeMap, FogColor, Fog
 SkyColors, SkyPositionOffset, SkySunColors, SkySunAngles, SkySunExponents, SnowFieldEffect,
 SnowFieldMinMaxOffsets, SnowFieldLowerYLimit, SnowFieldSampleDims. Hard chapter looks: random/hard_themes.cpp.
 
+## Environment at run time (v84)
+The settings the parser fills live in the world at +0x5C: +0x44 fog on (byte), +0x48 FogColor, +0x54 FogDepthRanges (start, length:
+80 m to 119 m), +0x5C FogHeightRanges (start, length: nothing but fog below -15 m, none above 3 m), +0x7C / +0x88 SkyColors,
++0x94 SkyPositionOffset, +0xA0 / +0xAC SkySunColors, +0xB8 / +0xBC SkySunExponents, +0xC0 the sun's direction, +0xCC / +0xD8
+SnowFieldMinMaxOffsets (ints, cells), +0xE4 SnowFieldLowerYLimit (int, a cell), +0xE8 SnowFieldSampleDims (a cell's size),
++0x10C EffectNearClipping, +0x114 the kill height. `Environment::Apply` (0x4552B0, thiscall(settings), on [game+0x190], called
+after a load from 0x422898 and from 0x42193B) hands fog, light, cube map and sky on to the renderer; calling it again is how a
+change shows. The snow field ([world+0x58]: +4 pieces, +8 min xyz, +0x14 max xyz, +0x20 lowest, +0x28 cell size, +0x34 pool of
+0x14-byte pieces) is updated at 0x44F040 each frame: cells min..max round the camera's cell (floor(pos / size)), none below
+`lowest`, each tested against the view. The sky (`sky_01.crf`) is a 20-sided ring of radius 1 from -0.2 to +0.2 with a flat lid at
++0.2 (one texel of the picture) and no floor; CShdVS_Skydome: pos * c11 + c12, c3 / c4 / c6 rows of view x projection, c7 the eye,
+depth forced to the far plane; its pixel shader: picture * (lerp(c4, c3, v) + c1 * facing^c1.w + c2 * facing^c2.w), c0 to the sun.
+`sky_01_dm.dds` (4096 x 1024): stars on grey 0.18, black mountains in the lowest fifth. The world's lit pieces fade to the fog
+colour in their vertex shader (c8 depth and height terms, c9 the colour).
+
+## Level pieces' programs, seen from the outside (v85)
+
+- Lit level pieces: vertex programs 23 and 30 (c0..c2 world rows with the translation in .w, c3..c6 view-projection rows, c7 eye, c8 fog terms, c9 fog colour). 21 and 36 are the same with four bone matrices blended (blend indices x 3 from c11): many houses and trees are drawn with them.
+- The fog: seen = min(1 - sat(y * c8.z + c8.w), sat(distance * c8.x + c8.y)). The vertex program passes it in texcoord5.w and c9.rgb in texcoord5.xyz; the pixel program mixes towards it.
+- The ten lit pixel programs (22, 24, 25, 31, 34, 35, 40-43 in a scit-shaders.bin) read the lightmap from texcoord1 (s6, or s4 next to a cube map in s5). Only its green channel is used, as the light that reaches the spot (min with the real-time shadow). The highest constant they use is c36; c223 is free. ps_3_0 has 224 constant slots (c0..c223), so a mod's pixel constants stay at or below c223.
+- Screen pictures (interface, flakes, after-effects) use vertex programs 0, 3, 29, 32 and 37, which have no dp4 at all. The mod's scenery goes in right before the first of them after the level's pieces.
+- Many shipped levels place houses and trees with nothing under them (level 101: every background house stands at y = -4 with no floor anywhere near; The Last Chimney: a House_01 at 4.6 m with nothing within 7 m below). Out of 104 shipped and Hard/Homeward levels, all have such props.
+
 ## Level trailer and the exit (v12)
 Trailer: u32 (theme?), u32 time, vec3 spawn (every original: x = z = 0), f32 start facing in degrees (+z 0,
 +x 90, -z 180, -x 270). `Platform_Exit` (107) is a 4.2 m pillar platform with the `Large_Snow_Platform` body

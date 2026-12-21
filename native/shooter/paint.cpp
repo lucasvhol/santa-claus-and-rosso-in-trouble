@@ -89,8 +89,8 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 const float streak = Cloud(u, v, 2, 40, 3, 11), tone = Cloud(u, v, 2, 3, 2, 12);
                 const float wave = 0.5f + 0.5f * std::sin((v * 14.f + Cloud(u, v, 3, 6, 2, 13) * 2.2f) * kTwoPi);
                 const float pore = Noise(u * 64.f, v * 256.f, 64, 256, 14) > 0.93f ? -0.10f : 0.f;
-                (void)pore;   // v80: clean, as a new toy: a calm wide grain, no pores
-                px = Grey(0.47f + 0.045f * streak + 0.03f * tone + 0.025f * wave, 1.04f, 1.f, 0.93f);
+                const float grain=std::pow(1.f-wave,5.f);
+                px = Grey(.459f+.070f*streak+.046f*tone+.028f*wave-.054f*grain+.24f*pore,1.04f,1.f,.94f);
                 break;
             }
             case kBrick: {  // four rows of two bricks, every other row half a brick on; mortar lighter and a little lower
@@ -120,7 +120,9 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 const float brush = Noise(u * 4.f, v * 128.f, 4, 128, 51) * 0.5f + Noise(u * 8.f, v * 256.f, 8, 256, 52) * 0.5f;
                 const float scratch = Noise(u * 32.f + v * 6.f, v * 20.f, 32, 20, 53) > 0.965f ? 0.10f : 0.f;
                 const float satin = .018f * std::sin(6.283185f * (v * 48.f + .3f * brush));
-                px = Grey(0.45f + satin + .3f * scratch + 0.075f * brush + 0.02f * Cloud(u, v, 5, 5, 3, 54), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
+                // Fine engine-turned scallops, cut across the satin finish.
+                const float etch=std::pow(.5f+.5f*std::cos(kTwoPi*(18*v+.8f*std::sin(kTwoPi*6*u))),10.f);
+                px = Grey(0.441f + .078f*etch + satin + .3f * scratch + 0.075f * brush + 0.02f * Cloud(u, v, 5, 5, 3, 54), 1.02f, 1.f, 0.97f);   // v79: the dark patches were hard-edged blots; a soft, faint tarnish now
                 break;
             }
             case kLacquer: {  // thick toy paint: nearly even, a slow change, and small chips where it has been knocked
@@ -129,7 +131,8 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 // the game). Few and shallow now, with a light edge; and a fine orange-peel in the coat itself.
                 const float worn = chip > 0.80f ? -0.07f * std::min(1.f, (chip - 0.80f) / 0.03f) : 0.f;
                 const float peel = Noise(u * 96.f, v * 96.f, 96, 96, 64) * 0.5f + Noise(u * 48.f, v * 48.f, 48, 48, 65) * 0.5f;
-                px = Grey(0.442f + 0.076f * slow + 0.032f * brush + 0.024f * peel + worn * .35f);
+                const float fleck=std::max(0.f,Noise(u*64,v*64,64,64,67)-.85f);
+                px = Grey(0.429f + .6f*fleck + 0.103f * slow + 0.032f * brush + 0.024f * peel + worn * .35f);
                 break;
             }
             case kIce: {    // clear with milky veils, fine cracks and trapped bubbles
@@ -137,7 +140,7 @@ void Make(Mat m, std::vector<uint32_t>& out) {
                 const float crackA = std::fabs(Cloud(u, v, 6, 6, 3, 72) - 0.5f), crackB = std::fabs(Cloud(u, v, 5, 7, 3, 73) - 0.5f);
                 const float crack = std::clamp(1.f - std::min(crackA, crackB) / 0.012f, 0.f, 1.f);
                 const float bubble = Noise(u * 48.f, v * 48.f, 48, 48, 74) > 0.95f ? 0.12f : 0.f;
-                px = Grey(0.42f + 0.16f * veil + 0.22f * crack + bubble, 0.96f, 1.f, 1.04f);
+                px = Grey(0.39f + 0.21f * veil + 0.26f * crack + bubble, 0.89f+.10f*crack, 1.f, 1.10f);
                 break;
             }
             case kCloth: {  // v65: the red of his coat: a soft felt, fine threads one way, a nap that catches the light in patches
@@ -149,7 +152,7 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             case kGlove: {  // v64: a white knitted glove: fine ribs, soft, the stitches only just seen
                 const float n = 10.f, cu = u * n, fu = cu - std::floor(cu), rib = std::sin(fu * 3.14159f);
                 const float st = std::sin((v * 14.f - .85f * std::abs(fu - .5f)) * 6.28318f) * 0.5f + 0.5f;
-                px = Grey(0.375f + 0.12f * rib + 0.105f * st * rib + 0.07f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
+                px = Grey(0.409f + 0.085f * rib + 0.077f * st * rib + 0.063f * Cloud(u, v, 5, 5, 3, 91) + 0.03f * Noise(u * 64.f, v * 64.f, 64, 64, 92), 1.f, 0.995f, 0.97f);
                 break;
             }
             case kSack: {   // coarse cloth: threads over and under

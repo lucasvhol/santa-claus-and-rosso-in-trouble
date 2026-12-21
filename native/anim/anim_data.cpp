@@ -1385,6 +1385,7 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
         Vec4 at=rest.p[iRoot];
         at[1]-=g.crouch+g.bob*std::cos(step-mid);
         at=Add(at,way,0.012f*std::sin(step-mid));
+        at=Add(at,Way(90.f),-g.transfer*swing);
         const Vec4 tipAxis=Cross(up,way);
         const Vec4 tip=About(tipAxis,g.lean);
         const float twist=g.twist*std::cos((angle-hips)*pi/180.f)*std::cos(w);        // the hip of the leg swinging ahead goes with it
@@ -1394,7 +1395,7 @@ Clip MakeSideGait(const Clip& walk,const Clip& idle,const std::vector<Bone>& bon
         k.lr[iRoot]=Mul(Mul(tip,roll),Mul(pelvisYaw,rest.r[iRoot]));
         k.Solve();
         // Chest and eyes on the target, with a little of the turn and the tip.
-        k.SetWorld(iChest,Mul(Mul(About(tipAxis,g.lean*0.8f+1.5f*std::cos(step-mid-0.6f)),YawTo(g.chest*side)),run.r[iChest]));
+        k.SetWorld(iChest,Mul(Mul(About(tipAxis,g.lean*0.8f+1.5f*std::cos(step-mid-0.6f)),YawTo(g.chest*side-g.transfer*240.f*std::cos(w-.35f))),run.r[iChest]));
         k.SetWorld(iHead,Mul(About(tipAxis,g.lean*0.3f),Nlerp(steady.r[iHead],run.r[iHead],0.25f,true)));   // the run's head swings 30 degrees either way
         // The hat and the sack trail the movement and bounce after the body, each bone further down a little later.
         int depth=0;
@@ -1618,7 +1619,14 @@ Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id,bool plus)
         b.chest=-2.5f*breath+5*shrug; b.arms=4*breath+13*shrug-4*settle;
         b.headPitch=-2*breath+8*shrug-5*glance;
         b.headYaw=9*shift-23*glance+12*shrug;
-        b.hat=4*std::sin(10*pi*u-.8f)+9*settle;
+        // The eyes lead, the shoulders follow, the hat trails the return.
+        const float nod=pulse(.80f,.87f),look=pulse(.81f,.94f);
+        b.headYaw+=19*look;
+        b.headPitch+=10*nod-4*look;
+        b.right+=.016f*look;
+        b.chest+=4*nod;
+        b.arms+=6*look;
+        b.hat=4*std::sin(10*pi*u-.8f)+9*settle+10*pulse(.83f,.91f)-6*pulse(.90f,.97f);
         return b;
     });
     if(id==kStBreathe) return Standing(idle,bones,97,6.f,true,[](float u){
@@ -1647,8 +1655,13 @@ Clip MakeStand(const Clip& idle,const std::vector<Bone>& bones,int id,bool plus)
         b.down=0.13f*deep*k-0.006f*over; b.ahead=-0.02f*deep*k; b.pitch=20.f*deep*k-1.5f*over; b.chest=6.f*deep*k; b.headPitch=4.f*deep*k;
         b.arms=(hard?42.f:30.f)*std::max(k,1.f-Smooth(0.f,0.3f,u))*(1.f-Smooth(0.5f,1.f,u)); b.hat=18.f*deep*std::sin(pi*std::min(1.f,u*1.3f))*(u<0.5f?1.f:-0.6f)*(u<0.77f?1.f:0.f);
         if(plus){
-            b.hat=deep*23*std::sin(2*pi*u)*(1-u);
-            b.roll=3*deep*k;b.headPitch-=7*over;
+            const float lag=Smooth(.13f,.44f,u)*(1-Smooth(.44f,.95f,u));
+            b.hat=deep*(23*std::sin(2*pi*u)+6*std::sin(4*pi*u))*(1-u);
+            b.roll=deep*(4*k-3*over);
+            b.right=.016f*deep*(k-over);
+            b.arms+=deep*(12*lag-5*over);
+            b.chest+=deep*(7*lag-4*over);
+            b.headPitch+=deep*(6*lag-8*k)-5*over;
         }
         return b;
     });
@@ -1667,7 +1680,11 @@ Clip MakeJump(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,b
     if(plus){
         keys[0].pitch=14; keys[1].leadDown=.14f;keys[1].trailHeel=82;
         keys[2].pitch=1;keys[2].leadAhead=.20f;keys[2].trailDown=.18f;
+        keys[1].leadAhead=.18f;keys[1].chest=-10;
+        keys[2].trailHeel=77;keys[2].chest=-5;keys[2].headPitch=6;
         keys[3].headPitch=12;keys[3].trailAhead=-.09f;
+        keys[3].leadHeel=-14;keys[3].pitch=6;
+        keys[4].pitch=11;keys[4].chest=6;keys[4].trailAhead=.03f;
     }
     constexpr int n=int(sizeof keys/sizeof keys[0]);
     auto at=[&](float u,float Key::*m) {   // smooth through the keys
@@ -1728,6 +1745,13 @@ Clip MakeJump(const Clip& walk,const Clip& idle,const std::vector<Bone>& bones,b
     AimBones(c,idle,bones,samples,false,[&](float u,std::vector<Aim>& a){
         const float off=1.f-Smooth(0.f,0.2f,u), rise=Smooth(0.04f,0.22f,u)*(1.f-Smooth(0.38f,0.56f,u));
         const float top=Smooth(0.36f,0.52f,u)*(1.f-Smooth(0.56f,0.75f,u)), fall=Smooth(0.55f,0.85f,u);
+        if(plus){
+            const float brace=Smooth(.68f,.96f,u);
+            a.push_back({lArm,Blend({{off,Dir(.22f,-.65f,-.75f)},{rise,Dir(.4f,.89f,-.2f)},{top,Dir(.94f,.22f,-.24f)},{fall,Dir(.92f,.25f,.22f)},{brace,Dir(.65f,.61f,-.45f)}}),1.f});
+            a.push_back({lForearm,Blend({{off,Dir(.12f,.24f,-.9f)},{rise,Dir(.1f,.83f,.52f)},{top,Dir(.42f,.82f,-.16f)},{fall,Dir(.44f,.79f,.22f)},{brace,Dir(.21f,.79f,-.52f)}}),.92f});
+            if(hat)a.push_back({hat,Blend({{off+rise,Dir(.17f,-.81f,.55f)},{top,Dir(-.12f,-.4f,.93f)},{fall,Dir(.2f,.63f,.75f)}}),.84f});
+            return;
+        }
         // The free arm swings up with the push, opens at the top and balances the fall; the sack's arm stays low.
         a.push_back({lArm,Blend({{off,Dir(0.3f,-0.45f,-0.85f)},{rise,Dir(0.35f,0.75f,-0.55f)},{top,Dir(0.8f,0.3f,-0.35f)},{fall,Dir(0.85f,0.4f,0.f)}}),1.f});
         a.push_back({lForearm,Blend({{off,Dir(0.1f,0.1f,-1.f)},{rise,Dir(0.1f,0.95f,-0.3f)},{top,Dir(0.7f,0.6f,-0.35f)},{fall,Dir(0.6f,0.8f,-0.1f)}}),0.9f});
@@ -1995,7 +2019,13 @@ Clip MakeSwing(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>&
         {0.60f,1.f,   0,   4,   7,0.10f, 0.02f,   70,0.62f,0.70f,   86,  -1, 20,1.38f,1.f, -100,0.42f,0.74f,  0.05f,0.00f,-0.04f,18,  24},
         {0.78f,1.f,  -6, -10,   3,0.07f, 0.03f,   58,0.56f,0.76f,   66,   8, -6,1.18f,1.f,  -90,0.40f,0.70f,  0.06f,0.00f,-0.02f,10,  -8},
         {1.00f,0.f,   0,   0,   0,0.00f, 0.00f,   40,0.30f,0.85f,  150,  15,  0,1.00f,0.f,  -60,0.32f,0.55f,  0.00f,0.00f, 0.00f, 0,   0}};
-    const uint32_t samples=49;
+    // Join the combo at its actual cut pose. The finisher used to reset
+    // both feet and the torso for one frame before spinning.
+    if (id == kMvSwipe2)
+        keys.front()={0.f,1.f,-44,-68,5,.07f,.07f,-74,.46f,.74f,-122,12,8,1.08f,1.f,-135,.36f,.54f,.18f,0,0,32,-16};
+    if (id == kMvFinish)
+        keys.front()={0.f,1.f,36,64,0,.04f,.06f,98,.52f,.88f,130,26,-6,1.10f,1.f,-55,.42f,.72f,.18f,0,0,0,16};
+    const uint32_t samples=65;
     const float duration=turning?0.45f:0.40f;
     const Means mean=TrackMeans(walk);
     Rig rest{bones,{},{},{},{}},run=rest;
@@ -2013,7 +2043,10 @@ Clip MakeSwing(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>&
     for(uint32_t j=0;j<samples;++j) {
         Rig& k=made[j];
         const float u=float(j)/float(samples-1);
-        const SwingKey b=At(keys,u);
+        // Bring the wrist across earlier in the active window. The sack and
+        // hat drag behind it, then settle over the planted front boot.
+        const float phase=turning ? u : u+.078f*Smooth(.05f,.27f,u)-.058f*Smooth(.28f,.62f,u)-.02f*Smooth(.62f,1.f,u);
+        const SwingKey b=At(keys,phase);
         const float w=b.w;
         Vec4 at=Add(rest.p[iRoot],Way(0.f),b.forth);
         at[1]-=b.down*(air?0.3f:1.f);
@@ -2024,7 +2057,12 @@ Clip MakeSwing(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>&
         k.SetWorld(iChest,Nlerp(Mul(lean,rest.r[iChest]),Mul(Mul(YawTo(b.chest),About(tip,b.pitch*1.4f)),run.r[iChest]),w,true));
         k.SetWorld(iHead,Nlerp(Mul(lean,rest.r[iHead]),Mul(Mul(YawTo(0.22f*b.chest),About(tip,0.3f*b.pitch)),run.r[iHead]),w,true));   // eyes on the target
         int depth=0;
-        for(size_t i=0;i<bones.size();++i) if(bones[i].name.find("Ponytail")!=std::string::npos) { k.lr[i]=Inverse(Mul(Inverse(k.lr[i]),Axis(1,b.hat/float(1+depth)))); ++depth; }
+        for(size_t i=0;i<bones.size();++i) if(bones[i].name.find("Ponytail")!=std::string::npos) {
+            const float lag=.024f*depth*Smooth(0.f,.18f,u)*(1.f-Smooth(.68f,1.f,u));
+            const float hat=At(keys,phase-lag).hat;
+            k.lr[i]=Inverse(Mul(Inverse(k.lr[i]),Axis(1,hat/float(1+depth))));
+            ++depth;
+        }
         k.Solve();
         for(int s=0;s<2;++s) {
             const size_t fo=leg[s][2],to=leg[s][3];

@@ -194,10 +194,18 @@ inline void Tailor(std::vector<skin::Bone34>& m,const Bind& bind){
             }
     };
     shape(1,3,2,1.055f,1.0f,1.065f);
+    // Pad the sleeves across the arm without lengthening the reach.
+    // In the bind pose both arms extend along X.
+    for (int shoulder : {5,18}) {
+        shape(shoulder,shoulder,shoulder,1.f,1.065f,1.065f);
+        shape(shoulder+1,shoulder+1,shoulder+1,1.f,1.085f,1.085f);
+    }
     shape(7,11,7,1.075f,1.075f,1.075f);
     shape(20,24,20,1.075f,1.075f,1.075f);
-    shape(12,16,12,1.035f,1.025f,1.045f);
+    // Preserve the tie in the palm, add volume towards the sack's base.
+    shape(13,15,12,1.085f,1.075f,1.025f);
     shape(26,37,26,1.04f,1.035f,1.04f);
+    shape(31,31,31,1.095f,1.095f,1.095f); // pompom
     shape(40,42,40,1.055f,1.f,1.035f);
     shape(45,47,45,1.055f,1.f,1.035f);
 }

@@ -127,6 +127,7 @@ struct SideGait {
     float tip = 0.f;               // degrees the toes stand up before they leave the floor
     float knee = 0.f;              // units a boot comes higher as it swings to the front
     float flat = 0.25f, rise = 0.45f;   // shares of the planting: the sole is down, the heel comes up
+    float transfer = 0.f; // lateral weight shift over the planted foot
 };
 inline SideGait RunSideGait() { return {}; }
 inline SideGait WalkSideGait() {
@@ -173,13 +174,17 @@ Clip MakeStop(const Clip& idle, const std::vector<Bone>& bones, bool leftAhead);
 // v23: one long gliding step (way: degrees from where he faces, + to his right). Starts and ends low, so it blends with the run.
 Clip MakeGlide(const Clip& idle, const std::vector<Bone>& bones, float way);
 inline SideGait PlusGait(SideGait gait,int i){
-    float pace=i/3.f;
-    gait.lean+=1.f+3.f*pace;
-    gait.twist=8.f+4.f*pace; gait.roll=4.f-pace;
-    gait.bob*=1.16f; gait.knee+=.012f;
-    gait.arms*=1.12f; gait.elbow+=4.f+5.f*pace;
-    gait.trail+=3.f*pace; gait.flop+=2.f;
-    gait.kick+=.018f*pace; gait.push+=4.f;
+    const float pace=i/3.f;
+    gait.transfer=.021f-.012f*pace;
+    gait.lean+=1.f+3.5f*pace;
+    gait.twist=9.f+5.f*pace; gait.roll=4.6f-1.6f*pace;
+    gait.bob*=1.06f+.08f*pace;
+    gait.knee+=.008f+.019f*pace;
+    gait.arms*=1.17f; gait.elbow+=3.f+9.f*pace;
+    gait.trail+=5.f*pace; gait.flop+=2.f+pace;
+    gait.kick+=.026f*pace; gait.push+=3.f;
+    gait.lift+=.007f*pace;
+    gait.tuck+=5.f*pace;
     return gait;
 }
 inline SideGait BackWalk() {

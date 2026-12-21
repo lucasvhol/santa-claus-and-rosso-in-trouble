@@ -112,6 +112,14 @@ struct Rules {
     float pace = 1.f;                        // v37: how fast warnings and rests pass
     int rush = 0;                            // v38: 0 off, 1 sometimes, 2 often, 3 Nightmare
     bool adventureTiming = false;
+    bool platformCombat = false;
+    float windup = kWindup, follow = kNextWindup, chargeWarn = kChargeWarn;
+    int chainLimit = 0;
+    float StrikeTime(bool charge, int strikes) const {
+        const float duration = charge ? chargeWarn : strikes ? follow : windup;
+        // A faster reaction setting must still leave time to see the tell and sidestep.
+        return platformCombat ? std::max(duration, pace * (charge ? .42f : strikes ? .32f : .37f)) : duration;
+    }
     float Sign() const {
         // Windup runs on the paced clock. Keep a real response window even on fast enemies.
         if (adventureTiming) return .25f * pace;
@@ -135,6 +143,34 @@ struct Rules {
     float TossPause() const { return tossRest > 0.f ? tossRest : TossRest(fierce); }
     float Leash() const { return std::max(6.f, sight - 4.f) + (fierce ? 2.f : 0.f) + roam; }   // m around its own path
 };
+
+// Keep the selected moves and difficulty. Distinguish a running cut, a
+// two-beat troll combo and a slower, committed heavy swing.
+inline void PlatformPattern(Rules& r, uint32_t id) {
+    r.flank = 2.4f;
+    if (ComboOf(id) == 3) {
+        r.windup = .74f;
+        r.follow = .56f;
+        r.chargeWarn = .84f;
+        r.lungeLen += .35f;
+        r.rushTurn *= .60f;
+        r.extraRecovery = .36f;
+        r.chainLimit = 2;
+    } else if (id == 1 || id == 11 || id == 20) {
+        r.windup = .44f;
+        r.lungeLen += .60f;
+        r.extraLanding = .14f;
+        r.chainLimit = 1;
+    } else if (id == 6 || id == 7 || id == 368) {
+        r.tossNear = 6.f;
+        r.extraToss = .16f;
+        r.chainLimit = 1;
+        r.rush = 0;
+    } else {
+        r.follow = .49f;
+        r.extraRecovery = .12f;
+    }
+}
 
 // v49: how high they get, with how hard they are (the Reactions setting): 2.5, 3.5 or 4.5 m.
 inline void Climb(Rules& r, int quick) {
@@ -189,6 +225,7 @@ struct Body {
     V knockFrom, knockTo, away;
     float cant = 0.f, leapWait = 0.f, tossWait = 0.f;   // v26: s out of its reach, until the next try
     float hunt = 0.f;                        // v62: s since it left its path
+    float special = 0.f;                     // hold position while announcing a ground attack
     float side = 1.f;                        // v62: which side of him it makes for while it waits (1 or -1)
     // v70: round what is in its way. A step that was refused (a fence, a block, an edge) is tried again turned further
     // and further to one side, then to the other; a turn that worked is kept for a moment and then the straight way is
@@ -228,6 +265,12 @@ struct Out {
 };
 
 inline bool Harmless(const Body& b) { return b.st == St::Stagger || b.st == St::Recover; }
+// The collision sphere overlaps Santa before the actual blow. Keep the
+// parry check live during that overlap, but don't deal passive damage.
+inline bool Preparing(const Body& b) {
+    return b.engaged && (b.st == St::Alert || b.st == St::Chase || b.st == St::Windup ||
+                         b.st == St::Throw || (b.st == St::Leap && !b.flying));
+}
 inline bool Danger(const Body& b) { return b.st == St::Windup || b.st == St::Lunge || b.st == St::Charge; }
 // v24: the moment a swing turns its strike away.
 inline bool Parryable(const Body& b) { return b.st == St::Lunge || ((b.st == St::Windup || b.st == St::Charge) && b.signalled); }
@@ -242,6 +285,7 @@ inline void Set(Body& b, St st, int& active) {
     b.signalled = false;
     if (b.token && !fights) { b.token = false; --active; }
     b.st = st;
+    b.special = 0.f;
     b.t = 0.f;
     b.strikeWay = b.shorter = false;
     b.wayAge = 0.f;
@@ -452,6 +496,11 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         if (b.t >= kAlert) Set(b, St::Chase, active);
         break;
     case St::Chase: {
+        if (b.special > 0.f) {
+            b.special = std::max(0.f, b.special - dt);
+            hold(to, .25f);
+            break;
+        }
         Crumb(b);
         const float from = SegDist(santa, b.prev, b.target);
         const bool stays = tries && b.los && d < r.tossFrom + 1.f && from < r.Leash() + 8.f && (r.toss || b.cant < 6.f * r.patience);   // v26: it has other ways
@@ -582,9 +631,10 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         break;
     }
     case St::Windup: {
-        const float length = b.charging ? kChargeWarn : b.strikes > 0 ? kNextWindup : kWindup;
+        const float length = r.StrikeTime(b.charging, b.strikes);
+        const float commit = r.platformCombat ? length - std::min(length * .65f, .22f * r.pace) : length - (kWindup - kAim);
         if (b.charging) {
-            if (b.t < kChargeAim) { hold(to, 2.6f); break; }
+            if (b.t < (r.platformCombat ? commit : kChargeAim)) { hold(to, 2.6f); break; }
             if (!b.hasWant) {
                 b.dir = to;
                 b.left = d + kChargePast;
@@ -600,8 +650,9 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
             break;
         }
         if (r.fierce && !b.signalled && b.t >= length - r.Sign()) { b.signalled = true; o.cue = Cue::Strike; }
-        if (b.t < length - (kWindup - kAim)) { hold(to, 2.2f); break; }
+        if (b.t < commit) { hold(to, 2.2f); break; }
         if (!b.hasWant) {                    // from here the direction is fixed: step aside
+            b.dir = to;
             b.lungeTo = Add(b.pos, to, r.lungeLen);
             Want(b, b.lungeTo);
         } else if (b.probed && !b.wantOk && !b.shorter && dy < kUneven) {   // v49: an edge or a wall right behind him: the same way, not as far
@@ -622,7 +673,9 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         walkTo(b.go, r.Lunge(walk));
         if (b.t >= kLunge || HDist(b.pos, b.go) < 0.1f) {
             const int done = b.strikes + 1;
-            if (r.fierce && done < b.combo && d < reach + 2.2f && dy < 1.5f) {   // v24: and again
+            const int limit = r.chainLimit > 0 ? std::min(b.combo, r.chainLimit) : b.combo;
+            const bool follow = !r.platformCombat || (b.los && b.dir.x*to.x + b.dir.z*to.z > .25f && d < reach + 1.2f);
+            if (r.fierce && follow && !r.deferAttack && done < limit && d < reach + 2.2f && dy < 1.5f) {
                 Set(b, St::Windup, active);
                 b.strikes = done;
                 hold(to, 2.2f);

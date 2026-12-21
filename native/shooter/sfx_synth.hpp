@@ -87,7 +87,7 @@ inline void Bell(Buf& b, float at, float gain, float f, float decay, float brigh
     }
 }
 // v77: a soft glass voice: two sines a breath apart (they drift against each other), a faint octave, a slow start.
-constexpr float kHitLoud = 1700.f;
+constexpr float kHitLoud = 2800.f;
 inline void Glass(Buf& b, float at, float gain, float f, float decay) {
     const float len = decay * 7.f;
     Tone(b, at, len, gain * 0.55f, f * 0.997f, f * 0.997f, decay, 0.008f);
@@ -182,15 +182,14 @@ inline std::vector<int16_t> Make(Id id) {
         Noise(b, 0.03f, 0.60f, 0.28f, 90.f, 600.f, 0.20f, 0.015f, -1.f, -1.f, 42);
         return Finish(b, 5400.f, 0.16f, 3600.f);
     }
-    case Id::ShotIcicle: {               // a hard crack and ice that goes on ringing
-        Buf b(1.00f);
-        Noise(b, 0.f, 0.22f, 1.0f, 900.f, 12000.f, 0.022f, 0.0003f, 400.f, 3000.f, 51);
-        Tone(b, 0.f, 0.14f, 0.8f, 190.f, 60.f, 0.045f);
-        Bell(b, 0.006f, 0.22f, 2093.f, 0.30f, 1.3f);
-        Bell(b, 0.030f, 0.14f, 3136.f, 0.24f, 1.3f);
-        Bell(b, 0.070f, 0.09f, 4186.f, 0.18f, 1.3f);
-        Noise(b, 0.03f, 0.80f, 0.10f, 5000.f, 14000.f, 0.22f, 0.02f, -1.f, -1.f, 52);  // splinters
-        return Finish(b, 4400.f, 0.30f, 6000.f);
+    case Id::ShotIcicle: {               // a tight frosty rifle crack (no sustained bell chime to confuse with hits)
+        Buf b(0.42f);
+        Noise(b, 0.f, 0.16f, 1.0f, 900.f, 11000.f, 0.020f, 0.0003f, 350.f, 2600.f, 51);
+        Tone(b, 0.f, 0.14f, 0.90f, 200.f, 58.f, 0.042f);
+        Noise(b, 0.002f, 0.045f, 0.55f, 4500.f, 12000.f, 0.014f, 0.0003f, -1.f, -1.f, 53);
+        Tone(b, 0.004f, 0.08f, 0.10f, 1480.f, 1320.f, 0.024f, 0.0008f);
+        Noise(b, 0.02f, 0.26f, 0.07f, 4500.f, 12000.f, 0.075f, 0.012f, -1.f, -1.f, 52);  // brief frost splinters
+        return Finish(b, 4300.f, 0.16f, 5200.f);
     }
     case Id::ShotBauble: {               // a hollow "thoomp"
         Buf b(0.42f);
@@ -274,26 +273,29 @@ inline std::vector<int16_t> Make(Id id) {
         Bell(b, 0.15f, 0.04f, 5274.f, 0.07f);
         return Finish(b, 900.f, 0.30f, 5000.f);
     }
-    // v77: the user still found these high: they are a soft glass voice now, an octave and more below the bells they
-    // were, with a long soft echo. All four equally loud; the kill a touch higher than the hit.
-    case Id::Hit: {                      // one soft low note: this shot found one
+    // Crisp, distinct confirmation cues that cut through gunfire without long ringing tails.
+    case Id::Hit: {                      // short dry tick + tight low-mid knock: this shot connected
+        Buf b(0.16f);
+        Noise(b, 0.f, 0.022f, 0.55f, 1400.f, 4200.f, 0.006f, 0.0004f, -1.f, -1.f, 171);
+        Tone(b, 0.f, 0.09f, 1.0f, 520.f, 480.f, 0.032f, 0.0015f);
+        Tone(b, 0.f, 0.06f, 0.18f, 1040.f, 1020.f, 0.020f, 0.0012f);
+        return Finish(b, kHitLoud, 0.16f, 3800.f);
+    }
+    case Id::Head: {                     // bright unmistakable double-ping rising a fifth
         Buf b(0.24f);
-        Glass(b, 0.f, 1.0f, 466.f, 0.075f);
-        Noise(b, 0.f, 0.03f, 0.10f, 300.f, 1200.f, 0.008f, 0.001f, -1.f, -1.f, 171);
-        return Finish(b, kHitLoud, 0.55f, 2600.f);
+        Noise(b, 0.f, 0.018f, 0.45f, 2200.f, 6200.f, 0.005f, 0.0003f, -1.f, -1.f, 172);
+        Tone(b, 0.f, 0.14f, 0.85f, 660.f, 660.f, 0.052f, 0.0012f);
+        Tone(b, 0.028f, 0.20f, 1.0f, 990.f, 990.f, 0.080f, 0.0012f);
+        Tone(b, 0.028f, 0.11f, 0.16f, 1980.f, 1980.f, 0.040f, 0.0010f);
+        return Finish(b, kHitLoud * 1.08f, 0.20f, 4800.f);
     }
-    case Id::Head: {                     // the same with a second voice a fifth above
-        Buf b(0.34f);
-        Glass(b, 0.f, 1.0f, 466.f, 0.10f);
-        Glass(b, 0.035f, 0.7f, 698.f, 0.12f);
-        return Finish(b, kHitLoud, 0.60f, 2800.f);
-    }
-    case Id::Kill: {                     // two notes, the second lower: it is down
-        Buf b(0.50f);
-        Glass(b, 0.f, 0.8f, 622.f, 0.14f);
-        Glass(b, 0.10f, 1.0f, 466.f, 0.20f);
-        Noise(b, 0.f, 0.12f, 0.12f, 200.f, 1200.f, 0.05f, 0.002f, -1.f, -1.f, 181);    // a puff of snow
-        return Finish(b, kHitLoud, 0.65f, 2800.f);
+    case Id::Kill: {                     // decisive falling two-note confirmation with a soft snow exhale
+        Buf b(0.32f);
+        Noise(b, 0.f, 0.11f, 0.26f, 220.f, 1400.f, 0.045f, 0.001f, -1.f, -1.f, 181);
+        Tone(b, 0.f, 0.15f, 0.90f, 587.f, 587.f, 0.068f, 0.0015f);
+        Tone(b, 0.075f, 0.22f, 1.0f, 392.f, 392.f, 0.105f, 0.0015f);
+        Tone(b, 0.075f, 0.11f, 0.18f, 784.f, 784.f, 0.045f, 0.0015f);
+        return Finish(b, kHitLoud * 1.12f, 0.26f, 3600.f);
     }
     case Id::Parry: {                    // sent back: two notes rising out of a low breath
         Buf b(0.46f);

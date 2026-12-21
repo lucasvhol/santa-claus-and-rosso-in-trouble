@@ -24,16 +24,19 @@
 namespace scit::audio::music {
 
 enum Source : int {
-    kGame = 0,           // the game's own soundtrack (unchanged)
-    kClassic = 1,        // the original 2002 tracks
-    kClassicAndGame = 2, // both, alternating
-    kMidi = 3,           // Christmas MIDIs (FMOD's MIDI player with Windows' gm.dls)
-    kEverything = 4,     // all of the above
-    kCustom = 5,         // any mp3 / ogg / wav / flac / mid in the custom folder
-    kCarols = 6,         // v52: the mod's own carols, one for the menus and one for every level (carol_places.hpp)
-    kWinter = 7,         // v69: the same carols, slow and sad (carol_places.hpp)
+    kGame = 0,           // Original OST (the Steam game's shipped soundtrack)
+    kClassic = 1,        // Classic 2002 OST
+    kClassicAndGame = 2, // Classic + Original OST
+    kMidi = 3,           // Christmas MIDI (scit-music\midi, falls back to carols\)
+    kEverything = 4,     // All of the above
+    kCustom = 5,         // Custom folder (mp3 / ogg / wav / flac / mid)
+    kCarols = 6,         // Starlight Carols (tools/make_carols.py)
+    kWinter = 7,         // Nocturne Carols (tools/make_laments.py)
+    kFireside = 8,       // Fireside Carols (tools/make_fireside.py)
     kSourceCount
 };
+
+inline bool IsCuratedCarol(int source) { return source == kCarols || source == kWinter || source == kFireside; }
 
 // DllMain and plugin init (like AudioMixer): patches the exe's import slots once fmod is bound.
 void InstallEarly();
@@ -43,12 +46,16 @@ void InstallLate();
 void ArmPitch(float pitch);
 bool DisarmPitch();
 
-// For the menu: "Classic (3 tracks)" etc. and the number of files found per folder.
+// For the menu: "Classic (3 tracks)" etc. and preview/status helpers.
 int TrackCount(int source);
 std::wstring MusicFolder();
 void Browse(int direction);
 void EndPreview();
+bool IsPreviewing();
+void RestartTrack();
 std::wstring TrackTitle();
+std::wstring TrackContext();
+bool PreviewIndex(int& at, int& total);
 
 // A stand-in for FMOD and the game, so the whole path can be tested (tests/native_tests).
 struct TestHooks {

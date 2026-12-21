@@ -16,6 +16,9 @@ bool Sheltered();                                    // creatures and their snow
 
 bool Managed(uint8_t* elem);                         // off its own path right now
 bool Harmless(uint8_t* elem);                        // staggered, or open after a strike
+bool Preparing(uint8_t* elem);
+bool CanSpecial(uint8_t* elem);
+void StartSpecial(uint8_t* elem, float hold);
 bool Walled(uint8_t* elem);                          // v64: off its path with something between it and him
 bool Danger(uint8_t* elem);                          // about to strike, or striking
 bool Rushing(uint8_t* elem, float* dx = nullptr, float* dz = nullptr);   // v38: and which way

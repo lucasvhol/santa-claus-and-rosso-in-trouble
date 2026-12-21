@@ -185,7 +185,9 @@ void Cell(Image& im, int ox, int oy, int W, int H, math::Gun gun, const vm::Anim
                 const float wb = ((fx - sx[ia]) * (sy[ic] - sy[ia]) - (fy - sy[ia]) * (sx[ic] - sx[ia])) / area;
                 const float wc = ((sx[ib] - sx[ia]) * (fy - sy[ia]) - (sy[ib] - sy[ia]) * (fx - sx[ia])) / area, wa = 1 - wb - wc;
                 if (wa < 0 || wb < 0 || wc < 0) continue;
-                const float z = wa * sz[ia] + wb * sz[ib] + wc * sz[ic];
+                // Perspective-correct depth. Linear eye distance let the shaft
+                // show through the long barrel even when the game hid it.
+                const float z = 1.f / (wa / sz[ia] + wb / sz[ib] + wc / sz[ic]);
                 float& zb = im.z[size_t(y) * im.w + x];
                 if (z >= zb) continue;
                 if (!glow && matOf[t/3]<scit::shooter::paint::kFrostMark) zb = z;   // what glows is added to the picture and hides nothing
@@ -404,6 +406,7 @@ int main(int argc, char** argv) {
             else if (!strcmp(w, "inspect2")) a[i].inspect = 0.5f + 0.45f * k;
             else if (!strcmp(w, "draw")) a[i].raise = k;
             else if (!strcmp(w, "reload")) a[i].reload = k;
+            else if (!strcmp(w, "bolt")) a[i].shot = .30f + .60f*k;
             else if (!strcmp(w, "parry")) a[i].parry = k;
             else a[i].shot = 0.30f * k;
         }

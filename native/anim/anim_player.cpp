@@ -307,6 +307,7 @@ loco::Output FollowMotion(int state, float dt, const gameplay::moves::Motion& m)
     if (in.dt > 0.f) g_turn += (std::clamp(turned / in.dt, -400.f, 400.f) - g_turn) * (1.f - std::exp(-in.dt / 0.12f));
     in.turn = g_turn;
     in.steps = g_steps;
+    in.plus = plusMotion;
     return g_loco.Step(in);
 }
 
@@ -330,9 +331,10 @@ bool PlayEnhanced(void* object, int state, float dt, uint8_t* player, const game
         santa_anim::RuntimeClip& rc = ahead ? set.clip[o.gait] : g_back[o.gait];
         const float want = std::clamp(m.ground / (ahead ? g_aheadSpeed : g_backSpeed)[o.gait], 0.45f, 1.7f);
         static float rate = 1.f;
-        rate = fresh ? want : rate + (want - rate) * (1.f - std::exp(-dt / 0.08f));
+        const float response=plusMotion?(want<rate?.046f:.063f):.08f;
+        rate = fresh ? want : rate + (want - rate) * (1.f - std::exp(-dt / response));
         if (ahead) {
-            const float lean = loco::TurnLean(g_turn, m.ground);
+            const float lean = loco::TurnLean(g_turn, m.ground)*(plusMotion?1.32f:1.f);
             if (std::fabs(lean - set.leaned[o.gait]) > 0.05f) { santa_anim::ApplyLean(rc.clip, set.lean[o.gait], lean); set.leaned[o.gait] = lean; }
         }
         float phase = fresh ? StepPhase(object) : -1.f;
@@ -341,7 +343,7 @@ bool PlayEnhanced(void* object, int state, float dt, uint8_t* player, const game
             phase -= std::floor(phase);
         }
         BorrowFootsteps(object, rc.native, player);
-        ok = PlayCustom(object, &rc.native, true, fresh, rate, 0.f, 0.12f);
+        ok = PlayCustom(object, &rc.native, true, fresh, rate, 0.f, plusMotion?.085f:.12f);
         if (ok && fresh) SetPhase(object, std::min(phase, 0.999f));
         break;
     }
@@ -364,7 +366,7 @@ bool PlayEnhanced(void* object, int state, float dt, uint8_t* player, const game
                                     : o.pose == loco::Pose::LandHard ? santa_anim::kStLandHard : santa_anim::kStSettle];
         santa_anim::RuntimeClip& rc = o.pose == loco::Pose::Settle && g_steps ? g_stop[leftAhead ? 1 : 0] : one;
         ok = PlayCustom(object, &rc.native, false, fresh || o.serial != g_lastSerial, rc.clip.duration / o.length, o.phase,
-                        o.pose == loco::Pose::Settle ? 0.12f : 0.06f);
+                        o.pose == loco::Pose::Settle ? 0.12f : plusMotion?.044f:.06f);
         break;
     }
     case loco::Pose::Idle:

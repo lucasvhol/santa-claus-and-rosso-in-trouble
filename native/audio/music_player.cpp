@@ -104,14 +104,27 @@ Deck g_deck;                     // v35: what plays next, and where an interrupt
 unsigned g_lastMs = 0, g_lengthMs = 0;   // how far the current track is, and its length (0 unknown)
 unsigned g_diedAt = ~0u;         // where the current track stopped without the game or us asking
 float g_volume = 1.f;            // the volume the game gave its music channel: our next one gets the same
-// v53: FMOD's MIDI player (Windows' gm.dls) is far quieter than an mp3, so MIDI files play this much louder.
-// v68: still "way too low at 100%" for the user at 2.2: 4 (another 5 dB).
-constexpr float kMidiGain = 4.0f;
+// Per-pack loudness normalization for FMOD's MIDI player (Windows gm.dls plays far quieter than MP3s).
+// Calibrated from measured velocity averages across scit-music/midi/ (100-126) vs curated packs (59-83),
+// scaled further by the user's music_midi_boost setting (0.5..2.0).
+constexpr float kMidiGainExternal  = 3.0f;
+constexpr float kMidiGainStarlight = 4.0f;
+constexpr float kMidiGainNocturne  = 4.6f;
+constexpr float kMidiGainFireside  = 3.8f;
 float g_given = -1.f;            // what the mod last gave the channel, to tell its own volume from one the game set
+bool g_restartNow = false;
 float GainOf(const std::wstring& path) {
     const size_t n = path.size();
     auto ends = [&](const wchar_t* e) { const size_t k = wcslen(e); return n > k && _wcsicmp(path.c_str() + n - k, e) == 0; };
-    return ends(L".mid") || ends(L".midi") ? kMidiGain : 1.f;
+    if (!ends(L".mid") && !ends(L".midi")) return 1.f;
+    const size_t s = path.find_last_of(L"\\/");
+    const std::wstring base = s == std::wstring::npos ? path : path.substr(s + 1);
+    float packGain = kMidiGainExternal;
+    if (base.rfind(L"Winter ", 0) == 0) packGain = kMidiGainNocturne;
+    else if (base.rfind(L"Fireside ", 0) == 0) packGain = kMidiGainFireside;
+    else if (path.find(L"\\carols\\") != std::wstring::npos || path.find(L"/carols/") != std::wstring::npos) packGain = kMidiGainStarlight;
+    const float boost = std::clamp(core::PluginMain::Instance().GetConfig().music_midi_boost, 0.5f, 2.0f);
+    return std::min(8.0f, packGain * boost);
 }
 enum class Fade { None, Out, In } g_fade = Fade::None;
 double g_fadeSince = 0;
@@ -259,9 +272,11 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
         break;
     case kCustom: out = lib.custom; break;
     case kCarols:
-    case kWinter: {   // one piece: it goes round until Santa is somewhere else
+    case kWinter:
+    case kFireside: {   // one piece: it goes round until Santa is somewhere else
         Track t;
-        t.path = MusicFolder() + L"\\carols\\" + CarolFile(PlaceNow(inLevel), source == kWinter);
+        const int style = source == kWinter ? kStyleNocturne : source == kFireside ? kStyleFireside : kStyleStarlight;
+        t.path = MusicFolder() + L"\\carols\\" + CarolFileByStyle(PlaceNow(inLevel), style);
         t.menu = !inLevel;
         if (g_test || GetFileAttributesW(t.path.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back(std::move(t));
         break;
@@ -273,7 +288,7 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
 }
 
 const char* SourceName(int s) {
-    static const char* n[] = { "game OST", "classic OST", "classic + game OST", "Christmas MIDI", "everything", "custom folder", "carols", "winter carols" };
+    static const char* n[] = { "Original OST", "Classic 2002 OST", "Classic + Original", "Christmas MIDI", "Everything", "Custom folder", "Starlight Carols", "Nocturne Carols", "Fireside Carols" };
     return s >= 0 && s < kSourceCount ? n[s] : "?";
 }
 
@@ -613,6 +628,10 @@ void Tick() {
     const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
     const bool inLevel = InLevel();
     if (g_loopFix && g_channel && g_setMode) { g_setMode(g_channel, kLoopOff); g_loopFix = false; }
+    if (g_restartNow) {
+        g_restartNow = false;
+        if (g_channel && g_setPosition) { g_setPosition(g_channel, 0, kMs); g_lastMs = 0; }
+    }
 
     const bool playing = Playing();
     if (playing) {
@@ -620,14 +639,15 @@ void Tick() {
         if (g_fade == Fade::None && g_getVolume && g_activeSource >= 0) {
             float v = g_volume;
             const float gain = GainOf(g_current);
-            if (g_getVolume(g_channel, &v) == 0 && (gain == 1.f || std::fabs(v - g_given) > 1e-4f)) {   // the game's own volume
-                g_volume = v;
-                if (gain != 1.f && g_setVolume) g_setVolume(g_channel, g_given = v * gain);
+            if (g_getVolume(g_channel, &v) == 0) {
+                if (gain == 1.f || std::fabs(v - g_given) > 1e-4f) g_volume = v;
+                const float want = g_volume * gain;
+                if (g_setVolume && std::fabs(want - g_given) > 1e-4f && gain != 1.f) g_setVolume(g_channel, g_given = want);
             }
         }
         // Another soundtrack, or the front end / level changed.
-        // v52: with Carols also another level, or the end of this one.
-        const bool moved = previewSource>=0 || source != g_activeSource || inLevel != g_activeLevel || ((source == kCarols || source == kWinter) && !TrackFits(source, inLevel));
+        // Curated carol sets also switch when moving to another level or results screen.
+        const bool moved = previewSource >= 0 || source != g_activeSource || inLevel != g_activeLevel || (IsCuratedCarol(source) && !TrackFits(source, inLevel));
         if (moved && !TrackFits(source, inLevel)) {
             if (g_fade != Fade::Out) { g_fade = Fade::Out; g_fadeSince = Now(); }
             g_soon = false;
@@ -729,33 +749,76 @@ bool DisarmPitch() { g_armedPitch = 0.f; return g_pitched; }
 
 std::wstring MusicFolder() { return GameDir() + L"\\scit-music"; }
 
-void EndPreview(){previewSource=-1;previewPath.clear();}
-std::wstring TrackTitle(){
-    if(g_current.empty())return L"Original soundtrack";
-    auto name=g_current.substr(g_current.find_last_of(L"\\/")+1);
-    return name.substr(0,name.find_last_of(L'.'));
-}
-void Browse(int direction){
-    const int source=core::PluginMain::Instance().GetConfig().music_source;
-    const auto was=previewPath.empty()?g_current:previewPath;
-    EndPreview();
-    if(source==kGame)return;
-    auto list=TracksFor(source,InLevel());
-    if(source==kCarols || source==kWinter){
-        for(int i=0;i<20;++i){
-            auto path=MusicFolder()+L"\\carols\\"+(source==kWinter?kWinterLevels[i]:kCarolLevels[i]);
-            if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES && path!=list.front().path)list.push_back({path,false});
+void EndPreview() { previewSource = -1; previewPath.clear(); }
+bool IsPreviewing() { return previewSource >= 0 && !previewPath.empty(); }
+void RestartTrack() { g_restartNow = true; }
+
+std::vector<Track> BrowseList(int source) {
+    if (IsCuratedCarol(source)) {
+        const int style = source == kWinter ? kStyleNocturne : source == kFireside ? kStyleFireside : kStyleStarlight;
+        std::vector<Track> out;
+        for (const wchar_t* name : CarolCatalog(style)) {
+            auto path = MusicFolder() + L"\\carols\\" + name;
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back({ std::move(path), false });
         }
+        return out;
     }
-    std::erase_if(list,[](const Track& t){return t.path.empty();});
-    if(list.empty())return;
-    int n=int(list.size()),at=0;
-    for(int i=0;i<n;++i)if(list[i].path==was)at=i;
-    previewSource=source;
-    previewPath=list[(at+direction+n)%n].path;
+    auto list = TracksFor(source, InLevel());
+    std::erase_if(list, [](const Track& t) { return t.path.empty(); });
+    return list;
+}
+
+std::wstring TrackTitle() {
+    if (g_current.empty()) return L"Original OST";
+    return CleanTrackName(g_current);
+}
+
+std::wstring TrackContext() {
+    if (IsPreviewing()) {
+        int at = 0, total = 0;
+        if (PreviewIndex(at, total)) return L"Preview " + std::to_wstring(at + 1) + L"/" + std::to_wstring(total);
+        return L"Preview";
+    }
+    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    if (!IsCuratedCarol(source)) return InLevel() ? L"In level" : L"Menu";
+    const CarolPlace p = PlaceNow(InLevel());
+    if (!p.inLevel) return L"Menu";
+    if (p.complete) return (p.home && p.chapter == 5 && p.level == 4) ? L"Finale" : L"Results";
+    if (p.chapter >= 1 && p.chapter <= 5 && p.level >= 1 && p.level <= 4) {
+        return (p.home ? L"Homeward " : L"Ch ") + std::to_wstring(p.chapter) + L"-" + std::to_wstring(p.level);
+    }
+    return L"In level";
+}
+
+bool PreviewIndex(int& at, int& total) {
+    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    if (source == kGame) return false;
+    const auto list = BrowseList(source);
+    if (list.empty()) return false;
+    total = int(list.size());
+    const auto& cur = previewPath.empty() ? g_current : previewPath;
+    at = 0;
+    for (int i = 0; i < total; ++i) {
+        if (list[i].path == cur) { at = i; break; }
+    }
+    return true;
+}
+
+void Browse(int direction) {
+    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const auto was = previewPath.empty() ? g_current : previewPath;
+    EndPreview();
+    if (source == kGame) return;
+    auto list = BrowseList(source);
+    if (list.empty()) return;
+    int n = int(list.size()), at = 0;
+    for (int i = 0; i < n; ++i) if (list[i].path == was) at = i;
+    previewSource = source;
+    previewPath = list[(at + direction + n) % n].path;
 }
 
 int TrackCount(int source) {
+    if (IsCuratedCarol(source)) return int(BrowseList(source).size());
     int n = 0;
     for (const auto& t : TracksFor(source, true)) n += t.path.empty() ? 0 : 1;
     for (const auto& t : TracksFor(source, false)) n += (t.path.empty() || !t.menu) ? 0 : 1;

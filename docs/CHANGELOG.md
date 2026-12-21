@@ -24,6 +24,65 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v88 Machinations and the Blizzard valley
+
+- **Machinations** adds 20 hard stages across Chimney Row, Clock Faces, Candy Works, Bell Towers and Final Drive.
+  Choose it under *Play Platform > Levels* or *Play Blizzard*. Each stage has 100 presents and checkpoints at the turns.
+  There are no placed creatures. The challenge comes from timing the pushers, jumping between gears and swinging decks,
+  balancing on striped rollers and crossing the spinning blades. Later stages chain several machines in one crossing.
+- Look for a small round patch of snow on a house or tower. It marks a stable landing on the slippery roof.
+  Background buildings keep their usual behaviour.
+- **Blizzard scenery** now draws the valley and foundations before the game finishes the 3D scene.
+  The snow sits lower against tall walls and darkens near trees and houses. On slopes, supports reach the lowest point
+  under their footprint. The ground stays at least 2.5 m below the lowest route floor.
+- **Mist tone** on *Scenery* offers Original (default) and Darker. Both work with Soft and Bright and keep their depth.
+  *Dark corners* has moved to *Visuals*.
+- The builder uses chapter folders 51 to 55. Loading a ready chapter creates the level and texture folders if missing.
+- For developer screenshots, `SCIT_CHECK=-1 1` selects the original Blizzard 1-1 and `SCIT_CHECK=51 1` selects First Shift.
+  Optional `SCIT_CHECK_VIEWS` takes groups of `x y z yaw pitch dark` separated by spaces. The last field is 0 or 1.
+  The check places Santa, waits for physics to settle, logs his position and saves a screenshot for each group.
+
+### v87 Blizzard: a snowy valley floor, a mist that thickens slowly
+
+The v85 mist read as one flat, dark floor, with houses sunk into it on dark blocks.
+
+- **Valley floor** (new row on Blizzard > Scenery, on by default, needs Mist below): a snowy ground under the background houses and trees, at the height they stand, rolling softly between them, lit from above in the mist's light, with a fine grain. It keeps 2.5 m under the route's lowest floor, falls away into the mist within a few metres of the level's own pieces (so nothing looks walkable that is not), and sinks into the mist where no props stand. Built once a level on the worker (at most 5 ms over all 104 levels).
+- Props whose feet reach the ground stand in it with no base. Higher ones (most of Homeward's, which hang near the route's height) keep their foundation, which now ends in the snow.
+- **The mist thickens slowly:** 18 m from clear to thick (Bright: 14 m) instead of 9 (7). Its top stays just under the route.
+
+### v86 Blizzard: no eyes overhead, dash and slide on the Keys page
+
+- **Santa's eyes no longer float overhead.** In first person his model is left out, but only the draws with his suit's picture were known. His eyes (202 corners) have a picture of their own, so they stayed: two blue shapes over the camera (v84's whole sky made them plain to see). Their main pass is now told from the shadow pass by its texture coordinates, and left out too.
+- **Dodge dash and Slide keys are on Blizzard > Keys**, with the other moving keys: Forward, Back, Left, Right, Jump, Dodge dash, Slide, Fire. More keys holds Scope / stab, Reload, Parry, Look it over, Last weapon, Next, Weapon before and Present finder. The finder's choice and "All keys" are on a new page, **Key settings**. The two rows left FPS moves.
+
+### v85 Blizzard: mist under the route, bases under floating props, lighter dark corners
+
+The v84 floors were fixed; houses and trees still hung in the air above the mist, some with black lower walls. The game's levels place many of them with nothing under their feet (only its fixed camera never saw it).
+
+- **Mist under the route.** Each level is read from its own file (`levels/NNN.dat`, loose or in the pak, checked against the running level's checkpoints and exit). The mist's top lies 1.5 m (Bright: 0.8 m) under the lowest floor of the route (spawn, checkpoints, exit, presents), 9 m (7 m) thick. If Santa stands lower than that, the mist goes down with him. A level that cannot be matched falls back to its running checkpoints.
+- **Mist surface** (new row): five soft, slowly drifting sheets at the top of the mist, faded at the edges and near the eye height.
+- **Floating props** (new row): houses, fir and dead trees, and mushrooms with nothing under the middle of their feet stand on a stone foundation (houses), a snowy rock pillar (trees) or a long stem (mushrooms) reaching down into the mist. The game's camera and fog are used, so they sink into the mist like the level's own pieces. They are drawn into the level's picture before the interface.
+- **Far props** (new row, Keep / Hide; default Keep): floating props more than 45 m from every place on the route can be left out.
+- **Dark corners** (new row, As made / Some light / More light; default Some light): the ten lit pixel programs of the level get one instruction after their lightmap read (`max rN.y, rN.y, c223.x`). At 0 nothing changes; Some light is 0.18, More light 0.32.
+- Houses and trees drawn with the bone-blended lit program (vertex programs 21 and 36) now count as level pieces too, so they are also drawn from both sides.
+- The rows of v84 and v85 are on a new page, **Blizzard > Scenery** (Visuals had more than eight rows).
+- New settings: `blizzard_light`, `blizzard_bases`, `blizzard_mist_layers`, `blizzard_strays`.
+
+### v84 Blizzard: a whole sky, mist below the level, snow at any height, solid undersides
+
+The game was made for a camera that looks down at Santa from one side; a view that can look anywhere showed what that
+camera never saw. Three settings on *Blizzard > Visuals*, all on by default, nothing outside Blizzard changes:
+
+- **Whole sky**: the game's sky is a ring 11 degrees up and down with a flat lid and no floor. A ball round the eye is
+  drawn in its place, with the game's own sky picture, colours and sun glow: the horizon as before, stars overhead.
+  With it the snow falls in the layer above the camera, its own and the one below (the game: its own and the two below,
+  so how much snow was overhead changed with Santa's height).
+- **Mist below** (Off / Soft / Bright): the game's fog is black, so everything sank into a void. The fog takes a dark
+  tone of the level's sky, starts 5 m (Bright: 7 m) higher, and the sky shows the same tone below the mountains.
+  A level whose fog already has a colour keeps it.
+- **Solid undersides**: the level's lit pieces (platforms, houses, mushrooms) are drawn from both sides.
+- Log tag `backdrop`. Code: `native/rendering/backdrop.*`; the game's side is in ENGINE_NOTES ("Environment at run time").
+
 ### v83 Blizzard: effects inside the level, a parry for every attack, dodge dash, slide and ledge help
 
 - Weapons lying in the level, ammo boxes, marks and all effects of a fight are drawn inside the game's picture: with

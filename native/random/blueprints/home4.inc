@@ -1,8 +1,8 @@
-// Homeward, chapter 4, "The Old Workshop" (v50): where the toys came from. Walls, wheels and every machine once more.
+// Homeward, chapter 4, "Silent Workshop": where the toys came from. Walls, wheels and every machine once more.
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Rusty Gate. The front court, the gate between its two towers, and up onto the wall.
-level 601 like 501 time 1680 face 0 name The Rusty Gate
+level 601 like 501 time 1320 face 0 name The Rusty Gate
 mixed
 lamps 0.11
 look yard
@@ -33,7 +33,8 @@ save 2 25
 look works
 base iron
 road 6.4 3 27 8 27 8 24
-buffer 5.4 29.8 6.4
+stamp 3.5 27 6.4
+prop Danger_A 3.2 26.2 6.6
 push n 6 27 6.4
 lift S 8 21.6 6.6  8 16.6 11
 line Raven_Elevator 5.5 19 10.4  10.5 19 10.4
@@ -143,7 +144,7 @@ woods 95 14 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Sleeping Machines. Wheels that stand still, until you come by.
-level 602 like 502 time 1740 face 0 name The Sleeping Machines
+level 602 like 502 time 1360 face 0 name The Sleeping Machines
 mixed
 lamps 0.12
 look works
@@ -171,9 +172,10 @@ floor 12 0 5 4 9.4 d13
 walk Wintertroll 13 1 9.4  15 1 9.4
 save 16 3
 lift L 18.5 1 9.6  18.5 1 16
-prop Cogwheel_Vertical_Left 18.5 -3 13
+cog e S L 18.5 -3 13
 base iron
 road 16.6 21 1 24 1 24 5
+stamp 22.5 1 16.6
 push e 24 3 16.6
 trap A 24 7 17
 fan 24 11.4 17.4
@@ -188,7 +190,7 @@ road 19.2 15 21 15 25
 mill n 15 23 19.2
 base stone
 floor 13 27 5 4 19.8 d16
-save 15 29
+save 13 27
 base iron
 road 20.4 12 29 8 29 8 25
 walk Wintertroll 10 29 20.4  8 29 20.4  8 27 20.4
@@ -270,7 +272,7 @@ woods 96 10 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Great Wheel. Around the tower that drove it all, out over the yard, and around it again.
-level 603 like 503 time 1860 face 0 name The Great Wheel
+level 603 like 503 time 1400 face 0 name The Great Wheel
 mixed
 lamps 0.13
 look works
@@ -295,12 +297,13 @@ floor 0 20 4 4 11.6 d14
 walk PolarBear 0 23 11.6  1 23 11.6
 save 1 20
 ring -3 12 6 6 stone 14 11 2 13 1.3 d2
-prop Cogwheel_Vertical_Left_X 6 14.5 18
+prop Danger_A 2.2 17.6 27.4
 line Raven_Elevator -6 12 23  -6 17 23
 walk PolarBear_Quick -1 14 27.2  1 14 27.2
 foe Wintertroll_Auto_Big 2 12 27.2 n
 save 2 17
 fan 6.6 15 27.8
+cog e S R 10.2 15 24.8
 base iron
 road 28.4 11 15 15 15
 hammer e 13 15 28.4
@@ -394,7 +397,7 @@ woods 97 10 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Shift. Every machine there is, one more time, and then the lights go out behind you.
-level 604 like 504 time 1800 face 0 name The Last Shift
+level 604 like 504 time 1380 face 0 name The Last Shift
 mixed
 lamps 0.14
 look works
@@ -493,7 +496,9 @@ prop DECO_Lantern 23.2 97 46
 prop DECO_Lantern 27.8 97 46
 exit 25.5 94.7 45
 prop Kamin 23.9 97.9 45
+prop Smoke 23.9 97.9 47.4
 prop Kamin 27.1 97.9 45
+prop Smoke 27.1 97.9 47.4
 look works
 base stone
 # the first bench

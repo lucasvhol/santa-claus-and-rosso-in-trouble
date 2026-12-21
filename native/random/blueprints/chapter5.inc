@@ -2,7 +2,10 @@
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Machine. Blades, pushers and lifts that never stop. The way goes through the works, then back over them.
-level 601 like 501 time 780 face 0 name The Machine
+level 601 like 501 time 780 face 0 name Iron Engine
+open
+lamps 0.14
+look ridge
 base iron
 floor -2 -2 5 5 1 d1
 rail s -2 -2 5 1
@@ -82,7 +85,10 @@ woods 51 45 0 -10 hills 8 vulcan 9
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Crater. Around the mouth of a volcano, always higher, always nearer to the middle.
-level 602 like 502 time 840 face 0 name The Crater
+level 602 like 502 time 680 face 0 name Cinder Basin
+open
+lamps 0.14
+look ridge
 floor -2 -2 5 5 1 d6
 rail s -2 -2 5 1
 road 1 0 3 0 5 d2
@@ -135,9 +141,10 @@ foe BuildWall_FirePlace 2 8 19 s
 save 7 10
 sign w 2 10 18
 hop stone d4 -1 9 20
-trap A -3.2 10 21
+fan -3.6 10.6 21
 hop stone d4 -5 11.4 22
 road 23.6 -5 13 -5 17 d3
+prop Danger_A -5.7 13.4 23.8
 foe BuildWall_FirePlace -5 15 24.6 s
 push e -5 16 23.6
 hop stone d4 -3.6 18.6 25.2
@@ -173,6 +180,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Nothing Below. There is hardly a floor here: what carries you turns, flips, flies or drifts.
 level 603 like 503 time 840 face 0 name Nothing Below
+open
+lamps 0.14
+look works
 base iron
 floor -1 -1 3 3 10 d1
 trap A 0 3.2 10.4
@@ -262,7 +272,10 @@ woods 53 40 0 -6 hills 10 vulcan 9
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Trial. Once more through all of it: the tower, the ice, the lifts, the fortress, the machine. Then the summit.
-level 604 like 504 time 1080 face 0 name The Last Trial
+level 604 like 504 time 820 face 0 name The Last Trial
+open
+lamps 0.16
+look ridge
 floor -2 -2 5 5 1 d6
 rail s -2 -2 5 1
 road 1 0 3 0 5 d2

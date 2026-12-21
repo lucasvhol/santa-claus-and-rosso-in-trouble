@@ -1,4 +1,4 @@
-// Homeward, chapter 3, "The Storm" (v50): ridges in the fog, broken bridges and towers, and one last climb out of it.
+// Homeward, chapter 3, "Whiteout Ridge": ridges in the fog, broken bridges and towers, and one last climb out of it.
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Into the Wind. Narrow ridges where the wind shoves, with a field in the middle to breathe.
@@ -58,7 +58,8 @@ look ridge
 base snow
 road 24.4 14 40 14 46 d6
 push e 14 42 24.4
-walk Yeti_Little 14 44 24.4  14 46 24.4
+mill3 n 14 44 24.4
+walk Yeti_Little 14 45 24.4  14 46 24.4
 log 25 14 48 14 52
 line Raven_Elevator 11.5 50 26.6  16.5 50 26.6
 road 25 14 54.2 14 58.2 d6
@@ -94,7 +95,7 @@ hop ground -12.5 91.1 36.4
 hop ground -15.1 90.4 37.6
 hop ground -17.6 91.1 38.8
 road 39.2 -20 90.8 -23 90.8 d6
-foe Ice_Prick_A -21.4 90.8 39.2 s
+spike dark -21.4 90.8 39.2 s
 look clearing
 floor -28 88.8 5 5 39.8 d8
 foe Campfire -28 92.8 39.8 s
@@ -156,7 +157,6 @@ save -1 26
 hop pillar d10 4 28.6 6.4  4 30.8 8  2.2 32.4 9.6
 floor -2 34 5 4 11 d20
 walk Wintertroll -1 36 11  1 36 11
-save 0 34
 road 11.6 0 38 0 48 d3
 mill n 0 41 11.6
 push e 0 45 11.6
@@ -190,7 +190,6 @@ road 26.8 -6.3 41 -11.3 41 d3
 foe BuildWall_FirePlace -8.3 41 27.8 s
 walk Wintertroll -9.3 41 26.8  -11.3 41 26.8
 floor -16.3 39 5 5 26.8 d14
-save -13.3 42
 walk PolarBear -16.3 39 26.8  -16.3 42 26.8
 road 26.8 -15.3 44 -15.3 51 d3
 mill n -15.3 46 26.8
@@ -250,7 +249,7 @@ woods 92 30 0 -8 hills 22 giants 4
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Lost Fortress. Nobody guards it any more, but not everybody has left.
-level 603 like 403 time 1800 face 0 name The Lost Fortress
+level 603 like 403 time 1380 face 0 name The Lost Fortress
 mixed
 lamps 0.09
 look ridge
@@ -272,7 +271,6 @@ save 11 16
 hop stone d5 13 20 10.8  13 22 12.8  13 24 14.8
 floor 10 25 4 3 16 d20
 foe Yeti_Short 10 27 16 e
-save 13 27
 look ridge
 road 16 9 26 3 26 d4
 foe BuildWall_FirePlace 7 26 17 s
@@ -306,7 +304,6 @@ foe BuildWall_FirePlace -9 51 31.6 s
 walk Wintertroll -9 53 30.6  -9 54 30.6
 look yard
 floor -11 55 5 5 30.6 d8
-save -10 56
 walk PolarBear -11 59 30.6  -8 59 30.6
 walk Wintertroll -8 58 30.6  -11 58 30.6
 foe Campfire -7 59 30.6 s
@@ -453,22 +450,23 @@ floor 33.8 38 5 5 56.2 d16.8
 foe Wintertroll_Auto 37.8 38 56.2 s
 save 35.8 42
 fan 35.8 45.4 56.8
-road 57.2 35.8 49 35.8 52 d6
-walk PolarBear 35.8 51 57.2  35.8 52 57.2
-lift S 35.8 54.2 57.4  35.8 54.2 63.2
-road 63.6 35.8 56.5 35.8 58.5 d6
-hop ground 36.1 60.9 64.8
-hop ground 35.4 63.4 66
-log 66.6 35.8 65.6 35.8 69.6
-line Raven_Elevator 33.2 67.6 68.2  38.2 67.6 68.2
-road 67.2 35.8 71.6 35.8 75.6 d6
-foe Ice_Prick_A 35.8 74 67.2 s
-lift S 35.8 77.8 67.4  35.8 77.8 73.2
+road 57.2 35.8 49 35.8 52 39.8 52 d6
+walk PolarBear 37.8 52 57.2  39.8 52 57.2
+swing n 1 39.8 55.2 57.8
+road 58.2 39.8 58.4 39.8 61.4 35.8 61.4 d6
+spike dark 37.8 61.4 58.2 s
+fan 32.0 61.4 59.0
+log 59.6 29.0 63.4 29.0 67.4
+line Raven_Elevator 26.5 65.4 61.2  31.5 65.4 61.2
+road 60.2 29.0 69.4 29.0 73.4 d6
+spike dark 29.0 71.8 60.2 s
+lift S 29.0 75.6 60.4  29.0 75.6 65.2
 look clearing
-floor 33.8 80.1 4 4 73.6 d8
-prop DECO_Lantern 33.5 83.4 74.6
-prop DECO_Lantern 37 83.4 74.6
-exit 35.2 82.1 73.6
+floor 27.0 77.9 4 4 65.6 d8
+prop DECO_Lantern 26.7 81.2 66.6
+prop DECO_Lantern 30.3 81.2 66.6
+prop Torch 27.6 78.5 65.8
+exit 29.0 79.9 65.6
 look clearing
 base snow
 # a cave in the foot

@@ -35,6 +35,7 @@ int CategoryOf(const char* name) {
 }
 
 float ConfigVolume(const core::ModConfig& c, int cat) {
+    if (cat == 3 && c.music_mute) return 0.f;
     const float v = cat == 0 ? c.interface_volume : cat == 1 ? c.fx_volume : cat == 2 ? c.ambient_volume
                   : cat == 3 ? c.music_volume : c.voices_volume;
     return v < 0.f ? 1.f : std::clamp(v, 0.f, 1.f);

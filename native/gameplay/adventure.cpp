@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -110,8 +111,23 @@ bool Strike(uint8_t* elem, const game::Vec3& at, int damage, bool twice, bool st
     const bool finish = twice && On() && core::Nightmare(core::PluginMain::Instance().GetConfig());   // v38: after a parry
     f.hits += (On() ? damage : damage >= 3 ? 2 : 1) * (twice ? 2 : 1);   // outside Adventure one hit is one hit (a ground pound two)
     if (finish) f.hits += HitsOf(elem) <= 3 ? 3 : damage;   // the small ones at once, x3 on the big ones
-    if (f.hits < HitsOf(elem)) {
-        if (stuns) f.stunUntil = Now() + adv::kStun;
+    const int total=HitsOf(elem);
+    if(On()){
+        // A rising arc for a counter, a low expanding ring for a finisher.
+        const bool down=f.hits>=total;
+        const int count=down?6:twice?4:1;
+        for(int j=0;j<count;++j){
+            const float angle=6.283185f*float(j)/float(count);
+            const float radius=down?.50f:twice?.32f:0.f;
+            game::SpawnPresentSparkle({at.x+radius*std::cos(angle),at.y+.22f+(twice?.17f*j:.08f*(j%2)),at.z+radius*std::sin(angle)},twice?2:down?1:0);
+        }
+    }
+    if (f.hits < total) {
+        if (stuns) {
+            // Reward counters without turning ordinary swings into a permanent stun.
+            const double bonus=On() && twice?.14:On() && damage>=3?.08:0.;
+            f.stunUntil=std::max(f.stunUntil,Now()+adv::kStun+bonus);
+        }
         return false;
     }
     g_foes.erase(elem);

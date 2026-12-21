@@ -32,8 +32,10 @@ static_assert(sizeof(vm::Vtx) == 36, "the weapon's corners are handed to the dev
 
 #ifdef SCIT_TOY_LIGHT
 #include "toy_ps.h"
+#include "toy_vs.h"
 #endif
 IDirect3DPixelShader9* g_toy = nullptr;
+IDirect3DVertexShader9* g_toyVertex = nullptr;
 IDirect3DStateBlock9* g_state = nullptr;
 IDirect3DSurface9* g_depth = nullptr;
 UINT g_depthW = 0, g_depthH = 0;
@@ -176,6 +178,7 @@ IDirect3DTexture9* g_small[4] = {};
 IDirect3DTexture9* g_tone = nullptr;
 bool g_toneTried = false, g_toneOk = false;
 void DropTone() {
+    if (g_toyVertex) { g_toyVertex->Release(); g_toyVertex = nullptr; }
     if (g_toy) { g_toy->Release(); g_toy = nullptr; }
     for (auto& t : g_small) if (t) { t->Release(); t = nullptr; }
     if (g_tone) { g_tone->Release(); g_tone = nullptr; }
@@ -196,7 +199,8 @@ bool MakeTone(IDirect3DDevice9* dev) {
     IDirect3DSurface9* s = nullptr;
     if (SUCCEEDED(g_tone->GetSurfaceLevel(0, &s)) && s) { dev->ColorFill(s, nullptr, D3DCOLOR_XRGB(200, 204, 214)); s->Release(); }
 #ifdef SCIT_TOY_LIGHT
-    if (SUCCEEDED(dev->CreatePixelShader(reinterpret_cast<const DWORD*>(toyBytecode), &g_toy)))
+    if (SUCCEEDED(dev->CreateVertexShader(reinterpret_cast<const DWORD*>(toyVertexBytecode), &g_toyVertex)) &&
+        SUCCEEDED(dev->CreatePixelShader(reinterpret_cast<const DWORD*>(toyBytecode), &g_toy)))
         Log("Spatial toy lighting active");
 #endif
     return g_toneOk = true;
@@ -331,6 +335,18 @@ bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
     }
     if (colour) TakeScene(dev);   // v83: this is the game's main pass
     if (!fps) return false; // Enhanced keeps Santa visible.
+    // v86: his eyes (202 corners) have a small picture of their own, not the suit's: their main pass is told from
+    // the shadow pass by its corners, which carry texture coordinates there (the shadow pass has only positions).
+    if (!colour && numVertices == 202) {
+        IDirect3DVertexDeclaration9* decl = nullptr;
+        if (SUCCEEDED(dev->GetVertexDeclaration(&decl)) && decl) {
+            D3DVERTEXELEMENT9 e[MAXD3DDECLLENGTH + 1]{};
+            UINT n = MAXD3DDECLLENGTH + 1;
+            if (SUCCEEDED(decl->GetDeclaration(e, &n)))
+                for (UINT i = 0; i < n && e[i].Stream != 0xFF; ++i) colour = colour || e[i].Usage == D3DDECLUSAGE_TEXCOORD;
+            decl->Release();
+        }
+    }
     ++(colour ? g_hidden : g_kept);
     if (!g_loggedHide && g_hidden + g_kept >= 600) {
         g_loggedHide = true;
@@ -374,7 +390,42 @@ void Draw(IDirect3DDevice9* dev) {
     float depthA = 0.f, depthB = 0.f;
     const bool terms = rendering::world_camera::DepthTerms(depthA, depthB);
     if (platform && !terms) return;
-    const vm::Anim anim = (platform || preview) ? vm::Anim{} : shooter::WeaponAnim();
+    vm::Anim anim = (platform || preview) ? vm::Anim{} : shooter::WeaponAnim();
+    if(preview){
+        static int previous=-1;
+        static ULONGLONG start=0;
+        const auto gun=shooter::CurrentGun();
+        const int action=menu::PreviewMotion(), key=int(gun)*10+action;
+        if(previous!=key){start=now;previous=key;}
+        anim.time=float(now-start)*.001f;
+        const auto loop=[&](float seconds){
+            return std::min(1.f,std::fmod(anim.time,seconds+.65f)/std::max(.01f,seconds));
+        };
+        switch(action){
+        case 1:
+            anim.raise=loop(vm::DrawTime(gun));
+            if(gun==math::Gun::Sack && cfg.blizzard_flourish!=2){
+                anim.trick=cfg.blizzard_flourish==1?2:1;
+                anim.flourish=loop(vm::FlourishTime(anim.trick));
+                anim.raise=std::min(1.f,anim.flourish*3.f);
+            }
+            break;
+        case 2:{
+            const auto& def=math::Def(gun);
+            const float t=std::fmod(anim.time,def.interval*(def.automatic?4:1)+.85f);
+            anim.shots=1+std::min(def.automatic?3:0,int(t/def.interval));
+            anim.shot=t-float(anim.shots-1)*def.interval;
+            break;
+        }
+        case 3:
+            if(gun==math::Gun::Sack){anim.shot=std::fmod(anim.time,1.45f);anim.stab=true;}
+            else anim.reload=loop(math::FeelOf(gun).reload);
+            break;
+        case 4:anim.inspect=loop(vm::InspectTime(gun));break;
+        case 5:anim.parry=loop(.34f);break;
+        case 6:anim.bobAmount=1;anim.bob=anim.time*11;break;
+        }
+    }
     // No first-frame sweep. Only the equipped model and visible materials are needed now.
     const auto prepStart=GetTickCount64();
     if (!platform) { LoadArmsOnce(); (void)shooter::WeaponLook(); }
@@ -433,7 +484,8 @@ void Draw(IDirect3DDevice9* dev) {
         vm::Drawn& world = second ? g_world2 : g_world;
         const bool gun = it.gun != math::Gun::Count;
         const float bob = 0.10f * std::sin(it.age * 2.2f);
-        float size = it.fx ? it.size : gun ? 2.4f : 3.0f;
+        const bool launcher=it.launcher.gun!=math::Gun::Count;
+        float size = (it.fx || launcher) ? it.size : gun ? 2.4f : 3.0f;
         // v63: where the game's own camera puts this place on the picture, and how large a metre is there: the item is
         // drawn exactly there, whatever the game's lens is. (Without the camera: by the mode's own count of the view.)
         float sx = 0.f, sy = 0.f, tx = 0.f, ty = 0.f;
@@ -445,6 +497,12 @@ void Draw(IDirect3DDevice9* dev) {
             if (!platform && theirs > 0.5f) size *= std::clamp(theirs / mine, 0.3f, 3.f);
         } else if (platform) continue;
         const vm::M34 upright = vm::Mul(vm::RotX(-it.pitch), vm::RotY(-it.yaw));          // the world's "up" in the picture
+        if(launcher) {
+            const auto frame=vm::Mul(vm::Move(it.at.x,it.at.y,it.at.z),vm::Mul(upright,vm::Scale(size,size,size)));
+            const float amount=cfg.blizzard_effects<=0?1.f:cfg.blizzard_effects==1?.55f:.25f;
+            vm::BuildLauncherFx(it.launcher,frame,it.age,amount,world);
+            continue;
+        }
         const vm::M34 at = vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul(upright, vm::Mul(vm::Move(0.f, bob, 0.f), vm::Mul(vm::RotY(it.age * 70.f), vm::Scale(size, size, size)))));
         if (it.fx) {   // v72: a thing of a fight: where it is, as large as it is, no bobbing and no light of its own
             vm::BuildFx(it.fx, vm::Mul(vm::Move(it.at.x, it.at.y, it.at.z), vm::Mul((it.fx==13 || it.fx==14) ? vm::M34{} : upright, vm::Scale(size, size, size))), it.age, world, it.turn, it.ground);
@@ -508,11 +566,11 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetViewport(&vp);
     dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.f, 0);
     if (inPanel) {
-        // A night sky over snow behind it, as in a level.
+        // Cool backdrop keeps pale cuffs and dark outlines legible.
         const LONG px = LONG(panel.x), py = LONG(panel.y), pw = LONG(panel.w), ph = LONG(panel.h), sky = ph * 46 / 100;
         const D3DRECT top{ px, py, px + pw, py + sky }, low{ px, py + sky, px + pw, py + ph };
-        dev->Clear(1, &top, D3DCLEAR_TARGET, D3DCOLOR_XRGB(30, 48, 96), 1.f, 0);
-        dev->Clear(1, &low, D3DCLEAR_TARGET, D3DCOLOR_XRGB(206, 216, 234), 1.f, 0);
+        dev->Clear(1, &top, D3DCLEAR_TARGET, D3DCOLOR_XRGB(31, 49, 87), 1.f, 0);
+        dev->Clear(1, &low, D3DCLEAR_TARGET, D3DCOLOR_XRGB(57, 86, 128), 1.f, 0);
         vp = D3DVIEWPORT9{ DWORD(px), DWORD(py), DWORD(pw), DWORD(ph), 0.f, 1.f };
         dev->SetViewport(&vp);
     }
@@ -590,6 +648,7 @@ void Draw(IDirect3DDevice9* dev) {
     dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
     dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    dev->SetRenderState(D3DRS_WRAP0, 0);
     dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC);
     dev->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, 8);
     dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
@@ -635,7 +694,9 @@ void Draw(IDirect3DDevice9* dev) {
     const bool scene = SUCCEEDED(dev->BeginScene());
     UINT nv = 0, lit = 0, glow = 0;
     HRESULT hr = D3D_OK;
-    const auto pass = [&](const vm::Drawn& drawn) {
+    const auto pass = [&](const vm::Drawn& drawn, const D3DMATRIX& projection) {
+        if (toned && g_toy) dev->SetVertexShaderConstantF(0,&projection._11,4);
+        const bool flash=&drawn==&g_drawn && shooter::WeaponLook().flash>0 && vm::FlashOn(shooter::CurrentGun(),anim);
         nv = UINT(drawn.v.size());
         for (const vm::Drawn::Batch& b : drawn.batches) {
             dev->SetPixelShader(nullptr);
@@ -692,13 +753,23 @@ void Draw(IDirect3DDevice9* dev) {
                 } else if (toned && g_toy && (&drawn == &g_drawn || !g_scene.fog[0])) {
                     const float constants[4] = {1.f/float(desc.Width),1.f/float(desc.Height),t ? 1.f : 0.f,
                         b.mat == paint::kIce ? .54f : b.mat == paint::kMetal ? .72f : .42f};
+                    const bool model=&drawn==&g_drawn;
+                    const float finish[4]={model && b.mat==paint::kMetal?1.f:0.f,
+                        model && b.mat==paint::kLacquer?1.f:0.f,
+                        model && b.mat==paint::kIce?1.f:0.f,0.f};
+                    dev->SetPixelShaderConstantF(1,finish,1);
                     dev->SetPixelShaderConstantF(0,constants,1);
+                    const float material[4]={bright,g.strength,std::max(1.f,g.power),
+                        flash ? (shooter::CurrentGun()==math::Gun::Icicle ? -1.f : 1.f) : 0.f};
+                    dev->SetPixelShaderConstantF(2,material,1);
+                    dev->SetVertexShader(g_toyVertex);
                     dev->SetPixelShader(g_toy);
                 }
                 lit += UINT(b.count / 3);
             }
             const HRESULT r = dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, nv, UINT(b.count / 3), drawn.ix.data() + b.first, D3DFMT_INDEX16, drawn.v.data(), sizeof(vm::Vtx));
             if (FAILED(r)) hr = r;
+            dev->SetVertexShader(nullptr);
             dev->SetPixelShader(nullptr);
         }
     };
@@ -727,8 +798,8 @@ void Draw(IDirect3DDevice9* dev) {
             if (g_scene.fog[0]) for (int i = 0; i < 8; ++i) dev->SetRenderState(kFogStates[i], g_scene.fog[i]);
         }
         dev->SetTransform(D3DTS_PROJECTION, &far_);
-        pass(g_world);
-        if (!g_world2.ix.empty()) pass(g_world2);
+        pass(g_world,far_);
+        if (!g_world2.ix.empty()) pass(g_world2,far_);
         if (inWorld) {
             dev->SetDepthStencilSurface(g_depth);
             dev->SetViewport(&vp);
@@ -753,7 +824,7 @@ void Draw(IDirect3DDevice9* dev) {
         // v62: the flash lights the weapon and his hands for the moment it lasts: warm, or cold for the icicle rifle.
         if (shooter::WeaponLook().flash > 0 && vm::FlashOn(shooter::CurrentGun(), anim))
             dev->SetRenderState(D3DRS_AMBIENT, shooter::CurrentGun() == math::Gun::Icicle ? D3DCOLOR_XRGB(lightOf(89), lightOf(109), lightOf(133)) : D3DCOLOR_XRGB(lightOf(120), lightOf(102), lightOf(91)));
-        pass(g_drawn);
+        pass(g_drawn,proj);
     }
     if (scene) dev->EndScene();
     gameplay::hazards::rendered = platform && complete && SUCCEEDED(hr);

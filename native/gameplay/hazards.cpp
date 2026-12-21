@@ -101,8 +101,9 @@ void Publish() {
     for (const Zone& z : g_zones) {
         const bool falls = z.kind == 0 || z.kind == 4;
         if (falls && z.hit) continue;
-        const bool warns = z.kind == 1 && z.age < z.warn;
-        g_views.push_back({ { z.at.x, z.at.y, z.at.z }, z.kind == 2 ? z.grow * z.age : z.radius, warns ? 7 : z.kind,
+        const bool warns = (z.kind == 1 || z.kind == 2) && z.age < z.warn;
+        const float radius = z.kind != 2 ? z.radius : warns ? 1.25f : z.grow * (z.age - z.warn);
+        g_views.push_back({ { z.at.x, z.at.y, z.at.z }, radius, warns ? 7 : z.kind,
                             falls || warns ? std::clamp(z.age / z.warn, 0.f, 1.f) : std::clamp((z.age - z.warn) / std::max(0.1f, z.life - z.warn), 0.f, 1.f) });
     }
     for (const Roll& r : g_rolls) g_views.push_back({ { r.at.x, r.at.y, r.at.z }, kRollRadius, 6, r.spin });
@@ -155,7 +156,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             }
             break;
         case 2: {
-            const float r = z.grow * z.age;
+            if (z.age < z.warn) break;
+            const float r = z.grow * (z.age - z.warn);
             if (!z.hit && std::fabs(hd - r) < 0.7f && up > -1.5f && up < 0.55f) {
                 z.hit = true;
                 if (swing.open) { moves::HazardReward(feet.x, feet.y, feet.z); Log("he cuts through a ring of snow"); }
@@ -229,7 +231,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (g_acts.size() < 96) g_acts.push_back({ e.elem, 3.f + 5.f * Chance(), at, false, true, Chance() < 0.5f });
                 return true;
             }
-            const bool room = Room(fair, large, attackers);
+            const bool room = Room(fair, large, attackers) && creature_ai::CanSpecial(e.elem);
             a->here = true;
             a->wait = std::max(0.f, a->wait - dt);
             const float hd = std::sqrt((feet.x - at.x) * (feet.x - at.x) + (feet.z - at.z) * (feet.z - at.z)), up = at.y - feet.y;
@@ -238,6 +240,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (room && a->wait <= 0.f && creature_ai::Managed(e.elem) && hd > 4.f && hd < 12.f && std::fabs(up) < 3.f) {
                     a->wait = 10.f + 4.f * Chance();
                     Add(feet, 1.8f, 1.2f, 5.2f, 1);
+                    creature_ai::StartSpecial(e.elem, .42f);
                     ++large;
                     game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 1);
                     game::PlaySound("Shoot_01", &at, 0.8f);
@@ -246,7 +249,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             } else if (role == Role::Rusher) {
                 if (room && a->wait <= 0.f && creature_ai::Managed(e.elem) && hd > 3.f && hd < 9.f && std::fabs(up) < 2.f) {
                     a->wait = 9.f + 4.f * Chance();
-                    Add(at, 10.f, 0.f, 3.f, 2, 6.f);
+                    Add(at, 10.f, .42f, 3.f, 2, 6.f);
+                    creature_ai::StartSpecial(e.elem, .52f);
                     ++large;
                     game::SpawnPresentSparkle(at, 1);
                     game::PlaySound("Jumper_Action", &at, 1.0f);
@@ -255,7 +259,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             } else if (role == Role::Roller) {
                 const float moved = std::sqrt((at.x - a->last.x) * (at.x - a->last.x) + (at.z - a->last.z) * (at.z - a->last.z));
                 if (moved > 30.f) a->last = at;
-                else if (moved > 2.6f && creature_ai::Managed(e.elem)) {
+                else if (moved > 2.6f && creature_ai::Managed(e.elem) && !creature_ai::Harmless(e.elem)) {
                     a->last = at;
                     int lying = 0;
                     for (const Zone& z : g_zones) lying += z.kind == 3;
@@ -265,6 +269,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 if (room && a->wait <= 0.f && hd < 6.f && up > 2.5f && up < 18.f) {
                     a->wait = 8.f + 4.f * Chance();
                     Add(feet, 1.4f, 1.3f, 1.8f, 4);
+                    creature_ai::StartSpecial(e.elem, 0.f);
                     ++large;
                     game::PlaySound("Shoot_01", &at, 0.6f);
                     if (++g_logs <= 20) Log("a raven lets an icicle fall from %.0f m above", double(up));
@@ -274,6 +279,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     a->wait = 8.f + 4.f * Chance();
                     a->other = false;
                     const float dx = (feet.x - at.x) / hd, dz = (feet.z - at.z) / hd;
+                    creature_ai::StartSpecial(e.elem, 0.f);
                     g_rolls.push_back({ { e.pos.x + dx * 1.2f, e.pos.y, e.pos.z + dz * 1.2f }, dx, dz, 24.f, 0.f });
                     ++large;
                     game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 0);
@@ -287,6 +293,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     if (Sees(from, { feet.x, feet.y + 0.9f, feet.z })) {
                         a->wait = 9.f + 4.f * Chance();
                         g_volleys.push_back({ e.elem, from, 3, 0.45f });
+                        creature_ai::StartSpecial(e.elem, .75f);
                         ++large;
                         game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 2);
                         if (++g_logs <= 20) Log("a walking snowman throws three in a row (%.0f m)", double(hd));
@@ -297,6 +304,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     a->other = true;
                     a->wait = 8.f + 4.f * Chance();
                     Add(feet, 2.3f, 1.4f, 1.9f, 0);
+                    creature_ai::StartSpecial(e.elem, 0.f);
                     ++large;
                     game::SpawnPresentSparkle({ at.x, at.y + 1.2f, at.z }, 2);
                     game::PlaySound("Shoot_01", &at, 0.8f);

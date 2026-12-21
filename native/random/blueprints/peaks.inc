@@ -15,7 +15,7 @@ walk Yeti_Little 15 6 5.2  15 8 5.2
 floor 14 11 3 2 5.8 d12
 save 15 12
 road 6.4 12 12 9 12 9 15 d12
-foe Ice_Prick_A 9 13.5 6.4 s
+spike dark 9 13.5 6.4 s
 hop ground 9 17.4 7.6
 hop groundS 6.5 19 9
 road 9.6 4 19 4 23 1 23 d13
@@ -33,7 +33,7 @@ line Raven_Elevator -17 6.5 17.2  -17 11.5 17.2
 floor -23 8 3 2 16.4 d18
 save -22 9
 road 17 -22 11 -22 14 d16
-foe Ice_Prick_A -22 12.6 17 s
+spike dark -22 12.6 17 s
 hop ground -22 16.4 18.2
 road 18.8 -22 19 -22 21 -19 21 d17
 walk Yeti_Little -22 21 18.8  -20 21 18.8
@@ -171,7 +171,8 @@ walk Yeti_Little 10 5 17  10 2 17
 lift L 10 -0.6 17.2  10 -5.4 20
 line Raven_Elevator 6.5 -3 20  13.5 -3 20
 road 20.4 10 -8 10 -9 6 -9 d18
-foe Ice_Prick_A 8 -9 20.4 w
+spike dark 8 -9 20.4 w
+prop Torch 10.6 -8.4 20.6
 hop ground 3.6 -9 21.6
 trap A 1.2 -9 22.2
 floor -3 -10 3 2 22.8 d20

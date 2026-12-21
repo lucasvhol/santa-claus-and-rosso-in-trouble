@@ -87,7 +87,7 @@ struct Sprint {
     void Step(bool held, bool moving, bool airborne, float dt) {
         if (!held) on = false;
         if (airborne && moving) return;
-        const float want = on && moving ? kSprint : 1.f, by = dt * (kSprint - 1.f) / 0.2f;
+        const float want = on && moving ? kSprint : 1.f, by = dt * (kSprint - 1.f) / (moving ? (want>k?.16f:.145f) : .105f);
         k = k < want ? std::min(want, k + by) : std::max(want, k - by);
     }
 };
@@ -147,7 +147,7 @@ struct Recovery {
 
 // Soft aim: the creature a swing turns to (offsets from Santa on the ground plane, his facing a unit vector);
 // near and straight ahead wins. -1 = none.
-struct Target { float dx, dy, dz; };
+struct Target { float dx, dy, dz; bool attacking = false; };
 inline int PickTarget(const std::vector<Target>& list, float fx, float fz) {
     int best = -1;
     float bestScore = 1e30f;
@@ -157,7 +157,7 @@ inline int PickTarget(const std::vector<Target>& list, float fx, float fz) {
         if (d > kAimRange || std::fabs(t.dy) > 1.5f) continue;
         const float c = d > 0.05f ? (t.dx * fx + t.dz * fz) / d : 1.f;
         if (c < kAimCos) continue;
-        const float score = d + (1.f - c) * 3.f;
+        const float score = d + (1.f - c) * 3.f - (t.attacking && d <= 3.5f ? 1.3f : 0.f);
         if (score < bestScore) { bestScore = score; best = int(i); }
     }
     return best;

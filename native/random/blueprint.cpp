@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <locale>
+#include <cctype>
 #include <random>
 #include <regex>
 #include <set>
@@ -79,6 +81,10 @@ struct Stock {
         // only the middle of a round top is good to stand on.
         for (auto& [id, e] : el.info) {
             const std::string& n = e.name;
+            if (n == "Torch" || n == "Smoke" || n == "Danger_A" || n == "Danger_B" || n == "Mushroom_Tree" || n == "DECO_Santa_Claus") {
+                e.boxes.clear();
+                continue;
+            }
             const bool large = n.rfind("Capsule_Large_", 0) == 0;
             if (large || n.rfind("Capsule_A_", 0) == 0 || n.rfind("Capsule_B_", 0) == 0) {
                 const char size = n[large ? 14 : 8];
@@ -244,6 +250,7 @@ struct Draft {
     uint32_t woodSeed = 0;
     float lamps = -1.f;        // v51: how often a lantern stands at an open side (0..1), for every look; -1: as the look has it
     bool mixed = false;        // v50: narrow ways and wide places
+    bool open = false;         // full look dressing without corridor-width checks (Towers)
     bool looks = false;        // v30: the plan asks for a look along the way
     int trees = 0, houses = 0, hills = 0, vulcan = 0, giants = 0;
     float ground = -4.f;
@@ -280,6 +287,7 @@ public:
         if (c == "side") side_ = true;
         else if (c == "lamps") D.lamps = r.F();
         else if (c == "mixed") D.mixed = true;
+        else if (c == "open") D.open = true;
         else if (c == "look") {
             static const char* const kLooks[] = { "bare", "forest", "clearing", "street", "roofs", "yard", "cave", "ridge", "works", "home" };
             const std::string m = r.W();
@@ -327,11 +335,83 @@ public:
             const bool north = r.W() == "n";
             Single(north ? "Propeller_2_Vert_eineBox" : "Propeller_3_Vert_X", r, north ? 6.f : 7.f);
             D.items.back().front = true;
+            if (r.Has("clear")) for (int k = -2; k <= 2; ++k) {
+                const Vec3 p = D.items.back().r.a;
+                D.clear.push_back({ p.x + (north ? 3.f * k : 0.f), 0, p.z + (north ? 0.f : 3.f * k) });
+            }
+        } else if (c == "mill3") {
+            const bool north = r.W() == "n";
+            Single(north ? "Propeller_3_Vert_X" : "Propeller_3_Vert", r, 7.f);
+            D.items.back().front = true;
+        } else if (c == "roof") {
+            // The real house/tower has slippery rounded collision. Embed a small snow platform
+            // in its crown. Only the visible cap counts for reachability, never the full roof box.
+            const bool tower = r.W() == "tower";
+            const Vec3 landing = r.At();
+            Record building;
+            building.element = Need(tower ? "House_05" : "House_02");
+            building.rotation = uint8_t(int(r.F()) & 3);
+            building.a = building.b = { landing.x, landing.y - (tower ? 14.9f : 6.25f), landing.z };
+            Add(building);
+            D.items.back().front = true;
+            D.clear.push_back(landing);
+            Record cap;
+            cap.element = Need("Snow_Platform_Small");
+            cap.a = cap.b = landing;
+            Add(cap);
+        } else if (c == "cog") {   // vertical rotating cogwheel on the route (y = hub center, matching level 504)
+            const bool north = r.W() == "n";
+            const bool large = r.W() == "L";
+            const bool left = r.W() == "L";
+            const std::string name = std::string(large ? "Cogwheel_Vertical_" : "Cogwheel_Little_Vertical_") + (left ? "Left" : "Right") + (large && north ? "_X" : "");
+            Record q;
+            q.element = Need(name);
+            q.a = q.b = r.At();
+            Add(q);
+            const float rad = large ? 8.f : 4.2f;
+            for (int k = -1; k <= 1; ++k) D.clear.push_back({ q.a.x + (north ? 0.f : float(k) * rad * 0.5f), 0.f, q.a.z + (north ? float(k) * rad * 0.5f : 0.f) });
+        } else if (c == "swing") {   // pendulum ride-on platform (y = platform top; pivot sits 23 m above, matching level 503)
+            const bool north = r.W() == "n";
+            const bool one = r.W() == "1";
+            Record q;
+            q.element = Need(north ? (one ? "Swing_B1" : "Swing_B2") : (one ? "Swing_A1" : "Swing_A2"));
+            q.a = q.b = r.At();
+            q.a.y = q.b.y = q.a.y + 23.f;
+            Add(q);
+            // A 23 m pendulum at 30 degrees moves 11.5 m each way, plus 6 m of deck.
+            const int reach = r.Has("clear") ? 7 : 2;
+            for (int k = -reach; k <= reach; ++k) D.clear.push_back({ q.a.x + (north ? 0.f : 2.5f * float(k)), 0.f, q.a.z + (north ? 2.5f * float(k) : 0.f) });
+        } else if (c == "ramp") {   // tilting seesaw bridge (y = flat top)
+            const bool north = r.W() == "n";
+            Single(north ? "Ramp_A" : "Ramp_B", r, -1.f);
+            D.clear.push_back(D.items.back().r.a);
+        } else if (c == "drum_tree") {   // giant rotating barrel bridge (y = top)
+            const bool north = r.W() == "n";
+            Record q;
+            q.element = Need(north ? "Capsule_Tree_A" : "Capsule_Tree_B");
+            q.a = q.b = r.At();
+            q.a.y = q.b.y = q.a.y - 3.05f;
+            Add(q);
+            D.clear.push_back(q.a);
+        } else if (c == "jumper") {
+            const std::string k = r.W();
+            const char* name = k == "S" ? "Jumper_Small" : k == "B" ? "Jumper_Big" : k == "H" ? "Jumper_High_Small" : k == "SS" ? "Jumper_Super_Small" : "Jumper_Medium_Legacy";
+            Single(name, r, 0.f);
+        } else if (c == "spike") {
+            const std::string k = r.W();
+            Record q;
+            q.element = Need(k == "stump" ? "Stump_Pricks_Death" : "Pricks_Death");
+            q.a = q.b = r.At();
+            const int s = r.More() ? SideOf(r.W()) : 3;
+            q.rotation = uint8_t(s == 0 ? 3 : s == 1 ? 2 : s == 2 ? 1 : 0);
+            Add(q);
         } else if (c == "push") {
             const bool east = r.W() == "e";
             Record q;
             q.element = Need(east ? "Pusher_A" : "Pusher_B");
             q.a = r.At();
+            if (r.Has("clear")) for (int k = -3; k <= 1; ++k)
+                D.clear.push_back({ q.a.x + (east ? 3.f * k : 0.f), 0, q.a.z + (east ? 0.f : 3.f * k) });
             (east ? q.a.x : q.a.z) -= 6.f;
             q.a.y += 2.f;
             q.b = q.a;
@@ -1000,7 +1080,8 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         const Record& r = lv.records[i];
         const auto& e = el.Get(r.element);
         if (!e.Phys() || e.name.rfind("DECO_", 0) == 0 || e.name == "Tree_Giant_Rotating" || (e.kind == levelwalk::kEnemy && e.name.find("FirePlace") == std::string::npos) ||
-            e.name.rfind("Propeller", 0) == 0 || e.name.rfind("Pusher", 0) == 0 || e.name.rfind("Hammer", 0) == 0 || e.name.rfind("Buffer", 0) == 0 || e.name.rfind("Cogwheel", 0) == 0) continue;
+            e.name.rfind("Propeller", 0) == 0 || e.name.rfind("Pusher", 0) == 0 || e.name.rfind("Hammer", 0) == 0 || e.name.rfind("Buffer", 0) == 0 || e.name.rfind("Cogwheel", 0) == 0 ||
+            e.name.rfind("Swing", 0) == 0 || e.name.rfind("Ramp_", 0) == 0) continue;
         tmp.clear();
         for (int f = 0; f <= (e.Moves() ? 10 : 0); ++f) levelwalk::BoxesAt(e, r, between(r.a, r.b, 0.1f * float(f)), false, tmp);
         for (const Rect& b : tmp) solid.push_back({ b, int(i) });
@@ -1067,7 +1148,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         bool ok = true;
         for (size_t i = 0; i + 1 < pts.size(); ++i) for (int f = 0; f <= 10; ++f) ok = ok && floorAt(between(pts[i], pts[i + 1], 0.1f * float(f)));
         if (!ok) say(n + " walks on air at " + Cells(r.a));
-        if (!D.looks) continue;   // v30: room to get up again at a checkpoint, and to land
+        if (!D.looks || D.open) continue;   // v30: room to get up again at a checkpoint, and to land (Pass 2 for open Towers)
         const auto away = [&](Vec3 p) {
             float best = 1e9f;
             for (size_t i = 0; i + 1 < pts.size(); ++i)
@@ -1130,8 +1211,8 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
             Dresser(S, D).Run();
             Backdrop(S, D);
             Style(S, D, rep);
-            if (rep.narrow < (D.mixed ? 30 : 60)) rep.problems.push_back("only " + std::to_string(rep.narrow) + "% of the floor is narrow");
-            if (D.mixed && rep.wide < 20) rep.problems.push_back("only " + std::to_string(rep.wide) + "% of the floor is wide");
+            if (!D.open && rep.narrow < (D.mixed ? 30 : 60)) rep.problems.push_back("only " + std::to_string(rep.narrow) + "% of the floor is narrow");
+            if (!D.open && D.mixed && rep.wide < 20) rep.problems.push_back("only " + std::to_string(rep.wide) + "% of the floor is wide");
             if (rep.nearby < 50) rep.problems.push_back("bare: " + std::to_string(rep.nearby) + " trees and houses near the way");
         } else Woods(S, D);
         const Source& base = S.src.at(D.like);
@@ -1217,7 +1298,10 @@ bool BuildBlueprints(const levelgen::ReadFn& read, const std::string& plans, lev
     return true;
 }
 
+#include "random/blueprints/machinations.inc"
+
 std::string BlueprintOf(int id) {
+    if (IsMachinations(id)) return Machinations(HardChapterOf(id));
     static const std::vector<const char*> plans[16] = {
         {
 #include "random/blueprints/chapter1.inc"
@@ -1270,7 +1354,7 @@ std::string BlueprintOf(int id) {
     };
     std::string s;
     const int c = HardChapterOf(id), at = IsNight(id) ? (c == 1 ? 15 : 99) : IsHome(id) ? 9 + c : IsHard2(id) ? 4 + c : c - 1;
-    if (id > 0 && id < kHardIds && c >= 1 && c <= 5 && at < 16) for (const char* p : plans[at]) s += p;
+    if (id > 0 && (id <= kHome + 5 || IsNight(id)) && c >= 1 && c <= 5 && at < 16) for (const char* p : plans[at]) s += p;
     return s;
 }
 
@@ -1294,15 +1378,17 @@ int HardVersionOf(int id) {
 
 unsigned HardFingerprint() {
     uint32_t h = uint32_t(kHardVersion);
-    for (int base : { kNewHard, kHard2, kHome })
+    for (int base : { kNewHard, kHard2, kHome, kMachinations })
         for (int c = 1; c <= 5; ++c) h = h * 16777619u ^ uint32_t(HardVersionOf(base + c));
     return h;
 }
 
 std::string HardChapterTitle(int id) {
-    static const char* const names[3][5] = { { "Moonlit Towers", "Frozen Wilds", "Drifting Peaks", "Winter Fortress", "Fiery Trials" },
-                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "The Clockwork" },
-                                             { "Last Rounds", "The Long Night", "The Storm", "The Old Workshop", "Home" } };
+    static const char* const names[3][5] = { { "Moonlit Spires", "Frostbite Wilds", "Windmill Peaks", "Citadel of Ice", "Ember Foundry" },
+                                             { "Whispering Woods", "Lantern Town", "Glimmer Caves", "Raven Peaks", "Clockwork Works" },
+                                             { "Dusk Over Town", "Midnight Below", "Whiteout Ridge", "Silent Workshop", "First Light" } };
+    static const char* const machines[] = { "Chimney Row", "Clock Faces", "Candy Works", "Bell Towers", "Final Drive" };
+    if (IsMachinations(id)) return machines[HardChapterOf(id) - 1];
     if (IsNight(id)) return HardExists(id) ? "Long Night" : "";
     return IsNewHard(id) && HardExists(id) ? names[IsHome(id) ? 2 : IsHard2(id) ? 1 : 0][HardChapterOf(id) - 1] : "";
 }

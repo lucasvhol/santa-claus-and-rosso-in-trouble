@@ -3,6 +3,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Frozen Falls. Up the terraces of a frozen river, then home over trunks and logs high above it.
 level 601 like 201 time 540 face 0 name The Frozen Falls
+open
+lamps 0.10
+look forest
 base snow
 floor -2 -2 5 5 1 d8
 road 1 0 3 0 5 d6
@@ -69,6 +72,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Lake. Three islands around a rock where a great yeti throws at all that moves. The way ends on that rock.
 level 602 like 202 time 600 face 0 name The Lake
+open
+lamps 0.10
+look clearing
 base snow
 floor -1 -1 3 3 1 d6
 road 1 0 2 0 4 d4
@@ -145,6 +151,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Snowball Hill. Back and forth up a hill while they throw from the next ledge; then around the back of it.
 level 603 like 203 time 660 face 0 name Snowball Hill
+open
+lamps 0.10
+look clearing
 base snow
 floor -1 -2 3 4 1 d6
 road 1 0 2 0 4 d4
@@ -221,7 +230,10 @@ woods 23 70 0 -9 hills 14 giants 8
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Carousel. A giant trunk turns in the middle of the forest; around it three towers, and the exit on its crown.
-level 604 like 204 time 720 face 0 name The Carousel
+level 604 like 204 time 580 face 0 name The Carousel
+open
+lamps 0.12
+look forest
 base snow
 floor -2 -2 5 5 1 d8
 road 1 0 3 0 4 d6

@@ -24,6 +24,7 @@ struct Input {
     bool steps = false;                  // v22: steps for turning on the spot and for every stop
     bool sprint = false;                 // the Adventure sprint: its own gait, however fast he runs
     float dt = 1.f / 60.f;
+    bool plus = false;
 };
 struct Output {
     Pose pose = Pose::Stock;
@@ -68,7 +69,7 @@ public:
         out.serial = serial_;
         if (!in.grounded && (jumped_ || air_ > kAirGrace || in.state == 4)) {
             gait_ = back_ = -1;
-            ran_ = 0.f;
+            ran_ = went_ = 0.f;
             if (one_ == Pose::Flip) return Timed(out);
             one_ = Pose::Stock;
             const float k = std::clamp(in.vy / std::max(1.f, in.jump), -1.f, 1.f);
@@ -76,6 +77,11 @@ public:
             out.phase = std::min(0.5f - 0.5f * k, 0.999f);
             return out;
         }
+        // Show only the compression while carrying momentum into the next stride.
+        // A fresh jump always wins above. This never locks input or changes physics.
+        if(in.plus && in.grounded && (in.state==1 || in.state==2) &&
+           ((one_==Pose::Land && time_<.073f) || (one_==Pose::LandHard && time_<.116f)))
+            return Timed(out);
         held_ += in.dt;
         if (in.state == 1 || (in.state >= 4 && gait_ >= 0)) {
             one_ = Pose::Stock;

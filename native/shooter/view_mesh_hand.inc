@@ -1,11 +1,7 @@
 // v66 Blizzard: Santa's hands, with a skeleton (included by view_mesh.cpp).
 //
-// Until v65 a hand was the game's own mitten: one lump with no fingers, bent as far as it would go. It lay beside what
-// it was meant to hold, and grips showed through it. This is a glove of our own in his style (short thick rounded
-// fingers, a chunky palm, white knit): a wrist, a palm, a thumb of two bones and four fingers of three bones each.
-// A hand is posed by what it holds: a rod of a given thickness lying across the palm. Every bone of every finger is
-// laid against that rod, one after the other, so the fingers close around it exactly, whatever its thickness.
-//
+// The pose still follows the grip. A single padded knit surface wraps the posed
+// bones so that the fingers can curl without exposing the joints.
 // The hand's own frame (a right hand; a left one is its mirror image in x): the origin in the wrist, +z along the hand
 // toward the fingers, +y out of the back of the hand (the palm faces -y), the thumb on the -x side.
 namespace hand {
@@ -23,8 +19,8 @@ constexpr float kKnuckleZ = 0.084f;                                  // wrist to
 constexpr float kFingerX[4] = { -0.0285f, -0.0095f, 0.0095f, 0.0275f };   // index .. little finger
 constexpr float kFingerLen[4] = { 0.96f, 1.f, 0.95f, 0.80f };
 constexpr float kBone[3] = { 0.033f, 0.023f, 0.019f };
-constexpr float kFingerR = 0.0124f, kWristR = 0.0250f, kPalmY = -0.0150f;   // kPalmY: where the palm's skin is
-constexpr uint32_t kKnit = 0xFFE9E4D8u;
+constexpr float kFingerR = 0.0146f, kWristR = 0.0280f, kPalmY = -0.0150f;   // kPalmY: where the palm's skin is
+constexpr uint32_t kKnit = 0xffcf2638u;
 
 // How a hand is closed.
 struct Pose {
@@ -46,7 +42,7 @@ struct Mesh {
 };
 // A rounded bone: a tube from a to b with round ends (ra at a, rb at b). `flat`: squeezed this much along `squeeze`.
 inline void Capsule(Mesh& m, V3 a, V3 b, float ra, float rb, uint32_t c, V3 squeeze = { 0, 1, 0 }, float flat = 1.f) {
-    constexpr int kAround = 16, kCap = 5;
+    constexpr int kAround = 8, kCap = 2;
     const V3 t = Unit(b - a);
     V3 s1 = Cross(t, V3{ 0.f, 1.f, 0.f });
     if (Dot(s1, s1) < 0.01f) s1 = Cross(t, V3{ 1.f, 0.f, 0.f });
@@ -92,22 +88,88 @@ inline void Capsule(Mesh& m, V3 a, V3 b, float ra, float rb, uint32_t c, V3 sque
         }
 }
 
+// Surface nets over a smooth union of the posed bones. Work is done once when
+// baking the model. Every cell crossed by the cloth contributes one shared vertex.
+struct Knit {
+    static constexpr int X=44, Y=52, Z=66;
+    static constexpr float step=.0035f;
+    std::vector<float> field = std::vector<float>(X*Y*Z,1.f);
+
+    static V3 Point(int x,int y,int z) {
+        return {step*(x-22),step*(y-36),step*(z-15)};
+    }
+    void Pad(V3 a,V3 b,float ra,float rb,float flat=1.f,float blend=.012f) {
+        V3 axis=b-a;
+        axis.y/=flat;
+        const float inverse=1.f/Dot(axis,axis);
+        const float margin=std::max(ra,rb)+blend+step*2;
+        const int x0=std::max(0,22+int((std::min(a.x,b.x)-margin)/step));
+        const int x1=std::min(X,23+int((std::max(a.x,b.x)+margin)/step));
+        const int y0=std::max(0,36+int((std::min(a.y,b.y)-margin)/step));
+        const int y1=std::min(Y,37+int((std::max(a.y,b.y)+margin)/step));
+        const int z0=std::max(0,15+int((std::min(a.z,b.z)-margin)/step));
+        const int z1=std::min(Z,16+int((std::max(a.z,b.z)+margin)/step));
+        for(int z=z0;z<z1;++z) for(int y=y0;y<y1;++y) for(int x=x0;x<x1;++x) {
+            V3 d=Point(x,y,z)-a;
+            d.y/=flat;
+            const float u=std::clamp(Dot(d,axis)*inverse,0.f,1.f);
+            d=d-axis*u;
+            const float v=(std::sqrt(Dot(d,d))-ra-(rb-ra)*u)*flat;
+            float& old=field[x+X*(y+Y*z)];
+            const float h=std::max(0.f,blend-std::abs(v-old));
+            old=std::min(old,v)-h*h/(4.f*blend);
+        }
+    }
+    void Build(Mesh& mesh) const {
+        std::vector<uint16_t> ids(field.size());
+        constexpr int stride[]={1,X,X*Y};
+        constexpr V3 dir[]={{1,0,0},{0,1,0},{0,0,1}};
+        for(int z=1;z<Z-1;++z) for(int y=1;y<Y-1;++y) for(int x=1;x<X-1;++x) {
+            const int cell=x+X*(y+Y*z);
+            if(std::abs(field[cell])>step*2) continue;
+            int crossings=0;
+            V3 centre{},normal{};
+            for(int axis=0;axis<3;++axis) {
+                const int j=(axis+1)%3,k=(axis+2)%3;
+                for(int a=0;a<2;++a) for(int b=0;b<2;++b) {
+                    const int i=cell+a*stride[j]+b*stride[k];
+                    const float d=field[i],e=field[i+stride[axis]];
+                    normal=normal+dir[axis]*(e-d);
+                    if((d<0)==(e<0)) continue;
+                    centre=centre+dir[j]*float(a)+dir[k]*float(b)+dir[axis]*(d/(d-e));
+                    ++crossings;
+                }
+            }
+            if(!crossings) continue;
+            const V3 p=Point(x,y,z)+centre*(step/float(crossings)), n=Unit(normal);
+            ids[cell]=uint16_t(mesh.v.size());
+            const float shade=.82f+.18f*std::clamp(n.y+.45f,0.f,1.f);
+            const float band=std::clamp(1.f-std::abs(p.z-.014f)/.0045f,0.f,1.f);
+            const unsigned colour=kKnit;
+            auto tint=[&](int shift){const float a=float((colour>>shift)&255),b=float((0xffffe2a5u>>shift)&255);
+                return unsigned((a+(b-a)*band)*shade)<<shift;};
+            mesh.v.push_back({{p.x,p.y,p.z},{n.x,n.y,n.z},0xff000000u|tint(16)|tint(8)|tint(0),
+                              (p.x+.34f*p.y)*21.f,p.z*20.f});
+            for(int axis=0;axis<3;++axis) {
+                if((field[cell]<0)==(field[cell+stride[axis]]<0)) continue;
+                int j=stride[(axis+1)%3], k=stride[(axis+2)%3];
+                if(field[cell]<0) std::swap(j,k);
+                mesh.ix.insert(mesh.ix.end(),{ids[cell],ids[cell-j],ids[cell-j-k],
+                                             ids[cell],ids[cell-j-k],ids[cell-k]});
+            }
+        }
+    }
+};
+
 // The whole right hand, closed around its rod.
 inline Mesh Make(const Pose& pose) {
     Mesh m;
     const V3 rod = RodAt(pose);
-    // The palm: broad and thick, the heel of the hand toward the wrist, a ridge where the knuckles are.
-    Capsule(m, { -0.012f, -0.002f, 0.030f }, { -0.014f, -0.001f, 0.070f }, 0.0230f, 0.0215f, kKnit, { 0, 1, 0 }, 0.62f);
-    Capsule(m, { 0.012f, -0.002f, 0.030f }, { 0.014f, -0.001f, 0.070f }, 0.0230f, 0.0205f, kKnit, { 0, 1, 0 }, 0.62f);
-    Capsule(m, { kFingerX[0], 0.f, kKnuckleZ }, { kFingerX[3], 0.f, kKnuckleZ - 0.004f }, 0.0125f, 0.0115f, kKnit);
-    Capsule(m, { -0.024f, -0.010f, 0.028f }, { -0.030f, -0.012f, 0.050f }, 0.0170f, 0.0150f, kKnit);                 // the ball of the thumb
-    // The glove's own knitted wrist: this is where the fur cuff sits.
-    Capsule(m, { 0.f, 0.f, -0.020f }, { 0.f, 0.f, 0.016f }, kWristR, kWristR * 0.98f, 0xFFD9D3C6u, { 0, 1, 0 }, 0.86f);
-    // Raised piping along the back of the mitten, following the two palm lobes.
-    for (float side : {-1.f, 1.f}) {
-        Capsule(m, {side*.012f,.0124f,.031f}, {side*.014f,.0120f,.069f},
-                .00135f,.0011f,0xfff9f4e7u);
-    }
+    Knit cloth;
+    cloth.Pad({0,0,-.022f},{0,0,.027f},kWristR,.032f,.78f);
+    cloth.Pad({0,.002f,.032f},{0,.002f,.068f},.036f,.043f,.52f);
+    cloth.Pad({-.027f,0,.081f},{.026f,0,.080f},.017f,.017f);
+    cloth.Pad({-.021f,-.007f,.027f},{-.030f,-.012f,.051f},.02f,.018f);
     // The fingers: each bone in turn is laid against the rod. In the plane a finger bends in (z along the hand, y
     // through it) the rod is a circle, made larger by half a finger's thickness: a bone runs from its joint along the
     // line that just touches that circle, on the side that has the circle in the finger's bend. So a finger lies
@@ -129,8 +191,8 @@ inline Mesh Make(const Pose& pose) {
             want = std::clamp(want, bend, bend + (b == 0 ? 95.f : 105.f) * kRad);   // a joint bends one way, and so far
             bend = want;
             V3 to{ at.x + std::sin(fan) * len, at.y - std::sin(bend) * len, at.z + std::cos(bend) * len };
-            const float ra = r0 * (1.f - 0.05f * float(b)), rb = r0 * (1.f - 0.05f * float(b + 1));
-            Capsule(m, at, to, ra, rb, kKnit);
+            const float ra = r0 * (1.f - 0.022f * float(b)), rb = r0 * (1.f - 0.022f * float(b + 1));
+            cloth.Pad(at,to,ra,rb,1.f,f==0 && pose.index>1.f ? .009f : .018f);
             at = to;
         }
     }
@@ -138,8 +200,18 @@ inline Mesh Make(const Pose& pose) {
     {
         V3 at{ -0.034f, -0.012f, 0.046f };
         const V3 a1 = at + Unit(pose.thumb1) * 0.032f, a2 = a1 + Unit(pose.thumb2) * 0.026f;
-        Capsule(m, at, a1, 0.0140f, 0.0130f, kKnit);
-        Capsule(m, a1, a2, 0.0130f, 0.0116f, kKnit);
+        cloth.Pad(at,a1,.018f,.0175f);
+        cloth.Pad(a1,a2,.0175f,.016f);
+    }
+    cloth.Build(m);
+    // A cream snowflake sewn directly into the back of the mitten.
+    for (int i=0; i<6; ++i) {
+        const float a = float(i)*kPi/3.f;
+        const V3 d{std::sin(a),0,std::cos(a)}, side{d.z,0,-d.x};
+        const V3 c{0,.024f,.058f};
+        Capsule(m,c,c+d*.014f,.0015f,.001f,0xfffff7ddu);
+        for(float sign : {-1.f,1.f})
+            Capsule(m,c+d*.006f,c+d*.009f+side*(sign*.0035f),.001f,.0009f,0xfffff7ddu);
     }
     return m;
 }

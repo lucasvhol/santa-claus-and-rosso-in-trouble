@@ -139,6 +139,7 @@ add_library(scit_core STATIC
     native/menu/menu_tour.cpp
     native/core/instance.cpp
     native/rendering/world_camera.cpp
+    native/rendering/backdrop.cpp
     native/rendering/partner_santa.cpp
     native/rendering/foot_fit.cpp
     native/gameplay/analog_move.cpp
@@ -168,12 +169,34 @@ add_library(scit_core STATIC
 find_program(SCIT_FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/x86")
 if(SCIT_FXC)
     set(toy_ps "${CMAKE_CURRENT_BINARY_DIR}/gen/toy_ps.h")
-    add_custom_command(OUTPUT "${toy_ps}"
+    set(toy_vs "${CMAKE_CURRENT_BINARY_DIR}/gen/toy_vs.h")
+    add_custom_command(OUTPUT "${toy_ps}" "${toy_vs}"
+        COMMAND "${SCIT_FXC}" /nologo /T vs_3_0 /E vertex /D SCIT_VERTEX /Fh "${toy_vs}" /Vn toyVertexBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/shooter/toy.hlsl"
         COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E main /Fh "${toy_ps}" /Vn toyBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/shooter/toy.hlsl"
         DEPENDS native/shooter/toy.hlsl VERBATIM)
-    target_sources(scit_core PRIVATE "${toy_ps}")
+    target_sources(scit_core PRIVATE "${toy_ps}" "${toy_vs}")
     target_include_directories(scit_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
     target_compile_definitions(scit_core PRIVATE SCIT_TOY_LIGHT)
+    set(backdrop_ps "${CMAKE_CURRENT_BINARY_DIR}/gen/backdrop_ps.h")
+    set(backdrop_vs "${CMAKE_CURRENT_BINARY_DIR}/gen/backdrop_vs.h")
+    add_custom_command(OUTPUT "${backdrop_ps}" "${backdrop_vs}"
+        COMMAND "${SCIT_FXC}" /nologo /T vs_3_0 /E vertex /D SCIT_VERTEX /Fh "${backdrop_vs}" /Vn backdropVertexBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/rendering/backdrop.hlsl"
+        COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E main /Fh "${backdrop_ps}" /Vn backdropPixelBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/rendering/backdrop.hlsl"
+        DEPENDS native/rendering/backdrop.hlsl VERBATIM)
+    target_sources(scit_core PRIVATE "${backdrop_ps}" "${backdrop_vs}")
+    # v85: the bases under floating props and the mist's sheets
+    set(scenery_vs "${CMAKE_CURRENT_BINARY_DIR}/gen/scenery_vs.h")
+    set(scenery_solid "${CMAKE_CURRENT_BINARY_DIR}/gen/scenery_solid_ps.h")
+    set(scenery_mist "${CMAKE_CURRENT_BINARY_DIR}/gen/scenery_mist_ps.h")
+    set(scenery_ground "${CMAKE_CURRENT_BINARY_DIR}/gen/scenery_ground_ps.h")
+    add_custom_command(OUTPUT "${scenery_vs}" "${scenery_solid}" "${scenery_mist}" "${scenery_ground}"
+        COMMAND "${SCIT_FXC}" /nologo /T vs_3_0 /E vertex /D SCIT_VERTEX /Fh "${scenery_vs}" /Vn sceneryVertexBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/rendering/scenery.hlsl"
+        COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E solid /Fh "${scenery_solid}" /Vn scenerySolidBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/rendering/scenery.hlsl"
+        COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E mist /Fh "${scenery_mist}" /Vn sceneryMistBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/rendering/scenery.hlsl"
+        COMMAND "${SCIT_FXC}" /nologo /T ps_3_0 /E ground /Fh "${scenery_ground}" /Vn sceneryGroundBytecode "${CMAKE_CURRENT_SOURCE_DIR}/native/rendering/scenery.hlsl"
+        DEPENDS native/rendering/scenery.hlsl VERBATIM)
+    target_sources(scit_core PRIVATE "${scenery_vs}" "${scenery_solid}" "${scenery_mist}" "${scenery_ground}")
+    target_compile_definitions(scit_core PRIVATE SCIT_BACKDROP_SKY)
 endif()
 target_include_directories(scit_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native
@@ -231,7 +254,7 @@ add_executable(scit_native_tests
 )
 target_link_libraries(scit_native_tests PRIVATE scit_core scit_setup_core)
 # v49: in parts, so `ctest -j 6` runs them side by side; the program without arguments runs everything.
-set(SCIT_SLOW_TESTS TestPlans1 TestPlans2 TestPlans3 TestPlans4 TestPlans5 TestPlans6 TestRemix TestRandomV9)
+set(SCIT_SLOW_TESTS TestPlans1 TestPlans2 TestPlans3 TestPlans4 TestPlans5 TestPlans6 TestMachinations TestRemix TestRandomV9)
 add_test(NAME scit_native_tests COMMAND scit_native_tests --rest ${SCIT_SLOW_TESTS})
 foreach(part ${SCIT_SLOW_TESTS})
     add_test(NAME scit_native_${part} COMMAND scit_native_tests ${part})

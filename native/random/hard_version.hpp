@@ -8,20 +8,22 @@
 
 namespace scit::random {
 constexpr int kHardVersion = 3;   // Remix: bump whenever BuildHardChapter's output changes (v12). 3 (v77): one-way movers of a level played backwards
-constexpr int kPlanBuilder = 3;   // New: bump when BuildBlueprints or its light changes; a changed plan shows by itself
+constexpr int kPlanBuilder = 4;   // New: bump when BuildBlueprints or its light changes; 4: movement commands + dressed Towers
 
-constexpr int kPlanBuilder2 = 2;  // the same for Hard 2: its look is made by blueprint_dress.inc
+constexpr int kPlanBuilder2 = 3;  // the same for Hard 2: its look is made by blueprint_dress.inc
 
-constexpr int kPlanBuilderHome = 3;  // and for Homeward (v50): its own look and the "mixed" rule
+constexpr int kPlanBuilderHome = 4;  // and for Homeward (v50): 4: lighting, movement commands, enriched dressing, finale overhaul
 
-constexpr int kNewHard = 10, kHard2 = 20, kHome = 30, kNight = 40, kHardIds = 46;   // ids are below kHardIds
+constexpr int kNewHard = 10, kHard2 = 20, kHome = 30, kNight = 40, kMachinations = 50, kHardIds = 56;   // ids are below kHardIds
 constexpr int HardChapterOf(int id) { return id % 10; }
 constexpr bool IsNewHard(int id) { return id > kNewHard; }   // drawn as a plan: Towers, Journeys, Homeward
 constexpr bool IsHard2(int id) { return id > kHard2 && id <= kHard2 + 5; }
 constexpr bool IsHome(int id) { return id > kHome && id <= kHome + 5; }   // v50: 31-35, the way home
-constexpr bool IsNight(int id) { return id > kNight; }   // v60: 41, the Long Night mode's own levels (never in the chapter lists)
+constexpr bool IsNight(int id) { return id == kNight + 1; }   // v60: 41, the Long Night mode's own levels (never in the chapter lists)
 
-bool HardExists(int id);               // 1-5, and 11-15, 21-25, 31-35 where there is a plan
+constexpr bool IsMachinations(int id) { return id > kMachinations && id <= kMachinations + 5; }
+
+bool HardExists(int id);               // 1-5, and 11-15, 21-25, 31-35, 41, 51-55 where there is a plan
 int HardVersionOf(int id);             // what chapter.txt must say (0: no such chapter)
 unsigned HardFingerprint();            // all of them in one number: both sides of a co-op game must have the same
 std::string HardChapterTitle(int id);  // "Moonlit Towers", "Frozen Wilds", ... (New only, else empty)

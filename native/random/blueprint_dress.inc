@@ -209,6 +209,12 @@ struct Dresser {
         Add(kName[kind], { x, y, z }, 0);
         return true;
     }
+    // Deterministic roll that never perturbs rng() so existing chapters keep their exact house/tree layouts.
+    float HashRoll(float x, float z, uint32_t salt) const {
+        uint32_t h = uint32_t(int(std::lround(x * 13.f))) * 73856093u ^ uint32_t(int(std::lround(z * 13.f))) * 19349663u ^ (D.woodSeed * 83492791u) ^ salt;
+        h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15;
+        return float(h % 10000u) / 10000.f;
+    }
     bool House(float x, float z, float y, int kind, int turn, bool solid) {   // solid ones can be stood on: only right beside the way
         static const char* const kReal[] = { "House_01", "House_02", "House_05", "House_03" };
         static const char* const kPaint[] = { "House_Deco_01", "House_Deco_02", "House_Deco_03", "House_Deco_04" };
@@ -220,6 +226,7 @@ struct Dresser {
         if (!Free(Around(x, z, h, 0, 0), 0.15f, solid ? 1e9f : y + 6.f) || !Alone(own)) return false;
         put.push_back(own);
         Add(solid ? kReal[kind] : kPaint[kind], { x, y, z }, turn);
+        if (solid && HashRoll(x, z, 0x111u) < 0.35f) Add("Smoke", { x, y + 7.5f, z }, 0);
         return true;
     }
     void Column(float x, float z, float top, int size) {   // a cut trunk, down into the dark
@@ -280,6 +287,19 @@ struct Dresser {
             const int kind = int(rng() % 4), turn = int(rng() & 3);
             House(x, z, y - down, kind, turn, false);
         };
+        const auto accent = [&](const char* name, float x, float z, float ay, float half, float up, int turn) {
+            x = std::round(x * 2) / 2;
+            z = std::round(z * 2) / 2;
+            ay = std::round(ay * 2) / 2;
+            const Rect own = Around(x, z, half, ay - 3.f, ay + up);
+            if (!Free(Around(x, z, half, 0, 0), 0.2f, ay + up) || !Alone(own)) return;
+            Add(name, { x, ay, z }, turn);
+        };
+        const auto torchAt = [&](float far, float chance, uint32_t salt) {
+            if (HashRoll(px, pz, salt) >= chance) return;
+            const auto [x, z] = place(out + far, 0.f);
+            accent("Torch", x, z, y + 0.1f, 0.5f, 2.5f, 0);
+        };
         switch (look) {
         case 1:   // forest
             if (Unit() < 0.85f) tree(1.2f, 1.8f, 0.5f, 2.8f, 3);
@@ -288,6 +308,10 @@ struct Dresser {
                 const auto [x, z] = place(out + 6.f + 5.f * Unit(), Between(-2, 2));
                 const float top = y + Between(-5.f, 7.f);
                 Column(x, z, top, int(rng() % 3));
+            }
+            if (HashRoll(px, pz, 0x201u) < 0.08f) {
+                const auto [x, z] = place(out + 6.5f, 0.f);
+                accent("Mushroom_Tree", x, z, y - 2.f, 2.2f, 5.5f, int(HashRoll(x, z, 0x202u) * 4.f));
             }
             break;
         case 2:   // clearing: open, with the forest further back
@@ -306,6 +330,7 @@ struct Dresser {
                 }
             if (Unit() < (yard ? 0.6f : 0.25f)) tree(1.1f, 1.5f, 0.3f, 2.f, 2);
             if (Unit() < 0.4f) painted(12.f, 8.f, 4.f, 3.f, 7.f);
+            torchAt(1.5f, yard ? 0.08f : 0.05f, 0x301u);
             break;
         }
         case 4:   // over the roofs: the town lies below
@@ -318,7 +343,9 @@ struct Dresser {
                 const Rect own = Around(x, z, 0.8f, y - 7.f, y + 1.f);
                 if (Free(Around(x, z, 0.7f, 0, 0), 0.5f) && Alone(own)) {
                     put.push_back(own);
-                    Add("Kamin", { x, y - Between(0.5f, 2.5f), z }, 0);
+                    const float cy = y - Between(0.5f, 2.5f);
+                    Add("Kamin", { x, cy, z }, 0);
+                    if (HashRoll(x, z, 0x401u) < 0.65f) Add("Smoke", { x, cy + 2.4f, z }, 0);
                 }
             }
             break;
@@ -327,14 +354,16 @@ struct Dresser {
             if (Unit() < 0.3f) tree(1.2f, 2.f, 1.5f, 4.f, 2);
             if (Unit() < 0.35f) { const auto [x, z] = place(out + 7.f + 5.f * Unit(), Between(-4, 4)); Put("Mushroom_Ice_Deco_Big", x, z, y - Between(10.f, 14.f), 4.8f, 6.8f, int(rng() & 3)); }
             if (Unit() < 0.25f) { const auto [x, z] = place(out + 13.f + 8.f * Unit(), Between(-5, 5)); Put("Mushroom_Ice_Deco_Giant", x, z, y - Between(14.f, 19.f), 7.6f, 11.1f, int(rng() & 3)); }
+            torchAt(2.8f, 0.08f, 0x601u);
             break;
         case 7:   // ridge: bare trees, a few firs, boulders and hills far down
             if (Unit() < 0.65f) { const auto [x, z] = place(out + 1.8f + 3.f * Unit(), Between(-2, 2)); Put("Deco_DeadTree", x, z, y - Between(2.f, 6.f), 1.6f, 6.8f, int(rng() & 3)); }
             if (Unit() < 0.5f) { const auto [x, z] = place(out + 3.5f + 5.f * Unit(), Between(-3, 3)); Put("Deco_DeadTree_Big", x, z, y - Between(5.f, 10.f), 2.4f, 10.2f, int(rng() & 3)); }
             if (Unit() < 0.3f) tree(1.5f, 4.f, 2.f, 6.f, 3);
             if (Unit() < 0.12f) { const auto [x, z] = place(out + 11.f + 6.f * Unit(), Between(-4, 4)); Put("Hill_01_Small", x, z, y - Between(17.f, 24.f), 8.5f, 14.f, int(rng() & 3)); }
+            torchAt(2.0f, 0.06f, 0x701u);
             break;
-        case 8: {   // works: wheels that turn beside the way, chimneys, the town's roofs below
+        case 8: {   // works: wheels that turn beside the way, chimneys, smoke, warning signs, the town's roofs below
             const bool alongX = s == 1 || s == 3;   // the way runs along x there, and so does the wheel
             if (Unit() < 0.22f) {
                 const bool big = Unit() < 0.6f, left = Unit() < 0.5f;
@@ -349,10 +378,19 @@ struct Dresser {
             }
             if (Unit() < 0.55f) painted(2.5f, 7.f, 4.f, 9.f, 12.f);
             if (Unit() < 0.3f) painted(13.f, 9.f, 4.f, 10.f, 14.f);
-            if (Unit() < 0.2f) { const auto [x, z] = place(out + 1.8f + 1.5f * Unit(), Between(-1, 1)); Put("Kamin", x, z, y - Between(0.f, 2.f), 0.8f, 2.f, 0); }
+            if (Unit() < 0.2f) {
+                const auto [x, z] = place(out + 1.8f + 1.5f * Unit(), Between(-1, 1));
+                const float cy = y - Between(0.f, 2.f);
+                Put("Kamin", x, z, cy, 0.8f, 2.f, 0);
+                if (HashRoll(x, z, 0x801u) < 0.7f) Add("Smoke", { std::round(x * 2) / 2, std::round(cy * 2) / 2 + 2.4f, std::round(z * 2) / 2 }, 0);
+            }
+            if (HashRoll(px, pz, 0x802u) < 0.06f) {
+                const auto [x, z] = place(out + 1.5f, 0.f);
+                accent(HashRoll(x, z, 0x803u) < 0.5f ? "Danger_A" : "Danger_B", x, z, y + 0.2f, 0.8f, 2.5f, int(HashRoll(x, z, 0x804u) * 4.f));
+            }
             break;
         }
-        case 9: {   // v50, home: houses and firs close by, lanterns all along (Edging)
+        case 9: {   // v50, home: houses and firs close by, smoke, warm torches and lanterns all along (Edging)
             static const float kHalf[] = { 3.8f, 4.3f };
             if (Unit() < 0.4f)
                 for (int t = 0; t < 4; ++t) {
@@ -362,6 +400,7 @@ struct Dresser {
                 }
             if (Unit() < 0.5f) tree(1.1f, 2.f, 0.3f, 2.f, 3);
             if (Unit() < 0.4f) painted(11.f, 9.f, 4.f, 2.f, 6.f);
+            torchAt(1.4f, 0.07f, 0x901u);
             break;
         }
         default: break;

@@ -2,7 +2,7 @@
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Loading Dock. Between crates and pistons, with the first two drums.
-level 601 like 501 time 780 face 0 name The Loading Dock
+level 601 like 501 time 620 face 0 name The Loading Dock
 look works
 base stone
 floor -1 -1 3 3 4 d8
@@ -27,9 +27,9 @@ mill e 3 23 6.6
 walk Wintertroll 0 23 6.6  0 24.5 6.6
 hop stone d3 0 29.4 7.6  2.2 30.6 8.8  4.6 31 10
 road 10.4 7 31 12 31
-buffer 9.5 33.4 10.4
-buffer 9.5 28.6 10.4
-foe Ice_Prick_A 9.5 31 10.4 w
+buffer 9.5 31 10.4
+prop Danger_A 7.2 30.2 10.6
+foe Ice_Prick_A 11.4 31 10.4 w
 base stone
 floor 14 30 3 2 10.8 d12
 save 15 31
@@ -79,7 +79,7 @@ woods 71 10 24 -4 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Drums. They never stop turning: walk against them.
-level 602 like 502 time 840 face 0 name The Drums
+level 602 like 502 time 640 face 0 name Rolling Barrels
 look works
 base stone
 floor -1 -1 3 3 6 d9
@@ -155,31 +155,30 @@ woods 72 10 24 -4 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Great Gears. Up and around, between the great cogwheels.
-level 603 like 503 time 840 face 0 name The Great Gears
+level 603 like 503 time 660 face 0 name Gearworks Ascent
 look works
 base stone
 floor -1 -1 3 3 4 d8
 base iron
 road 4 0 2 0 6
-prop Cogwheel_Vertical_Left_X 2 4.5 1
-hop stone d3 0 8.4 5.4
+prop Danger_A 0.7 2.4 4.2
+cog e S L 0 8.2 2.4
 road 6.4 0 10 5 10
-prop Cogwheel_Vertical_Right 2.5 12 3
 walk Wintertroll 3 10 6.4  5 10 6.4
-lift S 7.4 10 6.6  11.2 10 10.6
+cog e S R 7.8 10 3.8
+lift S 10.0 10 7.6  11.6 10 10.6
 base stone
 floor 13 9 3 2 11 d13
 save 14 10
 base iron
 road 11.6 14 7 14 1
-mill n 14 4 11.6
-prop Cogwheel_Vertical_Right_X 16 4 7
+mill3 n 14 4 11.6
 drum n S 14 -1.9 12.2
 row a 14 -2.5 12.2  14 -1.3 12.2 2
 hop stone d3 14 -4.8 13.4
 road 14.4 12 -6 7 -6
 push n 10 -6 14.4
-prop Cogwheel_Vertical_Left 9.5 -8 10
+prop Danger_A 11.8 -5.2 14.6
 base stone
 floor 3 -7 3 2 15 d16
 save 4 -6
@@ -189,15 +188,14 @@ road 16.2 -5 -6 -8 -6 -8 -2
 walk Wintertroll -8 -5 16.2  -8 -2 16.2
 hop stone d3 -8 0.6 17.6  -8 3 19
 road 19.4 -8 5 -8 11
-mill n -8 8 19.4
-prop Cogwheel_Vertical_Left_X -10 8 15
+mill3 n -8 8 19.4
+prop Danger_A -8.7 5.2 19.6
 base stone
 floor -9 13 3 2 20 d18
 save -8 14
 base iron
 road 20.6 -6 14 0 14
 hammer e -3 14 20.6
-prop Cogwheel_Vertical_Right -3 16 13
 drum e S 3 14 21.2
 row a 2.4 14 21.2  3.6 14 21.2 2
 base stone
@@ -233,7 +231,7 @@ woods 73 10 24 -5 hills 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Delivery. Every machine once more, and then home.
-level 604 like 504 time 960 face 0 name The Last Delivery
+level 604 like 504 time 760 face 0 name The Last Delivery
 look works
 base stone
 floor -1 -1 3 3 5 d9
@@ -253,7 +251,8 @@ floor 14 15 3 2 10 d12
 save 15 16
 base iron
 road 10.6 15 13 15 6
-mill n 15 10 10.6
+mill3 n 15 10 10.6
+stamp 15 12 10.6
 walk PolarBear_Quick 15 8 10.6  15 6 10.6
 fan 15 1.6 11.2
 base stone

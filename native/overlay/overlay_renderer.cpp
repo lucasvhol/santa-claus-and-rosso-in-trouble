@@ -1749,7 +1749,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         GameTextOutlined(px, cx - GameMeasure(px, t) * 0.5f, H * 0.16f, t, kCream, kLine);
     }
     const shooter::Hud h = shooter::GetHud();
-    if (h.menu) {
+    if (h.menu || menu::WeaponPanel()) {
         // A menu is open. On the crosshair's own page it is shown in a box at the left, as large as it is in play;
         // a dynamic one opens and closes there.
         // v67: the weapon is in a panel beside the settings window (shooter/viewmodel.cpp draws it): its frame and
@@ -1765,7 +1765,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             const float px = 20.f * hk;
             const std::string name = shooter::math::Def(shooter::CurrentGun()).name;
             GameTextOutlined(px, p.x + p.w * 0.5f - GameMeasure(px, name) * 0.5f, p.y + p.h + 8.f * hk, name, kCream, kLine);
-            const std::string keys = "1 to 8: another weapon";
+            const std::string keys = "1 to 8 change weapon";
             GameTextOutlined(px * 0.8f, p.x + p.w * 0.5f - GameMeasure(px * 0.8f, keys) * 0.5f, p.y + p.h + 34.f * hk, keys, kCream, kLine);
             if (menu::BlizzardPage() == 2) {
                 const float half = std::min(92.f * hk, p.w * 0.5f), bx = std::round(p.x + p.w * 0.5f), by = std::round(p.y - half - 26.f * hk);
@@ -1957,7 +1957,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             verts_.push_back(Vertex{ bx - 0.5f, by - 0.5f, 0.0f, 1.0f, cb, u, v });
             verts_.push_back(Vertex{ qx - 0.5f, qy - 0.5f, 0.0f, 1.0f, cq, u, v });
         };
-        constexpr int seg = 48;
+        constexpr int seg = 128;
         for (int i = 0; i < seg; ++i) {      // the corners between the square and the circle, and a soft inner edge
             const float a0 = 6.2831853f * float(i) / float(seg), a1 = 6.2831853f * float(i + 1) / float(seg);
             const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
@@ -1969,6 +1969,16 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             const float r2 = R * 0.90f, u0 = cx + c0 * r2, v0 = cy + s0 * r2, u1 = cx + c1 * r2, v1 = cy + s1 * r2;
             TriG(x0, y0, x1, y1, u0, v0, dark, dark, soft);
             TriG(x1, y1, u1, v1, u0, v0, dark, soft, soft);
+            if (ui.blizzard_style==0) {
+                // A narrow brass lip outside the sight, lit from the upper left.
+                const float shine=.5f-.35f*(s0+c0);
+                const auto edge=Argb(int(h.scope*225),int(151+98*shine),int(83+121*shine),int(29+82*shine));
+                const auto bevel=Argb(int(h.scope*235),83,43,23);
+                const float outer=R+std::max(2.f,4.f*hk);
+                const float ax=cx+c0*outer, ay=cy+s0*outer, bx=cx+c1*outer, by=cy+s1*outer;
+                TriG(x0,y0,ax,ay,bx,by,edge,bevel,bevel);
+                TriG(x0,y0,bx,by,x1,y1,edge,bevel,edge);
+            }
         }
         const D3DCOLOR line = Argb(int(230.f * h.scope), 10, 12, 16);
         const float th = std::max(1.f, std::round(1.2f * hk)), thick = std::max(2.f, std::round(3.5f * hk)), gap = R * 0.10f;
@@ -1976,7 +1986,25 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         Rect(cx - th * 0.5f, cy - R, th, R - gap, line);  Rect(cx - th * 0.5f, cy + gap, th, R - gap, line);
         Rect(cx - R, cy - thick * 0.5f, R * 0.45f, thick, line);  Rect(cx + R * 0.55f, cy - thick * 0.5f, R * 0.45f, thick, line);
         Rect(cx - thick * 0.5f, cy + R * 0.55f, thick, R * 0.45f, line);
-        Rect(cx - 1.f, cy - 1.f, 2.f, 2.f, Argb(int(255.f * h.scope), 220, 40, 30));
+        if (ui.blizzard_style==0) {
+            // Echo the four-point stars on the telescope at the outer rim.
+            const float r=R+std::max(1.f,2.f*hk);
+            const auto gilt=Argb(int(245*h.scope),255,214,120);
+            for (float side:{-1.f,1.f}) {
+                const float x=cx+side*r, y=cy+side*r;
+                Tri(x-12*hk,cy,x,cy-4*hk,x,cy+4*hk,gilt);
+                Tri(x+12*hk,cy,x,cy-4*hk,x,cy+4*hk,gilt);
+                Tri(cx,y-12*hk,cx-4*hk,y,cx+4*hk,y,gilt);
+                Tri(cx,y+12*hk,cx-4*hk,y,cx+4*hk,y,gilt);
+            }
+            for(int i=1;i<=4;++i) {
+                const float half=(i%2?4.f:7.f)*hk;
+                Rect(cx-half,cy+R*(.1f+.09f*i)-th*.5f,2*half,th,line);
+            }
+        }
+        const float dot=ui.blizzard_style==0 ? std::max(1.5f,1.7f*hk) : 1.f;
+        if (ui.blizzard_style==0) Circle(cx,cy,dot+1.f,line);
+        Rect(cx-dot,cy-dot,2.f*dot,2.f*dot,Argb(int(255.f*h.scope),255,78,47));
     }
     // The crosshair (v66: as it is set), a gold cross over it when a shot hits, red for the last one.
     // v62: it stands as far open as the next shot may fall (the cone at this view's angle).

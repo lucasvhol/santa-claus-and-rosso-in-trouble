@@ -142,7 +142,7 @@ woods 42 30 26 -9 hills 8
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Canal. From bank to bank over floes, ferries and bridges.
-level 603 like 403 time 660 face 0 name The Canal
+level 603 like 403 time 660 face 0 name Frozen Canal
 look street
 floor -1 -1 3 3 2 d5
 road 2 2 0 6 0 6 5 d5

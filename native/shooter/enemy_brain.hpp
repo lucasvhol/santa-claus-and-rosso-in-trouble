@@ -53,7 +53,10 @@ inline int HealthAt(Role r, int chapter, int level, bool trial=false) {
     if (trial && r==Role::Flyer && level==1) return 40;
     static constexpr int kLevel[4] = { 80, 100, 110, 120 };
     const int c = std::clamp(chapter, 1, 5);
-    return kBlizzardHealth[std::clamp(int(r), 0, int(Role::Count) - 1)] * (100 + 7 * (c - 1)) / 100 * kLevel[std::clamp(level, 0, 3)] / 100;
+    // Let slow, exposed targets scale less than flankers. Keep early breakpoints.
+    constexpr int growth[]={5,4,6,4,5,7};
+    const int i=std::clamp(int(r),0,int(Role::Count)-1);
+    return kBlizzardHealth[i]*(100+growth[i]*(c-1))/100*kLevel[std::clamp(level,0,3)]/100;
 }
 // How long a weapon takes for that much if every shot hits whole: the first shot at once, then its pace.
 inline float TimeToKill(math::Gun g, int health) {
@@ -62,6 +65,11 @@ inline float TimeToKill(math::Gun g, int health) {
     return float((health + a_shot - 1) / a_shot - 1) * d.interval;
 }
 // The mode's own difficulty (0 easy, 1 normal, 2 hard): what a hit of theirs costs.
+inline int RecoveryFor(Role role,int level,int hp) {
+    if(level>=3)return 0;
+    const int base=level<=0?7:level==1?5:4;
+    return base+(role==Role::Brute?4:0)+(hp<=25 && level<=1?3:0);
+}
 inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, damage * 3 / 5) : level == 1 ? damage : level == 2 ? damage * 3 / 2 : damage * 2; }   // v69: Nightmare twice
 
 // v58: how they hunt in this mode, on top of the creature brain's hunt (made for Nightmare). They see as far as a
@@ -70,7 +78,7 @@ inline int TouchAt(int damage, int level) { return level <= 0 ? std::max(1, dama
 inline void Rules(gameplay::brain::Rules& r, float santaRun, int level) {
     const int l = std::clamp(level, 0, 2);
     static constexpr float kRun[3] = { 0.85f, 1.0f, 1.15f }, kSight[3] = { 20.f, 26.f, 32.f }, kNear[3] = { 12.f, 9.f, 7.f };
-    static constexpr float kFrom[3] = { 22.f, 28.f, 34.f }, kRest[3] = { 3.4f, 2.6f, 2.0f }, kBall[3] = { 13.f, 16.f, 19.f };
+    static constexpr float kFrom[3] = { 22.f, 28.f, 34.f }, kRest[3] = { 3.65f, 2.8f, 2.1f }, kBall[3] = { 12.f, 15.f, 19.f };
     gameplay::brain::Hunt(r, santaRun * kRun[l]);
     r.sight = kSight[l];
     r.noticeUp = 15.f;
@@ -103,7 +111,7 @@ inline void Squad(gameplay::brain::Rules& r, int level) {
 struct WarningGap {
     double next=0;
     bool Busy(double now) const { return now<next; }
-    void Start(double now) { next=now+.24; }
+    void Start(double now, double gap=.24) { next=now+gap; }
 };
 inline void RoleRules(Role role, gameplay::brain::Rules& r) {
     switch (role) {
@@ -135,6 +143,16 @@ inline void RoleRules(Role role, gameplay::brain::Rules& r) {
     default: break;
     }
 }
+// Keep ranged attacks across gaps. On open ground let snowmen shoot
+// from the back line and leave space for melee enemies to close.
+inline void Approach(Role role, gameplay::brain::Rules& r, bool stuck) {
+    r.toss = true;
+    r.tossNear = role == Role::Thrower ? 6.f : role == Role::Rusher ? 17.f : 0.f;
+    if (stuck) r.tossNear = 6.f;
+    if (role == Role::Brute) { r.chargeWarn = .84f; r.rushTurn *= .65f; r.extraRecovery += .3f; }
+    if (role == Role::Leaper || role == Role::Roller) r.chainLimit = 1;
+}
+
 // v63: a hedgehog rolled up is all spines: a shot does this much of its damage (at least 1) until it has uncurled.
 inline int Rolled(int damage) { return std::max(1, damage * 3 / 10); }
 // v78: what a hit really takes, by what made it and what it met. Every weapon has creatures it is the answer to:
@@ -208,10 +226,20 @@ inline int ExtraInAll(int extra, int chapter, int level) { return extra <= 0 ? 0
 inline int ExtraByNow(int extra, int chapter, int level, float progress) {
     return extra <= 0 ? 0 : std::min(ExtraInAll(extra, chapter, level), 1 + int(std::clamp(progress, 0.f, 1.f) * float(ExtraInAll(extra, chapter, level))));
 }
-inline float ExtraGap(int extra, int level) {
+inline float ExtraGap(int extra, int level, int nearby = 2) {
     static constexpr float kBy[4] = { 1.25f, 1.f, 0.85f, 0.7f };
-    return (extra >= 2 ? 14.f : 24.f) * kBy[std::clamp(level, 0, 3)];
+    const float spacing = nearby == 0 ? .55f : nearby == 1 ? .75f : 1.f;
+    return (extra >= 2 ? 14.f : 24.f) * kBy[std::clamp(level, 0, 3)] * spacing;
 }
+// During a lull bring one visible patrol into the encounter. No spawns
+// or changes to the level's kill count when extras are disabled.
+struct PatrolPace {
+    float quiet = 0.f;
+    bool Ready(float dt, bool busy, int level) {
+        quiet = busy ? 0.f : quiet + dt;
+        return quiet >= (level <= 0 ? 7.f : level == 1 ? 4.5f : 3.f);
+    }
+};
 inline int ExtraPick(int n, float progress, float roll) {   // roll 0 .. 1: a little chance around the place progress points at
     if (n <= 1) return 0;
     const float at = std::clamp(progress, 0.f, 1.f) * float(n - 1) + (std::clamp(roll, 0.f, 1.f) - 0.5f) * 1.5f;

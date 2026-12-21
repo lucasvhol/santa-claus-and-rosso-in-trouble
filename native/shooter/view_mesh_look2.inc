@@ -156,7 +156,7 @@ Model Smg() {
     GripOf(k, lean, 0.0114f, 0.108f, 0.0195f, paint::kWood, kWD, kAu);
     Curved(k, 0.0000f, 0.104f, 0.128f, 2.f, 22.f, 0.0080f, 0.0125f, kR, kAu);
     RightArm(fixed, lean);
-    LeftArm(fixed, 0.010f, 0.236f);
+    SmgSupport(fixed,met,lac,kStD,kAu);
     Maker b = k(paint::kMetal, kSlide);                                                        // the cocking knob, on his side
     b.RBox(-0.0120f, 0.0480f, 0.288f, 0.0050f, 0.0022f, 0.0030f, 0.0012f, kAg, 0.03f);
     b.Ball(-0.0190f, 0.0480f, 0.288f, 0.0060f, 0.0060f, 0.0060f, kR, 10, 6);

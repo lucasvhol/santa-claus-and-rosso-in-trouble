@@ -1,12 +1,15 @@
-"""Writes the "Winter" versions of the carols: the same old tunes as tools/make_carols.py, arranged to sound sad and far
-away and still like Christmas. Slow, in the minor (a tune in the major is moved into its own minor: its third, sixth and
-seventh a half step lower), a music box or celesta high above long low strings and voices, each note answered by a
-quiet echo, a slow harp, a single bell. No drums. Every piece has its own key, pace, voices and manner, so two places
-do not sound alike.
+"""Writes Nocturne Carols (assets/carols/Winter *.mid): calm, mysterious, dark minor-mode versions of the public-domain
+carols from tools/make_carols.py.
 
-Run it from the repository's root: python tools/make_laments.py [folder]   (default assets/carols, beside the others)
+Key improvements over v69/v80:
+- Harmonic minor cadence handling: keeps V / V7 dominants major so melodies keep eerie classical tension instead of flat v.
+- Five distinct nocturnal palettes (belltower, cathedral, clockwork, tundra, strings) instead of one tubular/harp/strings floor.
+- Subtle, calm, mysterious percussion (distant heartbeat pulse, hushed cymbal swells, whisper-soft wind shaker).
+- Dynamic phrasing arcs and calibrated loudness so pieces feel atmospheric without sounding buried under SFX.
+- Balanced durations (no 5:51 drags).
+
+Run from repository root: python tools/make_laments.py [folder] [filter...]
 """
-import struct
 import sys
 from pathlib import Path
 
@@ -14,168 +17,277 @@ sys.path.insert(0, str(Path(__file__).parent))
 import make_carols as mc
 
 TPQ, EIGHTH = mc.TPQ, mc.EIGHTH
-MUSICBOX, CELESTA, GLOCK, VIBES, HARP, CHOIR, STRINGS, FLUTE = 10, 8, 9, 11, 46, 52, 48, 73
-SLOWSTR, VOICE_OOH, TUBULAR, PAD_WARM, PAD_HALO, PAD_BOWED, CELLO, OBOE, PICCOLO_BOX, RECORDER = 49, 53, 14, 89, 94, 92, 42, 68, 10, 74
-TONIC = {"C": 0, "G": 7, "D": 2, "F": 5, "Em": 4}
+CELESTA, GLOCK, MUSICBOX, VIBES, TUBULAR = mc.CELESTA, mc.GLOCK, mc.MUSICBOX, mc.VIBES, mc.TUBULAR
+PIZZ, CELLO, TREMOLO, HARP, STRINGS, SLOWSTR = mc.PIZZ, mc.CELLO, mc.TREMOLO, mc.HARP, mc.STRINGS, mc.SLOWSTR
+CHOIR, VOICE_OOH, HORN, FLUTE, CLARINET, OBOE, RECORDER = mc.CHOIR, mc.VOICE_OOH, mc.HORN, mc.FLUTE, mc.CLARINET, mc.OBOE, mc.RECORDER
+WARM_PAD, BOWED_PAD, HALO_PAD, CRYSTAL, SYNTHSTR = mc.WARM_PAD, mc.BOWED_PAD, mc.HALO_PAD, mc.CRYSTAL, mc.SYNTHSTR
+ORGAN_CHURCH = 19
 
-# file name, tune, quarter notes a minute, half steps moved, (first voice, second voice), pad, manner
-#   manner: "box" a music box with its echo and a slow harp; "choir" voices carry it, bells answer; "bells" a ring of
-#   bells over a held floor; "solo" one low instrument alone, the rest hardly there
-#   v80: the six "solo" pieces (oboe, recorder, cello) are "bells" now, in the manner of Carol of the Bells: the user
-#   likes that one's mysterious, far-away ring best and found the plain solo tone beside it too warm.
+# file name, tune, bpm, transpose semitones, (verse1 lead, verse2 lead), pad, manner
+#   belltower : eerie celesta/glock/crystal ring + high ticking echo + glass pad (Carol of the Bells style)
+#   cathedral : voice oohs/choir + organ/bowed drone + single distant bell + sparse deep swell
+#   clockwork : music box + soft pizzicato clock pulse + delicate echo
+#   tundra    : horn/flute distant calls + halo pad + slow glassy harp + soft wind wash
+#   strings   : cello/slow strings lament + vibes shimmer + subtle heartbeat pulse
 PIECES = [
-    ("Winter 01 - The First Noel", "The First Noel", 54, -2, (MUSICBOX, VOICE_OOH), SLOWSTR, "box"),
-    ("Winter 02 - O Come O Come Emmanuel", "O Come O Come Emmanuel", 52, -4, (VOICE_OOH, CELESTA), PAD_WARM, "choir"),
-    ("Winter 03 - Carol of the Bells", "Carol of the Bells", 76, -2, (CELESTA, GLOCK), SLOWSTR, "bells"),
-    ("Winter 04 - Silent Night", "Silent Night", 46, 0, (CELESTA, MUSICBOX), PAD_HALO, "bells"),
-    ("Winter 05 - Greensleeves", "Greensleeves", 60, -5, (GLOCK, CELESTA), SLOWSTR, "bells"),
-    ("Winter 06 - God Rest Ye Merry Gentlemen", "God Rest Ye Merry Gentlemen", 58, -3, (CELESTA, VOICE_OOH), PAD_BOWED, "box"),
-    ("Winter 07 - We Three Kings", "We Three Kings", 66, -1, (CELESTA, VIBES), SLOWSTR, "bells"),
-    ("Winter 08 - Away in a Manger", "Away in a Manger", 50, 2, (MUSICBOX, CELESTA), PAD_HALO, "box"),
-    ("Winter 09 - Angels We Have Heard on High", "Angels We Have Heard on High", 56, -3, (VOICE_OOH, GLOCK), SLOWSTR, "choir"),
-    ("Winter 10 - O Come All Ye Faithful", "O Come All Ye Faithful", 52, -5, (VIBES, GLOCK), PAD_BOWED, "bells"),
-    ("Winter 11 - Hark the Herald Angels Sing", "Hark the Herald Angels Sing", 50, -2, (CELESTA, VIBES), PAD_BOWED, "bells"),
-    ("Winter 12 - Auld Lang Syne", "Auld Lang Syne", 48, -4, (MUSICBOX, CELLO), SLOWSTR, "box"),
-    ("Winter 13 - Good King Wenceslas", "Good King Wenceslas", 56, -2, (RECORDER, CELESTA), PAD_HALO, "choir"),
-    ("Winter 14 - While Shepherds Watched", "While Shepherds Watched", 50, 0, (VOICE_OOH, HARP), PAD_WARM, "choir"),
-    ("Winter 15 - O Christmas Tree", "O Christmas Tree", 48, -3, (CELESTA, CELLO), SLOWSTR, "box"),
-    ("Winter 16 - I Saw Three Ships", "I Saw Three Ships", 56, -4, (VOICE_OOH, CELESTA), PAD_BOWED, "choir"),
-    ("Winter 17 - Joy to the World", "Joy to the World", 44, -2, (MUSICBOX, CELESTA), PAD_HALO, "bells"),
-    ("Winter 18 - We Wish You a Merry Christmas", "We Wish You a Merry Christmas", 58, -5, (MUSICBOX, VIBES), SLOWSTR, "box"),
-    ("Winter 19 - Jingle Bells", "Jingle Bells", 47, -3, (CELESTA, VOICE_OOH), PAD_WARM, "choir"),
-    ("Winter 20 - Deck the Halls", "Deck the Halls", 53, -1, (MUSICBOX, CELESTA), SLOWSTR, "box"),
-    ("Winter 21 - Jolly Old Saint Nicholas", "Jolly Old Saint Nicholas", 48, -4, (CELESTA, CELLO), PAD_WARM, "solo"),
-    ("Winter 22 - Santa Comes Tomorrow", "Santa Comes Tomorrow", 50, -2, (VOICE_OOH, MUSICBOX), PAD_HALO, "choir"),
+    ("Winter 01 - The First Noel",                 "The First Noel",                  64, -2, (MUSICBOX, VOICE_OOH),  SLOWSTR,   "clockwork"),
+    ("Winter 02 - O Come O Come Emmanuel",       "O Come O Come Emmanuel",          58, -4, (VOICE_OOH, HORN),      BOWED_PAD, "cathedral"),
+    ("Winter 03 - Carol of the Bells",           "Carol of the Bells",              88, -2, (CELESTA, GLOCK),       SLOWSTR,   "belltower"),
+    ("Winter 04 - Silent Night",                 "Silent Night",                    50,  0, (CELESTA, MUSICBOX),    HALO_PAD,  "tundra"),
+    ("Winter 05 - Greensleeves",                 "Greensleeves",                    70, -5, (FLUTE, CELESTA),       STRINGS,   "tundra"),
+    ("Winter 06 - God Rest Ye Merry Gentlemen",  "God Rest Ye Merry Gentlemen",     74, -3, (CELESTA, OBOE),        BOWED_PAD, "clockwork"),
+    ("Winter 07 - We Three Kings",               "We Three Kings",                  78,  2, (OBOE, VIBES),          SLOWSTR,   "belltower"),
+    ("Winter 08 - Away in a Manger",             "Away in a Manger",                58,  2, (MUSICBOX, CELESTA),    HALO_PAD,  "clockwork"),
+    ("Winter 09 - Angels We Have Heard on High", "Angels We Have Heard on High",    68, -3, (HORN, CHOIR),          SLOWSTR,   "cathedral"),
+    ("Winter 10 - O Come All Ye Faithful",       "O Come All Ye Faithful",          62, -5, (VIBES, GLOCK),         BOWED_PAD, "belltower"),
+    ("Winter 11 - Hark the Herald Angels Sing",  "Hark the Herald Angels Sing",     66, -2, (HORN, VIBES),          SLOWSTR,   "strings"),
+    ("Winter 12 - Auld Lang Syne",               "Auld Lang Syne",                  56, -4, (MUSICBOX, CELLO),      WARM_PAD,  "strings"),
+    ("Winter 13 - Good King Wenceslas",          "Good King Wenceslas",             68, -2, (CLARINET, CELESTA),    HALO_PAD,  "tundra"),
+    ("Winter 14 - While Shepherds Watched",      "While Shepherds Watched",         60,  0, (VOICE_OOH, GLOCK),     WARM_PAD,  "cathedral"),
+    ("Winter 15 - O Christmas Tree",             "O Christmas Tree",                58, -3, (CELESTA, CELLO),       SLOWSTR,   "strings"),
+    ("Winter 16 - I Saw Three Ships",            "I Saw Three Ships",               76, -4, (FLUTE, CELESTA),       BOWED_PAD, "tundra"),
+    ("Winter 17 - Joy to the World",             "Joy to the World",                56, -2, (CRYSTAL, CELESTA),     HALO_PAD,  "belltower"),
+    ("Winter 18 - We Wish You a Merry Christmas","We Wish You a Merry Christmas",   72, -5, (MUSICBOX, VIBES),      SLOWSTR,   "clockwork"),
+    ("Winter 19 - Jingle Bells",                 "Jingle Bells",                    68, -3, (CELESTA, CRYSTAL),     WARM_PAD,  "belltower"),
+    ("Winter 20 - Deck the Halls",               "Deck the Halls",                  72, -1, (MUSICBOX, GLOCK),      SLOWSTR,   "clockwork"),
+    ("Winter 21 - Jolly Old Saint Nicholas",     "Jolly Old Saint Nicholas",        62, -4, (CELESTA, HORN),        WARM_PAD,  "strings"),
+    ("Winter 22 - Santa Comes Tomorrow",         "Santa Comes Tomorrow",            64, -2, (VOICE_OOH, MUSICBOX),  HALO_PAD,  "cathedral"),
 ]
 
+# Dedicated Nocturne Homeward (20) + Finale (1): deeper keys, flipped nocturnal palettes & fresh leads so
+# Homeward is a haunting return journey rather than offset repeats of Main.
+FINALE_PIECE = (
+    "Winter Finale - Joy to the World", "Joy to the World", 58, -4, (HORN, CHOIR), BOWED_PAD, "cathedral"
+)
 
-def to_minor(pitch, tonic):
-    """A tune in the major, moved into its own minor."""
+HOME_PIECES = [
+    ("Winter Home 01 - God Rest Ye Merry Gentlemen",  "God Rest Ye Merry Gentlemen",   70,  2, (HORN, CELESTA),       BOWED_PAD, "cathedral"),
+    ("Winter Home 02 - O Come O Come Emmanuel",       "O Come O Come Emmanuel",        62, -1, (OBOE, MUSICBOX),      HALO_PAD,  "clockwork"),
+    ("Winter Home 03 - Carol of the Bells",           "Carol of the Bells",            82,  2, (MUSICBOX, VIBES),     WARM_PAD,  "strings"),
+    ("Winter Home 04 - Deck the Halls",               "Deck the Halls",                68,  3, (FLUTE, CELESTA),      BOWED_PAD, "tundra"),
+    ("Winter Home 05 - Away in a Manger",             "Away in a Manger",              54, -2, (CRYSTAL, GLOCK),      SLOWSTR,   "belltower"),
+    ("Winter Home 06 - Angels We Have Heard on High", "Angels We Have Heard on High",  64,  1, (CELLO, VIBES),        WARM_PAD,  "strings"),
+    ("Winter Home 07 - Hark the Herald Angels Sing",  "Hark the Herald Angels Sing",   62,  3, (CLARINET, GLOCK),     HALO_PAD,  "tundra"),
+    ("Winter Home 08 - Greensleeves",                 "Greensleeves",                  66, -1, (MUSICBOX, CELLO),     SLOWSTR,   "clockwork"),
+    ("Winter Home 09 - O Christmas Tree",             "O Christmas Tree",              56,  2, (VOICE_OOH, GLOCK),    BOWED_PAD, "cathedral"),
+    ("Winter Home 10 - Good King Wenceslas",          "Good King Wenceslas",           64,  3, (CRYSTAL, VIBES),      SLOWSTR,   "belltower"),
+    ("Winter Home 11 - We Three Kings",               "We Three Kings",                72, -3, (VOICE_OOH, FLUTE),    HALO_PAD,  "tundra"),
+    ("Winter Home 12 - I Saw Three Ships",            "I Saw Three Ships",             72,  1, (MUSICBOX, CELESTA),   SLOWSTR,   "clockwork"),
+    ("Winter Home 13 - We Wish You a Merry Christmas","We Wish You a Merry Christmas", 68, -2, (HORN, CELLO),         WARM_PAD,  "strings"),
+    ("Winter Home 14 - While Shepherds Watched",      "While Shepherds Watched",       64,  3, (CRYSTAL, CELESTA),    SLOWSTR,   "belltower"),
+    ("Winter Home 15 - O Come All Ye Faithful",       "O Come All Ye Faithful",        58, -1, (FLUTE, VOICE_OOH),    BOWED_PAD, "tundra"),
+    ("Winter Home 16 - Jingle Bells",                 "Jingle Bells",                  64,  2, (MUSICBOX, OBOE),      SLOWSTR,   "clockwork"),
+    ("Winter Home 17 - Jolly Old Saint Nicholas",     "Jolly Old Saint Nicholas",      60,  1, (VOICE_OOH, HORN),     BOWED_PAD, "cathedral"),
+    ("Winter Home 18 - Joy to the World",             "Joy to the World",              54,  2, (CELLO, HORN),         WARM_PAD,  "strings"),
+    ("Winter Home 19 - Santa Comes Tomorrow",         "Santa Comes Tomorrow",          60,  3, (OBOE, CELESTA),       HALO_PAD,  "tundra"),
+    ("Winter Home 20 - Silent Night",                 "Silent Night",                  48, -3, (VOICE_OOH, MUSICBOX), BOWED_PAD, "cathedral"),
+]
+
+ALL_PIECES = PIECES + [FINALE_PIECE] + HOME_PIECES
+
+
+def to_minor_harmonic(pitch, tonic, is_dominant):
+    """Map major pitch into parallel minor, keeping the raised leading tone (major 7th) on dominant chords."""
     d = (pitch - tonic) % 12
-    return pitch - 1 if d in (4, 9, 11) else pitch
+    if d in (4, 9):
+        return pitch - 1
+    if d == 11 and not is_dominant:
+        return pitch - 1
+    return pitch
 
 
-def arrange(piece):
+def arrange_nocturne(piece):
     file, tune, bpm, move, (first, second), pad, manner = piece
     name, key, bar, _, _, _, parts = next(s for s in mc.SONGS if s[0] == tune)
     major = not key.endswith("m")
-    tonic = TONIC[key]
+    tonic = mc.KEY_PC[key]
+    home = (tonic + move) % 12
+    ks_sf = mc.MIN_KS[home]
     B = bar * EIGHTH
-    fix = (lambda p: to_minor(p, tonic) + move) if major else (lambda p: p + move)
+
+    # Check whether a chord is the dominant V / V7 of this major key (to preserve harmonic minor pull)
+    def is_dom(root):
+        return major and ((root - tonic) % 12 == 7)
 
     def fix_chord(root, tones):
         if not major:
             return (root + move) % 12, [(t + move) % 12 for t in tones[:3]]
-        r = to_minor(60 + (root - tonic) % 12 + tonic, tonic)          # the root itself may move (vi, vii, iii)
-        ts = [to_minor(60 + (t - tonic) % 12 + tonic, tonic) for t in tones[:3]]
+        dom = is_dom(root)
+        r = to_minor_harmonic(60 + (root - tonic) % 12 + tonic, tonic, dom)
+        ts = [to_minor_harmonic(60 + (t - tonic) % 12 + tonic, tonic, dom) for t in tones[:3]]
         return (r + move) % 12, [(t + move) % 12 for t in ts]
 
-    tr = {k: [] for k in ("lead", "echo", "pad", "bass", "harp", "bell")}
-    home = (tonic + move) % 12
+    # Pick duration sensibly (~1:25 - 2:55). Jingle Bells has 2 long parts so 1 verse + bridge + reprise is ~2:20!
+    part_bars = sum(len(p[0].split("|")) for p in parts)
+    est2 = (part_bars * 2 + 6) * bar * EIGHTH / TPQ * 60.0 / bpm
+    verses = 1 if est2 > 220 else (3 if est2 < 85 else 2)
+
+    tr = {k: [] for k in ("lead", "echo", "pad", "bass", "accent", "bell", "drums")}
     at = 0
-    # Before the tune: the floor alone, and one bell.
+    # Atmospheric intro: hollow fifth floor + distant chime
     intro = 2 * B
-    for p in (mc.near(home, 38), mc.near((home + 7) % 12, 45)):
-        tr["pad"].append((0, intro - 30, p, 46))
-    tr["bell"].append((B, 2 * TPQ, mc.near(home, 72), 50))
+    for p in (mc.near(home, 38), mc.near((home + 7) % 12, 45), mc.near(home, 50)):
+        tr["pad"].append((0, intro - 20, p, 52))
+    tr["bell"].append((B // 2, 3 * TPQ, mc.near(home, 72), 62))
+    tr["drums"].append((0, 120, 57, 30))  # whisper suspended cymbal wash
     at = intro
-    verses = 2
+
     for verse in range(verses):
-        for abc, ch in parts:
+        voice = first if verse % 2 == 0 else second
+        tr_name = "lead" if verse % 2 == 0 else "echo"
+        other_name = "echo" if verse % 2 == 0 else "lead"
+        lead_up = 12 if voice in (MUSICBOX, CELESTA, GLOCK, VIBES, CRYSTAL) else (-12 if voice == CELLO else 0)
+        # Healthy dynamic contour: calm verse 1 -> fuller haunted verse 2 -> hushed return
+        dyn = 80 if verse == 0 else (94 if verse == 1 else 76)
+
+        for pi, (abc, ch) in enumerate(parts):
             mel, length = mc.parse(abc, key, bar)
             cs = mc.chords_of(ch, bar)
-            lead_up = 12 if (first if verse == 0 else second) in (MUSICBOX, CELESTA, GLOCK, VIBES) else (-12 if (first if verse == 0 else second) == CELLO else 0)
             for s, l, p in mel:
-                q = fix(p)
-                soft = 6 if s % B == 0 else 0
-                if file[7:9] in ("16","19","20","21","22"):
-                    soft -= (6 if verse == 0 else 10) + (4 if s % B else 0)
-                held = int(l * (1.0 if manner in ("choir", "solo") else 0.96))
-                tr["lead" if verse == 0 else "echo"].append((at + s, held, q + lead_up, (84 if verse == 0 else 74) + soft))
-                if manner in ("box", "bells") and l >= EIGHTH:          # each note answered, later and quieter and higher
-                    tr["echo" if verse == 0 else "lead"].append((at + s + 3 * EIGHTH, int(l * 0.9), q + (24 if lead_up <= 0 else 12), 30 if verse == 0 else 26))
-                if manner == "choir" and verse == 1 and s % (2 * EIGHTH) == 0 and l >= 2 * EIGHTH:
-                    tr["bell"].append((at + s, l, q + 24, 34))          # bells over the voices
+                c = next(c for c in reversed(cs) if c[0] <= s)
+                dom = is_dom(c[2])
+                q = (to_minor_harmonic(p, tonic, dom) + move) if major else (p + move)
+                beat_pos = (s % B) // EIGHTH
+                accent = 8 if beat_pos == 0 else (2 if beat_pos == bar // 2 else -4)
+                legato = 1.0 if manner in ("cathedral", "tundra", "strings") else 0.94
+                tr[tr_name].append((at + s, int(l * legato), q + lead_up, dyn + accent))
+
+                # Signature mysterious echo / counter-shimmer
+                if manner == "belltower" and l >= EIGHTH:
+                    tr[other_name].append((at + s + 3 * EIGHTH, int(l * 0.88), q + (24 if lead_up <= 0 else 12), dyn - 34))
+                elif manner == "clockwork" and l >= 2 * EIGHTH:
+                    tr[other_name].append((at + s + 2 * EIGHTH, int(l * 0.72), q + (12 if lead_up <= 0 else 0), dyn - 38))
+                elif manner == "cathedral" and verse >= 1 and beat_pos == 0 and l >= 2 * EIGHTH:
+                    tr["bell"].append((at + s, l * 2, q + 12, dyn - 28))
+                elif manner == "tundra" and verse >= 1 and beat_pos == 0:
+                    _, ts_n = fix_chord(c[2], c[3])
+                    tr[other_name].append((at + s, int(l * 1.15), mc.near(ts_n[2], 68), dyn - 36))
+
+            # Harmonic bed & texture
             for s, l, root, tones in cs:
                 r, ts = fix_chord(root, tones)
-                low = mc.near(r, 38 if manner != "bells" else 43)
+                low = mc.near(r, 38 if manner != "belltower" else 43)
                 fifth = mc.near(ts[2], low + 7)
                 third = mc.near(ts[1], 62)
-                # The floor: root and fifth, long; the third only in the second verse (hollow at first).
-                tr["bass"].append((at + s, l - 20, low, 50))
-                tr["pad"].append((at + s, l - 20, fifth, 40))
-                tr["pad"].append((at + s, l - 20, mc.near(r, 57), 34))
-                if verse == 1:
-                    tr["pad"].append((at + s, l - 20, third, 34))
                 steps = l // EIGHTH
+
+                # Bass + pad (hollow open fifth in verse 1, tense minor/major third enters in verse 2)
+                tr["bass"].append((at + s, l - 24, low, 62 + (8 if verse >= 1 else 0)))
+                tr["pad"].append((at + s, l - 24, fifth, 48 + (8 if verse >= 1 else 0)))
+                tr["pad"].append((at + s, l - 24, mc.near(r, 57), 44 + (8 if verse >= 1 else 0)))
+                if verse >= 1:
+                    tr["pad"].append((at + s, l - 24, third, 50))
+
                 ladder = sorted({mc.near(t, c) for t in ts for c in (52, 64, 76)})
-                if manner in ("box", "choir"):                          # a slow harp: one note a quarter, up and over
+                if manner == "clockwork":
+                    # Quiet ticking pizzicato clock pulse
+                    for i in range(0, steps, 2):
+                        idx = ((s // EIGHTH + i) // 2) % len(ladder)
+                        tr["accent"].append((at + s + i * EIGHTH, EIGHTH + 40, ladder[idx], 48 + (6 if i == 0 else 0)))
+                elif manner == "tundra":
+                    # Slow glassy harp arpeggio
                     for i in range(0, steps, 2):
                         k = ((s // EIGHTH + i) // 2) % (2 * len(ladder) - 2)
                         k = k if k < len(ladder) else 2 * len(ladder) - 2 - k
-                        tr["harp"].append((at + s + i * EIGHTH, 3 * EIGHTH, ladder[k], 36 if verse == 0 else 42))
-                elif manner == "bells" and s % B == 0:                   # the bar's first beat: a bell on the chord's fifth
-                    tr["bell"].append((at + s, min(l, B), mc.near(ts[2], 79), 30))
-                elif manner == "solo" and s % B == 0:                    # hardly anything: two harp notes a bar
-                    tr["harp"].append((at + s, B // 2, mc.near(r, 55), 38))
-                    tr["harp"].append((at + s + B // 2, B // 2, mc.near(ts[2], 62), 30))
-            if verse == 1 or len(parts) == 1:
-                tr["bell"].append((at, 2 * TPQ, mc.near(home, 60), 40))  # the bell again where the tune comes back
+                        tr["accent"].append((at + s + i * EIGHTH, 3 * EIGHTH, ladder[k], 46 + (8 if verse >= 1 else 0)))
+                elif manner == "belltower":
+                    if s % B == 0:
+                        tr["bell"].append((at + s, min(l, B), mc.near(ts[2], 79), 52))
+                    if verse >= 1:
+                        for i in range(0, steps, 3):
+                            tr["accent"].append((at + s + i * EIGHTH, 2 * EIGHTH, mc.near(ts[i % len(ts)], 64), 44))
+                elif manner == "cathedral":
+                    if s % B == 0:
+                        tr["accent"].append((at + s, B - 20, mc.near(r, 52), 46 + verse * 6))
+                elif manner == "strings":
+                    # Subtle tremolo/vibes swell on chord changes
+                    for i in range(0, steps, 4):
+                        tr["accent"].append((at + s + i * EIGHTH, 4 * EIGHTH - 30, mc.near(ts[(i // 4) % len(ts)], 66), 44 + verse * 6))
+
+            # Subtle, calm, mysterious percussion
+            bars_here = length // B
+            for bi in range(bars_here):
+                bt = at + bi * B
+                if manner == "belltower" and verse >= 1 and bi % 2 == 0:
+                    tr["drums"].append((bt, 80, 41, 32 + verse * 4))          # distant muffled tom
+                elif manner == "cathedral" and bi % 4 == 0:
+                    tr["drums"].append((bt, 120, 41, 38 + verse * 6))         # deep solemn thud
+                    if verse >= 1 and bi == 0:
+                        tr["drums"].append((bt, 120, 57, 30))                 # soft cymbal swell
+                elif manner == "clockwork":
+                    for e in range(0, bar, 2):
+                        tr["drums"].append((bt + e * EIGHTH, 40, 76 if e == 0 else 77, 22 if e == 0 else 16))  # faint woodblock clock tick
+                elif manner == "tundra" and bi % 2 == 0:
+                    tr["drums"].append((bt, 90, 70, 22 + verse * 4))          # faint wind-brush shaker
+                    if verse >= 1 and bi % 4 == 0:
+                        tr["drums"].append((bt, 120, 57, 24))
+                elif manner == "strings" and verse >= 1 and bi % 2 == 0:
+                    tr["drums"].append((bt, 80, 36, 36))                      # slow heartbeat pulse
+                    if bar >= 6:
+                        tr["drums"].append((bt + 2 * EIGHTH, 80, 36, 26))
+
+            if verse >= 1 or len(parts) == 1:
+                tr["bell"].append((at, 3 * TPQ, mc.near(home, 60), 58))
             at += length
-        if verse == 0:                                                   # between the verses the floor alone, one bar
+
+        if verse < verses - 1:
+            # 1-bar dark breathing space between verses
             for p in (mc.near(home, 38), mc.near((home + 7) % 12, 45), mc.near(home, 57)):
-                tr["pad"].append((at, B - 30, p, 40))
+                tr["pad"].append((at, B - 20, p, 48))
+            tr["drums"].append((at, 120, 57, 26))
             at += B
-    # The end: root and fifth only, long, and the bell.
+
+    # Haunting open-fifth + soft third fade outro with gentle ritardando
     for p in (mc.near(home, 38), mc.near((home + 7) % 12, 45), mc.near(home, 57), mc.near((home + 7) % 12, 64), mc.near(home, 76)):
-        tr["pad"].append((at, 6 * TPQ, p, 42))
-    tr["bell"].append((at, 6 * TPQ, mc.near(home, 72), 46))
-    tr["harp"].append((at + TPQ, 5 * TPQ, mc.near(home, 84), 30))
-    progs = dict(lead=first, echo=second, pad=pad, bass=CELLO if manner == "solo" else STRINGS, harp=HARP, bell=TUBULAR)
-    return tr, progs, at + 7 * TPQ, bpm, name, {8: 4, 6: 3, 4: 2}[bar]
+        tr["pad"].append((at, 6 * TPQ, p, 52))
+    tr["bell"].append((at, 6 * TPQ, mc.near(home, 72), 62))
+    tr["accent"].append((at + TPQ, 5 * TPQ, mc.near(home, 84), 44))
+    tempo_ev = [(at, max(38, int(bpm * 0.80)))]
+    end = at + 7 * TPQ
 
-
-def midi(piece):
-    tr, progs, end, bpm, name, num = arrange(piece)
-
-    def chunk(events):
-        body, now = b"", 0
-        for t, _, data in sorted(events, key=lambda e: (e[0], e[1])):
-            body += mc.varlen(t - now) + data
-            now = t
-        body += mc.varlen(max(0, end - now)) + b"\xff\x2f\x00"
-        return b"MTrk" + struct.pack(">I", len(body)) + body
-
-    def text(kind, s):
-        s = s.encode("ascii", "replace")
-        return (0, 0, bytes([0xFF, kind, len(s)]) + s)
-
-    head = [text(3, piece[0]), text(2, mc.CREDITS.get(name, "Traditional") + ". Arranged for the mod, MIT licence"),
-            (0, 0, b"\xff\x51\x03" + (60000000 // bpm).to_bytes(3, "big")), (0, 0, bytes([0xFF, 0x58, 4, num, 2, 24, 8]))]
-    chunks = [chunk(head)]
-    #            channel, volume, pan, reverb
-    mix = dict(lead=(0, 118, 64, 127), echo=(1, 100, 40, 127), pad=(2, 96, 64, 110), bass=(3, 100, 64, 90), harp=(4, 92, 92, 127), bell=(5, 88, 30, 127))
-    for part, notes in tr.items():
-        ch, vol, pan, rev = mix[part]
-        ev = [(0, 0, bytes([0xB0 | ch, 7, vol])), (0, 0, bytes([0xB0 | ch, 11, 127])), (0, 0, bytes([0xB0 | ch, 10, pan])), (0, 0, bytes([0xB0 | ch, 91, rev])),
-              (0, 0, bytes([0xB0 | ch, 93, 50])), (0, 1, bytes([0xC0 | ch, progs[part]]))]
-        for t, l, p, v in notes:
-            p = min(108, max(24, p))
-            ev += [(t, 3, bytes([0x90 | ch, p, v])), (t + max(l, 30), 2, bytes([0x80 | ch, p, 0]))]
-        chunks.append(chunk(ev))
-    return b"MThd" + struct.pack(">IHHH", 6, 1, len(chunks), TPQ) + b"".join(chunks), end / TPQ * 60 / bpm
+    accent_prog = {
+        "clockwork": PIZZ,
+        "tundra": HARP,
+        "belltower": HARP,
+        "cathedral": ORGAN_CHURCH,
+        "strings": VIBES,
+    }[manner]
+    bass_prog = CELLO if manner in ("strings", "cathedral") else STRINGS
+    bell_prog = TUBULAR if manner in ("cathedral", "belltower") else VIBES
+    progs = dict(
+        lead=[(0, first)],
+        echo=[(0, second)],
+        pad=[(0, pad)],
+        bass=[(0, bass_prog)],
+        accent=[(0, accent_prog)],
+        bell=[(0, bell_prog)],
+    )
+    # Calibrated louder than v69 so mysterious ≠ inaudible!
+    mix = dict(
+        lead=(0, 124, 62, 120, 42),
+        echo=(1, 108, 36, 124, 50),
+        pad=(2, 100, 64, 114, 48),
+        bass=(3, 108, 64, 88, 24),
+        accent=(4, 96, 94, 116, 36),
+        bell=(5, 96, 28, 127, 44),
+        drums=(9, 76, 64, 100, 0),
+    )
+    num = {8: 4, 6: 3, 4: 2}[bar]
+    credit = mc.CREDITS.get(name, "Traditional") + ". Nocturne arrangement for SCIT HD Enhanced (MIT)."
+    data = mc.build_midi(file, credit, bpm, num, 4, ks_sf, 1, tr, progs, mix, end, tempo_ev)
+    return data, mc.duration_of(end, bpm, tempo_ev)
 
 
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/carols")
     only = sys.argv[2:]
     out.mkdir(parents=True, exist_ok=True)
-    for piece in PIECES:
+    for piece in ALL_PIECES:
         if only and not any(o.lower() in piece[0].lower() for o in only):
             continue
-        data, seconds = midi(piece)
+        data, seconds = arrange_nocturne(piece)
         (out / f"{piece[0]}.mid").write_bytes(data)
-        print(f"{piece[0]:46} {len(data):6} bytes  {int(seconds) // 60}:{int(seconds) % 60:02}")
+        print(f"{piece[0]:48} {len(data):6} B  {int(seconds) // 60}:{int(seconds) % 60:02}  {piece[6]:10} bpm={piece[2]}")
 
 
 if __name__ == "__main__":

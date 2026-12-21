@@ -137,6 +137,8 @@ struct Slot {
 constexpr size_t kMax = 16;
 std::vector<Slot> g_slots;
 int g_active = 0;                 // attacking now
+float g_platformGap = 0.f;
+shooter::enemy::PatrolPace g_patrol;
 size_t g_next = 0;
 bool g_sideNext = false;
 double g_scanWait = 0.0;
@@ -166,23 +168,25 @@ std::vector<WarpEvent> g_warpEvents;
 int g_warps = 0;
 brain::Rules RulesOf(const Slot& s) {
     brain::Rules r = g_rules;
+    if (r.platformCombat) {
+        brain::PlatformPattern(r, s.id);
+        r.deferAttack = g_platformGap > 0.f;
+    }
     if (shooter::Experimental()) {
         using shooter::enemy::Role;
         const auto role=shooter::enemy::RoleOf(s.id,false);
-        r.deferAttack=shooter::WarningBusy();
         if (role==Role::Rusher) r.extraRecovery=.15f;
         if (role==Role::Leaper) r.extraLanding=.18f;
         if (role==Role::Thrower) r.extraToss=.12f;
     }
-    if (shooter::Active()) shooter::enemy::RoleRules(shooter::enemy::RoleOf(s.id, false), r);
     if (shooter::Active()) {
-        // v68: in Blizzard every one of them throws, and often: from 6 m on whenever it sees him, sooner again while
-        // it cannot get to him. (v67 only let a stuck one throw.)
+        r.deferAttack = shooter::WarningBusy();
+        const auto role = shooter::enemy::RoleOf(s.id, false);
+        shooter::enemy::RoleRules(role, r);
         const int asked = core::PluginMain::Instance().GetConfig().blizzard_level, level = std::clamp(asked, 0, 2);
         const bool stuck = s.b.stuck > kThrowAfter, nightmare = asked >= 3;
         if (std::find(g_shades.begin(), g_shades.end(), s.elem) != g_shades.end()) { r.run *= 1.3f; r.roused = true; r.sight += 70.f; r.roam += 45.f; }
-        r.toss = true;
-        if (r.tossNear <= 0.f || r.tossNear > 6.f) r.tossNear = 6.f;
+        shooter::enemy::Approach(role, r, stuck);
         r.tossFrom = std::max(r.tossFrom, 32.f);
         r.tossRest = kTossRest[level] * (stuck ? 0.6f : 1.f) * (nightmare ? 0.7f : 1.f);
         if (stuck) r.tossAfter = 0.2f;
@@ -291,7 +295,7 @@ void Drop(size_t i) {
     g_slots[i] = g_slots.back();
     g_slots.pop_back();
 }
-void Clear() { g_perch = {}; g_slots.clear(); g_active = 0; g_scanWait = 0.0; }
+void Clear() { g_perch = {}; g_patrol = {}; g_slots.clear(); g_active = 0; g_platformGap = 0.f; g_scanWait = 0.0; }
 SafeStart g_safe;   // v40
 bool FrontView(const game::Vec3& me) {
     auto* w = static_cast<uint8_t*>(game::World());
@@ -382,7 +386,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_rules.toss = (set.reach & 2) != 0 && game::CanThrowSnowball();
     g_rules.attackers = set.attackers;
     g_rules.pace = brain::PaceOf(set.quick);
-    g_rules.adventureTiming = c.game_mode == 4 && !together && !shooter::Active() && !night::Active();
+    g_rules.platformCombat = core::AdventureLike(c.game_mode) && !together && !shooter::Active() && !night::Active();
+    g_rules.adventureTiming = g_rules.platformCombat && !set.nightmare;
     brain::Climb(g_rules, set.quick);   // v49
     if (set.nightmare) brain::Hunt(g_rules, game::MoveSpeed());
     if (shooter::Active()) { shooter::enemy::Rules(g_rules, game::MoveSpeed(), c.blizzard_level); shooter::enemy::Squad(g_rules, c.blizzard_level); }   // v58: the first-person mode's own
@@ -412,6 +417,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_wasDead = dead;
     if (dead || paused || dtReal <= 0.0) return;
     const float dt = float(std::min(dtReal, 0.05));
+    g_platformGap = std::max(0.f, g_platformGap - dt);
     {   // v40
         const bool on = g_safe.On(), opening = on && g_safe.Opening(true), front = on && FrontView(me);
         float air = 0.f;
@@ -424,6 +430,25 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     g_scanWait -= dt;
     if (g_rules.on && g_scanWait <= 0.0) { g_scanWait = 0.4; Scan(); }
     StepSets(float(dt));
+    if (shooter::Active() && g_rules.on) {
+        Slot* nearest = nullptr;
+        float range = g_rules.sight + 5.f;
+        bool busy = g_safe.On() || g_active > 0 || shooter::WarningBusy();
+        for (Slot& s : g_slots) {
+            const float d = brain::HDist(s.b.pos, g_santa);
+            if (s.held || !s.b.los || std::fabs(s.b.pos.y - g_santa.y) > 5.f) continue;
+            if (s.b.engaged && d < 20.f) busy = true;
+            if (s.b.st == brain::St::Patrol && s.b.floorKnown && !s.b.noFloor &&
+                s.b.rest <= 0.f && s.roused <= 0.f && d < range) {
+                nearest = &s;
+                range = d;
+            }
+        }
+        if (g_patrol.Ready(dt, busy, c.blizzard_level) && nearest) {
+            nearest->roused = 5.f;
+            g_patrol = {};
+        }
+    }
     snow::Signals cues;
     bool outOfReach = false, struckAt = false;   // v49
     for (size_t i = 0; i < g_slots.size();) {
@@ -463,7 +488,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             }
             if (asked >= 3 && s.b.engaged) s.roused = std::max(s.roused, 40.f);   // Nightmare: one that has seen him follows him through the level
             s.turret = std::max(0.f, s.turret - dt);
-            if (!s.b.engaged && s.close > 2.5f && s.b.los && d > 4.f && d < 30.f && s.turret <= 0.f && !g_safe.On() && g_tossEvents.size() < 16) {
+            if (!s.b.engaged && s.close > 2.5f && s.b.los && d > 4.f && d < 30.f && s.turret <= 0.f && !g_safe.On() && !shooter::WarningBusy() && g_tossEvents.size() < 16) {
+                shooter::StartWarning();
                 s.turret = kTossRest[level] * 1.4f;
                 g_tossEvents.push_back({ s.elem, { pos.x, pos.y + 1.1f, pos.z }, { g_santa.x, g_santa.y + 0.9f, g_santa.z } });
                 if (++g_turretLogs <= 12) Log("%u cannot leave its path: it throws from there (%.0f m)", s.id, double(d));
@@ -473,8 +499,10 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         s.b.pos = s.last = pos;
         const auto before=s.b.st;
         brain::Out o = brain::Tick(s.b, RulesOf(s), g_santa, s.reach, Walk(s), prev, target, speed, g_active, dt);
-        if (before==brain::St::Chase && (s.b.st==brain::St::Windup || s.b.st==brain::St::Throw || s.b.st==brain::St::Leap))
-            shooter::StartWarning();
+        if (before != s.b.st && (s.b.st == brain::St::Windup || s.b.st == brain::St::Throw || s.b.st == brain::St::Leap)) {
+            if (g_rules.platformCombat) g_platformGap = set.nightmare ? .18f : .30f;
+            if (shooter::Active()) shooter::StartWarning();
+        }
         if (s.elem == g_traceElem && g_traceFor > 0.f && (o.restore || !follows || s.b.st == brain::St::Return))
             Log("trace %u: restore %d, place %d, follows %d, state %d, cue %d, crumbs %d, t %.1f, hunt %.1f, unseen %.1f, blocked %.1f", s.id, int(o.restore), int(o.place), int(follows), int(s.b.st), int(o.cue),
                 int(s.b.nCrumbs), double(s.b.t), double(s.b.hunt), double(s.b.unseen), double(s.b.blocked));
@@ -486,7 +514,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
             s.b.hunt = s.b.unseen = s.b.blocked = 0.f;
         }
         Write(s, o);
-        if (g_rules.adventureTiming && (g_rules.fierce || s.b.rushing) &&
+        if (g_rules.platformCombat && (g_rules.fierce || s.b.rushing) &&
             brain::HDist(s.b.pos,g_santa) < 14.f) {
             game::Vec3 head{s.b.pos.x,s.b.pos.y+std::min(2.2f,.8f+s.reach*.6f)+.42f,s.b.pos.z};
             if (s.b.st == brain::St::Stagger && s.b.open) {
@@ -494,6 +522,8 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                     const float a=s.b.t*6.f+j*2.0944f;
                     cues.Add({{head.x+.32f*std::cos(a),head.y,head.z+.32f*std::sin(a)},19,.115f,s.b.t});
                 }
+            } else if (s.b.st == brain::St::Throw && !s.b.tossed) {
+                cues.Add({head,21,.23f+.14f*s.b.t,s.b.t});
             } else if (brain::Danger(s.b)) {
                 if (brain::Parryable(s.b) && moves::ParryReady())
                     cues.Add({head,19,.39f,s.b.t});
@@ -505,7 +535,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         if (!s.b.engaged && s.roused <= 0.f && (!g_rules.on || brain::HDist(pos, g_santa) > std::max(30.f, g_rules.sight + 12.f))) { Drop(i); continue; }
         ++i;
     }
-    if (g_rules.adventureTiming) snow::Publish(cues,GetTickCount64());
+    if (g_rules.platformCombat) snow::Publish(cues,GetTickCount64());
     const brain::Perch was = g_perch;
     g_perch.Tick(outOfReach, struckAt, dt);
     if (was.t >= 2.f && g_perch.t == 0.f) Log("he stood out of reach for %.1f s at y %.1f: %d throws, %d leaps", double(was.t), double(g_santa.y), was.throws, was.leaps);
@@ -665,6 +695,22 @@ void Probe(void* controller) {
 
 bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem)); }
 bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && (s->held || brain::Harmless(s->b)); }
+bool Preparing(uint8_t* elem) {
+    const Slot* s = Find(elem);
+    return s && g_rules.on && (g_rules.platformCombat || shooter::Active()) && brain::Preparing(s->b);
+}
+bool CanSpecial(uint8_t* elem) {
+    if (g_safe.On() || g_platformGap > 0.f || shooter::WarningBusy()) return false;
+    const Slot* s = Find(elem);
+    if (!s) return true; // native throwers and ravens have no walker state
+    return !s->held && !s->b.flying && s->b.special <= 0.f &&
+           (s->b.st == brain::St::Chase || s->b.st == brain::St::Patrol);
+}
+void StartSpecial(uint8_t* elem, float hold) {
+    if (shooter::Active()) shooter::StartWarning();
+    else if (g_rules.platformCombat) g_platformGap = g_rules.adventureTiming ? .30f : .18f;
+    if (Slot* s = Find(elem); s && s->b.st == brain::St::Chase) s->b.special = hold;
+}
 // v64: one that has left its path and has no free line to him is behind a wall or a house: its touch is nothing.
 bool Walled(uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.engaged && !s->b.los && s->b.unseen > 0.15f; }
 bool Rushing(uint8_t* elem, float* dx, float* dz) {

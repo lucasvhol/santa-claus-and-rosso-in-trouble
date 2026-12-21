@@ -198,11 +198,23 @@ void ConvertOldMoves(const OldMoves& o, ModConfig& c) {
 bool LaterKey(const std::string& key, const std::string& val, ModConfig& cfg, bool* ok) {
     if (key == "blizzard_gun_light") cfg.blizzard_gun_light = std::clamp(ParseInt(val, ok), 50, 120);
     else if (key == "blizzard_in_world") cfg.blizzard_in_world = ParseBool(val, ok);
+    else if (key == "blizzard_sky") cfg.blizzard_sky = ParseBool(val, ok);
+    else if (key == "blizzard_mist") cfg.blizzard_mist = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_solid") cfg.blizzard_solid = ParseBool(val, ok);
+    else if (key == "blizzard_light") cfg.blizzard_light = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_bases") cfg.blizzard_bases = ParseBool(val, ok);
+    else if (key == "blizzard_mist_layers") cfg.blizzard_mist_layers = ParseBool(val, ok);
+    else if (key == "blizzard_strays") cfg.blizzard_strays = ParseBool(val, ok);
+    else if (key == "blizzard_dark_mist") cfg.blizzard_dark_mist = ParseBool(val, ok);
+    else if (key == "blizzard_valley") cfg.blizzard_valley = ParseBool(val, ok);
     else if (key == "blizzard_dash") cfg.blizzard_dash = ParseBool(val, ok);
     else if (key == "blizzard_slide") cfg.blizzard_slide = ParseBool(val, ok);
     else if (key == "blizzard_ledge") cfg.blizzard_ledge = ParseBool(val, ok);
     else if (key == "blizzard_style") cfg.blizzard_style = std::clamp(ParseInt(val, ok), 0, 1);
     else if (key == "blizzard_rim") cfg.blizzard_rim = ParseBool(val, ok);
+    else if (key == "blizzard_hit_effects") cfg.blizzard_hit_effects = std::clamp(ParseInt(val, ok), 0, 3);
+    else if (key == "blizzard_traces") cfg.blizzard_traces = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_bullet_holes") cfg.blizzard_bullet_holes = ParseBool(val, ok);
     else return false;
     return true;
 }
@@ -405,7 +417,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else if (key == "random_replay") res.config.random_replay = ParseBool(val, &ok);
-            else if (key == "chapter_levels") res.config.chapter_levels = std::clamp(ParseInt(val, &ok), 0, 4);
+            else if (key == "chapter_levels") res.config.chapter_levels = std::clamp(ParseInt(val, &ok), 0, 5);
             else if (key == "chapter_tone") res.config.chapter_tone = ParseBool(val, &ok);
             else if (key == "hard_new") res.config.hard_new = ParseBool(val, &ok);
             else if (key == "ta_ghost") res.config.ta_ghost = ParseBool(val, &ok);
@@ -435,8 +447,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "interface_volume") res.config.interface_volume = ParseFloat(val, &ok);
             else if (key == "ambient_volume") res.config.ambient_volume = ParseFloat(val, &ok);
             else if (key == "voices_volume") res.config.voices_volume = ParseFloat(val, &ok);
-            else if (key == "music_source") res.config.music_source = std::clamp(ParseInt(val, &ok), 0, 7);
+            else if (key == "music_source") res.config.music_source = std::clamp(ParseInt(val, &ok), 0, 8);
             else if (key == "music_shuffle") res.config.music_shuffle = ParseBool(val, &ok);
+            else if (key == "music_mute") res.config.music_mute = ParseBool(val, &ok);
+            else if (key == "music_midi_boost") res.config.music_midi_boost = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else res.warnings.push_back("Unknown key [Audio]." + key);
         } else if (section == "Interface") {
             if (key == "overlay_hotkey") res.config.overlay_hotkey = uval;
@@ -597,11 +611,23 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_slide = " << (cfg.blizzard_slide ? "true" : "false") << "\n";
     out << "blizzard_ledge = " << (cfg.blizzard_ledge ? "true" : "false") << "\n";
     out << "blizzard_in_world = " << (cfg.blizzard_in_world ? "true" : "false") << "\n";
+    out << "blizzard_sky = " << (cfg.blizzard_sky ? "true" : "false") << "\n";
+    out << "blizzard_mist = " << cfg.blizzard_mist << "\n";
+    out << "blizzard_solid = " << (cfg.blizzard_solid ? "true" : "false") << "\n";
+    out << "blizzard_light = " << cfg.blizzard_light << "\n";
+    out << "blizzard_bases = " << (cfg.blizzard_bases ? "true" : "false") << "\n";
+    out << "blizzard_mist_layers = " << (cfg.blizzard_mist_layers ? "true" : "false") << "\n";
+    out << "blizzard_strays = " << (cfg.blizzard_strays ? "true" : "false") << "\n";
+    out << "blizzard_dark_mist = " << (cfg.blizzard_dark_mist ? "true" : "false") << "\n";
+    out << "blizzard_valley = " << (cfg.blizzard_valley ? "true" : "false") << "\n";
     out << "blizzard_gun_x = " << cfg.blizzard_gun_x << "\n";
     out << "blizzard_gun_y = " << cfg.blizzard_gun_y << "\n";
     out << "blizzard_gun_z = " << cfg.blizzard_gun_z << "\n";
     out << "blizzard_left = " << (cfg.blizzard_left ? "true" : "false") << "\n";
     out << "blizzard_effects = " << cfg.blizzard_effects << "\n";
+    out << "blizzard_hit_effects = " << cfg.blizzard_hit_effects << "\n";
+    out << "blizzard_traces = " << cfg.blizzard_traces << "\n";
+    out << "blizzard_bullet_holes = " << (cfg.blizzard_bullet_holes ? "true" : "false") << "\n";
     out << "blizzard_parry_key = " << cfg.blizzard_parry_key << "\n";
     out << "blizzard_finder = " << cfg.blizzard_finder << "\n";
     out << "blizzard_style = " << cfg.blizzard_style << "\n";
@@ -671,7 +697,9 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "ambient_volume = " << cfg.ambient_volume << "\n";
     out << "voices_volume = " << cfg.voices_volume << "\n";
     out << "music_source = " << cfg.music_source << "\n";
-    out << "music_shuffle = " << (cfg.music_shuffle ? "true" : "false") << "\n\n";
+    out << "music_shuffle = " << (cfg.music_shuffle ? "true" : "false") << "\n";
+    out << "music_mute = " << (cfg.music_mute ? "true" : "false") << "\n";
+    out << "music_midi_boost = " << cfg.music_midi_boost << "\n\n";
 
     out << "[Interface]\n";
     out << "overlay_hotkey = \"" << cfg.overlay_hotkey << "\"\n";

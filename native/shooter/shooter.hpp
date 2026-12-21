@@ -28,6 +28,7 @@ bool Playing();               // ... and nothing is over it: not paused, alive
 void Begin(int episode = 1, int level = 1, int countsAs = 0);
 // v77 (developer check, SCIT_CHECK): 0 writes what stands near him into the log; 1 shows a warp before him; 2 one of
 // every attack on the ground and both marks (they do no harm); 3 and 4: Extra creatures (see Demo).
+void CheckView(float yaw, float pitch);
 void Demo(int what);   // v68: in any level. v75: countsAs = the chapter (1..5) a chapter of the mod stands for
 //                // the main menu's button: starts the first level in this mode
 void Frame(double dt);        // once a picture, after Present
@@ -52,7 +53,12 @@ int Touch(uint8_t* type, const float* pos);
 // For the pictures.
 struct Tracer { math::V3 from, to; float age = 0.f; };
 struct Flying { math::V3 at; math::Gun gun = math::Gun::Bauble; float age = 0.f; };
-struct Blast { math::V3 at; float reach = 0.f, age = 10.f; };
+struct Blast {
+    math::V3 at;
+    float reach = 0.f, age = 10.f;
+    math::Gun gun = math::Gun::Count; // Enemy blasts retain the HUD effect.
+    bool seen = true;
+};
 // v68: what creatures throw. kind 0 blue-white (a parry sends it back), 1 red (a spine: step aside), 2 red and heavy
 // (bursts), 3 / 4: the game's own snowball of a snowman, blue / red (only its glow is drawn: the ball is the game's).
 struct ThrownView { math::V3 at, vel; int kind = 0; bool back = false; float size = 0.2f; };
@@ -130,7 +136,17 @@ float Fov(float base);
 // v72 fx: not a weapon or a box but a thing of a fight, a model of its own `size` m large (view_mesh.hpp BuildFx):
 // 1 a snowball, 2 an ember, 3 the heavy red ball, 4 the rolling snowball, 5 an icicle falling, 6 spines in the snow,
 // 7 a flame, 8 a lump of the snow ring, 9 a red stud of a mark on the ground, 10 a ball on its way back.
-struct Item { math::V3 at; math::Gun gun; math::Ammo kind; float age; float yaw, pitch; math::V3 world; int fx = 0; float size = 1.f; float turn = 0.f; const float* ground = nullptr; };   // gun == Count: a box of `kind`
+struct Item {
+    math::V3 at;
+    math::Gun gun;
+    math::Ammo kind;
+    float age, yaw, pitch;
+    math::V3 world;
+    int fx = 0;
+    float size = 1.f, turn = 0.f;
+    const float* ground = nullptr;
+    vm::LauncherFx launcher{};
+};
 void WorldFailed();   // the world's things can't be drawn on this device: the flat signs are drawn instead
 int Items(Item* out, int most);
 vm::Anim WeaponAnim();

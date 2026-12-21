@@ -1,3 +1,5 @@
+#include "rendering/backdrop_math.hpp"
+#include "rendering/backdrop_plan.hpp"
 #include "gameplay/hazard_models.hpp"
 #include "gameplay/hazards.hpp"
 #include "gameplay/snow_fx.hpp"
@@ -516,6 +518,8 @@ int TestMenuFiles() {
         return ok;
     };
     const auto many = [](std::vector<std::string> to, const std::string& n, int from, int count) { for (int i = 0; i < count; ++i) to.push_back(n + std::to_string(from + i)); return to; };
+    CHECK(view("Blizzard campaigns", { "FrameCampaign" }, many({}, "Set", 0, 6), { "TitleSets", "Help", "Note", "Back" }));
+    CHECK(view("Blizzard chapters", { "FrameChapters" }, many({}, "Set", 0, 5), { "TitleSets", "Help", "Note", "Back" }));
     CHECK(view("levels", { "FrameSets" }, many({}, "Set", 0, scit::menu::kSetRows), { "TitleSets", "Help", "Note", "Back" }));
     for (int n = 1; n <= 8; ++n) {
         CHECK(view("list", { "FrameHub" + std::to_string(n) }, many({}, "Hub", 0, n), { "Title", "Help", "Note", "Back" }));
@@ -569,10 +573,11 @@ int TestMenuFiles() {
         for(int edition:{4,5}){
             CHECK(scit::menu::BuildMenuFiles(ctx,cui,c3,u3,edition).ok);
             auto platform=windows(u3);
-            CHECK(platform["MainMenu"].size()==(edition==4?8:9));
+            CHECK(platform["MainMenu"].size()==8);
             for(auto& e:platform["MainMenu"]){
                 if(e.name=="Options")CHECK(e.cmd==scit::menu::kCmdModOptionsMain);
-                if(e.name=="ModOptions")CHECK(e.cmd==0x45);
+                if(e.name=="ModOptions")CHECK(edition==4 && e.cmd==0x45);
+                if(e.name=="Blizzard")CHECK(edition==5 && e.cmd==scit::menu::kCmdBlizzard);
             }
         }
         CHECK(fps["MainMenu"].size()==6);
@@ -646,13 +651,15 @@ int TestSkinAndConfigV5() {
     scit::core::ModConfig c;
     c.music_source = 3;
     c.music_shuffle = false;
+    c.music_mute = true;
+    c.music_midi_boost = 1.4f;
     c.hud_corner = 1;
     c.gift_finder_mode = 1;
     c.checkpoint_travel = true;
     c.free_move = true;
     c.key_strafe = true;
     const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
-    CHECK(back.music_source == 3 && !back.music_shuffle);
+    CHECK(back.music_source == 3 && !back.music_shuffle && back.music_mute && std::fabs(back.music_midi_boost - 1.4f) < 1e-3f);
     CHECK(back.hud_corner == 1 && back.gift_finder_mode == 1 && back.checkpoint_travel && back.free_move && back.key_strafe);
     {   // v45 A / D: the game's "forward" (or its slower "back") turned so that he goes where the keys say
         namespace st = scit::gameplay::strafe;
@@ -670,7 +677,8 @@ int TestSkinAndConfigV5() {
         const DWORD ps[] = { 0xFFFF0300, 0x0002FFFE, 0x0000FFFF, 1, 0x02000001, 0x800F0800, 0x90E40000, 0x0000FFFF, 7 };
         CHECK(sa::CodeLength(ps, 9) == 8 && sa::CodeLength(ps, 7) == 0 && sa::CodeLength(ps + 1, 8) == 0);
     }
-    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 7);
+    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_source = 42\n").config.music_source == 8);
+    CHECK(scit::core::ParseConfigToml("[Audio]\nmusic_midi_boost = 9.0\n").config.music_midi_boost == 2.0f);
     return 0;
 }
 
@@ -877,6 +885,8 @@ int TestAdventureV171() {
     CHECK(a::QueueSwing(2,true,true,.1,.4f));
     CHECK(!a::QueueSwing(2,false,true,.2,.4f));
     CHECK(!a::QueueSwing(4,true,true,.4,.4f));
+    CHECK(a::PickTarget({{0,0,2},{.4f,0,2.7f,true}},0,1)==1);
+    CHECK(a::PickTarget({{0,0,2},{0,0,-1,true},{0,2,1,true}},0,1)==0);
     scit::gameplay::brain::Rules timing;
     CHECK(timing.Sign()==scit::gameplay::brain::kSign);
     timing.adventureTiming=true;
@@ -1118,9 +1128,10 @@ int TestMoveClips() {
                         if (first[s][3] == 0.f) { first[s] = { p[toe[s]][0], 0.f, p[toe[s]][2], 1.f }; continue; }
                         slide = std::max(slide, std::hypot(p[toe[s]][0] - first[s][0], p[toe[s]][2] - first[s][2]));
                     }
-                if (id == santa_anim::kMvSwipe2 && k == 0) CHECK(std::hypot(p[tip][0] - last[0], p[tip][1] - last[1], p[tip][2] - last[2]) < 0.15f);
-                if (id == santa_anim::kMvSwipe1 && k == 62) last = { p[tip][0], p[tip][1], p[tip][2], 1.f };
+                if ((id == santa_anim::kMvSwipe2 || id == santa_anim::kMvFinish) && k == 0)
+                    CHECK(std::hypot(p[tip][0] - last[0], p[tip][1] - last[1], p[tip][2] - last[2]) < .035f);
             }
+            last = santa_anim::JointPositions(c, bones, scit::gameplay::adv::kSwingCut)[tip];
             std::printf("  anim: %s, the sack %.2f m out ahead", santa_anim::MoveClipName(id), double(ahead * 1.5f));
             if (slide > 0.f) std::printf(", a planted boot moves %.0f mm", double(slide * 1500.f));
             std::printf("\n");
@@ -1251,24 +1262,28 @@ int TestMoveClips() {
     }
     {   // v22: the new footwork. Planted boots stay put: along the ground, and turning about his middle.
         float go = 0.f, spin = 0.f, low = 1.f;
-        for (const santa_anim::SideGait& g : { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() }) {
-            const santa_anim::Clip c = santa_anim::MakeSideGait(walk, idle, bones, 0.f, g);
-            if (check(c, "step")) return 1;
-            for (int s = 0; s < 2; ++s) {
-                float z0 = 0.f;
-                for (int k = 0; k <= 10; ++k) {
-                    const float q = g.duty * (g.flat + (0.68f - g.flat) * float(k) / 10.f);
-                    float u = plant + (s ? 0.5f : 0.f) + q;
-                    u -= std::floor(u);
-                    const auto p = santa_anim::JointPositions(c, bones, u)[ball[s]];
-                    const float z = p[2] - g.speed / 1.5f * c.duration * q;
-                    if (!k) z0 = z;
-                    go = std::max(go, std::fabs(z - z0));
-                    CHECK(p[1] > -0.015f && p[1] < 0.035f);
+        int gaitIndex=0;
+        for (const auto& base : { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() }) {
+            const auto upgraded=santa_anim::PlusGait(base,gaitIndex++);
+            for(const auto& g:{base,upgraded}){
+                const santa_anim::Clip c = santa_anim::MakeSideGait(walk, idle, bones, 0.f, g);
+                if (check(c, "step")) return 1;
+                for (int s = 0; s < 2; ++s) {
+                    float z0 = 0.f;
+                    for (int k = 0; k <= 10; ++k) {
+                        const float q = g.duty * (g.flat + (0.68f - g.flat) * float(k) / 10.f);
+                        float u = plant + (s ? 0.5f : 0.f) + q;
+                        u -= std::floor(u);
+                        const auto p = santa_anim::JointPositions(c, bones, u)[ball[s]];
+                        const float z = p[2] - g.speed / 1.5f * c.duration * q;
+                        if (!k) z0 = z;
+                        go = std::max(go, std::fabs(z - z0));
+                        CHECK(p[1] > -0.015f && p[1] < 0.035f);
+                    }
                 }
+                const auto a = santa_anim::JointPositions(c, bones, 0.f), b = santa_anim::JointPositions(c, bones, 0.99999f);
+                for (size_t i = 0; i < a.size(); ++i) for (int x = 0; x < 3; ++x) CHECK(std::fabs(a[i][x] - b[i][x]) < 0.002f);
             }
-            const auto a = santa_anim::JointPositions(c, bones, 0.f), b = santa_anim::JointPositions(c, bones, 0.99999f);
-            for (size_t i = 0; i < a.size(); ++i) for (int x = 0; x < 3; ++x) CHECK(std::fabs(a[i][x] - b[i][x]) < 0.002f);
         }
         for (int right = 0; right < 2; ++right) {
             const santa_anim::Clip c = santa_anim::MakeTurnSteps(idle, bones, right == 1);
@@ -1332,7 +1347,7 @@ int TestMoveClips() {
                             auto body=was;body.resize(ff::kBones);
                             ff::Tailor(body,bind);
                             CHECK(ff::ScaleOf(body[26])>ff::ScaleOf(was[26]));
-                            for(int j:{7,20,26,40,45})
+                            for(int j:{5,6,7,12,18,19,20,26,40,45})
                                 CHECK(ff::Len(ff::At(body[j],bind[j])-ff::At(was[j],bind[j]))<.0001f);
                         }
                         ff::Ground g[2];
@@ -1495,6 +1510,16 @@ int TestMoveClips() {
     }
     {
         namespace lo = scit::anim::loco;
+        for(int fps:{30,60,144}){
+            lo::Chooser landing;
+            lo::Input move;
+            move.dt=1.f/fps;move.plus=true;move.state=5;move.grounded=false;move.vy=-13;
+            for(int j=0;j<fps/2;++j)landing.Step(move);
+            move.grounded=true;move.state=1;move.ground=6;move.vy=0;
+            CHECK(landing.Step(move).pose==lo::Pose::LandHard);
+            for(int j=0;j<fps/6;++j)landing.Step(move);
+            CHECK(landing.Step(move).pose==lo::Pose::Ahead);
+        }
         lo::Chooser ch;
         lo::Input in;
         auto run = [&](int frames) { lo::Output o; for (int i = 0; i < frames; ++i) o = ch.Step(in); return o; };
@@ -1862,6 +1887,38 @@ struct SimFoe {
 };
 int TestCreatures() {
     namespace br = scit::gameplay::brain;
+    // Simulate a committed blow with the player in front, then behind.
+    // A dodge must break the combo and return the shared attack slot.
+    for (const float pace : {1.f, 1.6f, 2.f}) {
+        for (int id : {2, 13, 20, 368}) {
+            br::Rules r;
+            r.platformCombat = r.fierce = true;
+            r.pace = pace;
+            br::PlatformPattern(r, id);
+            CHECK(r.StrikeTime(false,0)/pace >= .369f && r.StrikeTime(true,0)/pace >= .419f);
+            CHECK(r.StrikeTime(false,1)/pace >= .319f);
+            for (float z : {1.5f, -1.5f}) {
+                br::Body b;
+                b.engaged = b.los = b.token = true;
+                b.combo = br::ComboOf(id);
+                int slots = 1;
+                br::Set(b,br::St::Windup,slots);
+                bool signalled = false;
+                for (int i=0;i<60 && b.st==br::St::Windup;++i) {
+                    CHECK(br::Preparing(b));
+                    if (b.hasWant) b.probed = b.wantOk = true;
+                    br::Tick(b,r,{0,0,2},2,2,{},{},2,slots,1.f/60);
+                    signalled |= br::Parryable(b) && br::Preparing(b);
+                }
+                CHECK(signalled && b.st == br::St::Lunge && !br::Preparing(b));
+                b.t = br::kLunge;
+                br::Tick(b,r,{0,0,z},2,2,{},{},2,slots,1.f/60);
+                const bool another = z > 0 && (id == 2 || id == 13);
+                CHECK(b.st == (another ? br::St::Windup : br::St::Recover));
+                CHECK(slots == int(another));
+            }
+        }
+    }
     CHECK(br::Hits(1, true, 0) == 2 && br::Hits(2, true, 0) == 3 && br::Hits(14, true, 0) == 4 && br::Hits(367, true, 0) == 6);
     CHECK(br::Hits(367, false, 0) == 1 && br::Hits(367, false, 2) == 3 && br::Hits(5, true, 1) == 3);
     CHECK(br::Walker(2) && br::Walker(400) && !br::Walker(9) && !br::Walker(12) && !br::Walker(5) && !br::Walker(397));
@@ -2610,12 +2667,16 @@ int TestCreatures() {
         scit::core::ModConfig c;
         c.blizzard_cross_style = 3; c.blizzard_cross_dynamic = false; c.blizzard_cross_size = 12.f; c.blizzard_cross_thick = 2.5f; c.blizzard_cross_gap = 0.f;
         c.blizzard_cross_outline = false; c.blizzard_cross_colour = 4; c.blizzard_cross_alpha = 60.f;
+        CHECK(!c.blizzard_bullet_holes);
+        c.blizzard_hit_effects = 3; c.blizzard_traces = 0; c.blizzard_bullet_holes = true;
         const scit::core::ModConfig r = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
         CHECK(r.blizzard_cross_style == 3 && !r.blizzard_cross_dynamic && r.blizzard_cross_size == 12.f && r.blizzard_cross_thick == 2.5f && r.blizzard_cross_gap == 0.f);
         CHECK(!r.blizzard_cross_outline && r.blizzard_cross_colour == 4 && r.blizzard_cross_alpha == 60.f);
+        CHECK(r.blizzard_hit_effects == 3 && r.blizzard_traces == 0 && r.blizzard_bullet_holes);
         scit::core::ModConfig to;
         scit::core::CopyBlizzard(to, c);
         CHECK(to.blizzard_cross_style == 3 && to.blizzard_cross_colour == 4 && to.blizzard_cross_alpha == 60.f);
+        CHECK(to.blizzard_hit_effects == 3 && to.blizzard_traces == 0 && to.blizzard_bullet_holes);
     }
     {   // v67: a warp: it stays where it is for most of the warning, then is at the other place, staggered, with its way back
         namespace br = scit::gameplay::brain;
@@ -2662,6 +2723,8 @@ int TestCreatures() {
             for (size_t k = 0; k < pcm.size(); ++k) x[k] = float(pcm[k]) / 32768.f;
             const float loud = sfx::Loudest(x) * 32768.f;
             CHECK(loud > 600.f && loud < 5600.f);
+            if (sfx::Id(i) == sfx::Id::Hit || sfx::Id(i) == sfx::Id::Head || sfx::Id(i) == sfx::Id::Kill) CHECK(loud > 2200.f);
+            if (sfx::Id(i) == sfx::Id::ShotIcicle) CHECK(pcm.size() < size_t(sfx::kRate));
             CHECK(std::abs(int(pcm.back())) < 200);
             if (i == 0) {   // v77 Extra creatures: none when off; more with "Many", the chapter, the difficulty and his progress
                 namespace en2 = scit::shooter::enemy;
@@ -2673,11 +2736,10 @@ int TestCreatures() {
                 CHECK(en2::ExtraPick(1, 1.f, 1.f) == 0 && en2::ExtraPick(6, 0.f, 0.5f) == 0 && en2::ExtraPick(6, 1.f, 0.5f) == 5 && en2::ExtraPick(6, 0.5f, 0.f) < en2::ExtraPick(6, 0.5f, 1.f));
                 CHECK(en2::kExtraNear >= 15.f);
             }
-            // v77: a hit, a head hit, a kill and a parry are low and soft: equally loud, their note below 800 Hz
-            // (counted by how often the wave crosses zero while it is loudest), and little of them above 2 kHz
+            // Crisp hit confirmation cues cut through gunfire (~2800 loudness) while keeping their fundamental warm and distinct.
             const sfx::Id id = sfx::Id(i);
             if (id == sfx::Id::Hit || id == sfx::Id::Head || id == sfx::Id::Kill || id == sfx::Id::Parry) {
-                CHECK(loud > 1500.f && loud < 1900.f);
+                CHECK(loud > 2200.f && loud < 3500.f);
                 const size_t to = std::min(x.size(), size_t(sfx::kRate / 5));
                 int cross = 0;
                 for (size_t k = 1; k < to; ++k) cross += (x[k - 1] < 0.f) != (x[k] < 0.f);
@@ -2686,8 +2748,8 @@ int TestCreatures() {
                 float lp = 0.f, lp2 = 0.f;
                 const float a = 1.f - std::exp(-6.2831853f * 2000.f / float(sfx::kRate));
                 for (float v : x) { lp += a * (v - lp); const float h1 = v - lp; lp2 += a * (h1 - lp2); const float h2 = h1 - lp2; all += double(v) * v; high += double(h2) * h2; }
-                std::printf("  sound %d: note about %.0f Hz, %.1f %% above 2 kHz\n", i, double(note), 100.0 * high / all);
-                CHECK(note > 250.f && note < 800.f && high < 0.10 * all);
+                std::printf("  sound %d: note about %.0f Hz, %.1f %% above 2 kHz, loud %.0f\n", i, double(note), 100.0 * high / all, double(loud));
+                CHECK(note > 250.f && note < (id == sfx::Id::Head ? 1100.f : 800.f) && high < 0.15 * all);
             }
         }
         CHECK(sfx::GroupOf(sfx::Id::ShotRifle) == sfx::Group::Weapons && sfx::GroupOf(sfx::Id::Kill) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
@@ -2697,7 +2759,7 @@ int TestCreatures() {
         size_t rows = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8);
-            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown >= 6);
+            if (m.page == L"Mod Options") CHECK(m.buttons == 2 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown == 5);
             else if (m.page == L"Play") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v74: what New Game opens
             else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v68: Start
             else CHECK(m.buttons == 0);
@@ -2710,19 +2772,24 @@ int TestCreatures() {
                 ++rows;
             }
         }
-        for (const wchar_t* k : { L"Gameplay/Mode", L"General/Difficulty", L"General/Style", L"General/My styles", L"Santa/Suit finish", L"Gameplay/Race your best run", L"General/Levels",
-                                  L"General/Original options", L"General/Blizzard", L"Santa/Animations", L"Gameplay/Dash style", L"Gameplay/Bunny hop", L"Gameplay/Bounce kills",
-                                  L"Gameplay/Where", L"Gameplay/Rush", L"Gameplay/Toughness", L"Gameplay/Own attacks", L"Gameplay/Pit rescue", L"Controls/Vibration", L"Graphics/Window", L"Graphics/Ranks",
-                                  L"Graphics/Chapter colours", L"Graphics/Lock-on cues", L"Audio/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
+        for (const wchar_t* k : { L"Enemies & Assists/Mode", L"Play style/Difficulty", L"Play style/Style", L"Play style/My styles", L"Santa & Camera/Suit finish", L"Enemies & Assists/Race your best run", L"Play style/Levels",
+                                  L"Play style/Original options", L"Gameplay/Balance", L"Gameplay/Bunny hop", L"Visuals/Effects", L"Visuals/Hit effects", L"Visuals/Shot trails", L"Visuals/Bullet holes", L"Visuals/Walls & items",
+                                  L"Weapons/Weapon style", L"Weapons/Animation", L"Weapons/Preview weapon", L"HUD & Keys/Colour", L"Santa & Camera/Animations", L"Santa & Camera/Dash style", L"Santa & Camera/Bunny hop", L"Enemies & Assists/Bounce kills",
+                                  L"Enemies & Assists/Where", L"Enemies & Assists/Rush", L"Enemies & Assists/Toughness", L"Enemies & Assists/Own attacks", L"Enemies & Assists/Pit rescue", L"Controls & Aim/Vibration", L"Display/Window", L"Display/Ranks",
+                                  L"Display/Chapter colours", L"Display/Lock-on cues", L"Audio/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
                                   L"Play/Customise", L"Play/My styles" })
+        {
+            if(std::find(seen.begin(),seen.end(),k)==seen.end())std::fprintf(stderr,"Missing menu entry: %ls\n",k);
             CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
+        }
         std::printf("  menu: %d settings\n", int(rows));
     }
     {   // v41: "Choose your levels": each choice brings its own five chapters
         auto& c = scit::core::PluginMain::Instance().GetConfig();
         const auto saved = c;
-        const int first[] = { 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kHome, 0 };   // Original, Towers, Journeys, Homeward, Remix
-        for (int row = 0; row < 5; ++row) {
+        const int first[] = { 0, 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kHome, scit::random::kMachinations };
+        CHECK(scit::menu::LevelSet(6) == 6); // Long Night stays separate
+        for (int row = 0; row < 6; ++row) {
             scit::menu::UseLevels(scit::menu::LevelSet(row));
             CHECK((c.chapter_levels == 0) == (row == 0));
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == c.chapter_levels);   // remembered
@@ -2868,12 +2935,45 @@ static int TestPlans(std::initializer_list<int> chapters) {
     if (!g.Open(dir, err)) { std::printf("  (plans: game paks not found, skipped)\n"); return 0; }
     for (int ch : chapters) {   // every plan there is: no design problem left, the game's present counts
         const std::string plan = sr::BlueprintOf(ch);
-        if (plan.empty()) continue;
+        CHECK(!plan.empty());
         levelgen::Chapter built;
         std::vector<sr::BlueprintReport> reports;
         std::string e;
         CHECK(sr::BuildBlueprints([&g](const std::string& p, std::string& o) { return g.Read(p, o); }, plan, built, reports, e));
         CHECK(reports.size() == 4);
+        if (sr::IsMachinations(ch)) {
+            std::string et, pt;
+            CHECK(g.Read("settings/elements.txt", et) && g.Read("settings/physics.txt", pt));
+            const auto elements = levelwalk::LoadElements(et, pt);
+            for (const auto& report : reports) {
+                level::Level lv;
+                std::string raw;
+                CHECK(level::Unpack(built.files.at("levels/" + std::to_string(report.number) + ".dat"), raw, &lv, e));
+                int caps = 0, wheels = 0, blades = 0, candy = 0, pushes = 0, swings = 0;
+                for (const auto& rec : lv.records) {
+                    const auto& name = elements.Get(rec.element).name;
+                    wheels += name.rfind("Cogwheel_", 0) == 0;
+                    blades += name == "Propeller_3_Horz";
+                    pushes += name == "Pusher_A" || name == "Pusher_B";
+                    swings += name.rfind("Swing_", 0) == 0;
+                    candy += name.rfind("Capsule_", 0) == 0 && name.find("Rotating") != std::string::npos;
+                    if (name != "Snow_Platform_Small") continue;
+                    CHECK(elements.Get(rec.element).Standable());
+                    bool supported = false;
+                    for (const auto& b : lv.records) {
+                        const auto& model = elements.Get(b.element);
+                        if ((model.name != "House_02" && model.name != "House_05") || b.a.x != rec.a.x || b.a.z != rec.a.z) continue;
+                        float top = -1e9f;
+                        for (const auto& box : model.boxes) top = std::max(top, b.a.y + box.y1);
+                        supported = top <= rec.a.y && top > rec.a.y - 0.5f;
+                    }
+                    CHECK(supported);
+                    ++caps;
+                }
+                CHECK(report.length > 300 && report.saves >= 6 && caps >= 2);
+                CHECK(wheels && blades && candy && pushes && swings);
+            }
+        }
         for (auto& r : reports) {
             for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
             CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
@@ -2883,12 +2983,13 @@ static int TestPlans(std::initializer_list<int> chapters) {
     }
     return 0;
 }
-int TestPlans1() { return TestPlans({ 1, 2, 3 }); }
-int TestPlans2() { return TestPlans({ 4, 5 }); }
+int TestPlans1() { return TestPlans({ 11, 12, 13 }); }
+int TestPlans2() { return TestPlans({ 14, 15 }); }
 int TestPlans3() { return TestPlans({ 21, 22, 23 }); }
 int TestPlans4() { return TestPlans({ 24, 25 }); }
 int TestPlans5() { return TestPlans({ 31, 32, 33 }); }   // v50: Homeward
 int TestPlans6() { return TestPlans({ 34, 35 }); }
+int TestMachinations() { return TestPlans({ 51, 52, 53, 54, 55 }); }
 
 int TestRemix() {   // apart from TestRandomV9, for the time it takes
     wchar_t exe[MAX_PATH] = {};
@@ -3006,13 +3107,13 @@ int TestRandomV9() {
         CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
         CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
         CHECK(sr::HardExists(21) && sr::HardExists(22) && sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
-        CHECK(!sr::HardExists(30) && !sr::HardExists(36) && sr::IsHome(31) && !sr::IsHard2(31) && sr::IsNewHard(35) && sr::HardChapterOf(34) == 4 && sr::HardChapterTitle(35) == "Home");
+        CHECK(!sr::HardExists(30) && !sr::HardExists(36) && sr::IsHome(31) && !sr::IsHard2(31) && sr::IsNewHard(35) && sr::HardChapterOf(34) == 4 && sr::HardChapterTitle(35) == "First Light");
         CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23) == "Glimmer Caves");
-        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
+        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35, 51, 52, 53, 54, 55 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }
-        CHECK(sr::HardChapterTitle(12) == "Frozen Wilds" && sr::HardChapterTitle(2).empty());
+        CHECK(sr::HardChapterTitle(12) == "Frostbite Wilds" && sr::HardChapterTitle(2).empty());
         CHECK(scit::core::ParseConfigToml("").config.chapter_levels == 0);
         for (int which : { 2, 3, 4 }) {
             c.chapter_levels = which;
@@ -3236,15 +3337,32 @@ int TestHardThemesV12() {
     CHECK(out.find("LevelDeadZoneHeightStart -15.9") != std::string::npos);
     CHECK(out.find("FogHeightRanges\t-19.0  14.0") != std::string::npos);
     CHECK(out.find("FogColor 1 1 1") == std::string::npos && out.find("FogColor 2 2 2") == std::string::npos);
-    CHECK(out.find("FogColor\t0.50 0.55 0.62") != std::string::npos);
+    CHECK(out.find("FogColor\t0.19 0.21 0.25") != std::string::npos);
     CHECK(out.find("AmbientLightColor 0 1 1 1 1") == std::string::npos);
     CHECK(out.find("AmbientLightColor 3 9 9 9 9") != std::string::npos);   // not in the theme: kept
     CHECK(out.find("SnowFieldSampleDims") != std::string::npos);
-    for (int c = 1; c <= 5; ++c) CHECK(!scit::random::Theme(c).name.empty() && !scit::random::Theme(c).lines.empty());
+    // Luminance guardrails: keep snow and dark hazards legible across every chapter and level.
+    const auto themeLum = [](const std::string& val, bool scaled) {
+        std::istringstream in(val);
+        float r = 0, g = 0, b = 0, s = 1.f;
+        in >> r >> g >> b;
+        if (scaled) in >> s;
+        return (0.2126f * r + 0.7152f * g + 0.0722f * b) * s;
+    };
+    const auto lumOk = [&](const scit::random::HardTheme& h) {
+        float tot = 0.f, fog = 0.f;
+        for (const auto& [k, v] : h.lines) {
+            if (k.rfind("AmbientLightColor", 0) == 0 || k == "DirectionalLightColor") tot += themeLum(v, true);
+            if (k == "FogColor") fog = themeLum(v, false);
+        }
+        return tot <= 1.35f && fog <= 0.25f;
+    };
+    for (int c = 1; c <= 5; ++c) { CHECK(!scit::random::Theme(c).name.empty() && !scit::random::Theme(c).lines.empty()); CHECK(lumOk(scit::random::Theme(c))); }
     for (int c = 31; c <= 35; ++c)   // v50: Homeward, every level's own sky: the same keys, readable numbers
         for (int l = 1; l <= 4; ++l) {
             const auto h = scit::random::Theme(c, L"", l);
             CHECK(!h.name.empty() && h.lines.size() >= 8);
+            CHECK(lumOk(h));
             for (const auto& [key, value] : h.lines) { std::istringstream in(value); float f = 0; int n = 0; while (in >> f) ++n; CHECK(in.eof() && n == (key.rfind("Sky", 0) == 0 ? 6 : key.find("Ranges") != std::string::npos || key.find("Angles") != std::string::npos ? 2 : key[0] == 'F' || key[0] == 'S' ? 3 : 4)); }
         }
     CHECK(scit::random::Theme(35, L"", 4).lines != scit::random::Theme(35, L"", 3).lines);
@@ -3551,18 +3669,37 @@ static int TestMusic() {
         CHECK(std::wstring(mu::CarolFile({ true, false, true, 5, 4 })) == L"Homeward 20 - Silent Night.mid");
         for (const std::wstring& n : shipped) fake::g_len[std::string(n.begin(), n.end())] = 20;
 
-        {   // v69 Winter carols: every level its own, all in the installer, none of them the menu's or the results'
+        {   // Nocturne Carols (source 7): 40 unique level tracks (20 main + 20 dedicated Homeward), menu, results, finale — all shipped.
             std::set<std::wstring> w;
             for (int home = 0; home < 2; ++home)
                 for (int c = 1; c <= 5; ++c)
                     for (int l = 1; l <= 4; ++l) {
                         const mu::CarolPlace at{ true, false, home != 0, c, l };
-                        CHECK(shipped.count(mu::CarolFile(at, true)) && std::wstring(mu::CarolFile(at, true)).rfind(L"Winter ", 0) == 0);
-                        if (!home) CHECK(w.insert(mu::CarolFile(at, true)).second);
-                        else CHECK(std::wstring(mu::CarolFile(at, true)) != mu::CarolFile({ true, false, false, c, l }, true));
+                        const std::wstring fn = mu::CarolFile(at, true);
+                        CHECK(shipped.count(fn) && fn.rfind(L"Winter ", 0) == 0 && w.insert(fn).second);
                     }
-            CHECK(w.size() == 20 && !w.count(mu::kWinterMenu) && !w.count(mu::kWinterComplete) && shipped.count(mu::kWinterMenu) && shipped.count(mu::kWinterComplete) && shipped.count(mu::kWinterTheEnd));
+            CHECK(w.size() == 40 && !w.count(mu::kWinterMenu) && !w.count(mu::kWinterComplete) && !w.count(mu::kWinterTheEnd));
+            CHECK(shipped.count(mu::kWinterMenu) && shipped.count(mu::kWinterComplete) && shipped.count(mu::kWinterTheEnd));
             CHECK(std::wstring(mu::CarolFile({}, true)) == mu::kWinterMenu && std::wstring(mu::CarolFile({ true, true, true, 5, 4 }, true)) == mu::kWinterTheEnd);
+            CHECK(mu::CleanTrackName(L"Winter Home 04 - Deck the Halls.mid") == L"Deck the Halls");
+        }
+        {   // Fireside Carols (source 8): 40 unique level tracks (20 main + 20 Homeward), menu, results, finale — all shipped.
+            std::set<std::wstring> f;
+            for (int home = 0; home < 2; ++home)
+                for (int c = 1; c <= 5; ++c)
+                    for (int l = 1; l <= 4; ++l) {
+                        const mu::CarolPlace at{ true, false, home != 0, c, l };
+                        const std::wstring fn = mu::CarolFileByStyle(at, mu::kStyleFireside);
+                        CHECK(shipped.count(fn) && fn.rfind(L"Fireside ", 0) == 0 && f.insert(fn).second);
+                    }
+            CHECK(f.size() == 40 && !f.count(mu::kFiresideMenu) && !f.count(mu::kFiresideComplete) && !f.count(mu::kFiresideTheEnd));
+            CHECK(shipped.count(mu::kFiresideMenu) && shipped.count(mu::kFiresideComplete) && shipped.count(mu::kFiresideTheEnd));
+            CHECK(std::wstring(mu::CarolFileByStyle({}, mu::kStyleFireside)) == mu::kFiresideMenu);
+            CHECK(std::wstring(mu::CarolFileByStyle({ true, true, false, 2, 1 }, mu::kStyleFireside)) == mu::kFiresideComplete);
+            CHECK(std::wstring(mu::CarolFileByStyle({ true, true, true, 5, 4 }, mu::kStyleFireside)) == mu::kFiresideTheEnd);
+            CHECK(mu::CleanTrackName(L"Winter 06 - God Rest Ye Merry Gentlemen.mid") == L"God Rest Ye Merry Gentlemen");
+            CHECK(mu::CleanTrackName(L"Fireside Home 01 - Twelve Days of Christmas.mid") == L"Twelve Days of Christmas");
+            CHECK(mu::CleanTrackName(L"Homeward 03 - Good King Wenceslas.mid") == L"Good King Wenceslas");
         }
         static mu::CarolPlace where;
         h.place = [] { return where; };
@@ -3652,7 +3789,7 @@ static int TestInstaller() {
         CHECK(cfg.loaded_from_file && !cfg.had_parse_errors && cfg.config.preset == preset && scit::core::presets::Detect(cfg.config) == scit::core::presets::Find(preset));
         CHECK(cfg.config.gameplay_enabled == (std::string(preset) == "Recommended") && cfg.config.camera_enabled == cfg.config.gameplay_enabled);   // in force from the first start
         const st::Look l = st::Inspect(dir);
-        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 21 && l.chaptersReady == 0);
+        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 26 && l.chaptersReady == 0);
         CHECK(FolderNow(dir).size() == vanilla.size() + 4);   // two programs, the settings, the list
         CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
     }
@@ -3811,9 +3948,9 @@ static int TestInstaller() {
     Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v) + "\n");
     CHECK(!st::ChapterReady(dir, id));
     Put(hard / L"levels" / L"601.dat", "level");
-    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 19);
+    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 24);
     Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v + 1) + "\n");
-    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 20);
+    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 25);
     fs::remove_all(root);
     std::printf("  installer: install, update, roll back, set aside, uninstall\n");
     return 0;
@@ -4099,6 +4236,25 @@ static int TestShooter() {
         // and every weapon found later is quicker than the pistol at what it is for.
         {
             en::WarningGap gap;
+            float samples[24]{}, height=0;
+            samples[0]=.2f;
+            CHECK(sm::FloorOffset(samples,-7.5f*sm::kDeg,2.f,height) && std::abs(height-.2f)<.001f);
+            samples[23]=99.f;
+            CHECK(!sm::FloorOffset(samples,-7.5f*sm::kDeg,2.f,height));
+            en::PatrolPace patrol;
+            CHECK(!patrol.Ready(4.f,false,1) && !patrol.Ready(.6f,true,1));
+            CHECK(!patrol.Ready(4.f,false,1) && patrol.Ready(.6f,false,1));
+            CHECK(en::ExtraGap(1,1,0) < en::ExtraGap(1,1,2));
+            for (const auto role : {en::Role::Rusher,en::Role::Leaper,en::Role::Roller,en::Role::Brute,en::Role::Thrower}) {
+                for (bool stuck : {false,true}) {
+                    scit::gameplay::brain::Rules rule;
+                    en::Rules(rule,6.f,1);
+                    en::RoleRules(role,rule);
+                    en::Approach(role,rule,stuck);
+                    CHECK(rule.toss);
+                    CHECK(rule.tossNear == (stuck || role == en::Role::Thrower ? 6.f : role == en::Role::Rusher ? 17.f : 0.f));
+                }
+            }
             gap.Start(1.);
             CHECK(gap.Busy(1.23) && !gap.Busy(1.25));
             CHECK(en::HealthAt(en::Role::Flyer,5,1)==51);
@@ -4111,6 +4267,11 @@ static int TestShooter() {
             snow.dist=10.f;
             CHECK(en::Dealt(40,{},snow,nullptr,true)==40);
         }
+        CHECK(en::RecoveryFor(en::Role::Rusher,1,25)==8);
+        CHECK(en::RecoveryFor(en::Role::Brute,1,26)==9);
+        CHECK(en::RecoveryFor(en::Role::Brute,3,10)==0);
+        CHECK(en::HealthAt(en::Role::Brute,5,1)==603);
+        CHECK(en::HealthAt(en::Role::Rusher,5,1)==216);
         const int rusher = en::HealthAt(en::Role::Rusher, 1, 1), leaper = en::HealthAt(en::Role::Leaper, 1, 1), big = en::HealthAt(en::Role::Brute, 1, 1);
         CHECK(en::TimeToKill(sm::Gun::Pistol, rusher) > 1.2f && en::TimeToKill(sm::Gun::Pistol, rusher) < 2.0f);
         CHECK(en::TimeToKill(sm::Gun::Pistol, big) > 4.5f && en::TimeToKill(sm::Gun::Shotgun, big) < en::TimeToKill(sm::Gun::Pistol, big));
@@ -4548,6 +4709,33 @@ static int TestShooter() {
     const int oldLook = vm::LookNow();
     vm::SetLook(2);
     {
+        const auto gun=sm::Gun::Icicle;
+        const auto& rifle=vm::Weapon(gun);
+        // Tip, muzzle effect and tracer share the same point. No floating trim
+        // or snow-globe pieces may rotate in front of the eyepiece.
+        float tip=-1.f, shaft=-1.f;
+        for(const auto& part:rifle.parts) if(!part.arm && !part.glow && !part.ix.empty()) {
+            CHECK(part.id!=vm::kDetail && part.id!=vm::kTrim);
+            for(const auto& v:part.v) {
+                if(part.id==vm::kFixed) tip=std::max(tip,v.p[2]);
+                if(part.id==vm::kSlide) shaft=std::max(shaft,v.p[2]);
+            }
+        }
+        CHECK(std::abs(tip-rifle.muzzle[2])<.0001f);
+        for(int frame=0;frame<=60;++frame) {
+            vm::Anim a;
+            a.shot=.30f+frame*.01f;
+            const auto m=vm::PartMove(gun,vm::kSlide,a);
+            const float y=rifle.slideAxis[1];
+            CHECK(std::abs(y*m.r[0][1]+m.r[0][3])<1e-5f);
+            CHECK(std::abs(y*m.r[1][1]+m.r[1][3]-y)<1e-5f);
+            CHECK(shaft+m.r[2][3]>0.f);
+            if(m.r[2][3]<-.0001f) CHECK(std::abs(m.r[0][0]-std::cos(rifle.slideTurn*sm::kDeg))<.0001f);
+            if(frame==27) CHECK(std::abs(m.r[2][3]+rifle.slideBack)<.0001f);
+            if(!frame || frame==60) CHECK(std::abs(m.r[2][3])<.0001f && m.r[0][0]>.9999f);
+        }
+    }
+    {
         const auto gun=sm::Gun::Pistol;
         const auto grip=vm::LeftHand(gun,{});
         CHECK(std::abs(grip.r[1][3])<.1f);
@@ -4572,6 +4760,92 @@ static int TestShooter() {
         for (auto index : pose.ix) CHECK(index < pose.v.size());
         for (const auto& v : pose.v)
             CHECK(std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]));
+        // The launcher's flash used to write into a discarded part before
+        // its smoke appeared. Exercise both sides of the smoke threshold.
+        for (float age : {.01f,.031f,.225f,.45f}) {
+            action.shot = age;
+            action.dash = .6f;
+            action.strafe = -.8f;
+            size_t last = 0;
+            for (float amount : {0.f,.55f,1.f}) {
+                vm::Look look;
+                look.flash = amount;
+                vm::Build(sm::Gun(gun),action,look,pose);
+                CHECK(pose.v.size() < 65000 && pose.ix.size() >= last);
+                for (auto index : pose.ix) CHECK(index < pose.v.size());
+                if (gun == int(sm::Gun::Bauble) && age < .03f && amount > 0)
+                    CHECK(pose.ix.size() - pose.glowFrom > 90);
+                last = pose.ix.size();
+            }
+        }
+        vm::Look quiet;
+        quiet.bobScale = 0.f;
+        const auto a = vm::Rig(sm::Gun(gun), action, quiet);
+        action.dash = action.strafe = 0;
+        action.slide = 1.f;
+        const auto b = vm::Rig(sm::Gun(gun), action, quiet);
+        for (int row=0;row<3;++row) for(int col=0;col<4;++col)
+            CHECK(std::abs(a.r[row][col]-b.r[row][col])<.00001f);
+    }
+    for(const auto gun:{sm::Gun::Bauble,sm::Gun::Star}) {
+        const auto& model=vm::Weapon(gun);
+        float lip=-1.f;
+        for(const auto& p:model.parts)
+            if(!p.arm && p.id==vm::kFixed)
+                for(const auto& v:p.v) lip=std::max(lip,v.p[2]);
+        CHECK(std::abs(lip-model.muzzle[2])<.0001f);
+        // The rotating drum and dial must stay centred on the bore.
+        for(float t:{0.f,.13f,.32f,.65f,1.f}) {
+            vm::Anim a;
+            a.shot=t; a.shots=1; a.time=t;
+            const auto m=vm::PartMove(gun,vm::kTrim,a);
+            const float y=model.muzzle[1];
+            CHECK(std::abs(m.r[0][1]*y+m.r[0][3])<1e-5f);
+            CHECK(std::abs(m.r[1][1]*y+m.r[1][3]-y)<1e-5f);
+        }
+        // The solid round survives every effects setting and has thickness
+        // along the flight axis. Trails and debris occupy different depths.
+        for(bool impact:{false,true}) for(float t:{0.f,.025f,.12f,.34f,.36f}) {
+            size_t last=0;
+            for(float amount:{.25f,.55f,1.f}) {
+                vm::Drawn d;
+                vm::LauncherFx fx{gun,{0,0,24},{.12f,-.10f,.4f},gun==sm::Gun::Star?0.f:16.f,
+                                  impact?sm::Def(gun).blast:0.f};
+                vm::BuildLauncherFx(fx,vm::Move(0,0,6),t,amount,d);
+                vm::Finish(d);
+                if(impact && t>=vm::kLauncherBlastTime) { CHECK(d.ix.empty()); continue; }
+                CHECK(d.glowFrom>0 && d.glowFrom<d.ix.size());
+                CHECK(d.ix.size()>=last && d.v.size()<4000);
+                last=d.ix.size();
+                for(auto index:d.ix) CHECK(index<d.v.size());
+                for(const auto& v:d.v) for(int k=0;k<3;++k)
+                    CHECK(std::isfinite(v.p[k]) && std::isfinite(v.n[k]));
+                if(t==.12f) {
+                    float lo=100,hi=-100;
+                    for(size_t i=0;i<d.glowFrom;++i) {
+                        const float z=d.v[d.ix[i]].p[2];
+                        lo=std::min(lo,z); hi=std::max(hi,z);
+                    }
+                    CHECK(hi-lo>(impact?.65f:.12f));
+                    if(!impact && amount==1.f) {
+                        float tail=6.f;
+                        for(size_t i=d.glowFrom;i<d.ix.size();++i) tail=std::min(tail,d.v[d.ix[i]].p[2]);
+                        CHECK(tail<4.5f);
+                        // With trails disabled, the solid 3D round stays intact without far-trailing ribbon vertices.
+                        vm::Drawn noTrail;
+                        vm::LauncherFx cleanFx=fx;
+                        cleanFx.showTrails=false;
+                        vm::BuildLauncherFx(cleanFx,vm::Move(0,0,6),t,amount,noTrail);
+                        vm::Finish(noTrail);
+                        CHECK(noTrail.glowFrom==d.glowFrom);
+                        CHECK(noTrail.ix.size()<d.ix.size());
+                        float cleanTail=6.f;
+                        for(size_t i=noTrail.glowFrom;i<noTrail.ix.size();++i) cleanTail=std::min(cleanTail,noTrail.v[noTrail.ix[i]].p[2]);
+                        CHECK(cleanTail>5.5f);
+                    }
+                }
+            }
+        }
     }
     for(int kind=24;kind<=27;++kind) {
         vm::Drawn trail;
@@ -4581,6 +4855,63 @@ static int TestShooter() {
         for (auto index:trail.ix) CHECK(index<trail.v.size());
         for (const auto& v:trail.v)
             CHECK(std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]));
+    }
+    // Icicle Sniper left hand tracks the bolt knob during the cycle; candy cane spin clears the closed fingers.
+    {
+        vm::SetLook(2);
+        vm::Anim idle, mid, done;
+        idle.shot = 2.f;
+        mid.shot = 0.60f;
+        done.shot = 0.95f;
+        const auto hIdle = vm::LeftHand(sm::Gun::Icicle, idle);
+        const auto hMid = vm::LeftHand(sm::Gun::Icicle, mid);
+        const auto hDone = vm::LeftHand(sm::Gun::Icicle, done);
+        CHECK(std::fabs(hIdle.r[2][3]) < 1e-4f);
+        CHECK(hMid.r[2][3] < -0.15f && hMid.r[1][3] > 0.005f);
+        CHECK(std::fabs(hDone.r[2][3]) < 1e-4f);
+        vm::Anim spin;
+        spin.flourish = 0.45f; spin.trick = 2;
+        const auto cane = vm::PartMove(sm::Gun::Sack, vm::kClip, spin);
+        CHECK(std::fabs(cane.r[0][3]) > 0.02f);
+    }
+    for(int look:{1,2}){
+        vm::SetLook(look);
+        for(int i=0;i<int(sm::Gun::Count);++i){
+            const auto gun=sm::Gun(i);
+            for(int action=0;action<6;++action){
+                if(i==0 && action==2)continue;
+                float travel=0,prev[3]{};
+                for(int frame=0;frame<=48;++frame){
+                    const float u=frame/48.f;
+                    vm::Anim a;
+                    switch(action){
+                        case 0:a.raise=u;break;
+                        case 1:a.shot=u*sm::Def(gun).interval;a.shots=1;break;
+                        case 2:a.reload=u;break;
+                        case 3:a.inspect=u;break;
+                        case 4:a.parry=u;break;
+                        case 5:a.bob=u*6.283185f;a.bobAmount=1;break;
+                    }
+                    float tip[3]{};
+                    vm::Muzzle(gun,a,{},tip);
+                    for(int k=0;k<3;k++){
+                        CHECK(std::isfinite(tip[k]) && std::abs(tip[k])<4);
+                        if(frame)travel+=std::abs(tip[k]-prev[k]);
+                        prev[k]=tip[k];
+                    }
+                    if(frame%12==0){
+                        vm::Drawn d;
+                        vm::Build(gun,a,{},d);
+                        CHECK(!d.v.empty() && d.v.size()<65536);
+                        CHECK(std::all_of(d.ix.begin(),d.ix.end(),[&](auto ix){return ix<d.v.size();}));
+                        CHECK(std::all_of(d.v.begin(),d.v.end(),[](const auto& v){
+                            return std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]);
+                        }));
+                    }
+                }
+                CHECK(travel>.001f);
+            }
+        }
     }
     vm::SetLook(oldLook);
     {
@@ -4670,6 +5001,122 @@ static int TestRide() {
 
 // Without arguments: everything, in this order. With names: those groups only, so ctest can run independent parts side by side
 // (CMakeLists.txt; "--rest a b c" = all but those, so a new group can't be forgotten).
+// v85: the backdrop's level plan (route, floating props, bases) and the light floor patch.
+int TestBackdrop() {
+    namespace bd = scit::rendering::backdrop;
+    levelwalk::Elements el;
+    levelwalk::ElementInfo floor;
+    floor.kind = levelwalk::kFloor; floor.name = "Snow_Full"; floor.boxes.push_back({ 0, 0, 1.5f, 1.5f, -1.f, 0.f });
+    el.info[10] = floor;
+    levelwalk::ElementInfo house;
+    house.kind = levelwalk::kDeco; house.name = "House_01"; house.hasVisual = true; house.visual = { 0, 0, 3.f, 2.f, -3.5f, 5.f };
+    el.info[292] = house;
+    levelwalk::ElementInfo tree = house;
+    tree.name = "DECO_Fir_Tree"; tree.visual = { 0, 0, 1.5f, 1.5f, -1.5f, 6.f };
+    el.info[311] = tree;
+    levelwalk::ElementInfo save;
+    save.kind = levelwalk::kSave; save.name = "Savepoint";
+    el.info[50] = save;
+    level::Level lv;
+    const auto put = [&](uint32_t id, float x, float y, float z) { level::Record r; r.element = id; r.a = { x, y, z }; r.b = r.a; lv.records.push_back(r); };
+    for (int i = 0; i < 6; ++i) put(10, float(i) * 3.f, 4.f, 0.f);   // a path at 4 m
+    put(10, 30.f, 1.f, 0.f);                                         // a lower step at 1 m
+    put(50, 30.f, 1.f, 0.f);
+    put(292, 6.f, 7.5f, 0.f);       // a house standing on the path (its mesh 3.5 m into the floor)
+    put(292, 9.f, 2.f, 12.f);       // a house hanging beside the path
+    put(311, 200.f, -3.f, 200.f);   // a tree far away, hanging
+    const float spawn[3] = { 0.f, 4.5f, 0.f };
+    memcpy(lv.trailer + 8, spawn, sizeof spawn);
+    const bd::plan::Plan p = bd::plan::Make(lv, el);
+    CHECK(p.route);
+    CHECK(std::fabs(p.routeLow - 1.f) < 0.01f);    // the checkpoint's step
+    CHECK(p.props.size() == 3);
+    CHECK(!p.props[0].floating);
+    CHECK(p.props[1].floating && !p.props[1].stray);
+    CHECK(p.props[2].floating && p.props[2].stray);
+    CHECK(p.floating == 2 && p.strays == 1);
+    std::vector<bd::plan::Corner> corners;
+    bd::plan::Bases(p, -10.f, false, corners);
+    CHECK(!corners.empty() && corners.size() % 3 == 0);
+    float lowest = 1e9f, highest = -1e9f;
+    for (const auto& c : corners) { lowest = std::min(lowest, c.y); highest = std::max(highest, c.y); }
+    CHECK(lowest <= -10.f && highest <= 9.f);       // from the feet down into the mist
+    const size_t all = corners.size();
+    bd::plan::Bases(p, -10.f, true, corners);       // the far one hidden: no base for it
+    CHECK(corners.size() < all && !corners.empty());
+    // v86: the valley floor: under the hanging house, never up to the route, falling away by the path.
+    const bd::plan::Field field = bd::plan::MakeField(p);
+    CHECK(field.Valid() && field.level.size() == size_t(field.nx) * size_t(field.nz));
+    const bd::plan::Valley valley = bd::plan::MakeValley(field, p.routeLow, -16.f, false);
+    const float under = bd::plan::GroundAt(valley, 9.f, 12.f), byPath = bd::plan::GroundAt(valley, 6.f, 0.f);
+    std::printf("  valley: under the house %.2f, by the path %.2f, deep %.2f, route %.2f\n", double(under), double(byPath), double(valley.deep), double(p.routeLow));
+    for (float y : valley.h) CHECK(y <= p.routeLow - 2.5f);
+    bd::plan::Valley bank;
+    bank.cell = 4; bank.nx = bank.nz = 2; bank.deep = -20;
+    bank.h = { 0, -8, -8, 0 };
+    CHECK(bd::plan::GroundAt(bank, 2, 2) == -8);
+    CHECK(bd::plan::GroundUnder(bank, 1, 1, 1, 1) == -8);
+    bd::plan::Plan bankPlan;
+    bankPlan.props.push_back({ bd::plan::Kind::House, 292, { 1, 0, 1 }, { 0, 2, 0, 2, -5, 2 }, true, false });
+    const auto houseField = bd::plan::MakeField(bankPlan);
+    const auto snowBank = bd::plan::MakeValley(houseField, 10.f, -16.f, false);
+    const float wallSnow = bd::plan::GroundAt(snowBank, 1, 1);
+    CHECK(wallSnow > -5.f && wallSnow < -1.5f);
+    CHECK(*std::min_element(snowBank.shade.begin(), snowBank.shade.end()) < 0.75f);
+    bankPlan.props.front().stray = true;
+    const auto hidden = bd::plan::MakeValley(bd::plan::MakeField(bankPlan), 10.f, -16.f, true);
+    CHECK(*std::min_element(hidden.shade.begin(), hidden.shade.end()) == 1.f);
+    bd::plan::Bases(bankPlan, -16, false, corners, &bank);
+    CHECK(corners.size() == 24 && corners[2].y < -7);
+    CHECK(under <= p.routeLow - 2.5f && under > valley.deep + 1.f);
+    CHECK(std::fabs(byPath - valley.deep) < 0.01f);
+    CHECK(std::fabs(bd::plan::GroundAt(valley, 9000.f, 0.f) - valley.deep) < 0.01f);
+    const float snow[3] = { 0.5f, 0.5f, 0.6f };
+    std::vector<bd::plan::Corner> ground;
+    bd::plan::Ground(valley, snow, ground);
+    CHECK(!ground.empty() && ground.size() % 3 == 0);
+    bd::plan::Bases(p, -16.f, false, corners, &valley);
+    for (const auto& c : corners) CHECK(c.y >= valley.deep - 2.f);
+    // The mist under the route.
+    bd::mist::Fog own{};
+    own.heightFrom = -20.f; own.heightSpan = 18.f;
+    const float sky[6] = { 0.6f, 0.6f, 3.f, 0, 0, 0.1f };
+    const bd::mist::Fog soft = bd::mist::Make(own, sky, 1, true, 1.f), bright = bd::mist::Make(own, sky, 2, true, 1.f);
+    for (int strength : { 1, 2 }) {
+        const auto normal = bd::mist::Make(own, sky, strength, true, 1.f);
+        const auto dark = bd::mist::Make(own, sky, strength, true, 1.f, true);
+        CHECK(dark.heightFrom == normal.heightFrom && dark.heightSpan == normal.heightSpan);
+        for (int i = 0; i < 3; ++i) CHECK(std::fabs(dark.colour[i] - normal.colour[i] / 2) <= 0.002f);
+    }
+    scit::core::ModConfig settings, copy;
+    CHECK(!settings.blizzard_dark_mist);
+    settings.blizzard_dark_mist = true;
+    scit::core::CopyBlizzard(copy, scit::core::ParseConfigToml(scit::core::SerializeConfigToml(settings)).config);
+    CHECK(copy.blizzard_dark_mist);
+    CHECK(std::fabs(soft.heightFrom + soft.heightSpan - (-0.5f)) < 0.11f);
+    CHECK(bright.heightFrom + bright.heightSpan > soft.heightFrom + soft.heightSpan);
+    const bd::mist::Fog old = bd::mist::Make(own, sky, 1);
+    CHECK(std::fabs(old.heightFrom - (-15.f)) < 0.01f);   // without a route: as v84
+    // The light floor: after the lightmap's read, only in programs with a cube map.
+    const uint32_t ps[] = {
+        0xFFFF0300u,
+        0x0200001Fu, 0x80010005u, 0x900F0001u,   // dcl_texcoord1 v1
+        0x0200001Fu, 0x98000000u, 0xA00F0807u,   // dcl_cube s7
+        0x0200001Fu, 0x90000000u, 0xA00F0806u,   // dcl_2d s6
+        0x03000042u, 0x800F0003u, 0x90E40001u, 0xA0E40806u,   // texld r3, v1, s6
+        0x02000001u, 0x800F0800u, 0x80E40003u,   // mov oC0, r3
+        0x0000FFFFu };
+    std::vector<uint32_t> out;
+    CHECK(bd::shaders::PatchLightmapFloor(ps, sizeof ps / 4, out));
+    CHECK(out.size() == sizeof ps / 4 + 4);
+    CHECK(out[14] == 0x0300000Bu && out[15] == 0x80020003u && out[16] == 0x80550003u && out[17] == 0xA00000DFu);
+    uint32_t flat[sizeof ps / 4];
+    memcpy(flat, ps, sizeof ps);
+    flat[5] = 0x90000000u;   // no cube map: left alone
+    CHECK(!bd::shaders::PatchLightmapFloor(flat, sizeof ps / 4, out));
+    return 0;
+}
+
 int main(int argc, char** argv) {
     struct Group { const char* name; int (*run)(); };
 #define GROUP(f) { #f, &f }
@@ -4702,6 +5149,7 @@ int main(int argc, char** argv) {
         GROUP(TestPlans4),
         GROUP(TestPlans5),
         GROUP(TestPlans6),
+        GROUP(TestMachinations),
         GROUP(TestHardThemesV12),
         GROUP(TestScoreGuard),
         GROUP(TestRide),
@@ -4709,6 +5157,7 @@ int main(int argc, char** argv) {
         GROUP(TestNight),
         GROUP(TestMusic),
         GROUP(TestInstaller),
+        GROUP(TestBackdrop),
     };
 #undef GROUP
     const bool rest = argc > 1 && std::strcmp(argv[1], "--rest") == 0;

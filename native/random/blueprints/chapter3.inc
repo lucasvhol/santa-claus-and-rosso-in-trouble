@@ -3,6 +3,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Elevators. A cliff to be ridden or climbed, a crossing in the air, and back over everything on iron.
 level 601 like 301 time 600 face 0 name The Elevators
+open
+lamps 0.12
+look ridge
 base snow
 floor -2 -2 5 5 1 d8
 road 1 0 3 0 5 d6
@@ -75,7 +78,10 @@ woods 31 50 0 -10 hills 18 vulcan 2 giants 8
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Two Ways. Twice the road parts: one way moves, on the other they wait for you. Then a long ride for everyone.
-level 602 like 302 time 660 face 0 name Two Ways
+level 602 like 302 time 560 face 0 name Forked Shaft
+open
+lamps 0.12
+look ridge
 base snow
 floor -2 -2 5 5 1 d8
 sign w -2 2 1
@@ -161,6 +167,9 @@ R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Long Way Down. This one starts on the summit; each ledge shows the next, far below.
 level 603 like 303 time 720 face 0 name The Long Way Down
+open
+lamps 0.12
+look ridge
 base snow
 floor -1 -1 3 3 46 d14
 road 45.2 0 2 0 5 ice d5
@@ -178,7 +187,7 @@ floor 9 19 4 2 32 ice
 floor 8 18 6 4 32 d12
 walk PolarBear_Quick 9 19 32  12 19 32
 walk Yeti_Little 12 20 32  9 20 32
-save 9 20
+save 10 19
 sign w 8 18 32
 # to the west, on trunks and traps
 trap A 6 19.6 31
@@ -241,7 +250,10 @@ woods 33 50 0 -8 hills 22 vulcan 2 giants 10
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # Four Floors. Each lift goes up to another world; who falls lands on the floor below and rides again.
-level 604 like 304 time 780 face 0 name Four Floors
+level 604 like 304 time 620 face 0 name The Sky Shaft
+open
+lamps 0.12
+look ridge
 base snow
 floor -4 -2 9 7 1 d8
 walk Yeti_Little -3 3 1  3 3 1

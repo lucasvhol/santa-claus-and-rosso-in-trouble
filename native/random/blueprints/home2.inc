@@ -1,4 +1,4 @@
-// Homeward, chapter 2, "The Long Night" (v50): a silent lake, the caves beneath it, and up again under the stars.
+// Homeward, chapter 2, "Midnight Below": a silent lake, the caves beneath it, and up again under the stars.
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Silent Lake. Wide ice, hardly a soul, and an old light tower on the far shore.
@@ -78,16 +78,17 @@ walk Penguin_Walk_Only 100.5 30.4 26.8  100.5 27.4 26.8
 tube 27.4 102.5 28.4 107.5 28.4
 road 28 109.5 28.4 113.5 28.4 d6
 walk Yeti_Little 111.5 28.4 28  113.5 28.4 28
-hop iceL 115.8 28.8 28.6
-hop iceL 118.4 28.1 29.2
-cap A 120.4 28.8 30.4
-cap B 123.1 28 31.6
-cap A 125.8 28.8 32.8
+fan 117.2 28.4 28.8
+road 29.4 119.5 28.4 121.5 28.4 121.5 25.4 d6
+spike dark 121.5 27.4 29.4 s
+cap A 121.5 23.0 30.6
+cap B 123.5 21.0 31.8
+cap A 125.5 23.0 32.8
 look clearing
-floor 128.3 26.4 5 5 33.4 d8
-prop DECO_Lantern 132.6 30.7 34.4
-prop DECO_Lantern 132.6 26.1 34.4
-exit 130.3 28.4 33.4
+floor 124.0 25.4 5 5 33.4 d8
+prop DECO_Lantern 128.3 29.7 34.4
+prop DECO_Lantern 128.3 25.1 34.4
+exit 126.0 27.4 33.4
 look cave
 base snow
 # a fisherman's hut
@@ -147,7 +148,6 @@ cap D 27.6 19.6 10
 save 27.6 19.6
 tube 10.6 24 19.6 18 19.6
 floor 14 18 3 4 11 d12
-save 15 19
 road 11.6 15 22 15 27 19 27 d12
 hammer n 15 24 11.6
 walk Yeti_Little 16 27 11.6  19 27 11.6
@@ -163,7 +163,6 @@ road 19.4 35 42 31 42 d9
 walk Yeti_Little 32 42 19.4  31 42 19.4
 cap B 28.8 41 20.8
 floor 23 39 4 4 21.4 d10
-save 24 42
 # ---- the second act (v51)
 look cave
 base snow
@@ -244,7 +243,6 @@ walk PolarBear 0 18 23.2  2 18 23.2
 save 1 16
 tube 23.8 4 16 10 16
 floor 12 15 3 3 24.2 d12
-save 13 16
 cap A 16 16.6 25.4
 cap B 18.2 18.2 27
 floor 20 17 4 4 27.4 d14
@@ -267,7 +265,6 @@ tube 33.2 32 5 32 0
 cap A 32.4 -1.9 34.4
 cap B 31.6 -4.6 35.6
 floor 30 -10.5 5 4 36.2 d8 ice
-save 32 -8.5
 walk Penguin_Walk_Only 34 -10.5 36.2  31 -10.5 36.2
 road 36.2 32 -11.5 32 -13.5 d6
 hop ice d2 32 -14.5 37.4
@@ -413,19 +410,21 @@ hop stone d2 43.5 95.6 62.4
 hop stone d2 42.5 96.6 63.6
 hop stone d2 40.5 96.6 64.8
 floor 38.5 91.6 5 5 66 d15.6
-save 40.5 95.6
+save 42.5 93.6
 base snow
-lift S 40.5 97.8 66.2  40.5 97.8 71
-road 71.4 40.5 100.1 40.5 103.1 d6
-walk Wintertroll 40.5 101.1 71.4  40.5 103.1 71.4
-hop ground 40.1 105.5 72.6
-hop ground 40.9 108 73.8
-hop ground 40.1 110.6 75
-lift S 40.5 113 75.2  40.5 113 81
-floor 38.5 115.3 4 4 81.4 d8
-prop DECO_Lantern 38.2 118.6 82.4
-prop DECO_Lantern 41.8 118.6 82.4
-exit 40 117.3 81.4
+fan 46.2 94.0 66.8
+fan 48.0 99.6 67.8
+road 68.4 49.5 102.6 50.5 102.6 50.5 106.6 d6
+walk Wintertroll 49.5 102.6 68.4  50.5 102.6 68.4
+swing n 1 50.5 109.8 69.2
+road 69.6 50.5 113.0 50.5 116.0 46.5 116.0 d6
+spike dark 48.5 116.0 69.6 s
+fan 43.0 116.0 70.4
+floor 36.5 114.0 4 4 71.2 d8
+prop DECO_Lantern 36.2 117.3 72.2
+prop DECO_Lantern 39.8 117.3 72.2
+prop Torch 37.0 114.6 71.4
+exit 38.5 116.0 71.2
 look clearing
 base snow
 # the last cave

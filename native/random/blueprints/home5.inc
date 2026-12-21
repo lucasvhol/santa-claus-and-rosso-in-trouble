@@ -1,8 +1,8 @@
-// Homeward, chapter 5, "Home" (v50): old friends, one last mountain, the lights in the valley, and the door.
+// Homeward, chapter 5, "First Light": echoes of every land, the last mountain, lantern valley, and hearth & door.
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
-# Old Friends. A piece of every land on the way: the town, the lake, the storm, the workshop and the woods.
-level 601 like 303 time 1560 face 0 name Old Friends
+# Echoes of the Road. A piece of every land on the way: the town, the lake, the storm, the workshop and the woods.
+level 601 like 303 time 1380 face 0 name Echoes of the Road
 mixed
 lamps 0.15
 # the town
@@ -102,6 +102,7 @@ road 38.4 46.5 63.4 46.5 67.4
 hammer n 46.5 65.4 38.4
 drum n M 46.5 71.4 39
 row a 46.5 69.8 39  46.5 73 39 4
+prop Danger_A 45.9 63.6 38.6
 base stone
 floor 44.5 75.3 5 5 39.4 d8
 save 47.5 76.3
@@ -109,19 +110,21 @@ walk Penguin_Walk_Only 44.5 79.3 39.4  47.5 79.3 39.4
 look ridge
 base snow
 road 39.4 49.5 78.3 52.5 78.3 d6
-foe Ice_Prick_A 51.9 78.3 39.4 s
-lift S 54.7 78.3 39.6  59.7 78.3 43.8
-line Raven_Elevator 57.2 80.8 43.1  57.2 75.8 43.1
+spike dark 51.9 78.3 39.4 s
+fan 55.8 78.3 40.4
+cog e S L 59.2 78.3 39.0
+line Raven_Elevator 57.2 81.2 43.2  57.2 75.4 43.2
 look home
 base stone
-road 44.2 62 78.3 69 78.3 d6
-row a 62 78.3 44.2  69 78.3 44.2 8
-prop DECO_Lantern 63 77.9 45.2
-prop DECO_Lantern 67 78.8 45.2
-floor 70 76.3 5 5 44.2 d8
-prop DECO_Lantern 74.3 80.6 45.2
-prop DECO_Lantern 74.3 76 45.2
-exit 72 78.3 44.2
+road 44.0 62.0 78.3 66.0 78.3 66.0 82.3 69.0 82.3 d6
+row a 62 78.3 44.0  66 78.3 44.0 5
+prop Torch 62.4 77.6 44.2
+prop DECO_Lantern 66.6 82.9 45.0
+floor 70 80.3 5 5 44.0 d8
+prop DECO_Lantern 74.3 84.6 45.0
+prop DECO_Lantern 74.3 80.6 45.0
+prop Torch 70.4 84.5 44.2
+exit 72 82.3 44.0
 look home
 base stone
 # a yard in the town
@@ -153,7 +156,7 @@ woods 101 40 10 -6 hills 14 giants 6
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
 # The Last Mountain. The highest climb of all; from the top you can see the lights of home.
-level 602 like 504 time 2700 face 0 name The Last Mountain
+level 602 like 504 time 1560 face 0 name The Last Mountain
 mixed
 lamps 0.16
 look ridge
@@ -214,7 +217,6 @@ trap A -12.2 25 45.8
 trap B -14.3 25 46.2
 look clearing
 floor -20.5 23 5 5 46.6 d8
-save -17.5 26
 walk PolarBear -20.5 23 46.6  -20.5 26 46.6
 foe Wintertroll_Auto_Big -20.5 23 46.6 s
 look ridge
@@ -236,7 +238,7 @@ save -19.5 38
 base snow
 lift S -19.5 40.2 58.8  -19.5 40.2 63.6
 road 64 -19.5 42.5 -19.5 46.5 d6
-foe Ice_Prick_A -19.5 44.9 64 s
+spike dark -19.5 44.9 64 s
 hop ground -19.9 48.9 65.2
 hop ground -19.1 51.4 66.4
 hop ground -19.9 53.9 67.6
@@ -254,19 +256,19 @@ walk Yeti_Little -31.7 64.2 69.2  -33.7 64.2 69.2
 lift S -35.9 64.2 69.4  -35.9 64.2 75.2
 road 75.6 -38.2 64.2 -43.2 64.2 d6
 push n -39.2 64.2 75.6
-foe Ice_Prick_A -42.6 64.2 75.6 s
+spike dark -42.6 64.2 75.6 s
 trap A -45.2 64.2 76
 hop ground -47.7 64.5 77.2
 hop ground -50.2 63.8 78.4
 hop ground -52.8 64.5 79.6
 look clearing
 floor -59 62.2 5 5 80.2 d8
-save -56 65.2
 walk PolarBear -59 62.2 80.2  -59 65.2 80.2
 walk Wintertroll -58 65.2 80.2  -58 62.2 80.2
+prop Torch -58.5 66.8 80.4
 look ridge
 road 80.2 -58 67.2 -58 70.2 d6
-foe Ice_Prick_A -58 69.6 80.2 s
+spike stump -58 69.6 80.2 s
 log 80.8 -58 72.2 -58 77.2
 line Raven_Elevator -60.5 74.7 82.4  -55.5 74.7 82.4
 road 80.8 -58 79.4 -58 81.4 d6
@@ -285,6 +287,7 @@ prop DECO_Lantern -56.3 87.1 92.6
 prop DECO_Lantern -59.8 83.7 92.6
 prop DECO_Lantern -59.8 87.1 92.6
 prop DECO_Lantern -56.3 83.7 92.6
+prop Torch -58 83.8 91.8
 look ridge
 base snow
 # home, far below
@@ -323,8 +326,8 @@ woods 102 40 0 -10 hills 22 vulcan 3 giants 6
 )PLAN",
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
-# The Lights of Home. Downhill at last: ridge, woods, fields, and the first houses.
-level 603 like 202 time 1260 face 0 name The Lights of Home
+# Lantern Valley. Downhill at last: ridge, woods, fields, and the first houses.
+level 603 like 202 time 1200 face 0 name Lantern Valley
 mixed
 lamps 0.17
 look clearing
@@ -455,8 +458,8 @@ woods 103 70 14 -8 hills 14 giants 8
 )PLAN",
 R"PLAN(
 # ------------------------------------------------------------------------------------------------------------------
-# Home. Nobody in the way any more: the green, the chapel, the lane, and Santa's own door.
-level 604 like 104 time 1920 face 0 name Home
+# Hearth & Door. A grand finale through every land and machine, ending at Santa's own door.
+level 604 like 104 time 1680 face 0 name Hearth & Door
 mixed
 lamps 0.18
 look home
@@ -474,7 +477,6 @@ walk Hedgehog 10 12 3  12 12 3
 # the chapel
 floor 10 17 4 4 11.2 d11
 ring 10 17 4 4 stone 17 7 2 4.2 1.1 d2
-save 11 18
 plat 11 15 18 5 e
 hop pillar d10 20.2 18.8 9.8  22 20.4 8.4
 road 7.6 24 21 27 21 27 25 d6
@@ -488,7 +490,6 @@ row a 30 39 4.6  30 41 4.6 3
 floor 24 46 7 6 3.6 d5
 row a 25 47 3.6  25 50 3.6 4
 row a 29 47 3.6  29 50 3.6 4
-save 27 51
 # ---- the second act (v51)
 look home
 base stone
@@ -525,7 +526,6 @@ road 14.8 47.7 91.7 47.7 94.7 d6
 foe Ice_Prick_A 47.7 94.1 14.8 s
 look clearing
 floor 45.7 95.7 5 5 14.8 d8
-save 48.7 96.7
 walk Yeti_Little 45.7 99.7 14.8  48.7 99.7 14.8
 foe Campfire 49.7 99.7 14.8 s
 look works
@@ -541,55 +541,67 @@ floor 67.6 96.7 5 5 16.2 d8
 save 68.6 99.7
 walk PolarBear_Quick 71.6 100.7 16.2  71.6 97.7 16.2
 look home
-lift S 70.6 102.9 16.4  70.6 107.9 20.6
-road 21 70.6 110.2 70.6 117.2 d6
-row a 70.6 110.2 21  70.6 117.2 21 8
-prop DECO_Lantern 71.1 111.2 22
-prop DECO_Lantern 70.2 115.2 22
-road 20 73.6 111.2 73.6 112.2 d4
-walk Penguin_Walk_Only 73.6 111.2 20  73.6 112.2 20
-road 20 67.6 111.2 67.6 112.2 d4
-walk Penguin_Walk_Only 67.6 111.2 20  67.6 112.2 20
-road 20 73.6 115.2 73.6 116.2 d4
-walk Penguin_Walk_Only 73.6 115.2 20  73.6 116.2 20
-road 20 67.6 115.2 67.6 116.2 d4
-walk Penguin_Walk_Only 67.6 115.2 20  67.6 116.2 20
-floor 67.6 118.2 7 7 21 d8
-save 70.6 119.2
-prop DECO_Fir_Tree_Big 70.6 121.2 21
-prop DECO_Lantern 74 124.6 22
-prop DECO_Lantern 67.2 124.6 22
-prop DECO_Lantern 74 117.8 22
-prop DECO_Lantern 67.2 117.8 22
-row b 68.6 119.2 21  68.6 123.2 21 5
-row b 72.6 119.2 21  72.6 123.2 21 5
-road 22 70.6 125.2 70.6 127.2 d6
-road 23 70.6 128.2 70.6 130.2 d6
-road 24 70.6 131.2 70.6 133.2 d6
-road 24 70.6 134.2 70.6 141.2 d6
-row a 70.6 134.2 24  70.6 141.2 24 8
-prop DECO_Lantern 71.1 135.2 25
-prop DECO_Lantern 70.2 139.2 25
-road 23 73.6 135.2 73.6 136.2 d4
-walk Snowman 73.6 135.2 23  73.6 136.2 23
-road 23 67.6 135.2 67.6 136.2 d4
-walk Snowman 67.6 135.2 23  67.6 136.2 23
-road 23 73.6 139.2 73.6 140.2 d4
-walk Snowman 73.6 139.2 23  73.6 140.2 23
-road 23 67.6 139.2 67.6 140.2 d4
-walk Snowman 67.6 139.2 23  67.6 140.2 23
-hop pillar d8 70.3 143.3 25
-hop pillar d8 71 145.5 26
-hop pillar d8 70.3 147.6 27
-floor 67.6 149.7 7 6 27.6 d8
-exit 70.6 152.7 27.6
-row a 68.6 150.7 27.6  68.6 153.7 27.6 4
-row a 72.6 150.7 27.6  72.6 153.7 27.6 4
-prop House_03 70.6 157.7 27
-prop House_01 65.6 152.2 26.6 1
-prop House_02 75.8 152.2 26.6 3
-prop DECO_Lantern 69 155 28.6
-prop DECO_Lantern 72.2 155 28.6
+# Grand finale Act 2: propeller chain -> cogwheel climb -> chasm swing -> clockwork terrace -> village summit
+fan 70.6 105.0 16.8
+fan 74.8 107.6 17.6
+cog e S L 78.6 107.6 15.2
+floor 81.2 105.6 5 5 18.6 d10
+walk PolarBear_Quick 82.2 109.6 18.6  85.2 109.6 18.6
+prop Torch 81.6 106.0 18.8
+prop Danger_A 85.6 110.2 18.8
+look ridge
+base snow
+road 18.6 83.2 111.2 83.2 115.2 d6
+spike dark 83.2 113.2 18.6 s
+swing n 1 83.2 118.4 19.2
+road 19.2 83.2 121.6 83.2 124.6 79.2 124.6 d6
+walk Yeti_Little 82.2 124.6 19.2  79.2 124.6 19.2
+look works
+base iron
+floor 73.2 122.6 5 5 19.8 d12
+save 75.2 124.6
+prop Danger_A 73.0 126.2 20.0
+road 20.0 72.2 125.6 67.2 125.6 67.2 131.6
+hammer e 70.2 125.6 20.0
+mill3 n 67.2 128.6 20.0
+drum n M 67.2 134.8 20.6
+row a 67.2 133.2 20.6  67.2 136.4 20.6 4
+road 21.0 67.2 138.0 67.2 141.0 72.2 141.0
+stamp 69.7 141.0 21.0
+push e 71.2 141.0 21.0
+floor 73.2 139.0 5 5 21.6 d12
+walk Wintertroll 74.2 143.0 21.6  77.2 143.0 21.6
+prop Torch 73.6 139.4 21.8
+look cave
+base snow
+cap A 79.2 141.0 22.8
+cap B 81.8 142.8 24.0
+tube 24.6 81.8 145.6 81.8 149.6
+floor 79.8 151.6 5 5 25.0 d14
+save 81.8 152.6
+look home
+base stone
+fan 81.8 158.6 25.8
+cog e S R 77.2 158.6 23.2
+road 26.8 74.6 157.6 70.6 157.6 70.6 160.6 d8
+row a 74.6 157.6 26.8  70.6 157.6 26.8 5
+prop DECO_Lantern 71.2 158.0 27.8
+prop DECO_Lantern 70.0 160.4 27.8
+floor 67.6 161.6 7 6 27.6 d10
+exit 70.6 164.6 27.6
+row a 68.6 162.6 27.6  68.6 165.6 27.6 4
+row a 72.6 162.6 27.6  72.6 165.6 27.6 4
+prop House_03 70.6 169.6 27
+prop Smoke 70.6 177.2 35
+prop House_01 65.6 164.1 26.6 1
+prop House_02 75.8 164.1 26.6 3
+prop DECO_Fir_Tree_Big 66.8 166.8 27.4
+prop DECO_Fir_Tree_Big 74.4 166.8 27.4
+prop DECO_Lantern 69 166.9 28.6
+prop DECO_Lantern 72.2 166.9 28.6
+prop Torch 68.4 162.2 27.8
+prop Torch 72.8 162.2 27.8
+prop DECO_Santa_Claus 70.6 166.6 27.6 2
 look home
 base stone
 # the old oak
