@@ -37,6 +37,10 @@
   no flat trunk tops are left.
 - A level with trunks no longer draws the plain brown columns under them while it waits for its first trunk draw;
   they only stand in where a level has no middle piece to copy.
+- **A chapter builder of another version is named, not run again and again.** When `d3d9.dll` was copied in
+  without its `scit-levels.exe`, every start rebuilt the mod's chapters with the old program, and none of them ever
+  became ready (the Remix chapters were built as version 3, the DLL wants 4). The log now says that the two are
+  not from the same version, the chapter list shows *Builder out of date*, and it stops trying.
 - Developer: a `SCIT_CHECK_VIEWS` line of `0 0 0 yaw pitch dark` looks round from where Santa stands (the start),
   and the log says where that is.
 

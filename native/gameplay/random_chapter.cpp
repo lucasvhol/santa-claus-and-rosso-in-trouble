@@ -98,6 +98,7 @@ double g_procStart = 0.0, g_retryAt = 0.0, g_lastNow = 0.0;
 int g_fails = 0;
 bool g_ready = false;        // a chapter waits in random_next
 bool g_noBuilder = false;
+bool g_oldBuilder = false;   // v95: scit-levels.exe builds chapters of another version than this DLL's
 Info g_current;              // the chapter in bin_win32\levels
 std::string g_notice;
 double g_noticeUntil = 0.0;
@@ -262,6 +263,16 @@ void Watch(double now) {
         } else {
             ++g_fails;
             g_retryAt = now + 30.0 * g_fails;
+            // v95: built, but not as this DLL builds it: scit-levels.exe is from another version (d3d9.dll alone was
+            // copied in). Every start rebuilt every chapter and none became ready.
+            Info built;
+            if (code == 0 && ReadInfo(HardDir(c) + L"\\chapter.txt", built) && built.hard == c && built.version != scit::random::HardVersionOf(c)) {
+                Log("Hard chapter %d was built as version %d, this d3d9.dll wants %d: scit-levels.exe is not from the same version "
+                    "as d3d9.dll (install both, or run the installer)", c, built.version, scit::random::HardVersionOf(c));
+                g_fails = 3;   // no use trying again with the same program
+                g_oldBuilder = true;
+                return;
+            }
             g_building = c;   // for LastLogLine
             Log("building Hard chapter %d failed (exit %lu): %s", c, code, LastLogLine().c_str());
             g_building = 0;
@@ -534,6 +545,7 @@ std::wstring HardStatus(int c) {
         swprintf_s(b, L"Preparing  %.0f s", g_lastNow - g_procStart);
         return b;
     }
+    if (g_oldBuilder) return L"Builder out of date";   // v95
     if (g_fails >= 3) return L"Failed (see the log)";
     return L"Waiting";
 }
