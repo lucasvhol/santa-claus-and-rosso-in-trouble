@@ -94,6 +94,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         auto& im = InputManager::Instance();
         im.FeedGamepad(dwUserIndex, pState->Gamepad.wButtons);
         if (dwUserIndex == 0) menu::FeedPad(pState->Gamepad.wButtons);
+        if (dwUserIndex == 0) menu::FeedStick(pState->Gamepad.sThumbLY);
         if (dwUserIndex == 0) gameplay::travel::FeedPad(pState->Gamepad.wButtons);
         if (dwUserIndex == 0) gameplay::moves::OnPad(pState->Gamepad);
         const bool blocked = im.ShouldBlockGamepad();

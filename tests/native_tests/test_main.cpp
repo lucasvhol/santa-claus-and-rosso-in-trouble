@@ -2797,13 +2797,16 @@ int TestCreatures() {
     {   // v40: the menu: every setting once, at most 8 rows a page
         std::vector<std::wstring> seen;
         size_t rows = 0;
+        int scrolling = 0;
         for (const auto& m : scit::menu::Outline()) {
-            CHECK(m.shown <= 8);
+            CHECK(m.shown <= 8 || m.scrolls);   // v91: a page that scrolls has no limit
+            scrolling += m.scrolls ? 1 : 0;
+            if (m.scrolls) CHECK(m.buttons == 0 && m.shown > 8);
             if (m.page == L"Mod Options") CHECK(m.buttons == 2 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown == 5);
             else if (m.page == L"Play") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v74: what New Game opens
             else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v68: Start
             else CHECK(m.buttons == 0);
-            if (m.page != L"Co-op") CHECK(m.rows.size() <= 8);
+            if (m.page != L"Co-op" && !m.scrolls) CHECK(m.rows.size() <= 8);
             for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op" && m.group != L"Your style") {
                 const std::wstring key = m.group + L"/" + row;
                 if(std::find(seen.begin(),seen.end(),key)!=seen.end())std::fprintf(stderr,"Duplicate: %ls\n",key.c_str());
@@ -2813,7 +2816,10 @@ int TestCreatures() {
             }
         }
         for (const wchar_t* k : { L"Enemies & Assists/Mode", L"Play style/Difficulty", L"Play style/Style", L"Play style/My styles", L"Santa & Camera/Suit finish", L"Enemies & Assists/Race your best run", L"Play style/Levels",
-                                  L"Play style/Original options", L"Gameplay/Balance", L"Gameplay/Bunny hop", L"Visuals/Effects", L"Visuals/Hit effects", L"Visuals/Shot trails", L"Visuals/Bullet holes", L"Visuals/Walls & items",
+                                  L"Play style/Original options", L"Gameplay/Balance", L"Gameplay/Bunny hop", L"Visuals & World/Effects", L"Visuals & World/Hit effects",
+                                  L"Visuals & World/Shot trails", L"Visuals & World/Bullet holes", L"Visuals & World/Walls & items", L"Visuals & World/World look",
+                                  L"Visuals & World/Mist below", L"Visuals & World/Floating props", L"Visuals & World/Far props", L"Visuals & World/Dark corners",
+                                  L"Visuals & World/Blizzard effects",
                                   L"Weapons/Weapon style", L"Weapons/Animation", L"Weapons/Preview weapon", L"HUD & Keys/Colour", L"Santa & Camera/Animations", L"Santa & Camera/Dash style", L"Santa & Camera/Bunny hop", L"Enemies & Assists/Bounce kills",
                                   L"Enemies & Assists/Where", L"Enemies & Assists/Rush", L"Enemies & Assists/Toughness", L"Enemies & Assists/Own attacks", L"Enemies & Assists/Pit rescue", L"Controls & Aim/Vibration", L"Display/Window", L"Display/Ranks",
                                   L"Display/Chapter colours", L"Display/Lock-on cues", L"Audio/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
@@ -2822,7 +2828,8 @@ int TestCreatures() {
             if(std::find(seen.begin(),seen.end(),k)==seen.end())std::fprintf(stderr,"Missing menu entry: %ls\n",k);
             CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
         }
-        std::printf("  menu: %d settings\n", int(rows));
+        std::printf("  menu: %d settings, %d pages that scroll\n", int(rows), scrolling);
+        CHECK(scrolling == 1);   // v91: the prototype, Visuals & World
     }
     {   // v41: "Choose your levels": each choice brings its own five chapters
         auto& c = scit::core::PluginMain::Instance().GetConfig();

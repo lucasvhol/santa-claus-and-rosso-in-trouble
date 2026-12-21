@@ -190,6 +190,8 @@ double   g_bindDone = -10.0;      // the press that chose it must not press the 
 std::wstring g_bindNote;
 double   g_openedAt = 0;
 std::atomic<WORD> g_pad{ 0 };
+std::atomic<bool> g_keyUp{ false }, g_keyDown{ false };   // v91
+std::atomic<SHORT> g_stickY{ 0 };
 input::KeyHold g_holdKeys, g_holdPad;       // the key / button that closed the window isn't released yet
 bool     g_displayDirty = false;
 double   g_displayChangedAt = 0;
@@ -239,24 +241,38 @@ struct Row {
     float* sliderValue=nullptr;
     core::weapon_view::Range range{};
     float resetValue=0;
+    // v91: on a page that scrolls (Page::scrolls) a row of two to four short choices is drawn as a switch or as choice
+    // pills over its value button, and a header names the section below it (no value, the focus passes it by).
+    bool header = false;
+    std::vector<std::wstring> names;        // the choices (Toggle: Off, On); a click on a pill steps to it
+    std::function<int()> pick;              // which is set now (-1: none of them)
 };
-struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; int group=-1; };
+struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; int group=-1; bool scrolls = false; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
+Row Header(const wchar_t* text) { Row r{ text, [] { return std::wstring(); }, [](int) {} }; r.header = true; return r; }
 
 std::string Narrow(const std::wstring& w) { std::string s; for (wchar_t c : w) s += c < 128 ? char(c) : '?'; return s; }
 std::wstring OnOff(bool b) { return b ? L"On" : L"Off"; }
 int Wrap(int i, int n) { return ((i % n) + n) % n; }
 std::wstring Fmt(const wchar_t* fmt, double v) { wchar_t b[48]; swprintf_s(b, fmt, v); return b; }
 
-Row Toggle(const wchar_t* label, bool& v) { return { label, [&v] { return OnOff(v); }, [&v](int) { v = !v; } }; }
+Row Toggle(const wchar_t* label, bool& v) {
+    Row r{ label, [&v] { return OnOff(v); }, [&v](int) { v = !v; } };
+    r.names = { L"Off", L"On" };
+    r.pick = [&v] { return v ? 1 : 0; };
+    return r;
+}
 
 // Cycles through choices; `cur` returns the current index or -1 (shown as `custom`, the first step picks 0).
 Row Choice(const wchar_t* label, std::vector<std::wstring> names, std::function<int()> cur, std::function<void(int)> set,
            const wchar_t* custom = L"Custom") {
     std::wstring customS = custom;
-    return { label,
-             [=] { const int i = cur(); return i >= 0 && i < int(names.size()) ? names[size_t(i)] : customS; },
-             [=](int dir) { const int i = cur(); set(i < 0 ? 0 : Wrap(i + dir, int(names.size()))); } };
+    Row r{ label,
+           [=] { const int i = cur(); return i >= 0 && i < int(names.size()) ? names[size_t(i)] : customS; },
+           [=](int dir) { const int i = cur(); set(i < 0 ? 0 : Wrap(i + dir, int(names.size()))); } };
+    r.names = names;
+    r.pick = cur;
+    return r;
 }
 
 // A number stepped within [lo, hi] (stops at the ends, like the game's own sliders).
@@ -921,7 +937,7 @@ std::vector<Page> BuildPages() {
         vis.rows.push_back(HelpEach(Choice(L"Far props", { L"Keep", L"Hide" }, [&c] { return c.world_hide_far ? 1 : 0; }, [&c](int i) { c.world_hide_far = i == 1; }),
                                     [&c] { return c.world_hide_far ? 1 : 0; },
                                     { L"Floating houses and trees far from the path stay in the scenery.",
-                                      L"Floating houses and trees far from the path are left out." }));        p.push_back(std::move(vis));
+                                      L"Floating houses and trees far from the path are left out." }));
         // v85: what lies round the level (v84's rows moved here from Visuals, with the new ones).
         Page scene{ L"Scenery", {} };
         scene.rows.push_back(WorldLookRow(c));   // v90: one World look for every mode
@@ -950,7 +966,19 @@ std::vector<Page> BuildPages() {
                                     { L"Houses, trees and mushrooms with nothing under them hang in the air, as in the original game.",
                                       L"Houses stand on stone, trees on snowy rock, mushrooms on long stems, down into the mist." }));
 
+        // v91 (the new menu's first page): the two pages as one list that scrolls, in two sections, with switches and
+        // choice pills. The rows are the same settings.
+        Page world{ L"Visuals & World", {} };
+        world.scrolls = true;
+        world.rows.push_back(Header(L"The world, in every mode"));
+        for (const Row& r : scene.rows) world.rows.push_back(r);
+        world.rows.push_back(vis.rows[6]);   // Far props
+        world.rows.push_back(vis.rows[5]);   // Dark corners
+        world.rows.push_back(Header(L"Blizzard effects"));
+        for (size_t i = 0; i < 5; ++i) world.rows.push_back(vis.rows[i]);
+        p.push_back(std::move(vis));
         p.push_back(std::move(scene));
+        p.push_back(std::move(world));
     }
     // -- v80: Blizzard's keys, three pages of eight --
     {
@@ -1698,7 +1726,7 @@ std::vector<Category>& Categories() {
             group(11,L"Enemies & Assists",L"Enemy behaviour, strength, game modes and helpers.",{L"Behaviour",L"Strength",L"Game mode",L"Helpers"});
             group(4,L"Co-op",L"Play together with a Steam friend.",{L"Co-op",L"Co-op style",L"Together"});
             group(5,L"Gameplay",L"Difficulty, balance, reloads, creatures and FPS movement.",{L"Blizzard",L"Blizzard creatures",L"FPS moves"});
-            group(13,L"Visuals",L"Effects, hit bursts, shot trails, depth occlusion, and the scenery round the level.",{L"Visuals",L"Scenery"});
+            group(13,L"Visuals & World",L"The scenery round the level in every mode, and Blizzard's effects: one list.",{L"Visuals & World"});   // v91
             group(14,L"Weapons",L"Style, animated previews, lighting, motion and position.",{L"Weapon view",L"Weapon motion",L"Fine tune"});
             group(15,L"HUD & Keys",L"Crosshair style and movement/action/weapon key bindings.",{L"Crosshair",L"Keys",L"More keys",L"Weapon keys",L"Key settings"});
             group(9,L"Audio",L"Volume mix, soundtrack and Blizzard combat sound previews.",{L"Volume",L"Soundtrack",L"Blizzard sound"});
@@ -1720,6 +1748,7 @@ std::wstring PageTitle(const Category& k, const Page& page, int mine, int count)
         else if(!wcscmp(page.name,L"Visuals"))t=L"FPS Mode: Visuals";
         else if(!wcscmp(page.name,L"Scenery"))t=L"FPS Mode: Scenery";
         else if(!wcscmp(page.name,L"Play"))t=L"Play Platform";
+        else if(!wcscmp(k.name,page.name))t=page.name;
         else t=std::wstring(k.name)+L": "+page.name;
     }
     if (count > 1) t += L"  " + std::to_wstring(mine) + L"/" + std::to_wstring(count);
@@ -1728,6 +1757,28 @@ std::wstring PageTitle(const Category& k, const Page& page, int mine, int count)
 std::vector<Row*> g_shown;     // the current page's visible settings, top to bottom
 std::vector<Row*> g_buttons;   // v41: and the buttons below them
 int g_buttonSet = 0;           // which of the two places they stand at
+// v91: a page that scrolls (Page::scrolls) shows its rows from g_scroll on in the eight places.
+int g_scroll = 0;
+bool Scrolls() { return g_view == View::Page && Pages()[size_t(g_page)].scrolls; }
+Row* ShownAt(int place) {
+    const int i = g_scroll + place;
+    return place >= 0 && place < kNativeRows && i >= 0 && i < int(g_shown.size()) ? g_shown[size_t(i)] : nullptr;
+}
+bool Pickable(int i) { return i >= 0 && i < int(g_shown.size()) && !g_shown[size_t(i)]->header; }
+// How a row is drawn: switches and pills only on a page that scrolls, when what it shows is one of its choices (not
+// "Custom", not a note on why it is locked) and every choice fits its pill.
+enum class Shape { Plain, Header, Switch, Pills };
+Shape ShapeOf(const Row& r) {
+    if (r.header) return Shape::Header;
+    if (!Scrolls() || !r.pick || r.action || r.button || r.open || r.sliderValue || r.readRail || r.names.size() < 2 || r.names.size() > 4)
+        return Shape::Plain;
+    const int i = r.pick();
+    if (i < 0 || i >= int(r.names.size()) || r.value() != r.names[size_t(i)]) return Shape::Plain;
+    if (r.names.size() == 2 && r.names[0] == L"Off" && r.names[1] == L"On") return Shape::Switch;
+    static constexpr size_t kLetters[5] = { 0, 0, 14, 10, 7 };   // letters one pill of 2, 3, 4 holds
+    for (const std::wstring& n : r.names) if (n.size() > kLetters[r.names.size()]) return Shape::Plain;
+    return Shape::Pills;
+}
 
 // ---- game calls (SEH-guarded) -----------------------------------------------------------------------
 void SetText(int idx, const std::wstring& s) {
@@ -1995,6 +2046,7 @@ void Refresh() {
     g_shown.clear();
     g_buttons.clear();
     int rows = 0;
+    bool moreAbove = false, moreBelow = false;   // v91
     std::vector<int> order;
     for (int i = 0; i < kSetRows; ++i) {
         ShowElem(kSet0 + i, sets);
@@ -2022,7 +2074,14 @@ void Refresh() {
         for (int i = 0; i < kHubRows; ++i) ShowElem(kHub0 + i, false);
         Page& page = Pages()[size_t(g_page)];
         for (Row& r : page.rows) if (!r.visible || r.visible()) (r.button ? g_buttons : g_shown).push_back(&r);
-        rows = std::min(int(g_shown.size()), kNativeRows);
+        // v91: a page that scrolls shows eight of its rows; while more lie above or below, the keys' focus steps stop at
+        // the first and last row shown (OnFrame's StepList scrolls on), so the page arrows, the buttons and OK join the
+        // steps only at the list's ends.
+        const int total = int(g_shown.size());
+        g_scroll = page.scrolls ? std::clamp(g_scroll, 0, std::max(0, total - kNativeRows)) : 0;
+        rows = std::min(total - g_scroll, kNativeRows);
+        moreAbove = g_scroll > 0;
+        moreBelow = g_scroll + rows < total;
         // Pages of this category with something to show (LB / RB), and where this one is among them.
         int count = 0, mine = 0;
         for (int pi : Categories()[size_t(g_cat)].pages) {
@@ -2032,14 +2091,15 @@ void Refresh() {
         }
         const auto diff = g_cat <= kRulesGroup ? core::styles::Changes(Cfg()) : std::vector<const wchar_t*>();
         SetText(kTitle, Star(PageTitle(Categories()[size_t(g_cat)], page, mine, count), Marked(diff, page.name) || (g_cat == kCreaturesGroup && Marked(diff, L"Creatures"))));
-        if (count > 1) order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
+        if (count > 1 && !moreAbove) order.push_back(kPages);   // v36: one step above the first row; left / right there turns the page
         for (int r = 0; r < kNativeRows; ++r) {
-            const Row* row = r < rows ? g_shown[size_t(r)] : nullptr;
-            ShowElem(kLabel0 + r, row && !row->sliderValue && !row->readRail);
-            ShowElem(kValue0 + r, row != nullptr);
-            if (!row) continue;
+            const Row* row = r < rows ? g_shown[size_t(g_scroll + r)] : nullptr;
+            const Shape shape = row ? ShapeOf(*row) : Shape::Plain;
+            ShowElem(kLabel0 + r, row && shape != Shape::Header && !row->sliderValue && !row->readRail);
+            ShowElem(kValue0 + r, row && shape != Shape::Header);   // v91: a header is drawn by the overlay, and not a step
+            if (!row || shape == Shape::Header) continue;
             SetText(kLabel0 + r, Star(LabelOf(*row), g_cat != kCreaturesGroup && Marked(diff, row->label)));
-            SetText(kValue0 + r, row->value());
+            SetText(kValue0 + r, shape == Shape::Plain ? row->value() : std::wstring());   // a switch or pills: drawn over it
             order.push_back(kValue0 + r);
         }
     }
@@ -2052,9 +2112,9 @@ void Refresh() {
             const bool here = b == g_buttonSet, on = here && k < int(g_buttons.size());
             ShowElem(kBtn0 + i, on);
             ShowElem(kFrameBtn0 + i, here && k + 1 == int(g_buttons.size()));
-            if (on) { SetText(kBtn0 + i, LabelOf(*g_buttons[size_t(k)])); order.push_back(kBtn0 + i); }
+            if (on) { SetText(kBtn0 + i, LabelOf(*g_buttons[size_t(k)])); if (!moreBelow) order.push_back(kBtn0 + i); }
         }
-    order.push_back(kBack);
+    if (!moreBelow) order.push_back(kBack);
     if (const std::wstring* s = GameString(sets || PickingLevel() ? kStrCancel : kStrConfirm)) SetText(kBack, *s);
     ShowElem(kTitle, !sets && !PickingLevel());
     ShowElem(kTitleSets, sets || PickingLevel());
@@ -2079,9 +2139,8 @@ std::wstring HelpText(int f) {
         const size_t k = size_t(f - kBtn0 - kButtonFirst[g_buttonSet]);
         return k < g_buttons.size() && g_buttons[k]->help ? g_buttons[k]->help() : std::wstring();
     }
-    if (f >= kValue0 && f < kValue0 + kNativeRows && size_t(f - kValue0) < g_shown.size()) {
-        const Row* r = g_shown[size_t(f - kValue0)];
-        return r->help ? r->help() : std::wstring();
+    if (f >= kValue0 && f < kValue0 + kNativeRows) {
+        if (const Row* r = ShownAt(f - kValue0)) return r->help ? r->help() : std::wstring();
     }
     return Categories()[size_t(g_cat)].blurb;
 }
@@ -2113,12 +2172,101 @@ void ShowSets() {   // v41: on the levels played last
     g_lastFocus = kSet0 + SetRowOf(Cfg().chapter_levels);
     FocusElem(g_lastFocus);
 }
+// v91: moves a page that scrolls so row i shows (with the header right above it, when it comes in at the top).
+void ScrollTo(int i) {
+    if (i < g_scroll) g_scroll = i > 0 && g_shown[size_t(i - 1)]->header ? i - 1 : i;
+    else if (i >= g_scroll + kNativeRows) g_scroll = i - kNativeRows + 1;
+    g_scroll = std::clamp(g_scroll, 0, std::max(0, int(g_shown.size()) - kNativeRows));
+}
+void FocusRow(int i) {   // row i of the page, which shows
+    g_lastFocus = kValue0 + std::clamp(i - g_scroll, 0, kNativeRows - 1);
+    FocusElem(g_lastFocus);
+}
+// focusRow: of the page's rows shown (a header passes the focus on to the row under it).
 void ShowPage(int page, int focusRow = 0) {
+    if (g_view != View::Page || g_page != page) g_scroll = 0;
     g_view = View::Page;
     g_page = page;
     Refresh();
-    g_lastFocus = kValue0 + std::clamp(focusRow, 0, std::max(0, std::min(int(g_shown.size()), kNativeRows) - 1));
-    FocusElem(g_lastFocus);
+    int at = std::clamp(focusRow, 0, std::max(0, int(g_shown.size()) - 1));
+    while (at + 1 < int(g_shown.size()) && g_shown[size_t(at)]->header) ++at;
+    if (Pages()[size_t(page)].scrolls && !g_shown.empty()) {
+        const int was = g_scroll;
+        ScrollTo(at);
+        if (g_scroll != was) Refresh();
+    }
+    FocusRow(std::min(at, g_scroll + std::max(0, std::min(int(g_shown.size()) - g_scroll, kNativeRows) - 1)));
+}
+// v91: keys and pad: from the first or last row shown on to the next one out of sight (the game's own focus step
+// cannot: nothing stands there in its grid). False when that row shows already, or there is none.
+bool StepList(int dir) {
+    if (!Scrolls()) return false;
+    const int f = FocusedElem();
+    if (f < kValue0 || f >= kValue0 + kNativeRows) return false;
+    int next = g_scroll + (f - kValue0) + dir;
+    while (next >= 0 && next < int(g_shown.size()) && g_shown[size_t(next)]->header) next += dir;
+    if (!Pickable(next) || (next >= g_scroll && next < g_scroll + kNativeRows)) return false;
+    ScrollTo(next);
+    Refresh();
+    FocusRow(next);
+    PlayMenuSound(3);
+    return true;
+}
+// v91: the wheel or the scroll bar: the rows move, the focus stays on its row while it shows (keys), else on the
+// nearest one shown.
+void ScrollBy(int n) {
+    if (!Scrolls()) return;
+    const int was = g_scroll, f = FocusedElem();
+    const int at = f >= kValue0 && f < kValue0 + kNativeRows ? was + (f - kValue0) : -1;
+    g_scroll = std::clamp(g_scroll + n, 0, std::max(0, int(g_shown.size()) - kNativeRows));
+    if (g_scroll == was) return;
+    Refresh();
+    if (at < 0 || !FocusDesk()) return;
+    int keep = std::clamp(at, g_scroll, g_scroll + kNativeRows - 1);
+    for (int d = 0; d < kNativeRows; ++d) {   // the nearest row that is not a header
+        if (Pickable(keep + d) && keep + d < g_scroll + kNativeRows) { keep += d; break; }
+        if (Pickable(keep - d) && keep - d >= g_scroll) { keep -= d; break; }
+    }
+    FocusRow(keep);
+}
+// v91: where the window's 1024 x 700 template stands on the screen (as WeaponTracks: the desk centres it, 18 in).
+struct Place { float ox = 0, oy = 0, sx = 0, sy = 0; };   // screen fraction = o + units * s
+bool WindowPlace(Place& p) {
+    if (!g_win) return false;
+    const auto* desk = *reinterpret_cast<uint8_t**>(g_win + 0x4C);
+    if (!desk) return false;
+    const auto* rect = reinterpret_cast<const short*>(desk + 0x0C);
+    const int w = rect[2] - rect[0], h = rect[3] - rect[1];
+    if (w <= 0 || h <= 0) return false;
+    p.sx = 1.f / float(w);
+    p.sy = 1.f / float(h);
+    p.ox = float((w - 1024) / 2 + 18) * p.sx;
+    p.oy = float((h - 700) / 2 + 18) * p.sy;
+    return true;
+}
+// The mouse in template units (and as screen fractions); false when the game is not in front.
+bool MouseIn(const Place& p, float& tx, float& ty, float* fx = nullptr, float* fy = nullptr) {
+    HWND win = GetForegroundWindow();
+    DWORD pid = 0;
+    POINT pt{};
+    RECT area{};
+    if (!win || !GetWindowThreadProcessId(win, &pid) || pid != GetCurrentProcessId() || !GetCursorPos(&pt) || !ScreenToClient(win, &pt) ||
+        !GetClientRect(win, &area) || !area.right || !area.bottom)
+        return false;
+    const float x = float(pt.x) / float(area.right), y = float(pt.y) / float(area.bottom);
+    if (fx) *fx = x;
+    if (fy) *fy = y;
+    tx = (x - p.ox) / p.sx;
+    ty = (y - p.oy) / p.sy;
+    return x >= 0.f && x <= 1.f && y >= 0.f && y <= 1.f;
+}
+// The places of the rows (menu_files.cpp's Value0..7) and of what the overlay draws over them, in template units.
+constexpr float kRowTop = 144.f, kRowPitch = 44.f, kValueLeft = 490.f, kValueRight = 920.f, kPillInset = 36.f;
+constexpr float kFrameLeft = 84.f, kFrameRight = 940.f, kBarX = 929.f;
+int PillAt(size_t count, float tx) {   // which pill of `count` across a value box the point is over, -1 none
+    const float a = kValueLeft + kPillInset, b = kValueRight - kPillInset;
+    if (count < 2 || tx < a || tx >= b) return -1;
+    return std::min(int(count) - 1, int((tx - a) / ((b - a) / float(count))));
 }
 // v40: a group's first page with something to show.
 void OpenGroup(int group) {
@@ -2608,8 +2756,7 @@ void StartLongNight() {
 bool RowCommand(int cmd) {
     const int r = (cmd - kCmdRow) / 2, dir = (cmd - kCmdRow) % 2 ? 1 : -1;
     if (g_view != View::Page) return true;
-    if (size_t(r) < g_shown.size()) {
-        Row* row = g_shown[size_t(r)];
+    if (Row* row = ShownAt(r)) {
         if (row->action) {
             Close(true);
             row->step(dir);
@@ -2619,7 +2766,16 @@ bool RowCommand(int cmd) {
             if(!displayUntil)oldDisplay=Cfg();
             displayUntil=Now()+15.;
         }
-        row->step(dir);
+        // v91: a click on one of a row's pills sets that one (by steps, so whatever a step does besides happens too).
+        int pill = -1;
+        if (ShapeOf(*row) == Shape::Pills && !FocusDesk()) {
+            Place p;
+            float tx = 0, ty = 0;
+            if (WindowPlace(p) && MouseIn(p, tx, ty) && std::fabs(ty - (kRowTop + kRowPitch * (float(r) + 0.5f))) < kRowPitch * 0.5f)
+                pill = PillAt(row->names.size(), tx);
+        }
+        if (pill >= 0) for (size_t n = 0; n < row->names.size() && row->pick() != pill; ++n) row->step(1);
+        else row->step(dir);
         NormalizeMasters(Cfg());
         if (row->display) { g_displayDirty = true; g_displayChangedAt = Now(); }
         audio::AudioMixer::Instance().Apply(Cfg());
@@ -3138,8 +3294,114 @@ void RunCheck() {
     ++step;
 }
 
+// v91 developer check: SCIT_MENU_CHECK=1 opens Visuals & World from the main menu (Combined) and goes through it with the
+// pad (the self-test's), the mouse (the pointer placed, clicks sent as the game sends them) and the wheel. Photographs
+// scit-shots\menu-*.png and logs "menu check: ..."; every setting it changed is set back. (The game's pointer is a Windows
+// cursor: it is not in the photographs, and the overlay never covers it.)
+void RunMenuCheck() {
+    static int state = 0;
+    static size_t at = 0;
+    static double since = 0;
+    struct Step { double wait; std::function<void()> act; const wchar_t* shot; };
+    static std::vector<Step> steps;
+    static core::ModConfig before;
+    if (state == 0) {
+        char b[8]{};
+        state = GetEnvironmentVariableA("SCIT_MENU_CHECK", b, sizeof b) ? 1 : -1;
+    }
+    if (state < 0 || state == 3) return;
+    const double now = Now();
+    const auto say = [](const char* what) {
+        const int f = FocusedElem();
+        char b[200];
+        snprintf(b, sizeof b, "menu check: %s: scroll %d, focus %s %d, mist %d, sky %d, walls %d", what, g_scroll,
+                 f >= kValue0 && f < kValue0 + kNativeRows ? "row" : f == kBack ? "OK" : "element",
+                 f >= kValue0 && f < kValue0 + kNativeRows ? g_scroll + f - kValue0 : f, Cfg().world_mist, int(Cfg().world_sky), int(Cfg().blizzard_in_world));
+        Log("%s", b);
+    };
+    const auto mouseMode = [] {   // as when the mouse moves: the desk leaves the keys' focus
+        if (!g_win) return;
+        __try { if (auto* d = *reinterpret_cast<uint8_t**>(g_win + 0x4C)) *reinterpret_cast<int*>(d + 0x134) = 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    };
+    const auto pointAt = [](float tx, float ty) {   // the real pointer onto a template point
+        Place p;
+        HWND win = GetForegroundWindow();
+        RECT area{};
+        if (!WindowPlace(p) || !win || !GetClientRect(win, &area)) return;
+        POINT pt{ LONG((p.ox + tx * p.sx) * float(area.right)), LONG((p.oy + ty * p.sy) * float(area.bottom)) };
+        ClientToScreen(win, &pt);
+        SetCursorPos(pt.x, pt.y);
+    };
+    if (state == 1) {
+        if (g_open || !game::WindowVisible(game::kDeskMainMenu) || game::InLevel()) { since = 0; return; }
+        if (since == 0) since = now;
+        if (now - since < 3.0 || !Combined()) return;
+        SetCursorPos(4, 4);
+        if (!Open(false)) return;
+        before = Cfg();
+        OpenGroup(13);
+        g_testPad = 0;
+        const auto press = [](WORD b) {
+            steps.push_back({ 0.3, [b] { g_testPad = b; }, nullptr });
+            steps.push_back({ 0.12, [] { g_testPad = 0; }, nullptr });
+        };
+        const auto note = [say](const char* what, const wchar_t* shot = nullptr) { steps.push_back({ 0.35, [say, what] { say(what); }, shot }); };
+        note("opened", L"menu-1-top");
+        for (int i = 0; i < 7; ++i) press(XINPUT_GAMEPAD_DPAD_DOWN);
+        note("down 7 (row 8, one row scrolled)", L"menu-2-scrolled");
+        for (int i = 0; i < 8; ++i) press(XINPUT_GAMEPAD_DPAD_DOWN);
+        note("down 8 more (past the last row to OK)", L"menu-3-end");
+        press(XINPUT_GAMEPAD_DPAD_UP);
+        press(XINPUT_GAMEPAD_DPAD_RIGHT);
+        note("up, right (Walls & items)", L"menu-4-pills-key");
+        press(XINPUT_GAMEPAD_DPAD_LEFT);
+        note("left");
+        for (int i = 0; i < 16; ++i) press(XINPUT_GAMEPAD_DPAD_UP);
+        note("up 16 (the top)", L"menu-5-top-again");
+        // The mouse: the pointer onto Mist below's third pill ("Bright"), then the click the game sends for it.
+        steps.push_back({ 0.3, [] { g_testPad = -1; }, nullptr });
+        steps.push_back({ 0.3, [mouseMode, pointAt] {
+            mouseMode();
+            pointAt(kValueLeft + kPillInset + (kValueRight - kValueLeft - 2 * kPillInset) * (2.5f / 3.f), kRowTop + kRowPitch * 3.5f);
+            Cfg().world_mist = 0;
+            Refresh();
+        }, L"menu-6-mist-off" });
+        steps.push_back({ 0.3, [mouseMode] { mouseMode(); HookDeskCommand(game::Desk(), nullptr, 0, kCmdRow + 2 * 3 + 1, 0); }, nullptr });
+        note("a click on Mist below's third pill (mist 2)", L"menu-7-clicked");
+        steps.push_back({ 0.3, [mouseMode] { mouseMode(); HookDeskCommand(game::Desk(), nullptr, 0, kCmdRow + 2 * 2 + 1, 0); }, nullptr });
+        note("a click on the Whole sky switch", L"menu-8-switch");
+        steps.push_back({ 0.3, [mouseMode, pointAt] { mouseMode(); pointAt(300.f, kRowTop + kRowPitch * 5.5f); SliderWheel(-1); }, nullptr });
+        note("the wheel, one notch down (two rows)", L"menu-9-wheel");
+        steps.push_back({ 0.3, [] { SliderWheel(-5); }, nullptr });
+        note("the wheel, five notches down (the end)", L"menu-10-wheel-end");
+        Log("menu check: %s steps", std::to_string(steps.size()).c_str());
+        state = 2;
+        since = now;
+        at = 0;
+        return;
+    }
+    if (tour::Pending()) return;
+    if (at >= steps.size()) {
+        g_testPad = -1;
+        Cfg().world_mist = before.world_mist;
+        Cfg().world_sky = before.world_sky;
+        Cfg().blizzard_in_world = before.blizzard_in_world;
+        Close(false);
+        state = 3;
+        Log("menu check: done");
+        return;
+    }
+    if (now - since < steps[at].wait) return;
+    if (steps[at].act) steps[at].act();
+    if (steps[at].shot) tour::Request(steps[at].shot);
+    since = now;
+    ++at;
+}
+
 void RunTour() {
     RunCheck();
+    RunMenuCheck();
     if (RunPadTest()) return;
     static bool wasF9 = false;
     const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
@@ -3253,8 +3515,10 @@ bool WeaponTracks(ViewTracks& t) {
     t.top=(y+166)/h;
     t.pitch=44.f/h;
     t.active=grabbed>=0?grabbed:FocusedElem()-kValue0;
-    for(int i=0;i<std::min(8,int(g_shown.size()));++i){
-        const Row& r=*g_shown[i];
+    for(int i=0;i<kNativeRows;++i){
+        const Row* shown=ShownAt(i);
+        if(!shown) break;
+        const Row& r=*shown;
         if(!r.sliderValue && !r.readRail) continue;
         t.mask|=1<<i;
         t.fraction[i]=r.range.Fraction(r.readRail?r.readRail():*r.sliderValue);
@@ -3263,14 +3527,81 @@ bool WeaponTracks(ViewTracks& t) {
     return t.mask!=0;
 }
 
+std::string Utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(size_t(std::max(0, n)), '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+bool ListWidgets(ListDraw& d) {
+    if (!g_open || !g_win || !Scrolls()) return false;
+    Place p;
+    if (!WindowPlace(p)) return false;
+    d.ox = p.ox; d.oy = p.oy; d.sx = p.sx; d.sy = p.sy;
+    d.rowTop = kRowTop; d.pitch = kRowPitch;
+    d.valueLeft = kValueLeft + kPillInset; d.valueRight = kValueRight - kPillInset;
+    d.frameLeft = kFrameLeft; d.frameRight = kFrameRight;
+    d.barX = kBarX; d.barTop = kRowTop; d.barBottom = kRowTop + kRowPitch * float(kNativeRows);
+    const int focus = FocusedElem() - kValue0;
+    for (int i = 0; i < kNativeRows; ++i) {
+        const Row* r = ShownAt(i);
+        if (!r) break;
+        ListDraw::Slot& s = d.slot[i];
+        const Shape shape = ShapeOf(*r);
+        s.shape = shape == Shape::Header ? ListDraw::Header : shape == Shape::Switch ? ListDraw::Switch : shape == Shape::Pills ? ListDraw::Pills : ListDraw::None;
+        s.focused = i == focus;
+        if (shape == Shape::Header) s.text = Utf8(LabelOf(*r));
+        if (shape == Shape::Switch || shape == Shape::Pills) {
+            s.chosen = r->pick();
+            for (const std::wstring& n : r->names) s.names.push_back(Utf8(n));
+        }
+    }
+    d.first = g_scroll;
+    d.total = int(g_shown.size());
+    d.shown = std::min(d.total - g_scroll, kNativeRows);
+    return true;
+}
+
 static void DragWeaponView(){
     static bool held=false;
     const bool down=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
     const bool press=down&&!held;
     held=down;
     ViewTracks t;
-    const int scroll=wheel.exchange(0);
+    int scroll=wheel.exchange(0);
     if(!down)grabbed=-1;
+    // v91: a long page's scroll bar (taken by its thumb or clicked on its track), and the wheel anywhere but on a slider.
+    static bool barHeld=false;
+    static float barGrab=0;
+    if(!down)barHeld=false;
+    Place place;
+    float tx=0,ty=0,fx=0,fy=0;
+    if(g_open && Scrolls() && (press || barHeld || scroll) && WindowPlace(place) && MouseIn(place,tx,ty,&fx,&fy)){
+        const int total=int(g_shown.size()),room=total-kNativeRows;
+        const float height=kRowPitch*float(kNativeRows);
+        if(room>0){
+            const float thumb=height*float(kNativeRows)/float(total);
+            const float thumbTop=kRowTop+(height-thumb)*float(g_scroll)/float(room);
+            if(press && std::fabs(tx-kBarX)<9.f && ty>=kRowTop && ty<=kRowTop+height){
+                barHeld=true;
+                barGrab=ty>=thumbTop && ty<=thumbTop+thumb?ty-thumbTop:thumb*.5f;
+            }
+            if(barHeld){
+                const float along=std::clamp((ty-barGrab-kRowTop)/std::max(1.f,height-thumb),0.f,1.f);
+                ScrollBy(int(std::lround(along*float(room)))-g_scroll);
+                return;
+            }
+        }
+        if(scroll){
+            bool onSlider=false;
+            if(WeaponTracks(t)){
+                const int pick=core::weapon_view::Pick((fx-t.left)/(t.right-t.left),(fy-t.top)/t.pitch);
+                onSlider=pick>=0 && (t.mask&(1<<pick));
+            }
+            if(!onSlider){ScrollBy(-2*scroll);scroll=0;}
+        }
+    }
     if((!down && !scroll) || !WeaponTracks(t)){grabbed=-1;return;}
     HWND win=GetForegroundWindow();
     DWORD pid=0;
@@ -3295,8 +3626,8 @@ static void DragWeaponView(){
             PlayMenuSound(3);
         }
     }
-    if(grabbed<0 || !(t.mask&(1<<grabbed))) return;
-    Row& r=*g_shown[grabbed];
+    if(grabbed<0 || !(t.mask&(1<<grabbed)) || !ShownAt(grabbed)) return;
+    Row& r=*ShownAt(grabbed);
     const float current=r.readRail?r.readRail():*r.sliderValue;
     const float value=scroll?r.range.Clamp(current+scroll*r.range.step):resetting?r.resetValue:r.range.At(along);
     if((r.readRail?r.readRail():*r.sliderValue)!=value){
@@ -3320,7 +3651,12 @@ void FeedPad(WORD raw_buttons) {
     g_pad = raw_buttons;
     g_holdPad.Read((raw_buttons & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START)) != 0, Now());
 }
-void FeedKeys(const uint8_t* raw) { g_holdKeys.Read(((raw[0x01] | raw[0xC5]) & 0x80) != 0, Now()); }   // Esc, Pause
+void FeedKeys(const uint8_t* raw) {
+    g_holdKeys.Read(((raw[0x01] | raw[0xC5]) & 0x80) != 0, Now());   // Esc, Pause
+    g_keyUp = (raw[0xC8] & 0x80) != 0;     // v91: the arrow keys, for a long page (DIK_UP, DIK_DOWN)
+    g_keyDown = (raw[0xD0] & 0x80) != 0;
+}
+void FeedStick(SHORT left_y) { g_stickY = left_y; }
 bool TestPad(WORD& buttons) {
     const int b = g_testPad.load();
     if (b < 0) return false;
@@ -3425,7 +3761,7 @@ void OnFrame() {
     if (g_tryAsk) {
         g_tryAsk = false;
         if (g_open && g_view == View::Page && g_fromPause && game::InLevel()) {
-            g_tryCat = g_cat; g_tryPage = g_page; g_tryRow = std::max(0, FocusedElem() - kValue0);
+            g_tryCat = g_cat; g_tryPage = g_page; g_tryRow = g_scroll + std::max(0, FocusedElem() - kValue0);
             Close(true);
             if (ContinueGame()) { g_tryStage = 1; g_tryUntil = Now() + 5.0; Log("Try it: five seconds of play"); }
         }
@@ -3471,6 +3807,22 @@ void OnFrame() {
     }
     wasPrev = prev;
     wasNext = next;
+    // v91: on through a long page past its first or last row shown (the arrow keys, the d-pad or the left stick, repeating
+    // while held as the game's own steps do). Only when the game's step did not move the focus in this frame.
+    {
+        static int heldDir = 0, focusBefore = -1;
+        static double repeatAt = 0;
+        const SHORT ly = g_stickY.load();
+        const bool up = (pad & XINPUT_GAMEPAD_DPAD_UP) || ly > 16000 || (focused && g_keyUp.load());
+        const bool down = (pad & XINPUT_GAMEPAD_DPAD_DOWN) || ly < -16000 || (focused && g_keyDown.load());
+        const int dir = up == down ? 0 : down ? 1 : -1;
+        bool fire = false;
+        if (dir != heldDir) { heldDir = dir; fire = dir != 0; repeatAt = Now() + 0.42; }
+        else if (dir && Now() >= repeatAt) { fire = true; repeatAt = Now() + 0.11; }
+        const bool list = g_open && Scrolls() && Now() - g_openedAt > 0.15 && !Binding();
+        if (fire && list && FocusedElem() == focusBefore) StepList(dir);
+        focusBefore = g_open ? FocusedElem() : -1;
+    }
     RunTour();
 }
 
@@ -3562,6 +3914,7 @@ std::vector<MenuText> AllTexts() {
         if (p.live && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
             if (r.button) { out.push_back({ MenuText::List, LabelOf(r) }); out.push_back({ MenuText::Help, r.help() }); continue; }
+            if (r.header) { out.push_back({ MenuText::Title, LabelOf(r) }); continue; }   // v91: across the list, not in a label's box
             out.push_back({ MenuText::Label, LabelOf(r) });
             for (int mode : { 0, 1, 4, 5 }) {   // the mode changes some rows
             Cfg().game_mode = mode;
@@ -3583,6 +3936,7 @@ std::vector<MenuPlace> Outline() {
     for (const Category& k : Categories())
         for (int pi : k.pages) {
             MenuPlace m{ k.name, Pages()[size_t(pi)].name, {}, 0 };
+            m.scrolls = Pages()[size_t(pi)].scrolls;
             for (const Row& r : Pages()[size_t(pi)].rows) { m.rows.push_back(r.label); m.buttons += r.button ? 1 : 0; m.shown += !r.visible || r.visible() ? 1 : 0; }
             out.push_back(std::move(m));
         }

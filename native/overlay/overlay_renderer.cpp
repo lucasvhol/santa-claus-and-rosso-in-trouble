@@ -1338,7 +1338,8 @@ static bool OnTitleScreen() {
 bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
     menu::ViewTracks tracks;
     menu::SantaView preview;
-    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || OnTitleScreen()) return true;
+    menu::ListDraw list;
+    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || menu::ListWidgets(list) || OnTitleScreen()) return true;
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
@@ -1501,6 +1502,8 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
                 Circle(x+fill-2*scale,y-3*scale,2.3f*scale,0xfffff8d7);
             }
         }
+        menu::ListDraw list;
+        if (!overlay_open && menu::ListWidgets(list)) DrawList(list, W, H);
         menu::SantaView preview;
         if(!overlay_open && menu::PreviewSanta(preview)){
             const float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
@@ -1523,6 +1526,77 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
     if (prevRt) prevRt->Release();
     if (prevDs) prevDs->Release();
     backBuffer->Release();
+}
+
+// ============================================================================
+// v91: a long settings page over the game's window (menu::ListWidgets)
+// ============================================================================
+
+// In the window's colours: grey-brown labels, olive values, the candy-cane red of its arrows.
+void OverlayRenderer::DrawList(const menu::ListDraw& d, float W, float H) {
+    const auto X = [&](float tx) { return W * (d.ox + tx * d.sx); };
+    const auto Y = [&](float ty) { return H * (d.oy + ty * d.sy); };
+    const float u = H * d.sy;   // pixels per template unit
+    const D3DCOLOR kInk = 0xff5c4d45, kInkSoft = 0xff7d6c62, kOlive = 0xff8d9b2c, kOliveDeep = 0xff5f6c12, kRim = 0xff8f7a66,
+                   kRed = 0xffaf2130, kCream = 0xfffffbe8;
+    for (int i = 0; i < 8; ++i) {
+        const menu::ListDraw::Slot& s = d.slot[i];
+        const float cy = Y(d.rowTop + d.pitch * (float(i) + 0.5f));
+        if (s.shape == menu::ListDraw::Header) {
+            const float px = 22.f * u, w = GameMeasure(px, s.text), mid = X((d.frameLeft + d.frameRight) * 0.5f - 8.f);
+            GameText(px, mid - w * 0.5f, cy - GameH(px) * 0.5f, s.text, 0xff8e2a20);
+            const float line = std::max(1.f, 1.5f * u), gap = 16.f * u, l0 = X(d.frameLeft + 26.f), l1 = X(d.frameRight - 40.f);
+            if (mid - w * 0.5f - gap > l0) Rect(l0, cy - line * 0.5f, mid - w * 0.5f - gap - l0, line, 0x998f7a66);
+            if (l1 > mid + w * 0.5f + gap) Rect(mid + w * 0.5f + gap, cy - line * 0.5f, l1 - (mid + w * 0.5f + gap), line, 0x998f7a66);
+            Circle(mid - w * 0.5f - gap * 0.55f, cy, 3.f * u, 0xffaf2130);
+            Circle(mid + w * 0.5f + gap * 0.55f, cy, 3.f * u, 0xffaf2130);
+            continue;
+        }
+        if (s.shape == menu::ListDraw::Switch) {
+            const bool on = s.chosen == 1;
+            const float tw = 58.f * u, th = 26.f * u, mid = X((d.valueLeft + d.valueRight) * 0.5f), x = mid - tw * 0.5f - 18.f * u, y = cy - th * 0.5f;
+            RoundRect(x - 2.f * u, y - 2.f * u, tw + 4.f * u, th + 4.f * u, th * 0.5f + 2.f * u, s.focused ? kRed : on ? 0xff4f5a10 : kRim);
+            if (on) RoundRect(x, y, tw, th, th * 0.5f, kOlive, kOliveDeep);
+            else RoundRect(x, y, tw, th, th * 0.5f, 0xffe2d4bf, 0xffcbb79c);
+            const float kx = on ? x + tw - th * 0.5f : x + th * 0.5f, r = th * 0.5f - 2.5f * u;
+            Circle(kx, cy, r + 1.5f * u, on ? 0xff55351d : 0xff7a6352);
+            Circle(kx, cy, r, on ? 0xffffd66e : 0xfffff6e0);
+            if (s.focused) Circle(kx, cy, r * 0.55f, kRed);
+            Circle(kx - r * 0.3f, cy - r * 0.35f, r * 0.22f, 0xfffff8d7);
+            const std::string& word = s.names.size() == 2 ? s.names[on ? 1 : 0] : std::string(on ? "On" : "Off");
+            const float px = 22.f * u;
+            GameText(px, x + tw + 14.f * u, cy - GameH(px) * 0.5f, word, on ? kOliveDeep : kInkSoft);
+            continue;
+        }
+        if (s.shape == menu::ListDraw::Pills && !s.names.empty()) {
+            const float x0 = X(d.valueLeft), x1 = X(d.valueRight), h = 30.f * u, y = cy - h * 0.5f;
+            const int n = int(s.names.size());
+            const float cell = (x1 - x0) / float(n);
+            RoundRect(x0 - 2.f * u, y - 2.f * u, x1 - x0 + 4.f * u, h + 4.f * u, h * 0.5f + 2.f * u, s.focused ? kRed : kRim);
+            RoundRect(x0, y, x1 - x0, h, h * 0.5f, 0xfff4ead8, 0xffe6d6bd);
+            for (int k = 1; k < n; ++k)
+                if (k != s.chosen && k - 1 != s.chosen) Rect(x0 + cell * float(k) - 0.75f * u, y + 6.f * u, 1.5f * u, h - 12.f * u, 0x88806a58);
+            if (s.chosen >= 0 && s.chosen < n)
+                RoundRect(x0 + cell * float(s.chosen) + 2.f * u, y + 2.f * u, cell - 4.f * u, h - 4.f * u, h * 0.5f - 2.f * u, kOlive, kOliveDeep);
+            for (int k = 0; k < n; ++k) {
+                float px = 19.f * u;
+                const float room = cell - 12.f * u;
+                const float w0 = GameMeasure(px, s.names[size_t(k)]);
+                if (w0 > room && w0 > 0.f) px *= room / w0;
+                const float w = GameMeasure(px, s.names[size_t(k)]);
+                GameText(px, x0 + cell * (float(k) + 0.5f) - w * 0.5f, cy - GameH(px) * 0.5f, s.names[size_t(k)], k == s.chosen ? kCream : kInk);
+            }
+        }
+    }
+    // The scroll bar: where the eight rows shown stand in the whole list.
+    if (d.total > d.shown && d.shown > 0) {
+        const float x = X(d.barX), top = Y(d.barTop + 4.f), bottom = Y(d.barBottom - 4.f), w = 6.f * u;
+        RoundRect(x - w * 0.5f, top, w, bottom - top, w * 0.5f, 0x558f7a66);
+        const float thumb = std::max(24.f * u, (bottom - top) * float(d.shown) / float(d.total));
+        const float at = top + (bottom - top - thumb) * float(d.first) / float(std::max(1, d.total - d.shown));
+        RoundRect(x - w * 0.5f - 1.f * u, at, w + 2.f * u, thumb, w * 0.5f + 1.f * u, kOlive, kOliveDeep);
+    }
+    // The game's pointer is a Windows cursor: Windows draws it over all of this, so nothing here covers it.
 }
 
 // ============================================================================

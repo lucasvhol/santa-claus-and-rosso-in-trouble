@@ -24,6 +24,19 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v91 (part 1) The new menu's first page: Visuals & World
+
+- **One list instead of two pages.** In the Combined menu, Blizzard's *Visuals* and *Scenery* pages are now one
+  page, *Visuals & World*. It scrolls and has two sections: *The world, in every mode* and *Blizzard effects*.
+- **Switches and choice pills.** On/off rows are switches. Rows with two to four short choices show every choice at
+  once (*Off · Soft · Bright*): click one to set it, or use left / right as before. Longer lists keep the arrows.
+- **Scrolling.** Up / down (keys, d-pad or stick) go on past the last row shown, and OK comes after the list's end.
+  The mouse wheel scrolls two rows a notch (over a slider it still moves the slider), and the scroll bar on the
+  right can be dragged or clicked.
+- The game's pointer is a Windows cursor, drawn above everything, so the new controls never hide it.
+- Developer: `SCIT_MENU_CHECK=1` opens the page from the main menu and goes through it with the pad, mouse clicks and
+  the wheel (`scit-shots\menu-*.png`, "menu check" lines in the log).
+
 ### v94 Giant trees on the tall trunks, dark bases
 
 - **The giant trunks are trees now.** A trunk whose top the route never reaches (as in the tall levels of chapter 2)

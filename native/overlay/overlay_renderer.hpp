@@ -49,6 +49,9 @@ struct FontData {
 };
 
 struct UiRow; // defined in the .cpp
+}
+namespace scit::menu { struct ListDraw; }
+namespace scit::overlay {
 
 class OverlayRenderer {
 public:
@@ -147,6 +150,7 @@ private:
     // --- UI
     float S(float units) const;
     void DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open);
+    void DrawList(const menu::ListDraw& list, float W, float H);   // v91: switches, pills, headers, scroll bar, pointer
     void DrawMenu(core::ModConfig& cfg, float W, float H);
     void BuildRows(core::ModConfig& cfg, std::vector<UiRow>& rows);
     void SetStatus(std::string text, bool good);

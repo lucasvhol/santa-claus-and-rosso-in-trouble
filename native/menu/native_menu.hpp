@@ -22,6 +22,18 @@ struct ViewTracks {
     int active=-1,mask=0;
 };
 bool WeaponTracks(ViewTracks& tracks);
+// v91: a page that scrolls, as the overlay draws it over the window: section headers, switches, choice pills and the
+// scroll bar (the game's pointer is a Windows cursor, above all of it). Places are in the window's template units
+// (1024 x 700); on the screen, as a fraction of its width / height: o + units * s.
+struct ListDraw {
+    enum Shape { None, Header, Switch, Pills };
+    struct Slot { Shape shape = None; int chosen = -1; bool focused = false; std::vector<std::string> names; std::string text; };   // UTF-8
+    float ox = 0, oy = 0, sx = 0, sy = 0;
+    float rowTop = 0, pitch = 0, valueLeft = 0, valueRight = 0, frameLeft = 0, frameRight = 0, barX = 0, barTop = 0, barBottom = 0;
+    Slot slot[8];
+    int first = 0, shown = 0, total = 0;   // the rows shown, from which, of how many
+};
+bool ListWidgets(ListDraw& out);
 // v66 Blizzard: the open page is one of Blizzard's while a level is behind it: 1 the weapon stays up and shows every
 // change, 2 the crosshair's page (it is shown in a box of its own). 0 otherwise.
 int PreviewWeapon();
@@ -37,6 +49,7 @@ void SliderWheel(int steps);
 
 // Raw pad buttons, before the mod's own filtering (XInput hook).
 void FeedPad(WORD raw_buttons);
+void FeedStick(SHORT left_y);   // v91: the left stick up / down moves through a long page too
 // v36: the keyboard as the game reads it (256 DIK bytes), before the mod hides anything.
 void FeedKeys(const uint8_t* raw);
 
@@ -61,7 +74,7 @@ bool ContinueGame();
 // and puts the settings back.
 struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Small } kind; std::wstring text; };
 std::vector<MenuText> AllTexts();
-struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0, buttons = 0; };   // v40: for the tests
+struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0, buttons = 0; bool scrolls = false; };   // v40: for the tests (v91: a page that scrolls holds any number)
 std::vector<MenuPlace> Outline();
 
 // v41: "Choose your levels": row 0-3 -> the chapter_levels setting, and choosing one.
