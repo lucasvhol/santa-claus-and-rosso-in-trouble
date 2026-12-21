@@ -15,6 +15,7 @@
 #include "random/levelwalk.hpp"
 #include "random/mesh.hpp"
 #include "random/relight.hpp"
+#include "rendering/backdrop_plan.hpp"
 #include "anim/santa_skin.hpp"
 #include "overlay/game_skin.hpp"
 #include <fcntl.h>
@@ -881,6 +882,59 @@ int ViewPair(const std::wstring& dir, const std::wstring& a, const std::wstring&
     }
     return 0;
 }
+// v89: the scenery's view of a level: the route's heights, the props it calls floating and what the valley and the
+// bases would be under the soft mist (as rendering/backdrop.cpp makes them). `all`: a line for every floating prop.
+int BackdropReport(const Level& lv, const levelwalk::Elements& el, bool all) {
+    namespace bp = scit::rendering::backdrop::plan;
+    const bp::Plan p = bp::Make(lv, el);
+    int pieces = 0, high = 0;
+    for (const bp::Prop& pr : p.props) { pieces += pr.floating && pr.piece ? 1 : 0; high += pr.floating && pr.box.y0 >= p.routeLow + bp::kIsland ? 1 : 0; }
+    printf("route: floors %.1f .. %.1f m (%zu places); %zu props, %d floating (%d of them the level's own pieces, %d far, %d 12 m or more up); tall: %s\n",
+           double(p.routeLow), double(p.routeHigh), p.points.size(), p.props.size(), p.floating, pieces, p.strays, high, p.tall ? "yes" : "no");
+    const float mistBottom = std::round((p.routeLow - 1.5f - 18.f) * 10.f) / 10.f;   // Soft (mist::Make with a route)
+    const bp::Field f = bp::MakeField(p);
+    const bp::Valley v = bp::MakeValley(f, p.routeLow, mistBottom, false);
+    std::vector<bp::Corner> out;
+    std::vector<bp::Range> ranges;
+    std::vector<bp::Base> kinds;
+    bp::Bases(p, mistBottom, false, out, v.Valid() ? &v : nullptr, &ranges, &kinds);
+    static const char* const kBase[] = { "none", "foundation", "pillar", "stem", "island", "trunk" };
+    int count[6]{};
+    float longest = 0.f;
+    std::map<std::string, int> names;
+    for (size_t i = 0; i < p.props.size(); ++i) {
+        const bp::Prop& pr = p.props[i];
+        if (!pr.floating) continue;
+        ++count[int(kinds[i])];
+        ++names[el.Get(pr.element).name + (pr.piece ? " (piece)" : "")];
+        float lowest = pr.box.y0;
+        for (const bp::Range& r : ranges) if (r.prop == i) for (uint32_t c = r.first; c < r.first + r.count; ++c) lowest = std::min(lowest, out[c].y);
+        if (kinds[i] != bp::Base::Island && kinds[i] != bp::Base::None) longest = std::max(longest, pr.box.y0 - lowest);
+        if (all)
+            printf("  %-22s at %7.1f %6.1f %7.1f  box y %6.1f..%6.1f  %+5.1f over the lowest floor  %-10s down to %6.1f%s%s\n", el.Get(pr.element).name.c_str(),
+                   double(pr.pos.x), double(pr.pos.y), double(pr.pos.z), double(pr.box.y0), double(pr.box.y1), double(pr.box.y0 - p.routeLow),
+                   kBase[int(kinds[i])], double(lowest), pr.piece ? ", piece" : "", pr.stray ? ", far" : "");
+    }
+    printf("bases: %zu triangles; none %d, foundations %d, pillars %d, stems %d, islands %d, trunks %d; the longest column %.1f m\n", out.size() / 3,
+           count[0], count[1], count[2], count[3], count[4], count[5], double(longest));
+    printf("floating:");
+    for (const auto& n : names) printf(" %s x%d,", n.first.c_str(), n.second);
+    printf("\n");
+    int cells = 0, deep = 0;
+    if (v.Valid())
+        for (size_t at = 0; at < v.h.size(); ++at) {
+            if (f.nearAll[at] > 32.f) continue;
+            ++cells;
+            deep += v.h[at] <= v.deep + 0.01f ? 1 : 0;
+        }
+    const bp::Field old = bp::MakeField(p, 4.f, true);
+    const bp::Valley ov = bp::MakeValley(old, p.routeLow, mistBottom, false);
+    int oldDeep = 0;
+    if (ov.Valid()) for (size_t at = 0; at < ov.h.size(); ++at) oldDeep += old.nearAll[at] <= 32.f && ov.h[at] <= ov.deep + 0.01f ? 1 : 0;
+    printf("valley: %d x %d corners, %d among props, %d of those down in the mist by the level's pieces (%d when every piece dug, before v89)\n", v.nx, v.nz, cells, deep, oldDeep);
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -914,6 +968,19 @@ int main(int argc, char** argv) {
         float crop[3] = { argc > 9 ? float(atof(argv[7])) : 0.f, argc > 9 ? float(atof(argv[8])) : 0.f, argc > 9 ? float(atof(argv[9])) : 0.f };
         return View(dir, strcmp(argv[3], "-") ? W(argv[3]) : std::wstring(), atoi(argv[4]), W(argv[5]), argc > 6 ? float(atof(argv[6])) : 4.f,
                     nullptr, argc > 9 ? crop : nullptr);   // [px per m] [centre x z, half size m]
+    }
+    if (cmd == "backdrop" && argc > 3) {   // v89: <NNN> or a .dat file [-v]: what the scenery (rendering/backdrop_plan.hpp) makes of it
+        GameData g;
+        std::string file, raw, err, et, pt;
+        if (!OpenGame(dir, g)) return 1;
+        g.Read("settings/elements.txt", et);
+        g.Read("settings/physics.txt", pt);
+        const auto el = levelwalk::LoadElements(et, pt, Reader(g));
+        if (strchr(argv[3], '.')) { std::ifstream f(argv[3], std::ios::binary); file.assign(std::istreambuf_iterator<char>(f), {}); }
+        else g.Read(std::string("levels/") + argv[3] + ".dat", file);
+        Level lv;
+        if (!Unpack(file, raw, &lv, err)) { fprintf(stderr, "unreadable: %s\n", err.c_str()); return 1; }
+        return BackdropReport(lv, el, argc > 4 && !strcmp(argv[4], "-v"));
     }
     if (cmd == "dump" && argc > 3) {   // <NNN> or a .dat file: every record as a line
         GameData g;

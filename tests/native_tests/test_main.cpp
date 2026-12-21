@@ -5067,7 +5067,10 @@ int TestBackdrop() {
     const auto hidden = bd::plan::MakeValley(bd::plan::MakeField(bankPlan), 10.f, -16.f, true);
     CHECK(*std::min_element(hidden.shade.begin(), hidden.shade.end()) == 1.f);
     bd::plan::Bases(bankPlan, -16, false, corners, &bank);
-    CHECK(corners.size() == 24 && corners[2].y < -7);
+    CHECK(corners.size() == 30 && corners[2].y < -7);   // four walls and (v89) a top
+    bool roofed = false;   // v89: the top: two triangles flat at the walls' upper edge
+    for (size_t c = 24; c + 2 < corners.size(); c += 3) roofed = roofed || (corners[c].y == corners[c + 1].y && corners[c].y == corners[c + 2].y && corners[c].y == corners[0].y);
+    CHECK(roofed);
     CHECK(under <= p.routeLow - 2.5f && under > valley.deep + 1.f);
     CHECK(std::fabs(byPath - valley.deep) < 0.01f);
     CHECK(std::fabs(bd::plan::GroundAt(valley, 9000.f, 0.f) - valley.deep) < 0.01f);
@@ -5077,6 +5080,65 @@ int TestBackdrop() {
     CHECK(!ground.empty() && ground.size() % 3 == 0);
     bd::plan::Bases(p, -16.f, false, corners, &valley);
     for (const auto& c : corners) CHECK(c.y >= valley.deep - 2.f);
+    CHECK(!p.tall);   // a 3 m climb
+    // v89: a tower: a route from 0 to 40 m, a tree low beside it, a house 30 m up, a platform at 25 m with nothing
+    // under it, and a cut trunk (Tree_Top on a Tree) hanging open at 18 m.
+    {
+        level::Level tw = lv;
+        tw.records.clear();
+        const auto putT = [&](uint32_t id, float x, float y, float z) { level::Record r; r.element = id; r.a = { x, y, z }; r.b = r.a; tw.records.push_back(r); };
+        for (int i = 0; i < 8; ++i) putT(10, float(i) * 3.f, 0.f, 0.f);          // the ground floor
+        for (int i = 0; i < 6; ++i) putT(10, 40.f + float(i) * 3.f, 25.f, 0.f);  // a platform 25 m up, over open space
+        putT(10, 40.f, 40.f, 30.f);                                              // the top
+        putT(50, 0.f, 0.f, 0.f);
+        putT(50, 40.f, 40.f, 30.f);
+        putT(311, 6.f, -1.f, 14.f);       // a tree beside the ground floor
+        putT(311, 46.f, -1.f, 10.f);      // and one low near the platform
+        putT(292, 52.f, 33.5f, 30.f);     // a house hanging 30 m up
+        levelwalk::ElementInfo top = floor, mid = floor;
+        top.name = "Tree_Top"; top.kind = levelwalk::kFloor; top.hasVisual = true; top.visual = { 0, 0, 2.f, 2.f, -1.f, 0.f };
+        top.boxes = { { 0, 0, 2.f, 2.f, -1.f, 0.f } };
+        mid.name = "Tree"; mid.kind = levelwalk::kFloor; mid.hasVisual = true; mid.visual = { 0, 0, 2.f, 2.f, -12.f, 0.f };
+        mid.boxes = { { 0, 0, 2.f, 2.f, -12.f, 0.f } };
+        el.info[400] = top;
+        el.info[401] = mid;
+        putT(400, 20.f, 30.f, 30.f);
+        putT(401, 20.f, 29.f, 30.f);      // its stack ends open at 17 m
+        memcpy(tw.trailer + 8, spawn, sizeof spawn);
+        const bd::plan::Plan t = bd::plan::Make(tw, el);
+        std::printf("  tower: floors %.1f..%.1f, tall %d, %zu props\n", double(t.routeLow), double(t.routeHigh), int(t.tall), t.props.size());
+        CHECK(t.tall && t.routeLow <= 0.01f && t.routeHigh >= 39.9f);
+        const bd::plan::Prop* trunk = nullptr;
+        for (const auto& pr : t.props) if (pr.kind == bd::plan::Kind::Trunk) trunk = &pr;
+        CHECK(trunk && trunk->floating && trunk->piece && !trunk->stray);
+        CHECK(trunk && std::fabs(trunk->box.y0 - 17.f) < 0.01f && trunk->pos.y == 29.f);   // the stack's lowest piece
+        const bd::plan::Field tf = bd::plan::MakeField(t), every = bd::plan::MakeField(t, 4.f, true);
+        const float mist = t.routeLow - 19.5f;
+        const bd::plan::Valley tv = bd::plan::MakeValley(tf, t.routeLow, mist, false), old = bd::plan::MakeValley(every, t.routeLow, mist, false);
+        // Under the platform 25 m up: no hole in the snow any more (before v89 there was one).
+        CHECK(tv.Valid() && bd::plan::GroundAt(tv, 46.f, 4.f) > tv.deep + 1.f);
+        CHECK(bd::plan::GroundAt(old, 46.f, 4.f) < bd::plan::GroundAt(tv, 46.f, 4.f) - 1.f);
+        // By the ground floor it still falls away.
+        CHECK(std::fabs(bd::plan::GroundAt(tv, 9.f, 0.f) - tv.deep) < 0.01f);
+        std::vector<bd::plan::Range> ranges;
+        std::vector<bd::plan::Base> kinds;
+        bd::plan::Bases(t, mist, false, corners, &tv, &ranges, &kinds);
+        CHECK(kinds.size() == t.props.size());
+        for (size_t i = 0; i < t.props.size(); ++i) {
+            const auto& pr = t.props[i];
+            float lowest = 1e9f;
+            for (const auto& r : ranges) if (r.prop == i) for (uint32_t c = r.first; c < r.first + r.count; ++c) lowest = std::min(lowest, corners[c].y);
+            if (pr.kind == bd::plan::Kind::House) {   // 30 m up: an island 4 to 7 m deep, not a 30 m column
+                CHECK(kinds[i] == bd::plan::Base::Island);
+                CHECK(pr.box.y0 - lowest > 3.5f && pr.box.y0 - lowest < 7.6f);
+            }
+            if (pr.kind == bd::plan::Kind::Tree) CHECK(kinds[i] == bd::plan::Base::Pillar || kinds[i] == bd::plan::Base::None);   // low: as before
+            if (pr.kind == bd::plan::Kind::Trunk) CHECK(kinds[i] == bd::plan::Base::Trunk && lowest < pr.box.y0 - 10.f);       // on down as a trunk
+        }
+        size_t sum = 0;
+        for (const auto& r : ranges) { CHECK(r.first == sum); sum += r.count; }   // in order, covering every corner
+        CHECK(sum == corners.size());
+    }
     // The mist under the route.
     bd::mist::Fog own{};
     own.heightFrom = -20.f; own.heightSpan = 18.f;

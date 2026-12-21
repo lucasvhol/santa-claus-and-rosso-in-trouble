@@ -24,6 +24,26 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v89 Scenery for tall levels
+
+- **Tall levels** are recognised by themselves: a route that climbs more than 15 m, or a level where a quarter of the
+  floating props hang 12 m or more over its lowest floor. Towers, Homeward and Machinations are tall. Journeys and the
+  original chapters are not.
+- **No more sunken patches in the valley.** The snow only falls away next to pieces near the bottom of the level. A
+  platform 20 m up no longer digs a hole in the ground below it (Towers 5-3: 142 sunken points down to 39).
+- **Floating rock islands.** On a tall level a house, tree or mushroom that hangs more than 12 m over the ground stands
+  on a short snowy rock that narrows to a point (4 to 7 m), instead of a column 20 or 40 m tall. Props low on the level
+  keep their column down into the mist.
+- **House foundations have a top**, so they are stone blocks and never empty boxes.
+- **Cut trunks** (Tree_Top, Tree, Tree_End stacks that the route stands on) continue down into the mist as a trunk.
+  Seen from below they are no longer hollow.
+- **A base is drawn only with its prop.** When the game leaves a prop out (by distance or view), its base is left out
+  too. This works for props whose draw the mod has found once in the level. The others keep their base as before. The
+  log says how many were found ("props whose draw was found").
+- **Dark corners** no longer stay on the menu's background level after you leave Blizzard.
+- For developers: `scit_level_tool backdrop <game> <NNN or .dat> [-v]` prints what the scenery makes of a level.
+  `SCIT_BACKDROP_LOG=1` writes a line for every prop after ten seconds of a level.
+
 ### v88 Machinations and the Blizzard valley
 
 - **Machinations** adds 20 hard stages across Chimney Row, Clock Faces, Candy Works, Bell Towers and Final Drive.
