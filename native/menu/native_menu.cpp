@@ -3395,7 +3395,12 @@ void RunCheck() {
                 return;
             }
             dark = tone != 0;
-            game::Teleport(at);
+            if (at.x != 0.f || at.y != 0.f || at.z != 0.f) game::Teleport(at);   // 0 0 0: where he stands (the start)
+            else if (step == 0) {
+                game::Vec3 here{};
+                char b[80];
+                if (game::GetPos(here)) { snprintf(b, sizeof b, "check: standing at %.1f %.1f %.1f", double(here.x), double(here.y), double(here.z)); Log("%s", b); }
+            }
             shooter::CheckView(yaw, pitch);
             since = now;
             state = 3;

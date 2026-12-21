@@ -24,6 +24,15 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v95 Fix: brown rings in place of the trunks under the levels
+
+- **The trunks continued under the levels (v94) could show as flat brown logs.** The game draws a trunk piece in
+  parts: its bark, and the ring disc of a cut end. The copy was taken from the first part drawn at the trunk's place.
+  In some levels (2-2) that is the disc, so flat brown rings stood where the trunk should go on into the mist. The
+  copy is now always taken from the largest part, the bark (69 corners, 80 triangles).
+- Developer: a `SCIT_CHECK_VIEWS` line of `0 0 0 yaw pitch dark` looks round from where Santa stands (the start),
+  and the log says where that is.
+
 ### v91 (part 2) Settings sorted by what they change
 
 - **One list of categories** in the Combined menu, in place of *Platform Mode* / *FPS Mode* and their sub-lists:

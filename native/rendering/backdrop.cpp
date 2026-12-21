@@ -407,12 +407,21 @@ void DropTemplates() {
         t = Template{};
     }
 }
+// A piece is drawn in parts (a trunk: its bark, and the ring disc of its cut end, 21 corners and 20 triangles; 2-2 draws
+// the disc first), so the largest part drawn at its place is kept, not the first: copies of the disc lay flat brown
+// rings under the trunks. kLeast: below it a part is never the whole piece.
+constexpr UINT kLeast[2] = { 40, 100 };
 void Keep(IDirect3DDevice9* dev, int mesh) {
     Template& t = g_template[mesh];
-    if (t.block || g_note.primitives == 0) return;
-    if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &t.block)) || !t.block) { t.block = nullptr; return; }   // made with the state as it is
+    if (g_note.primitives < kLeast[mesh] || (t.block && g_note.primitives <= t.draw.primitives)) return;
+    IDirect3DStateBlock9* block = nullptr;
+    if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &block)) || !block) return;   // made with the state as it is
+    const UINT before = t.block ? t.draw.primitives : 0;
+    if (t.block) t.block->Release();
+    t.block = block;
     t.draw = g_note;
-    Log("the game's %s is kept to be drawn again (%u corners, %u triangles)", mesh ? "fir" : "trunk", g_note.vertices, g_note.primitives);
+    if (before) Log("the game's %s is kept to be drawn again (%u corners, %u triangles; a part of %u triangles before)", mesh ? "fir" : "trunk", g_note.vertices, g_note.primitives, before);
+    else Log("the game's %s is kept to be drawn again (%u corners, %u triangles)", mesh ? "fir" : "trunk", g_note.vertices, g_note.primitives);
 }
 
 // ---- v85: the bases and the mist sheets --------------------------------------------------------------------------
