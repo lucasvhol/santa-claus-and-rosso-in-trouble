@@ -13,9 +13,11 @@ struct CarolPlace {
     bool home = false;       // a Homeward chapter: its own versions
     int chapter = 0;         // 1-5; the chapter's place in its set, whatever the set
     int level = 0;           // 1-4
+    bool machinations = false;   // v92: a Machinations chapter (51-55): its own 20 tunes and finale (last, so {a, b, c, d, e} still reads as before)
 };
 inline bool operator==(const CarolPlace& a, const CarolPlace& b) {
-    return a.inLevel == b.inLevel && a.complete == b.complete && a.home == b.home && a.chapter == b.chapter && a.level == b.level;
+    return a.inLevel == b.inLevel && a.complete == b.complete && a.home == b.home && a.chapter == b.chapter && a.level == b.level &&
+           a.machinations == b.machinations;
 }
 
 // Style selector for curated soundtracks (matches Source enum: 6=Starlight, 7=Nocturne, 8=Fireside).
@@ -75,22 +77,48 @@ inline constexpr const wchar_t* kFiresideHome[20] = {
     L"Fireside Home 13 - God Rest Ye Merry Gentlemen.mid", L"Fireside Home 14 - Away in a Manger.mid", L"Fireside Home 15 - Jingle Bells.mid", L"Fireside Home 16 - Angels We Have Heard on High.mid",
     L"Fireside Home 17 - Greensleeves.mid", L"Fireside Home 18 - We Three Kings.mid", L"Fireside Home 19 - O Come All Ye Faithful.mid", L"Fireside Home 20 - Silent Night.mid" };
 
+// v92 Machinations (chapters 51-55): 20 more public-domain tunes, one per stage, in each of the three soundtracks, and
+// a finale after the last stage (the toy soldiers' march on a music box that runs down). Same rules: no two stages in
+// a row share a key or a set of instruments.
+inline constexpr const wchar_t* kCarolMachinesEnd = L"Machinations Finale - Wind-Up Soldiers.mid";
+inline constexpr const wchar_t* kCarolMachines[20] = {
+    L"Machinations 01 - Il Est Ne.mid", L"Machinations 02 - Softly Falls the Snow.mid", L"Machinations 03 - Christmas Is Coming.mid", L"Machinations 04 - The Wexford Carol.mid",
+    L"Machinations 05 - Patapan.mid", L"Machinations 06 - In Dulci Jubilo.mid", L"Machinations 07 - Unto Us Is Born a Son.mid", L"Machinations 08 - Coventry Carol.mid",
+    L"Machinations 09 - March of the Wooden Soldiers.mid", L"Machinations 10 - Ring Little Bell.mid", L"Machinations 11 - Gloucestershire Wassail.mid", L"Machinations 12 - Bring a Torch.mid",
+    L"Machinations 13 - Ding Dong Merrily on High.mid", L"Machinations 14 - Quem Pastores.mid", L"Machinations 15 - The Holly and the Ivy.mid", L"Machinations 16 - Sweeter Ring the Bells.mid",
+    L"Machinations 17 - Come All Ye Shepherds.mid", L"Machinations 18 - Resonet in Laudibus.mid", L"Machinations 19 - Lo How a Rose.mid", L"Machinations 20 - O Holy Night.mid" };
+inline constexpr const wchar_t* kWinterMachinesEnd = L"Winter Machinations Finale - Wind-Up Soldiers.mid";
+inline constexpr const wchar_t* kWinterMachines[20] = {
+    L"Winter Machinations 01 - Il Est Ne.mid", L"Winter Machinations 02 - Softly Falls the Snow.mid", L"Winter Machinations 03 - Christmas Is Coming.mid", L"Winter Machinations 04 - The Wexford Carol.mid",
+    L"Winter Machinations 05 - Patapan.mid", L"Winter Machinations 06 - In Dulci Jubilo.mid", L"Winter Machinations 07 - Unto Us Is Born a Son.mid", L"Winter Machinations 08 - Coventry Carol.mid",
+    L"Winter Machinations 09 - March of the Wooden Soldiers.mid", L"Winter Machinations 10 - Ring Little Bell.mid", L"Winter Machinations 11 - Gloucestershire Wassail.mid", L"Winter Machinations 12 - Bring a Torch.mid",
+    L"Winter Machinations 13 - Ding Dong Merrily on High.mid", L"Winter Machinations 14 - Quem Pastores.mid", L"Winter Machinations 15 - The Holly and the Ivy.mid", L"Winter Machinations 16 - Sweeter Ring the Bells.mid",
+    L"Winter Machinations 17 - Come All Ye Shepherds.mid", L"Winter Machinations 18 - Resonet in Laudibus.mid", L"Winter Machinations 19 - Lo How a Rose.mid", L"Winter Machinations 20 - O Holy Night.mid" };
+inline constexpr const wchar_t* kFiresideMachinesEnd = L"Fireside Machinations Finale - Wind-Up Soldiers.mid";
+inline constexpr const wchar_t* kFiresideMachines[20] = {
+    L"Fireside Machinations 01 - Il Est Ne.mid", L"Fireside Machinations 02 - Softly Falls the Snow.mid", L"Fireside Machinations 03 - Christmas Is Coming.mid", L"Fireside Machinations 04 - The Wexford Carol.mid",
+    L"Fireside Machinations 05 - Patapan.mid", L"Fireside Machinations 06 - In Dulci Jubilo.mid", L"Fireside Machinations 07 - Unto Us Is Born a Son.mid", L"Fireside Machinations 08 - Coventry Carol.mid",
+    L"Fireside Machinations 09 - March of the Wooden Soldiers.mid", L"Fireside Machinations 10 - Ring Little Bell.mid", L"Fireside Machinations 11 - Gloucestershire Wassail.mid", L"Fireside Machinations 12 - Bring a Torch.mid",
+    L"Fireside Machinations 13 - Ding Dong Merrily on High.mid", L"Fireside Machinations 14 - Quem Pastores.mid", L"Fireside Machinations 15 - The Holly and the Ivy.mid", L"Fireside Machinations 16 - Sweeter Ring the Bells.mid",
+    L"Fireside Machinations 17 - Come All Ye Shepherds.mid", L"Fireside Machinations 18 - Resonet in Laudibus.mid", L"Fireside Machinations 19 - Lo How a Rose.mid", L"Fireside Machinations 20 - O Holy Night.mid" };
+
 inline const wchar_t* CarolFileByStyle(const CarolPlace& p, int style) {
     const bool known = p.chapter >= 1 && p.chapter <= 5 && p.level >= 1 && p.level <= 4;
     const int idx = (p.chapter - 1) * 4 + p.level - 1;
+    const bool last = p.chapter == 5 && p.level == 4;
     if (style == kStyleNocturne) {
         if (!p.inLevel) return kWinterMenu;
-        if (p.complete) return p.home && p.chapter == 5 && p.level == 4 ? kWinterTheEnd : kWinterComplete;
-        return known ? (p.home ? kWinterHome : kWinterLevels)[idx] : kWinterLevels[0];
+        if (p.complete) return p.machinations && last ? kWinterMachinesEnd : p.home && last ? kWinterTheEnd : kWinterComplete;
+        return known ? (p.machinations ? kWinterMachines : p.home ? kWinterHome : kWinterLevels)[idx] : kWinterLevels[0];
     }
     if (style == kStyleFireside) {
         if (!p.inLevel) return kFiresideMenu;
-        if (p.complete) return p.home && p.chapter == 5 && p.level == 4 ? kFiresideTheEnd : kFiresideComplete;
-        return known ? (p.home ? kFiresideHome : kFiresideLevels)[idx] : kFiresideLevels[0];
+        if (p.complete) return p.machinations && last ? kFiresideMachinesEnd : p.home && last ? kFiresideTheEnd : kFiresideComplete;
+        return known ? (p.machinations ? kFiresideMachines : p.home ? kFiresideHome : kFiresideLevels)[idx] : kFiresideLevels[0];
     }
     if (!p.inLevel) return kCarolMenu;
-    if (p.complete) return p.home && p.chapter == 5 && p.level == 4 ? kCarolTheEnd : kCarolComplete;
-    return known ? (p.home ? kCarolHome : kCarolLevels)[idx] : kCarolLevels[0];
+    if (p.complete) return p.machinations && last ? kCarolMachinesEnd : p.home && last ? kCarolTheEnd : kCarolComplete;
+    return known ? (p.machinations ? kCarolMachines : p.home ? kCarolHome : kCarolLevels)[idx] : kCarolLevels[0];
 }
 
 // Backward-compatible overload for callers passing bool winter.
@@ -105,24 +133,31 @@ inline std::vector<const wchar_t*> CarolCatalog(int style) {
         out.push_back(kWinterMenu);
         for (const auto* f : kWinterLevels) out.push_back(f);
         for (const auto* f : kWinterHome) out.push_back(f);
+        for (const auto* f : kWinterMachines) out.push_back(f);
         out.push_back(kWinterComplete);
         out.push_back(kWinterTheEnd);
+        out.push_back(kWinterMachinesEnd);
     } else if (style == kStyleFireside) {
         out.push_back(kFiresideMenu);
         for (const auto* f : kFiresideLevels) out.push_back(f);
         for (const auto* f : kFiresideHome) out.push_back(f);
+        for (const auto* f : kFiresideMachines) out.push_back(f);
         out.push_back(kFiresideComplete);
         out.push_back(kFiresideTheEnd);
+        out.push_back(kFiresideMachinesEnd);
     } else {
         out.push_back(kCarolMenu);
         for (const auto* f : kCarolLevels) out.push_back(f);
         for (const auto* f : kCarolHome) out.push_back(f);
+        for (const auto* f : kCarolMachines) out.push_back(f);
         out.push_back(kCarolComplete);
+        out.push_back(kCarolMachinesEnd);
     }
     return out;
 }
 
-// Strips file prefixes like "Winter 06 - ", "Fireside Home 01 - ", "Homeward 03 - " and extension for crisp menu display.
+// Strips file prefixes like "Winter 06 - ", "Fireside Home 01 - ", "Homeward 03 - ", "Machinations 05 - " and the
+// extension for crisp menu display.
 inline std::wstring CleanTrackName(const std::wstring& filename) {
     std::wstring s = filename;
     const size_t slash = s.find_last_of(L"\\/");
@@ -132,7 +167,8 @@ inline std::wstring CleanTrackName(const std::wstring& filename) {
     const size_t dash = s.find(L" - ");
     if (dash != std::wstring::npos) {
         const std::wstring pfx = s.substr(0, dash);
-        if (pfx.rfind(L"Winter ", 0) == 0 || pfx.rfind(L"Homeward ", 0) == 0 || pfx.rfind(L"Fireside", 0) == 0)
+        if (pfx.rfind(L"Winter ", 0) == 0 || pfx.rfind(L"Homeward ", 0) == 0 || pfx.rfind(L"Fireside", 0) == 0 ||
+            pfx.rfind(L"Machinations ", 0) == 0)
             s = s.substr(dash + 3);
     }
     return s;

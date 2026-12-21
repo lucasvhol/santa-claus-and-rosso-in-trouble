@@ -3741,6 +3741,39 @@ static int TestMusic() {
             CHECK(mu::CleanTrackName(L"Fireside Home 01 - Twelve Days of Christmas.mid") == L"Twelve Days of Christmas");
             CHECK(mu::CleanTrackName(L"Homeward 03 - Good King Wenceslas.mid") == L"Good King Wenceslas");
         }
+        {   // v92 Machinations (chapters 51-55): in every soundtrack 20 tunes of their own, none shared with the main levels or
+            // Homeward, all shipped; the end of 5-4 plays the wind-up finale, the end of any other stage the results.
+            const wchar_t* const prefix[3] = { L"Machinations ", L"Winter Machinations ", L"Fireside Machinations " };
+            const wchar_t* const finale[3] = { mu::kCarolMachinesEnd, mu::kWinterMachinesEnd, mu::kFiresideMachinesEnd };
+            const wchar_t* const results[3] = { mu::kCarolComplete, mu::kWinterComplete, mu::kFiresideComplete };
+            for (int style = 0; style < 3; ++style) {
+                std::set<std::wstring> m, others;
+                for (int home = 0; home < 2; ++home)
+                    for (int c = 1; c <= 5; ++c)
+                        for (int l = 1; l <= 4; ++l) others.insert(mu::CarolFileByStyle({ true, false, home != 0, c, l }, style));
+                for (int c = 1; c <= 5; ++c)
+                    for (int l = 1; l <= 4; ++l) {
+                        mu::CarolPlace at{ true, false, false, c, l };
+                        at.machinations = true;
+                        const std::wstring fn = mu::CarolFileByStyle(at, style);
+                        CHECK(shipped.count(fn) && fn.rfind(prefix[style], 0) == 0 && m.insert(fn).second && !others.count(fn));
+                        at.complete = true;
+                        CHECK(std::wstring(mu::CarolFileByStyle(at, style)) == (c == 5 && l == 4 ? finale[style] : results[style]));
+                    }
+                CHECK(m.size() == 20 && shipped.count(finale[style]) && !m.count(finale[style]));
+                const auto catalog = mu::CarolCatalog(style);
+                const std::set<std::wstring> listed(catalog.begin(), catalog.end());
+                CHECK(listed.count(finale[style]) && std::all_of(m.begin(), m.end(), [&](const std::wstring& f) { return listed.count(f) == 1; }));
+                CHECK(catalog.size() == (style == 0 ? 63u : 64u) && listed.size() == catalog.size());
+            }
+            mu::CarolPlace plain{ true, false, false, 2, 1 }, mach = plain;
+            mach.machinations = true;
+            CHECK(!(plain == mach) && std::wstring(mu::CarolFile(mach)) == L"Machinations 05 - Patapan.mid");
+            CHECK(std::wstring(mu::CarolFile(mach, true)) == L"Winter Machinations 05 - Patapan.mid");
+            CHECK(mu::CleanTrackName(L"Machinations Finale - Wind-Up Soldiers.mid") == L"Wind-Up Soldiers");
+            CHECK(mu::CleanTrackName(L"Fireside Machinations 20 - O Holy Night.mid") == L"O Holy Night");
+            CHECK(shipped.size() == 191 && std::size(st::kCarols) == 191);   // 128 + 3 x (20 + a finale)
+        }
         static mu::CarolPlace where;
         h.place = [] { return where; };
         cfg.music_source = mu::kCarols;
@@ -3768,6 +3801,13 @@ static int TestMusic() {
         where.complete = true;
         fake::Run(3);
         CHECK(fake::Hears(name(mu::kCarolTheEnd).c_str(), 0, 3));
+        where = { true, false, false, 5, 4 };   // v92: Machinations 55-4, then its end
+        where.machinations = true;
+        fake::Run(3);
+        CHECK(fake::Hears("Machinations 20 - O Holy Night.mid", 0, 3));
+        where.complete = true;
+        fake::Run(3);
+        CHECK(fake::Hears(name(mu::kCarolMachinesEnd).c_str(), 0, 3));
         fake::g_level = false;
         fake::Run(3);
         CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 3) && fake::g_waits == 0);

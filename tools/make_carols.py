@@ -15,8 +15,8 @@ from pathlib import Path
 TPQ = 480          # ticks per quarter note
 EIGHTH = TPQ // 2
 LETTERS = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
-KEYS = {"C": "", "G": "F#", "D": "F# C#", "F": "Bb", "Em": "F#"}
-KEY_PC = {"C": 0, "D": 2, "F": 5, "G": 7, "Em": 4}
+KEYS = {"C": "", "G": "F#", "D": "F# C#", "F": "Bb", "Em": "F#", "Gm": "Bb Eb", "Bb": "Bb Eb"}
+KEY_PC = {"C": 0, "D": 2, "F": 5, "G": 7, "Em": 4, "Gm": 7, "Bb": 10}
 # Circle-of-fifths sharp/flat count for MIDI meta 0x59
 MAJ_KS = {0: 0, 1: -5, 2: 2, 3: -3, 4: 4, 5: -1, 6: 6, 7: 1, 8: -4, 9: 3, 10: -2, 11: 5}
 MIN_KS = {0: -3, 1: 4, 2: -1, 3: -6, 4: 1, 5: -4, 6: 3, 7: -2, 8: -7, 9: 0, 10: -5, 11: 2}
@@ -106,8 +106,129 @@ SONGS = [
         ("G2FGE2|G2FGE2|G2FGE2|E6", "Em|D|C B7|Em")]),
 ]
 
+# v92 Machinations (chapters 51-55): 20 more public-domain tunes, one per stage, and the finale. Each melody was taken
+# down from a published score and checked note by note against it (Wikipedia's score of the carol, or the Mutopia
+# Project's edition for "O Holy Night" and "March of the Wooden Soldiers"); the chords follow the harmony of that score
+# where it has one. Bar lengths in eighths: 4 = 2/4, 6 = 3/4 or 6/8 (3/8 written as pairs of bars), 8 = 4/4 or 2/2.
+MACHINE_SONGS = [
+    ("Il Est Ne", "G", 4, 116, (GLOCK, FLUTE, TRUMPET), "sleigh", [
+        ("D2G2|G2BG|D2G2|G4|G2GA|B2cB|A2G2|AFD2|D2G2|G2BG|D2G2|G4|G2A2|B2cB|A2d2|G4",
+         "G|G|G|G|G|G|D|D|G|G|G|G|G|G|D7|G"),
+        ("B2c2|d2cB|c2e2|d4|B2c2|d2ed|c2B2|B2A2|B2c2|d2cB|c2e2|d4|B2c2|d2ed|c2B2|A4",
+         "G|G|D7|G|G|G|G|D7|G|G|D7|G|G|G|D7 G|D7"),
+        ("D2G2|G2BG|D2G2|G4|G2GA|B2cB|A2G2|AFD2|D2G2|G2BG|D2G2|G4|G2A2|B2cB|A2d2|G4",
+         "G|G|G|G|G|G|D|D|G|G|G|G|G|G|D7|G")]),
+    ("Softly Falls the Snow", "G", 6, 100, (FLUTE, HARP, CELESTA), "folk", [
+        ("B2BABA|G5z|G2EGFE|D5z|A^GAcBA|G5z|A3/2E/2EFEF|G5z",
+         "G|G|C|G|D7|G|Am D7|G")]),
+    ("Christmas Is Coming", "C", 8, 120, (CLARINET, GLOCK, PICCOLO), "sleigh", [
+        ("C2CDE2CC|EDEFG2z2|cGGGGAGF|E2D2C2GG|EGGGEGGG|CcBAG2GG|EGGGEGGG|A2B2c2z2",
+         "C|C|C G7|C G|C|F C|C|G7 C")]),
+    ("The Wexford Carol", "G", 6, 92, (HORN, OBOE, FLUTE), "waltz", [
+        ("z5D|GG/2F/2G3A|Bcd2zd|cBGD2E|=FG=F2zD|GG/2F/2G3A|Bcd2zB|cdBG2A|GGG2zG|G=fdc2A|_Bc_B3d/2c/2|"
+         "B2/3A2/3G2/3GD2E|=FG=F2zD|GG/2F/2G3A|Bcd2zB|cdBG2A|GGG3z",
+         "G|G|G|C G|F|G|G|C D|G|G F|Bb|G C|F|G|G|C D|G")]),
+    ("Patapan", "Gm", 8, 118, (RECORDER, CLARINET, PICCOLO), "clockwork", [
+        ("z4G2G2|d2d2c2d2|B2ABc2A2|d4B4|A4A2B2|A2^F2G2A2|B4GABc|d4cdcB|A4A2B2|A2^F2G2A2|B2ABc2BA|d4A4|G8",
+         "Gm|Gm D7|Gm D7|D Gm|D|D|Gm|Gm|D|D|Gm Cm|Gm D|Gm")]),
+    ("In Dulci Jubilo", "F", 6, 108, (OBOE, FLUTE, CELESTA), "chamber", [
+        ("z4F2|F4F2|A4B2|c4d2|c6|F4F2|A4B2|c4d2|c6|"
+         "c4d2|c4B2|A3BAG|F4F2|G4G2|A4G2|F4G2|A6|c4d2|c4B2|A3BAG|F4F2|G4G2|A4G2|F4G2|A6|"
+         "D4D2|E4E2|FEFGAB|c6|A4A2|G4G2|F6|F4z2",
+         "F|F|F Bb|F Bb|F|F|F Bb|F Bb|F|"
+         "F Bb|C7|F C|F|C|F C|Dm C|F|F Bb|C7|F C|F|C|F C|Dm C|F|"
+         "Bb|C|F|C|F|C7|F|F")]),
+    ("Unto Us Is Born a Son", "C", 8, 112, (VIBES, RECORDER, GLOCK), "clockwork", [
+        ("C2D2E2F2|E2D2C4|G2G2A2B2|c4c4|c2d2B2c2|A2G2G2E2|G2F2E2D2|C2D2E2F2|G2F2E2D2|C4C4",
+         "C|G C|C G|C|Am G|F C|C G|Am F|C G|C")]),
+    ("Coventry Carol", "Gm", 6, 84, (CELLO, OBOE, VOICE_OOH), "chamber", [
+        ("G2G2^F2|G4B2|A4G2|^F6|G2A2B2|c2A4|G6|G4d2|c4B2|A4B2|A4G2|^F6|G2^F2G2|c2A4|=B6",
+         "Gm Gm D|Gm Gm Bb|F F Gm|D|Gm F Bb|Cm F F|Gm|Gm Gm Bb|F F Bb|Dm Dm Gm|Cm D Eb|D|Gm D Gm|Cm D D|G")]),
+    ("March of the Wooden Soldiers", "D", 4, 132, (MUSICBOX, PICCOLO, GLOCK), "musicbox", [
+        ("dzdz|B3/2^A/2Bz/2c/2|dzdz|B3/2^A/2Bz/2c/2|dzez|fzfz|gz/2f/2ez/2d/2|ez3|"
+         "dzdz|B3/2^A/2Bz/2c/2|dzdz|B3/2^A/2Bz/2c/2|dzez|fzfz|ez/2d/2cz/2B/2|Az3",
+         "D|G|D|G|D A|D|A7|A|D|G|D|G|D A|D|E7|A"),
+        ("AzAz|_B3/2A/2_Bz/2^G/2|AzAz|_B3/2A/2_Bz/2^G/2|AzBz|czcz|dz/2c/2Bz/2A/2|^Gz3|"
+         "AzAz|_B3/2A/2_Bz/2^G/2|AzAz|_B3/2A/2_Bz/2^G/2|AzBz|czcz|dz/2c/2Bz/2c/2|Az3",
+         "A|Dm|A|Dm|A E|C#|Bm|E|A|Dm|A|Dm|A E|C#|Bm E|A"),
+        ("dzdz|B3/2^A/2Bz/2c/2|dzdz|B3/2^A/2Bz/2c/2|dzez|fzfz|gz/2f/2ez/2d/2|ez3|"
+         "dzdz|B3/2^A/2Bz/2c/2|dzdz|B3/2^A/2Bz/2c/2|dzez|fzfz|ez/2^d/2ez/2f/2|dz3",
+         "D|G|D|G|D A|D|A7|A|D|G|D|G|D A|D Bm|G A|D")]),
+    ("Ring Little Bell", "F", 4, 112, (GLOCK, CELESTA, CLARINET), "sleigh", [
+        ("c2AB|c/2d/2c/2d/2c2|B2Gc|A4|GGAF|A2G2|BBcG|B2A2|GGA=B|c2G2|Adc=B|d2c2|c2AB|c/2d/2c/2d/2c2|B2Gc|A4",
+         "F|F|C7|F|C F|F C|C7|C7 F|C G7|C|F G7|G7 C|F|F|C7|F")]),
+    ("Gloucestershire Wassail", "G", 6, 132, (MARIMBA, FLUTE, VIBES), "waltz", [
+        ("z4D2|G4G2|G2A2B2|c2B2A2|B2d2d2|c2A2A2|A2B2c2|BAGAB2|A4c2|BAGABc|d4dc|B2G2B2|A4GA|B4AB|c4B2|A2G2F2|G4z2",
+         "G|G|G|C|G|Am|D|G|D|G|D|G|D|G|C C G|C C D|G")]),
+    ("Bring a Torch", "G", 6, 100, (MUSICBOX, CELESTA, FLUTE), "musicbox", [
+        ("d2GGFG|ABcB2A|d2GGFG|ABAG2z|d2ddcB|BAGG2F|EFGD2D|c2cB2A|G2zA2z|BcBA2d|B2AG2z|A2zBcB|A2dG3|Gz5",
+         "G Em|Am D7|G Em|D7 G|G G|G D|C G|Am7 D7|Em D|G D|D7 Em|C G|D7 G|G")]),
+    ("Ding Dong Merrily on High", "Bb", 8, 120, (TRUMPET, CHOIR, HORN), "procession", [
+        ("B2B2cBAG|F6F2|G2B2B2A2|B4B4|B2B2cBAG|F6F2|G2B2B2A2|B4B4",
+         "Bb Eb|F|Eb F|Bb|Bb Eb|F|Eb F|Bb"),
+        ("f3edefd|e3dcdec|d3cBcdB|c3BABcA|B3AGABG|A3GF2F2|G2B2B2A2|B4B4",
+         "F Bb|Cm Eb|Bb Gm|F F|Gm Cm|F Gm F Bb|Eb F|Bb")]),
+    ("Quem Pastores", "G", 6, 100, (CELESTA, FLUTE, HARP), "waltz", [
+        ("G4B2|d4B2|c2d2e2|d2A4|B2c2d2|c2B2A2|G4E2|F2D4|B4c2|d4e2|d4A2|B2G4|c4c2|B2A2G2|G2E2F2|G6",
+         "G|G|C G C|D|G C G|Am Am D|G Em|D|Em Am|D D Am|G G D|G|C Am|Em D G|G C D|G")]),
+    ("The Holly and the Ivy", "G", 6, 104, (OBOE, HORN, CHOIR), "procession", [
+        ("z4G2|GGG2e2|d2B3G|GGG2e2|d4dc|BAG2BB|EED2GA|BcB2A2|G4zG|GGG2e2|d2B2GG|GGG2e2|d4dc|BAG2B2|EED2GA|BcB2A2|G4z2",
+         "G|G C|G|G C|D|G|C G|G D|G|G C|G|G C|D|G|C G|G D|G")]),
+    ("Sweeter Ring the Bells", "F", 6, 104, (TUBULAR, CELESTA, CHOIR), "waltz", [
+        ("A3/2A/2AAGA|c3G3|G3/2G/2GGFG|A4z2|c3/2c/2ccAF|f3d3|c3/2d/2ccBG|F5z|"
+         "G3/2G/2GAAA|c3/2B/2GA3|G3/2G/2GAAA|c3/2B/2GA3|c3/2B/2AAGF|f3d3|c3/2d/2ccBG|F5z",
+         "F|C|C|F|F|Bb|F C7|F|C F|C7 F|C F|C7 F|F F7|Bb|C C7|F")]),
+    ("Come All Ye Shepherds", "F", 6, 132, (FLUTE, TRUMPET, GLOCK), "sleigh", [
+        ("c2cAdB|c2cAdB|c2AcGA|F6|c2cAdB|c2cAdB|c2AcGA|F6",
+         "F F Bb|F F Bb|F F C7|F|F F Bb|F F Bb|F F C7|F"),
+        ("F2AFAc|F2AFGC|F2AFAc|F2AFGC|c2AcGA|F4z2",
+         "F Dm F|Bb F C|Dm Dm F|Dm Dm C7|F F C7|F")]),
+    ("Resonet in Laudibus", "F", 6, 140, (TRUMPET, HORN, CHOIR), "procession", [
+        ("c4A2|F4A2|c4d2|c6|c4A2|F4A2|c4d2|c6|B4B2|B4c2|B4A2|G4A2|c4A2|F4A2|G4F2|G4A2|F4E2|F6|"
+         "c4A2|F4A2|c4d2|c6|c4A2|F4A2|c4d2|c6|B4B2|B4c2|B4A2|G4A2|c4A2|F4A2|G4F2|G4A2|F4E2|F6",
+         "F|F|F F Bb|F|F|F|F F Bb|F|Bb|Bb Bb C|Bb Bb F|C C F|F|F|C C F|C C F|F F C|F|"
+         "F|F|F F Bb|F|F|F|F F Bb|F|Bb|Bb Bb C|Bb Bb F|C C F|F|F|C C F|C C F|F F C|F"),
+        ("c6|A6|c6|A6|F4G2|A4B2|A4G2|A6|F4G2|A4B2|A4G2|A4A2|F4E2|F6",
+         "F|F|F|F|F F C|F F Bb|F F C|F|Dm Dm C|F F Bb|F F C|F|F F C|F"),
+        ("c4c2|c4c2|f4e2|d4c2|f4e2|d4c2|c4=B2|c6|F4G2|A4B2|c4B2|A4G2|A4G2|F4E2|F6",
+         "F|F|F F C|Bb Bb F|F F C|Bb Bb F|C C G7|C|F F C|F F Bb|F F C7|F F C|F F C|F F C|F")]),
+    ("Lo How a Rose", "F", 8, 76, (CELESTA, VOICE_OOH, HARP), "musicbox", [
+        ("z4c4|c2c2d2c2|c4A4|B4A2G2|G2F4E2|F4c4|c2c2d2c2|c4A4|B4A2G2|G2F4E2|F4z2A2|G2E2F2D2|C4z2c2|"
+         "c2c2d2c2|c4A4|B4A2G2|G2F4E2|F4z4",
+         "F|F F Bb F|C Dm|Bb Bb F C|Dm C|F F|F F Bb F|C Dm|Bb Bb F C|Dm C|F F|Gm Am F G|C|"
+         "C F Bb F|C Dm|Gm Gm F Gm|C C|F")]),
+    ("O Holy Night", "C", 8, 64, (HORN, CHOIR, TRUMPET), "procession", [
+        ("z2z3/2E/2E7/2G/2|G7/2G/2A3/2A/2F3/2A/2|c4Gz/2G/2E3/2D/2|C2E3/2F/2G2F3/2D/2|C4z4|"
+         "z4E2E3/2E/2|G7/2G/2A3/2A/2F3/2A/2|c4Gz/2G/2^F3/2E/2|B2G3/2A/2B2c3/2B/2|E4z2z3/2G/2|"
+         "G2A2D2G2|A3/2G/2c3/2E/2A2Gz/2G/2|G2A2D2G2|A3/2G/2c3/2E/2G3z|"
+         "c6B3/2A/2|B15/2B/2|d11/2A/2A3/2A/2|c4c2z3/2c/2|e4d7/2G/2|c6B3/2A/2|G11/2G/2A3/2G/2|G6z3/2c/2|"
+         "d15/2G/2|e6d2|c4B2c3/2d/2|c8",
+         "C|C F|C|G7|C|C|C F|C D7|Em|Em|G|C|G|C|Am|Em|Dm|Am|C G7|C Dm|C G|C|G G7|C Dm|C G7|C")]),
+]
+SONGS = SONGS + MACHINE_SONGS
+
 # Who wrote the tune (all long out of copyright; arrangements are the mod's own).
 CREDITS = {
+    "Il Est Ne": "French traditional, published 1862",
+    "Softly Falls the Snow": "Eduard Ebel, 1895 (Leise rieselt der Schnee)",
+    "Christmas Is Coming": "English traditional round",
+    "The Wexford Carol": "Irish traditional",
+    "Patapan": "Burgundian traditional; words Bernard de La Monnoye, 1720",
+    "In Dulci Jubilo": "German, 14th century",
+    "Unto Us Is Born a Son": "Piae Cantiones, 1582",
+    "Coventry Carol": "English, 16th century",
+    "March of the Wooden Soldiers": "Pyotr Ilyich Tchaikovsky, 1878 (Op. 39 No. 5)",
+    "Ring Little Bell": "German traditional (Kling, Gloeckchen), 19th century",
+    "Gloucestershire Wassail": "English traditional",
+    "Bring a Torch": "French, 17th century",
+    "Ding Dong Merrily on High": "Thoinot Arbeau, 1589",
+    "Quem Pastores": "German, 14th century",
+    "The Holly and the Ivy": "English traditional",
+    "Sweeter Ring the Bells": "Thuringian folk melody, 19th century (Suesser die Glocken nie klingen)",
+    "Come All Ye Shepherds": "Bohemian traditional (Kommet, ihr Hirten)",
+    "Resonet in Laudibus": "German, 14th century",
+    "Lo How a Rose": "German, 1599; harmony Michael Praetorius, 1609",
+    "O Holy Night": "Adolphe Adam, 1847",
     "Jingle Bells": "James Pierpont, 1857",
     "Joy to the World": "Lowell Mason, 1839",
     "Silent Night": "Franz Xaver Gruber, 1818",
@@ -174,6 +295,36 @@ HOME = [
     ("Homeward 19 - The First Noel",               "The First Noel",                 86,  1, (MUSICBOX, OBOE, VOICE_OOH),   "musicbox",   0),
     ("Homeward 20 - Silent Night",                 "Silent Night",                   60,  2, (CHOIR, HORN, CELESTA),        "procession", 0),
 ]
+
+# v92 Machinations (chapters 51-55, four stages each): one tune per stage, a colour per chapter. 51 the first shift on
+# the factory floor (sleigh / folk), 52 the clock room (clockwork / chamber), 53 the candy works (music box / sleigh /
+# waltz), 54 the bell tower (procession / waltz), 55 the last run to midnight (lifts into the last verse).
+# file, tune, bpm, transpose, leads, style, lift
+MACHINE_PLAN = [
+    ("Machinations 01 - Il Est Ne",                   "Il Est Ne",                    116,  0, (GLOCK, FLUTE, TRUMPET),       "sleigh",     0),
+    ("Machinations 02 - Softly Falls the Snow",       "Softly Falls the Snow",         84, -2, (FLUTE, HARP, CELESTA),        "folk",       0),
+    ("Machinations 03 - Christmas Is Coming",         "Christmas Is Coming",          120,  0, (CLARINET, GLOCK, PICCOLO),    "sleigh",     0),
+    ("Machinations 04 - The Wexford Carol",           "The Wexford Carol",             92,  2, (HORN, OBOE, FLUTE),           "waltz",      0),
+    ("Machinations 05 - Patapan",                     "Patapan",                      118,  0, (RECORDER, CLARINET, PICCOLO), "clockwork",  0),
+    ("Machinations 06 - In Dulci Jubilo",             "In Dulci Jubilo",              108,  2, (OBOE, FLUTE, CELESTA),        "chamber",    0),
+    ("Machinations 07 - Unto Us Is Born a Son",       "Unto Us Is Born a Son",        112,  2, (VIBES, RECORDER, GLOCK),      "clockwork",  0),
+    ("Machinations 08 - Coventry Carol",              "Coventry Carol",                84,  0, (CELLO, OBOE, VOICE_OOH),      "chamber",    0),
+    ("Machinations 09 - March of the Wooden Soldiers","March of the Wooden Soldiers", 132,  0, (MUSICBOX, PICCOLO, GLOCK),    "musicbox",   0),
+    ("Machinations 10 - Ring Little Bell",            "Ring Little Bell",             112,  0, (GLOCK, CELESTA, CLARINET),    "sleigh",     0),
+    ("Machinations 11 - Gloucestershire Wassail",     "Gloucestershire Wassail",      132,  0, (MARIMBA, FLUTE, VIBES),       "waltz",      0),
+    ("Machinations 12 - Bring a Torch",               "Bring a Torch",                100, -7, (MUSICBOX, CELESTA, FLUTE),    "musicbox",   0),
+    ("Machinations 13 - Ding Dong Merrily on High",   "Ding Dong Merrily on High",    120,  0, (TRUMPET, CHOIR, HORN),        "procession", 0),
+    ("Machinations 14 - Quem Pastores",               "Quem Pastores",                100,  1, (CELESTA, FLUTE, HARP),        "waltz",      0),
+    ("Machinations 15 - The Holly and the Ivy",       "The Holly and the Ivy",        104,  0, (OBOE, HORN, CHOIR),           "procession", 0),
+    ("Machinations 16 - Sweeter Ring the Bells",      "Sweeter Ring the Bells",       104,  0, (TUBULAR, CELESTA, CHOIR),     "waltz",      0),
+    ("Machinations 17 - Come All Ye Shepherds",       "Come All Ye Shepherds",        132,  2, (FLUTE, TRUMPET, GLOCK),       "sleigh",     0),
+    ("Machinations 18 - Resonet in Laudibus",         "Resonet in Laudibus",          140,  0, (TRUMPET, HORN, CHOIR),        "procession", 1),
+    ("Machinations 19 - Lo How a Rose",               "Lo How a Rose",                 76, -2, (CELESTA, VOICE_OOH, HARP),    "musicbox",   0),
+    ("Machinations 20 - O Holy Night",                "O Holy Night",                  68,  0, (HORN, CHOIR, TRUMPET),        "procession", 2),
+]
+# Played when the last Machinations stage is done: the toy soldiers' march on a music box that slowly runs down.
+MACHINE_FINALE = ("Machinations Finale - Wind-Up Soldiers", "March of the Wooden Soldiers", 120, 0,
+                  (MUSICBOX, CELESTA, GLOCK), "musicbox", 0)
 
 HIGH_OCT = {GLOCK, MUSICBOX, CELESTA, FLUTE, PICCOLO, CRYSTAL, VIBES}
 LOW_OCT = {CELLO, TROMBONE}
@@ -310,7 +461,21 @@ STYLE_PROGS = {
     "waltz":      dict(second=SLOWSTR,  chords=HARP,      bass=CELLO,       bells=CELESTA, pad=HORN),
     "procession": dict(second=CHOIR,    chords=STRINGS,   bass=PIZZ,        bells=TUBULAR, pad=HORN),
     "sleigh":     dict(second=STRINGS,  chords=PIANO,     bass=FINGER_BASS, bells=GLOCK,   pad=VIBES),
+    # v92 Machinations: a ticking workshop. Harpsichord eighths, a Marimba counter-line, Pizzicato bass, Music Box bells
+    # and woodblock ticks.
+    "clockwork":  dict(second=MARIMBA,  chords=HARPSI,    bass=PIZZ,        bells=MUSICBOX, pad=SLOWSTR),
 }
+
+
+def unwind_tempo(start, end, bpm, bar_ticks):
+    """A wind-up toy running down: the tempo falls a little more every bar from start to end (v92 finales)."""
+    out, t = [], start
+    span = max(end - start, 1)
+    while t < end:
+        x = (t - start) / span
+        out.append((t, max(40, int(bpm * (1.0 - 0.42 * x ** 1.6)))))
+        t += bar_ticks
+    return out
 
 
 def total_beats_seconds(parts, bar, bpm, verses):
@@ -318,7 +483,7 @@ def total_beats_seconds(parts, bar, bpm, verses):
     return (length * verses + 6 * bar * EIGHTH) / TPQ * 60.0 / bpm
 
 
-def arrange_starlight(song, transpose, leads, style, lift=0):
+def arrange_starlight(song, transpose, leads, style, lift=0, unwind=False):
     name, key, bar, bpm, _, _, parts = song
     B = bar * EIGHTH
     major = not key.endswith("m")
@@ -371,8 +536,11 @@ def arrange_starlight(song, transpose, leads, style, lift=0):
         frac = v / max(verses - 1, 1)
         return int(82 + 24 * frac)
 
+    last_verse_at = None
     for mel, cs, length, verse, pi in todo:
         vb = vel_base(verse)
+        if verse == verses - 1 and pi == 0:
+            last_verse_at = at
         if verse >= 0:
             lv = lead_seq[verse]
             if pi == 0:
@@ -391,6 +559,9 @@ def arrange_starlight(song, transpose, leads, style, lift=0):
                         tracks["second"].append((at + s, int(l * 0.94), low, vb - 20 + accent // 2))
                     elif style in ("waltz", "folk") and s % (2 * EIGHTH) == 0:
                         tracks["second"].append((at + s, int(l * 0.95), low, vb - 24))
+                    elif style == "clockwork" and l >= 2 * EIGHTH:
+                        # Marimba answers a held note an eighth later, a chord tone below: gears meshing
+                        tracks["second"].append((at + s + EIGHTH, l - EIGHTH - 20, low, vb - 26))
                 # Bell shimmer on final verse or Carol of the Bells
                 if verse == verses - 1 and s % (2 * EIGHTH) == 0 and l >= 2 * EIGHTH:
                     bp = near(p % 12, 82)
@@ -442,6 +613,11 @@ def arrange_starlight(song, transpose, leads, style, lift=0):
                     tracks["bass"].append((at + s + 2 * EIGHTH, 2 * EIGHTH - 60, fifth, vb - 22))
                 if steps >= 6:
                     tracks["bass"].append((at + s + 4 * EIGHTH, 2 * EIGHTH - 60, walk, vb - 24))
+            elif style == "clockwork":
+                # Plucked root and fifth on every beat, short like a pendulum's swing
+                for q in range(0, steps, 2):
+                    bp = low if (q // 2) % 2 == 0 else fifth
+                    tracks["bass"].append((at + s + q * EIGHTH, EIGHTH, bp, vb - (10 if q == 0 else 18)))
             else:  # musicbox
                 tracks["bass"].append((at + s, max(2 * EIGHTH, l - 40), low, vb - 24))
 
@@ -473,6 +649,11 @@ def arrange_starlight(song, transpose, leads, style, lift=0):
                     vel = vb - (18 if i % 4 == 0 else 28)
                     for p in mid:
                         tracks["chords"].append((at + s + i * EIGHTH, EIGHTH + 50, p, vel))
+            elif style == "clockwork":
+                # Harpsichord eighths turning over like a gear train: low, top, middle, top
+                for i in range(steps):
+                    p = mid[(0, 2, 1, 2)[i % 4] % len(mid)]
+                    tracks["chords"].append((at + s + i * EIGHTH, EIGHTH - 20, p, vb - 28 + (6 if i % 2 == 0 else 0)))
             else:  # procession
                 if verse >= 0:
                     for n, p in enumerate(mid):
@@ -505,9 +686,17 @@ def arrange_starlight(song, transpose, leads, style, lift=0):
                 tracks["drums"].append((t, 120, 47 if False else 41, 44 + verse * 8))  # low tom pulse
                 if i % (2 * bar) == 0:
                     tracks["drums"].append((t, 120, 57, 34 + verse * 4))  # soft suspended cymbal wash
+        elif style == "clockwork":
+            for i in range(0, length // EIGHTH, 2):
+                t, beat = at + i * EIGHTH, i % bar
+                tracks["drums"].append((t, 50, 76 if (i // 2) % 2 == 0 else 77, 40 + max(verse, 0) * 5))  # tick, tock
+                if verse >= 1 and beat == 0:
+                    tracks["drums"].append((t, 60, 75, 34 + verse * 4))  # claves on the bar: the escapement
+                if verse == verses - 1 and beat == 0 and (i // bar) % 2 == 0:
+                    tracks["drums"].append((t, 90, 81, 36))  # open triangle every other bar
 
         # Subtle bell mark on phrase start
-        if verse >= 0 and pi == 0 and style in ("procession", "musicbox"):
+        if verse >= 0 and pi == 0 and style in ("procession", "musicbox", "clockwork"):
             tracks["bells"].append((at, 3 * TPQ, near(tonic + (lift if lift and verse == verses - 1 else 0), 72), 68))
 
         at += length
@@ -523,6 +712,9 @@ def arrange_starlight(song, transpose, leads, style, lift=0):
     tracks["bells"].append((at, 5 * TPQ, near(f_root, 84), 76))
     tracks["drums"].append((at, 60, 81, 62))
     tempo_ev = [(at, max(48, int(bpm * 0.82)))]
+    if unwind and last_verse_at is not None:
+        tempo_ev = unwind_tempo(last_verse_at, at, bpm, B)
+        tempo_ev.append((at, max(36, int(tempo_ev[-1][1] * 0.78))))
     end = at + 5 * TPQ
 
     # Mix calibrated so Starlight Carols sits solidly alongside game SFX & MP3 OSTs
@@ -551,11 +743,11 @@ def main():
     for file, tune, bpm, tr, leads, style, lift in MAIN_PLAN:
         name, key, bar, _, _, _, parts = by_name[tune]
         todo.append((file, (name, key, bar, bpm, leads, style, parts), tr, leads, style, lift))
-    for file, tune, bpm, tr, leads, style, lift in HOME:
+    for file, tune, bpm, tr, leads, style, lift in HOME + MACHINE_PLAN + [MACHINE_FINALE]:
         name, key, bar, _, _, _, parts = by_name[tune]
         todo.append((file, (name, key, bar, bpm, leads, style, parts), tr, leads, style, lift))
     for file, song, tr, leads, style, lift in todo:
-        data, seconds = arrange_starlight(song, tr, leads, style, lift)
+        data, seconds = arrange_starlight(song, tr, leads, style, lift, unwind=file == MACHINE_FINALE[0])
         (out / f"{file}.mid").write_bytes(data)
         print(f"{file:48} {len(data):6} B  {int(seconds) // 60}:{int(seconds) % 60:02}  {style:10} bpm={song[3]}")
 

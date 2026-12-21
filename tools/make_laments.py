@@ -83,7 +83,36 @@ HOME_PIECES = [
     ("Winter Home 20 - Silent Night",                 "Silent Night",                  48, -3, (VOICE_OOH, MUSICBOX), BOWED_PAD, "cathedral"),
 ]
 
-ALL_PIECES = PIECES + [FINALE_PIECE] + HOME_PIECES
+# v92 Machinations (chapters 51-55): the 20 tunes of make_carols.MACHINE_SONGS, one per stage. 51 tundra / strings,
+# 52 the clock room (clockwork / belltower), 53 tundra / belltower, 54 the bell tower (belltower / cathedral),
+# 55 clockwork / strings / tundra, ending in the cathedral at midnight.
+MACHINE_PIECES = [
+    ("Winter Machinations 01 - Il Est Ne",                    "Il Est Ne",                    66, -2, (FLUTE, CELESTA),      HALO_PAD,  "tundra"),
+    ("Winter Machinations 02 - Softly Falls the Snow",        "Softly Falls the Snow",        60,  2, (CLARINET, VIBES),     SLOWSTR,   "strings"),
+    ("Winter Machinations 03 - Christmas Is Coming",          "Christmas Is Coming",          72,  2, (OBOE, CELESTA),       HALO_PAD,  "tundra"),
+    ("Winter Machinations 04 - The Wexford Carol",            "The Wexford Carol",            62,  0, (HORN, CELLO),         WARM_PAD,  "strings"),
+    ("Winter Machinations 05 - Patapan",                      "Patapan",                      76, -2, (MUSICBOX, OBOE),      SLOWSTR,   "clockwork"),
+    ("Winter Machinations 06 - In Dulci Jubilo",              "In Dulci Jubilo",              72,  2, (CELESTA, GLOCK),      BOWED_PAD, "belltower"),
+    ("Winter Machinations 07 - Unto Us Is Born a Son",        "Unto Us Is Born a Son",        70, -1, (VIBES, MUSICBOX),     WARM_PAD,  "clockwork"),
+    ("Winter Machinations 08 - Coventry Carol",               "Coventry Carol",               56,  0, (CELLO, VOICE_OOH),    BOWED_PAD, "strings"),
+    ("Winter Machinations 09 - March of the Wooden Soldiers", "March of the Wooden Soldiers", 92, -2, (CELESTA, CRYSTAL),    SLOWSTR,   "belltower"),
+    ("Winter Machinations 10 - Ring Little Bell",             "Ring Little Bell",             64,  2, (FLUTE, CELESTA),      HALO_PAD,  "tundra"),
+    ("Winter Machinations 11 - Gloucestershire Wassail",      "Gloucestershire Wassail",      84, -3, (GLOCK, VIBES),        WARM_PAD,  "belltower"),
+    ("Winter Machinations 12 - Bring a Torch",                "Bring a Torch",                66,  2, (OBOE, MUSICBOX),      BOWED_PAD, "tundra"),
+    ("Winter Machinations 13 - Ding Dong Merrily on High",    "Ding Dong Merrily on High",    74, -3, (CELESTA, GLOCK),      SLOWSTR,   "belltower"),
+    ("Winter Machinations 14 - Quem Pastores",                "Quem Pastores",                58,  3, (VOICE_OOH, HORN),     BOWED_PAD, "cathedral"),
+    ("Winter Machinations 15 - The Holly and the Ivy",        "The Holly and the Ivy",        70, -2, (CRYSTAL, CELESTA),    HALO_PAD,  "belltower"),
+    ("Winter Machinations 16 - Sweeter Ring the Bells",       "Sweeter Ring the Bells",       60, -3, (VOICE_OOH, GLOCK),    WARM_PAD,  "cathedral"),
+    ("Winter Machinations 17 - Come All Ye Shepherds",        "Come All Ye Shepherds",        84,  1, (MUSICBOX, FLUTE),     SLOWSTR,   "clockwork"),
+    ("Winter Machinations 18 - Resonet in Laudibus",          "Resonet in Laudibus",          92, -1, (HORN, CELLO),         WARM_PAD,  "strings"),
+    ("Winter Machinations 19 - Lo How a Rose",                "Lo How a Rose",                54,  2, (CELESTA, VOICE_OOH),  HALO_PAD,  "tundra"),
+    ("Winter Machinations 20 - O Holy Night",                 "O Holy Night",                 52, -3, (VOICE_OOH, HORN),     BOWED_PAD, "cathedral"),
+]
+# The toy soldiers' march on a music box that runs down, after the last Machinations stage.
+MACHINE_FINALE = ("Winter Machinations Finale - Wind-Up Soldiers", "March of the Wooden Soldiers", 96, 0,
+                  (MUSICBOX, CELESTA), SLOWSTR, "clockwork")
+
+ALL_PIECES = PIECES + [FINALE_PIECE] + HOME_PIECES + MACHINE_PIECES + [MACHINE_FINALE]
 
 
 def to_minor_harmonic(pitch, tonic, is_dominant):
@@ -96,7 +125,7 @@ def to_minor_harmonic(pitch, tonic, is_dominant):
     return pitch
 
 
-def arrange_nocturne(piece):
+def arrange_nocturne(piece, unwind=False):
     file, tune, bpm, move, (first, second), pad, manner = piece
     name, key, bar, _, _, _, parts = next(s for s in mc.SONGS if s[0] == tune)
     major = not key.endswith("m")
@@ -132,7 +161,9 @@ def arrange_nocturne(piece):
     tr["drums"].append((0, 120, 57, 30))  # whisper suspended cymbal wash
     at = intro
 
+    last_at = at
     for verse in range(verses):
+        last_at = at
         voice = first if verse % 2 == 0 else second
         tr_name = "lead" if verse % 2 == 0 else "echo"
         other_name = "echo" if verse % 2 == 0 else "lead"
@@ -243,6 +274,9 @@ def arrange_nocturne(piece):
     tr["bell"].append((at, 6 * TPQ, mc.near(home, 72), 62))
     tr["accent"].append((at + TPQ, 5 * TPQ, mc.near(home, 84), 44))
     tempo_ev = [(at, max(38, int(bpm * 0.80)))]
+    if unwind:
+        tempo_ev = mc.unwind_tempo(last_at, at, bpm, B)
+        tempo_ev.append((at, max(34, int(tempo_ev[-1][1] * 0.78))))
     end = at + 7 * TPQ
 
     accent_prog = {
@@ -285,7 +319,7 @@ def main():
     for piece in ALL_PIECES:
         if only and not any(o.lower() in piece[0].lower() for o in only):
             continue
-        data, seconds = arrange_nocturne(piece)
+        data, seconds = arrange_nocturne(piece, unwind=piece is MACHINE_FINALE)
         (out / f"{piece[0]}.mid").write_bytes(data)
         print(f"{piece[0]:48} {len(data):6} B  {int(seconds) // 60}:{int(seconds) % 60:02}  {piece[6]:10} bpm={piece[2]}")
 

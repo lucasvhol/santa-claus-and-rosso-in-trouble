@@ -242,6 +242,7 @@ CarolPlace PlaceNow(bool inLevel) {
         const int id = gameplay::random_chapter::CurrentHard();
         p.chapter = id % 10;
         p.home = scit::random::IsHome(id);
+        p.machinations = scit::random::IsMachinations(id);   // v92: their own tunes
     }
     uint32_t done = 0;
     if (auto* w = static_cast<uint8_t*>(game::World())) p.complete = game::InLevel() && game::ReadU32(w + 0x1C4, done) && (done & 0xFF);   // the game's own flag (modes.cpp)
@@ -783,9 +784,9 @@ std::wstring TrackContext() {
     if (!IsCuratedCarol(source)) return InLevel() ? L"In level" : L"Menu";
     const CarolPlace p = PlaceNow(InLevel());
     if (!p.inLevel) return L"Menu";
-    if (p.complete) return (p.home && p.chapter == 5 && p.level == 4) ? L"Finale" : L"Results";
+    if (p.complete) return ((p.home || p.machinations) && p.chapter == 5 && p.level == 4) ? L"Finale" : L"Results";
     if (p.chapter >= 1 && p.chapter <= 5 && p.level >= 1 && p.level <= 4) {
-        return (p.home ? L"Homeward " : L"Ch ") + std::to_wstring(p.chapter) + L"-" + std::to_wstring(p.level);
+        return (p.machinations ? L"Machinations " : p.home ? L"Homeward " : L"Ch ") + std::to_wstring(p.chapter) + L"-" + std::to_wstring(p.level);
     }
     return L"In level";
 }

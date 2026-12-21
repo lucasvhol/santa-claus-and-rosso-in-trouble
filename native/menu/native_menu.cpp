@@ -714,7 +714,7 @@ int SetRowOf(int which);
 const wchar_t* SetInfo(int which);
 void OpenGroup(int group);
 // Soundtrack help lines for the three curated carol collections.
-const wchar_t* const kCarolsHelp = L"Starlight Carols: warm, varied arrangements by chapter & Homeward (music box, chamber, folk, waltz, sleigh).";
+const wchar_t* const kCarolsHelp = L"Starlight Carols: warm, varied arrangements by chapter, Homeward & Machinations (music box, clockwork, chamber, folk, waltz, sleigh).";
 const wchar_t* const kWinterHelp = L"Nocturne Carols: calm, mysterious minor-mode night arrangements with harmonic tension and subtle percussion.";
 const wchar_t* const kFiresideHelp = L"Fireside Carols: rich holiday classics in 6 vintage styles (horn waltz, baroque, Rhodes, toyshop, crescendo, sparkle).";
 const wchar_t* const kCarolsMissing = L"The carol files are missing. Run the mod's installer again to bring them back.";

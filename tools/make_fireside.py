@@ -9,7 +9,8 @@ Six signature archetypes:
   crescendo : Solo Flute/Clarinet/Harp -> Strings/Horn -> full Trumpet/Horn/Trombone/Chimes climax (Do You Hear feel)
   hornwaltz : Sweeping 3/4 French Horn over doubled Strings + Slow Strings, no drums (Midnight Clear feel)
 
-Produces 43 tracks: Menu, Complete, Finale, 20 Main levels, and 20 distinct Homeward levels.
+Produces 64 tracks: Menu, Complete, Finale, 20 Main levels, 20 distinct Homeward levels, and (v92) 20 Machinations
+stages with their own finale.
 Run from repository root: python tools/make_fireside.py [out_dir]
 """
 import sys
@@ -99,13 +100,42 @@ PLAN = [
 ]
 
 
+# v92 Machinations (chapters 51-55): the 20 tunes of make_carols.MACHINE_SONGS. Neighbouring stages never share an
+# archetype, so no two in a row have the same instruments; Patapan gets the fife-and-drum toyshop, O Holy Night the full
+# crescendo in Adam's own D flat.
+MACHINE_PLAN = [
+    ("Fireside Machinations 01 - Il Est Ne",                    "Il Est Ne",                    122,  2, "toyshop",   0),
+    ("Fireside Machinations 02 - Softly Falls the Snow",        "Softly Falls the Snow",        108, -2, "hornwaltz", 0),
+    ("Fireside Machinations 03 - Christmas Is Coming",          "Christmas Is Coming",          116,  0, "baroque",   0),
+    ("Fireside Machinations 04 - The Wexford Carol",            "The Wexford Carol",            100, -2, "crescendo", 0),
+    ("Fireside Machinations 05 - Patapan",                      "Patapan",                      120,  0, "toyshop",   0),
+    ("Fireside Machinations 06 - In Dulci Jubilo",              "In Dulci Jubilo",              112,  0, "baroque",   0),
+    ("Fireside Machinations 07 - Unto Us Is Born a Son",        "Unto Us Is Born a Son",        108,  2, "sparkle",   1),
+    ("Fireside Machinations 08 - Coventry Carol",               "Coventry Carol",                96, -2, "hornwaltz", 0),
+    ("Fireside Machinations 09 - March of the Wooden Soldiers", "March of the Wooden Soldiers", 128,  0, "toyshop",   0),
+    ("Fireside Machinations 10 - Ring Little Bell",             "Ring Little Bell",             116,  2, "sparkle",   1),
+    ("Fireside Machinations 11 - Gloucestershire Wassail",      "Gloucestershire Wassail",       84,  3, "rhodes",    0),
+    ("Fireside Machinations 12 - Bring a Torch",                "Bring a Torch",                104,  5, "baroque",   0),
+    ("Fireside Machinations 13 - Ding Dong Merrily on High",    "Ding Dong Merrily on High",    112,  0, "crescendo", 1),
+    ("Fireside Machinations 14 - Quem Pastores",                "Quem Pastores",                112,  1, "hornwaltz", 0),
+    ("Fireside Machinations 15 - The Holly and the Ivy",        "The Holly and the Ivy",        118,  0, "sparkle",   1),
+    ("Fireside Machinations 16 - Sweeter Ring the Bells",       "Sweeter Ring the Bells",        80, -1, "rhodes",    0),
+    ("Fireside Machinations 17 - Come All Ye Shepherds",        "Come All Ye Shepherds",        126,  2, "toyshop",   0),
+    ("Fireside Machinations 18 - Resonet in Laudibus",          "Resonet in Laudibus",          132,  0, "sparkle",   1),
+    ("Fireside Machinations 19 - Lo How a Rose",                "Lo How a Rose",                 72, -2, "rhodes",    0),
+    ("Fireside Machinations 20 - O Holy Night",                 "O Holy Night",                  72,  1, "crescendo", 1),
+]
+# The toy soldiers' march on the music box over Rhodes, running down, after the last Machinations stage.
+MACHINE_FINALE = ("Fireside Machinations Finale - Wind-Up Soldiers", "March of the Wooden Soldiers", 112, 0, "rhodes", 0)
+
+
 def add_7th_color(tones, major_chord):
     """Add tasteful warm jazz 7th/9th color for Rhodes voicings."""
     extra = (tones[0] + (11 if major_chord else 10)) % 12
     return tones + [extra] if len(tones) == 3 else tones
 
 
-def arrange_fireside(file, tune, bpm, transpose, arch, lift=0):
+def arrange_fireside(file, tune, bpm, transpose, arch, lift=0, unwind=False):
     name, key, bar, _, _, _, parts = ALL_SONGS[tune]
     B = bar * EIGHTH
     major = not key.endswith("m")
@@ -160,7 +190,10 @@ def arrange_fireside(file, tune, bpm, transpose, arch, lift=0):
             todo.append((mel_t, cs_t, length, v, pi))
 
     tempo_ev = []
+    last_verse_at = None
     for mel, cs, length, verse, pi in todo:
+        if verse == verses - 1 and pi == 0:
+            last_verse_at = at
         # Orchestral dynamic progression (especially dramatic in crescendo!)
         if arch == "crescendo":
             vb = 68 if verse < 0 else (76 if verse == 0 else (94 if verse == 1 else 112))
@@ -326,6 +359,9 @@ def arrange_fireside(file, tune, bpm, transpose, arch, lift=0):
     if arch in ("sparkle", "crescendo"):
         tr["drums"].append((at, 120, 57, 50))
     tempo_ev.append((at, max(50, int(bpm * 0.80))))
+    if unwind and last_verse_at is not None:
+        tempo_ev = mc.unwind_tempo(last_verse_at, at, bpm, B)
+        tempo_ev.append((at, max(36, int(tempo_ev[-1][1] * 0.78))))
     end = at + 5 * TPQ
 
     mix = dict(
@@ -347,8 +383,8 @@ def arrange_fireside(file, tune, bpm, transpose, arch, lift=0):
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/carols")
     out.mkdir(parents=True, exist_ok=True)
-    for file, tune, bpm, tr, arch, lift in PLAN:
-        data, seconds = arrange_fireside(file, tune, bpm, tr, arch, lift)
+    for file, tune, bpm, tr, arch, lift in PLAN + MACHINE_PLAN + [MACHINE_FINALE]:
+        data, seconds = arrange_fireside(file, tune, bpm, tr, arch, lift, unwind=file == MACHINE_FINALE[0])
         (out / f"{file}.mid").write_bytes(data)
         print(f"{file:50} {len(data):6} B  {int(seconds) // 60}:{int(seconds) % 60:02}  {arch:10} bpm={bpm}")
 

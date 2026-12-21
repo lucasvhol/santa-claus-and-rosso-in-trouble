@@ -24,6 +24,25 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v92 Machinations Carols
+
+- **The Machinations chapters (51-55) have music of their own** in all three curated soundtracks (Starlight, Nocturne
+  and Fireside): 20 public-domain tunes the other chapters do not use, one per stage, and a finale after the last one.
+  - The tunes: *Il est né*, *Leise rieselt der Schnee*, *Christmas Is Coming*, *The Wexford Carol*, *Patapan*,
+    *In dulci jubilo*, *Unto Us Is Born a Son*, *Coventry Carol*, Tchaikovsky's *March of the Wooden Soldiers*,
+    *Kling, Glöckchen*, *Gloucestershire Wassail*, *Bring a Torch, Jeanette, Isabella*, *Ding Dong Merrily on High*,
+    *Quem pastores*, *The Holly and the Ivy*, *Süßer die Glocken nie klingen*, *Kommet, ihr Hirten*,
+    *Resonet in laudibus*, *Es ist ein Ros entsprungen* and Adam's *O Holy Night* for the last stage, *Midnight*.
+  - Each melody was taken down from a published score and checked note by note against it before it was arranged.
+  - Every chapter has its colour: the factory floor, the clock room (a new **clockwork** style: harpsichord eighths, a
+    marimba answering the tune, plucked bass and woodblock ticks), the candy works, the bell tower and the run to
+    midnight. As before, no two stages in a row share a key or a set of instruments.
+  - **Wind-Up Soldiers**, the finale: the toy soldiers' march on a music box that slowly runs down.
+- The music menu says *Machinations 2-3* while one plays, and the track list of each soundtrack has the new pieces.
+- The installer carries the 63 new files (191 carols in all). The 128 older files are unchanged.
+- Developer: `make_carols.py`, `make_laments.py` and `make_fireside.py` write the new pieces too; `audit_music.py`
+  checks the three new lists and that every listed file exists.
+
 ### v90 One World look for every mode
 
 - **World look** (Off / Blizzard only / All modes) puts the whole sky, the mist, the valley, the bases, the solid

@@ -141,6 +141,8 @@ def main():
             errors.append(str(e))
 
     def group_of(fn):
+        if "Machinations" in fn:   # v92
+            return "Fireside-Mach" if fn.startswith("Fireside ") else "Nocturne-Mach" if fn.startswith("Winter ") else "Starlight-Mach"
         if fn.startswith("Winter "):
             return "Nocturne"
         if fn.startswith("Fireside "):
@@ -153,7 +155,7 @@ def main():
     for name, r in info.items():
         groups.setdefault(group_of(name), []).append(r)
 
-    for g in ("Starlight-Main", "Starlight-Home", "Nocturne", "Fireside"):
+    for g in ("Starlight-Main", "Starlight-Home", "Nocturne", "Fireside", "Starlight-Mach", "Nocturne-Mach", "Fireside-Mach"):
         rows = groups.get(g, [])
         if not rows:
             continue
@@ -172,10 +174,16 @@ def main():
     hp = Path("native/audio/carol_places.hpp")
     if hp.exists():
         txt = hp.read_text(encoding="utf-8")
-        for arr in ("kCarolLevels", "kCarolHome", "kWinterLevels", "kWinterHome", "kFiresideLevels", "kFiresideHome"):
+        arrays = ("kCarolLevels", "kCarolHome", "kWinterLevels", "kWinterHome", "kFiresideLevels", "kFiresideHome",
+                  "kCarolMachines", "kWinterMachines", "kFiresideMachines")
+        for arr in arrays:
             items = parse_array(txt, arr)
             if not items:
+                errors.append(f"{arr}: not found in {hp}")
                 continue
+            missing = [n for n in items if n not in info]
+            if missing:
+                errors.append(f"{arr}: {len(missing)} files missing, first {missing[0]}")
             for i in range(len(items) - 1):
                 if (i + 1) % 4 == 0:
                     continue  # chapter boundary
