@@ -75,7 +75,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     instance::Detect();   // v15: a second copy beside the first (local co-op) gets its own log and saves
     const auto shared=base_dir_+L"\\scit-shared.toml";
     {
-        if(there(L"scit-shared.toml")) CopyShared(config_,LoadConfigFile(shared).config);
+        if(there(L"scit-shared.toml")) CopySharedFile(config_,LoadConfigFile(shared));   // v90: World look and controls too
         else if(instance::Index()==0){
             for(const auto& path:{config_path_,blizzard_path_})
                 CopyFileW(path.c_str(),(path+L".before-hub").c_str(),TRUE);
@@ -87,6 +87,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         config_path_=blizzard_path_;
         if(there(L"scit-blizzard.toml")) config_=LoadConfigFile(blizzard_path_).config;
         CopyShared(config_,previous);
+        config_.world_enabled=previous.world_enabled;   // v90: shared
         config_.edition=2;
         config_.fpsShell=true;
         config_.coop_local=false;
@@ -109,6 +110,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         presets::Apply(config_, 0);
         CopyShared(config_,before);
         CopyBlizzard(config_,before);
+        config_.world_enabled = before.world_enabled;   // v90: the World look is the player's choice here too
         config_.fpsShell=before.fpsShell;
         config_.edition=2;
         config_.mouse_sensitivity=before.mouse_sensitivity;
@@ -217,17 +219,13 @@ void PluginMain::SetShooterMode(bool on) {
         shooter_config_.music_source = config_.music_source;
         shooter_config_.chapter_tone = config_.chapter_tone;
         shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
-        if(config_.fpsShell){
-            shooter_config_.controls_enabled=true;
-        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
-        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
-            shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
-            shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
-            shooter_config_.invert_camera_x=config_.invert_camera_x;
-            shooter_config_.invert_camera_y=config_.invert_camera_y;
-        }
+        // v90: aim, sticks and the World look as the player set them, in every menu (before: the Blizzard menu only).
+        shooter_config_.controls_enabled = true;
+        CopyControls(shooter_config_, config_);
+        CopyWorldLook(shooter_config_, config_);
+        shooter_config_.world_enabled = config_.world_enabled;
         shooter_config_.game_mode = 0;
-        shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
+        shooter_config_.practice_mode = shooter_config_.present_tracker = false;   // v90: the restart key works here too (as the pause menu's Restart level)
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint, nothing more
         // v56: its creatures are the mod's fighting ones at their hardest: they hear and see far, all come at once,
         // charge, leap up to him and throw (shooter/enemy_brain.hpp has what the shooter adds).
@@ -246,23 +244,16 @@ void PluginMain::SetShooterMode(bool on) {
         presets::NormalizeMasters(shooter_config_);
     }
     shooter_ = on;
+    night_ = false;
 }
 
 void PluginMain::SyncBlizzard() {
     if (!shooter_) return;
+    CopyShared(shooter_config_,config_);   // v90: with the World look and the controls, in every menu
+    shooter_config_.world_enabled = config_.world_enabled;
+    shooter_config_.controls_enabled = true;
+    if (night_) return;   // v90: Long Night keeps its own creatures (below are Blizzard's)
     CopyBlizzard(shooter_config_, config_);
-    CopyShared(shooter_config_,config_);
-    if(config_.fpsShell){
-        shooter_config_.controls_enabled=true;
-        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
-        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
-        shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
-        shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
-        shooter_config_.invert_camera_x=config_.invert_camera_x;
-        shooter_config_.invert_camera_y=config_.invert_camera_y;
-        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
-        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
-    }
     const int level = std::clamp(config_.blizzard_level, 0, 2);
     shooter_config_.creature_attackers = level == 0 ? 2 : 0;
     shooter_config_.creature_quick = level;
@@ -279,17 +270,13 @@ void PluginMain::SetNightMode(bool on) {
         shooter_config_.music_source = config_.music_source;
         shooter_config_.chapter_tone = config_.chapter_tone;
         shooter_config_.chapter_levels = config_.chapter_levels;   // v69: the extra levels in first person
-        if(config_.fpsShell){
-            shooter_config_.controls_enabled=true;
-        shooter_config_.left_stick_deadzone=config_.left_stick_deadzone;
-        shooter_config_.right_stick_deadzone=config_.right_stick_deadzone;
-            shooter_config_.mouse_sensitivity=config_.mouse_sensitivity;
-            shooter_config_.right_stick_sensitivity=config_.right_stick_sensitivity;
-            shooter_config_.invert_camera_x=config_.invert_camera_x;
-            shooter_config_.invert_camera_y=config_.invert_camera_y;
-        }
+        // v90: aim, sticks and the World look as the player set them, in every menu (before: the Blizzard menu only).
+        shooter_config_.controls_enabled = true;
+        CopyControls(shooter_config_, config_);
+        CopyWorldLook(shooter_config_, config_);
+        shooter_config_.world_enabled = config_.world_enabled;
         shooter_config_.game_mode = 0;
-        shooter_config_.practice_mode = shooter_config_.present_tracker = shooter_config_.quick_restart_enabled = false;
+        shooter_config_.practice_mode = shooter_config_.present_tracker = false;   // v90: the restart key works here too (as the pause menu's Restart level)
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint
         shooter_config_.santa_anims = 1;               // his own run and steps, and the sack swings
         // Its creatures are the mod's fighting ones: they see and hear far, all come at once, charge, leap and throw.
@@ -307,6 +294,7 @@ void PluginMain::SetNightMode(bool on) {
         presets::NormalizeMasters(shooter_config_);
     }
     shooter_ = on;
+    night_ = on;
 }
 
 bool PluginMain::IsOverlayAllowed() const {

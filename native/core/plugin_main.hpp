@@ -52,6 +52,7 @@ private:
     std::wstring blizzard_path_;       // v65: scit-blizzard.toml, Blizzard's own settings
     bool blizzard_file_ = false;       // ... which are kept there (its installer was run)
     bool shooter_ = false;
+    bool night_ = false;          // v90: the working copy is Long Night's (SyncBlizzard leaves its creatures)
     WindowMode file_window_mode_ = WindowMode::Vanilla;   // v15: as in the toml (coop_local forces Windowed)
     BuildInfo build_info_;
     std::vector<SignatureResult> signatures_;

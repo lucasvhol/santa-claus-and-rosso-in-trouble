@@ -24,6 +24,25 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v90 One World look for every mode
+
+- **World look** (Off / Blizzard only / All modes) puts the whole sky, the mist, the valley, the bases, the solid
+  undersides and the dark-corner light into the platform game, co-op and Long Night as well as Blizzard. The row is on
+  *Display* and on *FPS Mode > Scenery*. Changes show at once on a paused level. The menu's background level is never
+  touched.
+- The play styles set it: *Original*, *Original + look* and *Original + 3D* keep the platform game as it always was
+  (Blizzard only). *Recommended*, *Adventure*, *Time Attack* and *Nightmare* have it in every mode. Changing it makes
+  your own mix, kept in *My settings*.
+- Long Night keeps the game's own snow layers (its high camera would lift the snow above Santa). The sky is still whole.
+- The World look and the controls (mouse and stick speed, dead zones, Invert X / Y, rumble, keep the cursor in the
+  window) are now kept in `scit-shared.toml` and are the same in every menu and mode. Older files are read once: their
+  Blizzard scenery settings carry over, and World look follows the play style they had.
+- **Fixed:** Invert X did nothing in Blizzard under the Combined menu, and mouse and stick changes made there reached
+  Blizzard only after leaving the level.
+- The restart key works in Blizzard and Long Night too.
+- Settings files: `[World]` with `world_enabled`, `world_sky`, `world_mist`, `world_mist_tone`, `world_mist_surface`,
+  `world_valley`, `world_bases`, `world_far_props`, `world_solid` and `world_dark_corners` (schema_version 4).
+
 ### v89 Scenery for tall levels
 
 - **Tall levels** are recognised by themselves: a route that climbs more than 15 m, or a level where a quarter of the

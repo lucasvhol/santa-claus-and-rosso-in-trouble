@@ -198,15 +198,16 @@ void ConvertOldMoves(const OldMoves& o, ModConfig& c) {
 bool LaterKey(const std::string& key, const std::string& val, ModConfig& cfg, bool* ok) {
     if (key == "blizzard_gun_light") cfg.blizzard_gun_light = std::clamp(ParseInt(val, ok), 50, 120);
     else if (key == "blizzard_in_world") cfg.blizzard_in_world = ParseBool(val, ok);
-    else if (key == "blizzard_sky") cfg.blizzard_sky = ParseBool(val, ok);
-    else if (key == "blizzard_mist") cfg.blizzard_mist = std::clamp(ParseInt(val, ok), 0, 2);
-    else if (key == "blizzard_solid") cfg.blizzard_solid = ParseBool(val, ok);
-    else if (key == "blizzard_light") cfg.blizzard_light = std::clamp(ParseInt(val, ok), 0, 2);
-    else if (key == "blizzard_bases") cfg.blizzard_bases = ParseBool(val, ok);
-    else if (key == "blizzard_mist_layers") cfg.blizzard_mist_layers = ParseBool(val, ok);
-    else if (key == "blizzard_strays") cfg.blizzard_strays = ParseBool(val, ok);
-    else if (key == "blizzard_dark_mist") cfg.blizzard_dark_mist = ParseBool(val, ok);
-    else if (key == "blizzard_valley") cfg.blizzard_valley = ParseBool(val, ok);
+    // v90: the World look's keys before it was shared (read once, then written under [World]).
+    else if (key == "blizzard_sky") cfg.world_sky = ParseBool(val, ok);
+    else if (key == "blizzard_mist") cfg.world_mist = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_solid") cfg.world_solid = ParseBool(val, ok);
+    else if (key == "blizzard_light") cfg.world_dark_corners = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_bases") cfg.world_bases = ParseBool(val, ok);
+    else if (key == "blizzard_mist_layers") cfg.world_mist_surface = ParseBool(val, ok);
+    else if (key == "blizzard_strays") cfg.world_hide_far = ParseBool(val, ok);
+    else if (key == "blizzard_dark_mist") cfg.world_dark_mist = ParseBool(val, ok);
+    else if (key == "blizzard_valley") cfg.world_valley = ParseBool(val, ok);
     else if (key == "blizzard_dash") cfg.blizzard_dash = ParseBool(val, ok);
     else if (key == "blizzard_slide") cfg.blizzard_slide = ParseBool(val, ok);
     else if (key == "blizzard_ledge") cfg.blizzard_ledge = ParseBool(val, ok);
@@ -299,6 +300,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "camera_height") res.config.camera_height = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else res.warnings.push_back("Unknown key [Camera]." + key);
         } else if (section == "Controls") {
+            res.controls_seen = true;   // v90: shared
             if (key == "enabled") res.config.controls_enabled = ParseBool(val, &ok);
             else if (key == "mouse_sensitivity") res.config.mouse_sensitivity = std::clamp(ParseFloat(val, &ok), 0.1f, 5.0f);
             else if (key == "left_stick_deadzone") res.config.left_stick_deadzone = std::clamp(ParseFloat(val, &ok), 0.0f, 0.5f);
@@ -452,6 +454,19 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "music_mute") res.config.music_mute = ParseBool(val, &ok);
             else if (key == "music_midi_boost") res.config.music_midi_boost = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else res.warnings.push_back("Unknown key [Audio]." + key);
+        } else if (section == "World") {   // v90
+            res.world_seen = true;
+            if (key == "world_enabled") res.config.world_enabled = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "world_sky") res.config.world_sky = ParseBool(val, &ok);
+            else if (key == "world_mist") res.config.world_mist = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "world_mist_tone") res.config.world_dark_mist = ParseInt(val, &ok) == 1;
+            else if (key == "world_mist_surface") res.config.world_mist_surface = ParseBool(val, &ok);
+            else if (key == "world_valley") res.config.world_valley = ParseBool(val, &ok);
+            else if (key == "world_bases") res.config.world_bases = ParseBool(val, &ok);
+            else if (key == "world_far_props") res.config.world_hide_far = ParseInt(val, &ok) == 1;
+            else if (key == "world_solid") res.config.world_solid = ParseBool(val, &ok);
+            else if (key == "world_dark_corners") res.config.world_dark_corners = std::clamp(ParseInt(val, &ok), 0, 2);
+            else res.warnings.push_back("Unknown key [World]." + key);
         } else if (section == "Interface") {
             if (key == "overlay_hotkey") res.config.overlay_hotkey = uval;
             else if (key == "overlay_start_open") res.config.overlay_start_open = ParseBool(val, &ok);
@@ -495,6 +510,11 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
         if (res.config.preset == "Adventurer" || res.config.preset == "Adventure") res.config.creature_attacks = 1;
         res.config.schema_version = 3;
     }
+    if (!res.world_seen) {   // v90: a file from before the World look was shared: as its play style has it
+        const int base = presets::Find(res.config.preset);
+        res.config.world_enabled = base > presets::kClassicPlus ? 2 : 1;
+    }
+    res.config.schema_version = std::max(res.config.schema_version, 4);
     return res;
 }
 
@@ -611,15 +631,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_slide = " << (cfg.blizzard_slide ? "true" : "false") << "\n";
     out << "blizzard_ledge = " << (cfg.blizzard_ledge ? "true" : "false") << "\n";
     out << "blizzard_in_world = " << (cfg.blizzard_in_world ? "true" : "false") << "\n";
-    out << "blizzard_sky = " << (cfg.blizzard_sky ? "true" : "false") << "\n";
-    out << "blizzard_mist = " << cfg.blizzard_mist << "\n";
-    out << "blizzard_solid = " << (cfg.blizzard_solid ? "true" : "false") << "\n";
-    out << "blizzard_light = " << cfg.blizzard_light << "\n";
-    out << "blizzard_bases = " << (cfg.blizzard_bases ? "true" : "false") << "\n";
-    out << "blizzard_mist_layers = " << (cfg.blizzard_mist_layers ? "true" : "false") << "\n";
-    out << "blizzard_strays = " << (cfg.blizzard_strays ? "true" : "false") << "\n";
-    out << "blizzard_dark_mist = " << (cfg.blizzard_dark_mist ? "true" : "false") << "\n";
-    out << "blizzard_valley = " << (cfg.blizzard_valley ? "true" : "false") << "\n";
+
     out << "blizzard_gun_x = " << cfg.blizzard_gun_x << "\n";
     out << "blizzard_gun_y = " << cfg.blizzard_gun_y << "\n";
     out << "blizzard_gun_z = " << cfg.blizzard_gun_z << "\n";
@@ -701,6 +713,18 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "music_mute = " << (cfg.music_mute ? "true" : "false") << "\n";
     out << "music_midi_boost = " << cfg.music_midi_boost << "\n\n";
 
+    out << "[World]\n";   // v90: the World look, for every mode (rendering/backdrop)
+    out << "world_enabled = " << cfg.world_enabled << "\n";
+    out << "world_sky = " << (cfg.world_sky ? "true" : "false") << "\n";
+    out << "world_mist = " << cfg.world_mist << "\n";
+    out << "world_mist_tone = " << (cfg.world_dark_mist ? 1 : 0) << "\n";
+    out << "world_mist_surface = " << (cfg.world_mist_surface ? "true" : "false") << "\n";
+    out << "world_valley = " << (cfg.world_valley ? "true" : "false") << "\n";
+    out << "world_bases = " << (cfg.world_bases ? "true" : "false") << "\n";
+    out << "world_far_props = " << (cfg.world_hide_far ? 1 : 0) << "\n";
+    out << "world_solid = " << (cfg.world_solid ? "true" : "false") << "\n";
+    out << "world_dark_corners = " << cfg.world_dark_corners << "\n\n";
+
     out << "[Interface]\n";
     out << "overlay_hotkey = \"" << cfg.overlay_hotkey << "\"\n";
     out << "overlay_start_open = " << (cfg.overlay_start_open ? "true" : "false") << "\n";
@@ -733,7 +757,7 @@ bool SaveConfigFileAtomic(const std::wstring& path, const ModConfig& cfg) {
             std::istringstream in(text);
             bool keep=false;
             for(std::string line;std::getline(in,line);){
-                if(!line.empty() && line[0]=='[') keep=line=="[Display]" || line=="[Performance]" || line=="[Graphics]" || line=="[Audio]";
+                if(!line.empty() && line[0]=='[') keep=line=="[Display]" || line=="[Performance]" || line=="[Graphics]" || line=="[Audio]" || line=="[World]" || line=="[Controls]";   // v90: World, Controls
                 if(keep || line=="[General]" || line.rfind("combined_menu ",0)==0 || line.rfind("unified_audio ",0)==0 || line.rfind("schema_version ",0)==0) out<<line<<"\n";
             }
         }

@@ -2308,7 +2308,7 @@ void Input(uint32_t* out) {
         const float dy = float(g_mouseY) * perCount * invY - ry * math::kStickDegrees * 0.6f * stickSens * invY * g_zoomK * dt;
         g_mouseX = g_mouseY = 0;
         const math::View before = g_view;
-        math::Turn(g_view, cfg.fpsShell && cfg.invert_camera_x ? -dx : dx, dy);
+        math::Turn(g_view, cfg.controls_enabled && cfg.invert_camera_x ? -dx : dx, dy);   // v90: in every menu (before: the Blizzard one only)
         g_turnX += math::WrapDeg(g_view.yaw - before.yaw);
         g_turnY += g_view.pitch - before.pitch;
         if (uint8_t* pl = game::Player()) {

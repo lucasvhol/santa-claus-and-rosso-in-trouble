@@ -33,7 +33,7 @@ struct ModConfig {
     float hudSize=1, hudAlpha=1, barTime=1.8f, swayAmount=1;
     bool damageArrows=true, hitMarkers=true;
     // [General]
-    int schema_version = 3;   // 3 (v74): creature_attacks belongs to the Adventurer preset
+    int schema_version = 4;   // 3 (v74): creature_attacks belongs to the Adventurer preset; 4 (v90): the World look ([World], scit-shared.toml)
     bool enabled = true;
 
     // [Display]
@@ -125,15 +125,19 @@ struct ModConfig {
     // where it is held beside its usual place in centimetres (right, up, away), and the hand it is held in.
     float blizzard_gun_fov = 54.f;
     int blizzard_gun_light = 80;   // v83: how bright the weapons are drawn, per cent (100: as before v83)
-    bool blizzard_sky = true;      // the whole sky round the level and snow above and below him (rendering/backdrop)
-    int blizzard_mist = 1;         // the black below the level as mist: 0 off, 1 soft, 2 bright
-    bool blizzard_solid = true;    // platforms, houses and mushrooms drawn from both sides (no see-through undersides)
-    int blizzard_light = 1;        // v85: a floor for the baked light (black corners): 0 off, 1 some, 2 more
-    bool blizzard_bases = true;    // v85: floating houses, trees and mushrooms stand on bases into the mist
-    bool blizzard_mist_layers = true;   // v85: soft drifting sheets where the mist begins
-    bool blizzard_strays = false;  // v85: floating props far from the route are hidden
-    bool blizzard_dark_mist = false;
-    bool blizzard_valley = true;   // v86: a snowy valley floor under the background houses and trees
+    // v90 the World look (rendering/backdrop), one set for every mode, kept in scit-shared.toml [World] (before v90:
+    // blizzard_* keys, Blizzard only). world_enabled: 0 nowhere, 1 in Blizzard only, 2 in every mode (Platform, Blizzard,
+    // co-op, Long Night). The Original play styles have 1, the others 2.
+    int world_enabled = 1;
+    bool world_sky = true;         // the whole sky round the level and snow above and below him
+    int world_mist = 1;            // the black below the level as mist: 0 off, 1 soft, 2 bright
+    bool world_solid = true;       // platforms, houses and mushrooms drawn from both sides (no see-through undersides)
+    int world_dark_corners = 1;    // v85: a floor for the baked light (black corners): 0 off, 1 some, 2 more
+    bool world_bases = true;       // v85: floating houses, trees and mushrooms stand on bases into the mist
+    bool world_mist_surface = true;   // v85: soft drifting sheets where the mist begins
+    bool world_hide_far = false;   // v85: floating props far from the route are hidden
+    bool world_dark_mist = false;  // v88: the mist's tone: false Original, true Darker
+    bool world_valley = true;      // v86: a snowy valley floor under the background houses and trees
     bool blizzard_in_world = true; // v83: effects and things lying in the level are hidden by walls and floors (the game's depth buffer)
     float blizzard_gun_x = 0.f, blizzard_gun_y = 0.f, blizzard_gun_z = 0.f;
     bool blizzard_left = false;
@@ -266,6 +270,19 @@ inline ActiveMoves ResolveMoves(const ModConfig& c) {
 // v17.1 Adventure and v38 Nightmare: hearts, lock-on, pieces, creatures that fight.
 inline bool AdventureLike(int mode) { return mode == 4 || mode == 5; }
 inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
+// v90: the World look's details (world_enabled is a part of the play styles: see CopySharedFile).
+inline void CopyWorldLook(ModConfig& to, const ModConfig& from) {
+    to.world_sky = from.world_sky; to.world_mist = from.world_mist; to.world_solid = from.world_solid; to.world_dark_corners = from.world_dark_corners;
+    to.world_bases = from.world_bases; to.world_mist_surface = from.world_mist_surface; to.world_hide_far = from.world_hide_far;
+    to.world_dark_mist = from.world_dark_mist; to.world_valley = from.world_valley;
+}
+// v90: aim and sticks, the same in every mode and menu.
+inline void CopyControls(ModConfig& to, const ModConfig& from) {
+    to.mouse_sensitivity = from.mouse_sensitivity; to.right_stick_sensitivity = from.right_stick_sensitivity;
+    to.left_stick_deadzone = from.left_stick_deadzone; to.right_stick_deadzone = from.right_stick_deadzone;
+    to.invert_camera_x = from.invert_camera_x; to.invert_camera_y = from.invert_camera_y;
+    to.rumble_scale = from.rumble_scale; to.confine_cursor = from.confine_cursor;
+}
 inline void CopyShared(ModConfig& to,const ModConfig& from){
     to.window_mode=from.window_mode;
     to.monitor_index=from.monitor_index;
@@ -292,6 +309,8 @@ inline void CopyShared(ModConfig& to,const ModConfig& from){
     to.music_midi_boost=from.music_midi_boost;
     to.combinedMenu=from.combinedMenu;
     to.unifiedAudio=from.unifiedAudio;
+    CopyWorldLook(to, from);    // v90
+    CopyControls(to, from);     // v90
 }
 inline bool BlizzardOnly(const ModConfig& c) { return c.edition == 2; }
 inline bool HasBlizzard(const ModConfig& c) { return c.edition != 1; }
@@ -303,7 +322,7 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
     to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_dash = from.blizzard_dash; to.blizzard_slide = from.blizzard_slide; to.blizzard_ledge = from.blizzard_ledge; to.blizzard_fov = from.blizzard_fov;
-    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_sky = from.blizzard_sky; to.blizzard_mist = from.blizzard_mist; to.blizzard_solid = from.blizzard_solid; to.blizzard_light = from.blizzard_light; to.blizzard_bases = from.blizzard_bases; to.blizzard_mist_layers = from.blizzard_mist_layers; to.blizzard_strays = from.blizzard_strays; to.blizzard_valley = from.blizzard_valley; to.blizzard_dark_mist = from.blizzard_dark_mist; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
+    to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
@@ -330,9 +349,21 @@ inline CreatureSet ResolveCreatures(const ModConfig& c, bool together) {
 struct ConfigLoadResult {
     ModConfig config;
     bool loaded_from_file = false;
+    bool world_seen = false;      // v90: the file has the [World] section (the shared file before v90 has none)
+    bool controls_seen = false;   // v90: ... and the [Controls] one (shared since v90)
     bool had_parse_errors = false;
     std::vector<std::string> warnings;
 };
+
+// v90: what scit-shared.toml holds, from that file: the World look and the controls only if the file has them (a file
+// from before v90 does not: the ones the mods' own files had are kept, and written to the shared file next time).
+inline void CopySharedFile(ModConfig& to, const ConfigLoadResult& file) {
+    ModConfig keep = to;
+    CopyShared(to, file.config);
+    if (file.world_seen) to.world_enabled = file.config.world_enabled;
+    else CopyWorldLook(to, keep);
+    if (!file.controls_seen) CopyControls(to, keep);
+}
 
 ConfigLoadResult ParseConfigToml(const std::string& text);
 ConfigLoadResult LoadConfigFile(const std::wstring& path);

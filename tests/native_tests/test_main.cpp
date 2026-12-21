@@ -1793,11 +1793,51 @@ int TestStylesV7() {
             ps::Apply(c, 3);
             for (int d = 0; d < 4; ++d) { ps::SetDifficulty(c, d); CHECK(ps::Difficulty(c) == d && c.creature_attacks == (d >= 2 ? 1 : 0)); }
             ModConfig old = scit::core::ParseConfigToml("[General]\nschema_version = 2\n[Gameplay]\npreset = \"Adventurer\"\ncreature_attacks = 0\n").config;
-            CHECK(old.creature_attacks == 1 && old.schema_version == 3);
+            CHECK(old.creature_attacks == 1 && old.schema_version == 4);   // (v90: 4)
             old = scit::core::ParseConfigToml("[General]\nschema_version = 2\n[Gameplay]\npreset = \"Recommended\"\n").config;
-            CHECK(old.creature_attacks == 0 && old.schema_version == 3);
+            CHECK(old.creature_attacks == 0 && old.schema_version == 4);
             old = scit::core::ParseConfigToml("[General]\nschema_version = 3\n[Gameplay]\npreset = \"Adventurer\"\ncreature_attacks = 0\n").config;
             CHECK(old.creature_attacks == 0);
+        }
+        {   // v90: the World look, shared by every mode
+            using scit::core::ParseConfigToml;
+            // A file from before: its Blizzard keys become the World look, and where it is shown follows its play style.
+            auto r = ParseConfigToml("[Gameplay]\npreset = \"Recommended\"\nblizzard_mist = 2\nblizzard_valley = false\nblizzard_light = 2\nblizzard_strays = true\n");
+            CHECK(!r.world_seen && r.config.world_enabled == 2 && r.config.world_mist == 2 && !r.config.world_valley && r.config.world_dark_corners == 2 && r.config.world_hide_far);
+            CHECK(ParseConfigToml("[Gameplay]\npreset = \"Classic\"\n").config.world_enabled == 1);
+            CHECK(ParseConfigToml("[Gameplay]\npreset = \"Classic + looks\"\n").config.world_enabled == 1);
+            // Written under [World], and read back the same.
+            ModConfig w;
+            w.world_enabled = 0; w.world_mist = 2; w.world_dark_mist = true; w.world_hide_far = true; w.world_valley = false; w.world_dark_corners = 0;
+            const std::string text = scit::core::SerializeConfigToml(w);
+            CHECK(text.find("[World]") != std::string::npos && text.find("blizzard_mist") == std::string::npos);
+            r = ParseConfigToml(text);
+            CHECK(r.world_seen && r.controls_seen && r.config.world_enabled == 0 && r.config.world_mist == 2 && r.config.world_dark_mist && r.config.world_hide_far &&
+                  !r.config.world_valley && r.config.world_dark_corners == 0);
+            // The shared file of before v90 (no [World], no [Controls]) leaves the mods' own values alone.
+            ModConfig mine;
+            mine.world_mist = 2; mine.world_enabled = 2; mine.mouse_sensitivity = 2.5f; mine.invert_camera_x = true;
+            scit::core::CopySharedFile(mine, ParseConfigToml("[General]\ncombined_menu = true\n[Audio]\nmusic_volume = 0.5\n"));
+            CHECK(mine.world_mist == 2 && mine.world_enabled == 2 && std::fabs(mine.mouse_sensitivity - 2.5f) < 1e-4f && mine.invert_camera_x && mine.combinedMenu);
+            // A shared file with them wins.
+            scit::core::CopySharedFile(mine, ParseConfigToml("[Controls]\nmouse_sensitivity = 0.5\n[World]\nworld_enabled = 1\nworld_mist = 0\n"));
+            CHECK(mine.world_mist == 0 && mine.world_enabled == 1 && std::fabs(mine.mouse_sensitivity - 0.5f) < 1e-4f && !mine.invert_camera_x);
+            // The play styles: Original ones in Blizzard only, the others everywhere; a change makes it the player's own mix.
+            for (int i = 0; i < st::Count(); ++i) {
+                ModConfig c;
+                st::Chooser ch;
+                ch.Begin(c, nullptr);
+                ch.Pick(c, i);
+                CHECK(c.world_enabled == (st::At(i).preset > ps::kClassicPlus ? 2 : 1));
+                CHECK(st::Now(c) == i);
+                c.world_enabled = 0;
+                CHECK(st::Now(c) != i);
+            }
+            // The Blizzard settings file no longer carries it (the shared one does).
+            ModConfig b, from;
+            from.world_mist = 0;
+            scit::core::CopyBlizzard(b, from);
+            CHECK(b.world_mist == 1);
         }
     }
     {   // v21: one value a move, the same in every mode
@@ -5151,10 +5191,10 @@ int TestBackdrop() {
         for (int i = 0; i < 3; ++i) CHECK(std::fabs(dark.colour[i] - normal.colour[i] / 2) <= 0.002f);
     }
     scit::core::ModConfig settings, copy;
-    CHECK(!settings.blizzard_dark_mist);
-    settings.blizzard_dark_mist = true;
-    scit::core::CopyBlizzard(copy, scit::core::ParseConfigToml(scit::core::SerializeConfigToml(settings)).config);
-    CHECK(copy.blizzard_dark_mist);
+    CHECK(!settings.world_dark_mist);
+    settings.world_dark_mist = true;
+    scit::core::CopyShared(copy, scit::core::ParseConfigToml(scit::core::SerializeConfigToml(settings)).config);   // v90: shared, no longer Blizzard's
+    CHECK(copy.world_dark_mist);
     CHECK(std::fabs(soft.heightFrom + soft.heightSpan - (-0.5f)) < 0.11f);
     CHECK(bright.heightFrom + bright.heightSpan > soft.heightFrom + soft.heightSpan);
     const bd::mist::Fog old = bd::mist::Make(own, sky, 1);

@@ -143,6 +143,7 @@ void Apply(ModConfig& c, int i) {
     c.creature_attacks = Attacks(i);
     c.creature_damage = 1;
     c.ranks = i > kClassicPlus;   // v37: the original game has none
+    c.world_enabled = i > kClassicPlus ? 2 : 1;   // v90: the World look in every mode; the Original styles keep the platform game's own
     if (i <= kClassicPlus) {   // the original game in everything else too
         c.music_source = 0;
         c.suit_colour = 0;
@@ -172,6 +173,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     is(c.creature_fight == Fight(i) && c.creature_reach == 3 && c.creature_where == 0 && Eq(c.creature_speed, 1.f) && c.creature_sight == 1 && c.creature_attackers == 1 && c.creature_tough == 0 &&
        c.creature_knock == 0 && c.creature_quick == 0 && c.creature_rush == 0 && c.creature_damage == 1 && c.creature_attacks == Attacks(i), L"Creatures");
     is(c.ranks == (i > kClassicPlus), L"Ranks");
+    is(c.world_enabled == (i > kClassicPlus ? 2 : 1), L"World look");   // v90
     is(c.gift_finder == (s.finder > 0) && (s.finder == 0 || c.gift_finder_mode == (s.finder == 2 ? 1 : 0)), L"Gift finder");
     is(c.checkpoint_travel == s.travel, L"Checkpoint travel");
     is(c.pit_rescue == s.pit, L"Pit rescue");
@@ -240,6 +242,7 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
     to.game_mode = from.game_mode;
     to.suit_colour = from.suit_colour; to.present_combo = from.present_combo;
     to.music_source = from.music_source; to.chapter_tone = from.chapter_tone; to.coop_style = from.coop_style;
+    to.world_enabled = from.world_enabled;   // v90
 }
 
 bool Changed(const ModConfig& c) { return !Differences(c, Base(c)).empty(); }

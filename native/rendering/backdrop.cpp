@@ -8,6 +8,7 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "shooter/shooter.hpp"
+#include "night/night.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -51,20 +52,24 @@ using ApplyFn = void(__thiscall*)(uint8_t* env, uint8_t* settings);
 ApplyFn g_apply = nullptr;
 uint8_t* g_env = nullptr;
 
-struct Wish { bool sky = false, solid = false, bases = false, layers = false, strays = false, valley = false, dark = false; int mist = 0; float light = 0.f; };
+struct Wish { bool sky = false, solid = false, bases = false, layers = false, strays = false, valley = false, dark = false, night = false; int mist = 0; float light = 0.f; };
+// v90: the World look in every mode (world_enabled 2) or in Blizzard only (1), never on the menu's background level.
 Wish Wanted() {
     Wish w;
-    if (!shooter::On()) return w;
+    const bool blizzard = shooter::On();
+    if (!blizzard && !game::InLevel()) return w;
     const auto& c = core::PluginMain::Instance().GetConfig();
-    w.sky = c.blizzard_sky;
-    w.mist = c.blizzard_mist;
-    w.dark = c.blizzard_dark_mist;
-    w.solid = c.blizzard_solid;
-    w.light = c.blizzard_light <= 0 ? 0.f : c.blizzard_light == 1 ? 0.18f : 0.32f;   // v85
-    w.bases = c.blizzard_bases;
-    w.layers = c.blizzard_mist_layers && w.mist > 0;
-    w.strays = c.blizzard_strays;
-    w.valley = c.blizzard_valley && w.mist > 0;   // v86: its edges go into the mist
+    if (c.world_enabled <= 0 || (c.world_enabled == 1 && !blizzard)) return w;
+    w.night = night::On();   // Long Night: its camera is high above Santa (see GameFrame)
+    w.sky = c.world_sky;
+    w.mist = c.world_mist;
+    w.dark = c.world_dark_mist;
+    w.solid = c.world_solid;
+    w.light = c.world_dark_corners <= 0 ? 0.f : c.world_dark_corners == 1 ? 0.18f : 0.32f;   // v85
+    w.bases = c.world_bases;
+    w.layers = c.world_mist_surface && w.mist > 0;
+    w.strays = c.world_hide_far;
+    w.valley = c.world_valley && w.mist > 0;   // v86: its edges go into the mist
     return w;
 }
 
@@ -777,7 +782,7 @@ void GameFrame() {
     auto* world = static_cast<uint8_t*>(game::World());
     if (!world || !game::InLevel()) return;
     const Wish w = Wanted();
-    Snow(world, w.sky);
+    Snow(world, w.sky && !w.night);   // v90: Long Night's high camera would lift the snow above Santa's floor: its own layers stay
     if (w.mist || w.bases || w.strays || w.valley) PlanFrame(w);
     // A setting changed in the middle of a level (or the mode was left), or the route's height became known: the game
     // is asked to apply its settings again.

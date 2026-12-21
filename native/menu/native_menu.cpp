@@ -612,6 +612,15 @@ Row HelpEach(Row r, std::function<int()> cur, std::vector<std::wstring> texts) {
     r.help = [cur = std::move(cur), texts = std::move(texts)] { const int i = cur(); return i >= 0 && i < int(texts.size()) ? texts[size_t(i)] : std::wstring(); };
     return r;
 }
+// v90: where the World look (sky, mist, valley, bases: rendering/backdrop) is drawn. Changes live in a paused level.
+Row WorldLookRow(core::ModConfig& c) {
+    return HelpEach(Choice(L"World look", { L"Off", L"Blizzard only", L"All modes" }, [&c] { return std::clamp(c.world_enabled, 0, 2); },
+                           [&c](int i) { c.world_enabled = i; }),
+                    [&c] { return std::clamp(c.world_enabled, 0, 2); },
+                    { L"The game's own sky and black depths in every mode.",
+                      L"The whole sky, mist, valley and bases in Blizzard. The platform game looks as it always did.",
+                      L"The whole sky, mist, valley and bases in every mode: Platform, Blizzard, co-op and Long Night." });
+}
 // v40: a row that does nothing as things are stays where it is, and its help text says why.
 Row Needs(Row r, std::function<bool()> ok, const wchar_t* why) {
     r.help = [h = std::move(r.help), ok = std::move(ok), w = std::wstring(why)] { return !ok() ? w : h ? h() : std::wstring(); };
@@ -904,42 +913,43 @@ std::vector<Page> BuildPages() {
                                     [&c] { return c.blizzard_in_world ? 1 : 0; },
                                     { L"Draw items and effects over the level, visible through walls.",
                                       L"Hide items and effects behind walls and floors using the game depth buffer." }));
-        vis.rows.push_back(HelpEach(Choice(L"Dark corners", { L"As made", L"Some light", L"More light" }, [&c] { return c.blizzard_light; }, [&c](int i) { c.blizzard_light = i; }),
-                                    [&c] { return c.blizzard_light; },
+        vis.rows.push_back(HelpEach(Choice(L"Dark corners", { L"As made", L"Some light", L"More light" }, [&c] { return c.world_dark_corners; }, [&c](int i) { c.world_dark_corners = i; }),
+                                    [&c] { return c.world_dark_corners; },
                                     { L"The baked shadows as the game made them: black where its camera never looked.",
                                       L"The blackest corners and walls get a little light.",
                                       L"They get more light." }));
-        p.push_back(std::move(vis));
+        vis.rows.push_back(HelpEach(Choice(L"Far props", { L"Keep", L"Hide" }, [&c] { return c.world_hide_far ? 1 : 0; }, [&c](int i) { c.world_hide_far = i == 1; }),
+                                    [&c] { return c.world_hide_far ? 1 : 0; },
+                                    { L"Floating houses and trees far from the path stay in the scenery.",
+                                      L"Floating houses and trees far from the path are left out." }));        p.push_back(std::move(vis));
         // v85: what lies round the level (v84's rows moved here from Visuals, with the new ones).
         Page scene{ L"Scenery", {} };
-        scene.rows.push_back(HelpEach(Toggle(L"Whole sky", c.blizzard_sky), [&c] { return c.blizzard_sky ? 1 : 0; },
+        scene.rows.push_back(WorldLookRow(c));   // v90: one World look for every mode
+        scene.rows.push_back(HelpEach(Toggle(L"Whole sky", c.world_sky), [&c] { return c.world_sky ? 1 : 0; },
                                     { L"The game's own sky: made for a camera that never looks up or down.",
                                       L"Stars overhead, a sky all the way round, and snow falling above and below you at any height." }));
-        scene.rows.push_back(HelpEach(Choice(L"Mist below", { L"Off", L"Soft", L"Bright" }, [&c] { return c.blizzard_mist; }, [&c](int i) { c.blizzard_mist = i; }),
-                                    [&c] { return c.blizzard_mist; },
+        scene.rows.push_back(HelpEach(Choice(L"Mist below", { L"Off", L"Soft", L"Bright" }, [&c] { return c.world_mist; }, [&c](int i) { c.world_mist = i; }),
+                                    [&c] { return c.world_mist; },
                                     { L"Below the level is black, as in the original game.",
                                       L"The level stands in a dark mist in the colour of its sky, thickening slowly below the path.",
                                       L"The same mist, lighter and closer under the path." }));
-        scene.rows.push_back(HelpEach(Choice(L"Mist tone", { L"Original", L"Darker" }, [&c] { return c.blizzard_dark_mist ? 1 : 0; }, [&c](int i) { c.blizzard_dark_mist = i == 1; }),
-                                    [&c] { return c.blizzard_dark_mist ? 1 : 0; },
+        scene.rows.push_back(HelpEach(Choice(L"Mist tone", { L"Original", L"Darker" }, [&c] { return c.world_dark_mist ? 1 : 0; }, [&c](int i) { c.world_dark_mist = i == 1; }),
+                                    [&c] { return c.world_dark_mist ? 1 : 0; },
                                     { L"Keep the usual mist colour for this sky.",
                                       L"Darken the mist and lower sky. Mist below still controls how quickly the mist thickens." }));
-        scene.rows.push_back(HelpEach(Toggle(L"Solid undersides", c.blizzard_solid), [&c] { return c.blizzard_solid ? 1 : 0; },
+        scene.rows.push_back(HelpEach(Toggle(L"Solid undersides", c.world_solid), [&c] { return c.world_solid ? 1 : 0; },
                                     { L"Platforms, houses and mushrooms are see-through from below, as in the original game.",
                                       L"Platforms, houses and mushrooms are closed when seen from below or behind." }));
-        scene.rows.push_back(HelpEach(Toggle(L"Mist surface", c.blizzard_mist_layers), [&c] { return c.blizzard_mist_layers ? 1 : 0; },
+        scene.rows.push_back(HelpEach(Toggle(L"Mist surface", c.world_mist_surface), [&c] { return c.world_mist_surface ? 1 : 0; },
                                     { L"The mist has no visible top.",
                                       L"Soft, slowly drifting sheets show where the mist begins (with Mist below on)." }));
-        scene.rows.push_back(HelpEach(Toggle(L"Valley floor", c.blizzard_valley), [&c] { return c.blizzard_valley ? 1 : 0; },
+        scene.rows.push_back(HelpEach(Toggle(L"Valley floor", c.world_valley), [&c] { return c.world_valley ? 1 : 0; },
                                       { L"Below the level there is only mist.",
                                         L"The houses and trees below the path stand on snowy ground that fades into the mist (with Mist below on)." }));
-        scene.rows.push_back(HelpEach(Toggle(L"Floating props", c.blizzard_bases), [&c] { return c.blizzard_bases ? 1 : 0; },
+        scene.rows.push_back(HelpEach(Toggle(L"Floating props", c.world_bases), [&c] { return c.world_bases ? 1 : 0; },
                                     { L"Houses, trees and mushrooms with nothing under them hang in the air, as in the original game.",
                                       L"Houses stand on stone, trees on snowy rock, mushrooms on long stems, down into the mist." }));
-        scene.rows.push_back(HelpEach(Choice(L"Far props", { L"Keep", L"Hide" }, [&c] { return c.blizzard_strays ? 1 : 0; }, [&c](int i) { c.blizzard_strays = i == 1; }),
-                                    [&c] { return c.blizzard_strays ? 1 : 0; },
-                                    { L"Floating houses and trees far from the path stay in the scenery.",
-                                      L"Floating houses and trees far from the path are left out." }));
+
         p.push_back(std::move(scene));
     }
     // -- v80: Blizzard's keys, three pages of eight --
@@ -1357,6 +1367,7 @@ std::vector<Page> BuildPages() {
         pg.rows.push_back(Help(Choice(L"Texture filtering", { L"Original", L"2x", L"4x", L"8x", L"16x" },
                                       [&c] { return IndexOf(aniso, c.anisotropy); }, [&c](int i) { c.anisotropy = aniso[size_t(i)]; }),
                                L"Sharper ground and walls at a distance."));
+        pg.rows.push_back(WorldLookRow(c));   // v90: the World look (its details: FPS Mode > Scenery)
         p.push_back(std::move(pg));
     }
     {
@@ -3091,7 +3102,7 @@ void RunCheck() {
     // Drop onto a surface, let physics settle, capture it and log the actual standing height.
     if (const char* views = std::getenv("SCIT_CHECK_VIEWS")) {
         static std::istringstream positions(views);
-        auto& dark = core::PluginMain::Instance().GetConfig().blizzard_dark_mist;
+        auto& dark = core::PluginMain::Instance().GetConfig().world_dark_mist;
         static const bool original = dark;
         if (state == 2 && now - since >= (step ? 0.25 : 4.5)) {
             game::Vec3 at{};
