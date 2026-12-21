@@ -1506,7 +1506,15 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
         if (!overlay_open && menu::ListWidgets(list)) DrawList(list, W, H);
         menu::SantaView preview;
         if(!overlay_open && menu::PreviewSanta(preview)){
-            const float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
+            float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
+            if(preview.left>=0.f){   // v91: beside the window, larger, as far as the screen has room
+                const float room=W*(1.f-preview.left)-12.f;
+                if(room>=h){
+                    h=std::min(h*1.5f,room);
+                    x=std::round(W*preview.left);
+                    y=std::round(H*preview.top);
+                }
+            }
             RoundRect(x-4,y-4,h+8,h+8,5,0xff633521,0xffffdb89);
             if(rendering::PreviewFrame(device,preview_tex_,preview,cfg)){
                 UseTex(preview_tex_);

@@ -2794,42 +2794,51 @@ int TestCreatures() {
         }
         CHECK(sfx::GroupOf(sfx::Id::ShotRifle) == sfx::Group::Weapons && sfx::GroupOf(sfx::Id::Kill) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
     }
-    {   // v40: the menu: every setting once, at most 8 rows a page
-        std::vector<std::wstring> seen;
+    {   // v40: the menu: every setting once, at most 8 rows a page (v91: once in each section of a list that scrolls)
+        std::vector<std::wstring> seen, named;
         size_t rows = 0;
         int scrolling = 0;
         for (const auto& m : scit::menu::Outline()) {
             CHECK(m.shown <= 8 || m.scrolls);   // v91: a page that scrolls has no limit
             scrolling += m.scrolls ? 1 : 0;
-            if (m.scrolls) CHECK(m.buttons == 0 && m.shown > 8);
-            if (m.page == L"Mod Options") CHECK(m.buttons == 2 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown == 5);
+            if (m.scrolls) CHECK(m.buttons == 0 && m.shown > 8 && !m.headers.empty() && m.headers.front());   // a list starts with a header
+            if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown == 6);   // v91: + Co-op
             else if (m.page == L"Play") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v74: what New Game opens
             else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v68: Start
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op" && !m.scrolls) CHECK(m.rows.size() <= 8);
-            for (const auto& row : m.rows) if (!row.empty() && m.group != L"Co-op" && m.group != L"Your style") {
-                const std::wstring key = m.group + L"/" + row;
+            std::wstring section;
+            for (size_t i = 0; i < m.rows.size(); ++i) {
+                const std::wstring& row = m.rows[i];
+                if (i < m.headers.size() && m.headers[i]) { section = row; continue; }
+                if (row.empty() || m.group == L"Co-op" || m.group == L"Your style") continue;
+                const std::wstring key = m.group + L"/" + section + L"/" + row;
                 if(std::find(seen.begin(),seen.end(),key)!=seen.end())std::fprintf(stderr,"Duplicate: %ls\n",key.c_str());
                 CHECK(std::find(seen.begin(), seen.end(), key) == seen.end());
                 seen.push_back(key);
+                named.push_back(m.group + L"/" + row);
                 ++rows;
             }
         }
-        for (const wchar_t* k : { L"Enemies & Assists/Mode", L"Play style/Difficulty", L"Play style/Style", L"Play style/My styles", L"Santa & Camera/Suit finish", L"Enemies & Assists/Race your best run", L"Play style/Levels",
-                                  L"Play style/Original options", L"Gameplay/Balance", L"Gameplay/Bunny hop", L"Visuals & World/Effects", L"Visuals & World/Hit effects",
+        for (const wchar_t* k : { L"Enemies & Assists/Mode", L"Game/Difficulty", L"Game/Style", L"Game/My styles", L"Game/Co-op", L"Santa/Suit finish", L"Enemies & Assists/Race your best run", L"Game/Levels",
+                                  L"Game/Original options", L"Enemies & Assists/Balance", L"Enemies & Assists/Creatures return", L"Santa/Bunny hop", L"Santa/Dodge dash",
+                                  L"Visuals & World/Effects", L"Visuals & World/Hit effects",
                                   L"Visuals & World/Shot trails", L"Visuals & World/Bullet holes", L"Visuals & World/Walls & items", L"Visuals & World/World look",
                                   L"Visuals & World/Mist below", L"Visuals & World/Floating props", L"Visuals & World/Far props", L"Visuals & World/Dark corners",
-                                  L"Visuals & World/Blizzard effects",
-                                  L"Weapons/Weapon style", L"Weapons/Animation", L"Weapons/Preview weapon", L"HUD & Keys/Colour", L"Santa & Camera/Animations", L"Santa & Camera/Dash style", L"Santa & Camera/Bunny hop", L"Enemies & Assists/Bounce kills",
-                                  L"Enemies & Assists/Where", L"Enemies & Assists/Rush", L"Enemies & Assists/Toughness", L"Enemies & Assists/Own attacks", L"Enemies & Assists/Pit rescue", L"Controls & Aim/Vibration", L"Display/Window", L"Display/Ranks",
-                                  L"Display/Chapter colours", L"Display/Lock-on cues", L"Audio/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
+                                  L"Weapons/Weapon style", L"Weapons/Animation", L"Weapons/Preview weapon", L"HUD & Display/Colour", L"Santa/Animations", L"Santa/Dash style", L"Enemies & Assists/Bounce kills",
+                                  L"Enemies & Assists/Where", L"Enemies & Assists/Rush", L"Enemies & Assists/Toughness", L"Enemies & Assists/Own attacks", L"Enemies & Assists/Pit rescue",
+                                  L"Camera & Controls/Vibration", L"Camera & Controls/Field of view", L"Camera & Controls/All keys",
+                                  L"HUD & Display/Window", L"HUD & Display/Ranks", L"HUD & Display/HUD size", L"HUD & Display/Hit markers", L"HUD & Display/Startup menu",
+                                  L"HUD & Display/Chapter colours", L"HUD & Display/Lock-on cues", L"Audio/Soundtrack", L"Audio/Weapon sound", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
                                   L"Play/Customise", L"Play/My styles" })
         {
-            if(std::find(seen.begin(),seen.end(),k)==seen.end())std::fprintf(stderr,"Missing menu entry: %ls\n",k);
-            CHECK(std::find(seen.begin(), seen.end(), k) != seen.end());
+            if(std::find(named.begin(),named.end(),k)==named.end())std::fprintf(stderr,"Missing menu entry: %ls\n",k);
+            CHECK(std::find(named.begin(), named.end(), k) != named.end());
         }
-        std::printf("  menu: %d settings, %d pages that scroll\n", int(rows), scrolling);
-        CHECK(scrolling == 1);   // v91: the prototype, Visuals & World
+        for (const wchar_t* k : { L"Audio/All of it", L"Weapons/Things in the level", L"Enemies & Assists/Startup menu", L"Enemies & Assists/Field of view", L"Santa/Finish" })   // v91: duplicates left out
+            CHECK(std::find(named.begin(), named.end(), k) == named.end());
+        std::printf("  menu: %d settings, %d lists that scroll\n", int(rows), scrolling);
+        CHECK(scrolling == 7);   // v91: every category of Settings but Game (Santa ... Audio)
     }
     {   // v41: "Choose your levels": each choice brings its own five chapters
         auto& c = scit::core::PluginMain::Instance().GetConfig();

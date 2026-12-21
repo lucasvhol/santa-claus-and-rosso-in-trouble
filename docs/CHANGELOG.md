@@ -24,6 +24,26 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v91 (part 2) Settings sorted by what they change
+
+- **One list of categories** in the Combined menu, in place of *Platform Mode* / *FPS Mode* and their sub-lists:
+  *Game*, *Santa*, *Enemies & Assists*, *Camera & Controls*, *Weapons*, *Visuals & World*, *HUD & Display* and
+  *Audio*. Each one (except *Game*) is a single scrolling list. Its sections have headers, and the rows that only
+  matter in Blizzard stand under headers that say so (*Moves in Blizzard*, *Creatures in Blizzard*,
+  *Aim in Blizzard*, *Blizzard keys*, *Blizzard HUD*, *Blizzard sounds*).
+- **LB / RB (Q / E)** go from one list to the next, so you don't have to back out to change category.
+- **Game** has *Co-op* again (it was only under Platform Mode) beside *My styles* and *Original options*.
+- **Settings that could not be reached in the Combined menu** are now there: Blizzard's HUD size, opacity, weapon
+  list time, damage direction and hit markers (under *HUD & Display*).
+  *Startup menu* has moved there as well, from the end of the creatures' pages.
+- **Duplicates left out:** *Things in the level* (it is *Walls & items* under *Visuals & World*), *All of it* (the
+  Effects volume covers it since the volumes were unified), and the preview's second *Finish*.
+- **The Santa preview** stands beside the window, larger, while its rows are on screen. The weapon stays up behind
+  the Weapons and Visuals lists in a paused Blizzard level, and the crosshair shows by its rows under *HUD & Display*.
+- **Pause menu > Controls** in a Blizzard level opens *Camera & Controls* at *Aim in Blizzard*.
+- **Fix:** in the Blizzard-only menu, *Help* opened the aim settings; it opens the game's Help again.
+- The menu tour photographs every list from top to end; the controller self-test follows the new layout.
+
 ### v91 (part 1) The new menu's first page: Visuals & World
 
 - **One list instead of two pages.** In the Combined menu, Blizzard's *Visuals* and *Scenery* pages are now one

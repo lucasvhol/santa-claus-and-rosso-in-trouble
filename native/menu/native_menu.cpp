@@ -246,6 +246,8 @@ struct Row {
     bool header = false;
     std::vector<std::wstring> names;        // the choices (Toggle: Off, On); a click on a pill steps to it
     std::function<int()> pick;              // which is set now (-1: none of them)
+    const wchar_t* section = nullptr;       // v91: in a Combined list, the header it stands under
+    bool live = false;                      // v91: it came from a live page (its text changes as it is shown)
 };
 struct Page { const wchar_t* name; std::vector<Row> rows; bool live = false; int group=-1; bool scrolls = false; };
 std::wstring LabelOf(const Row& r) { return r.dynLabel ? r.dynLabel() : r.label; }
@@ -778,6 +780,89 @@ void LaunchBlizzard(){
     shooter::Begin(g_playChapter + 1, g_playLevel + 1);
 }
 
+// v91: the Combined menu sorts its settings by what they change: a category is one list that scrolls, and the pages
+// it is made of are its sections, each under a header. Rows that only matter in Blizzard stand under a header that
+// says so. Buttons stay on their own pages; a row named in `skip` is left out (it is in another list already).
+void MakeLists(std::vector<Page>& p, core::ModConfig& c) {
+    {   // Blizzard's HUD had rows only in a Blizzard-only install
+        Page hud{ L"Blizzard HUD", {} };
+        const auto rail = [](const wchar_t* name, float& v, float lo, float hi, float step, float normal, float shown, const wchar_t* fmt, const wchar_t* text) {
+            Row r = Number(name, v, lo, hi, step, fmt, shown);
+            r.sliderValue = &v;
+            r.range = { lo, hi, step };
+            r.resetValue = normal;
+            return Help(std::move(r), text);
+        };
+        hud.rows.push_back(rail(L"HUD size", c.hudSize, .7f, 1.4f, .05f, 1.f, 100.f, L"%.0f%%", L"How large health, ammunition and the rest are drawn. Double click: as it came."));
+        hud.rows.push_back(rail(L"Opacity", c.hudAlpha, .3f, 1.f, .01f, 1.f, 100.f, L"%.0f%%", L"How solid the HUD is drawn. Double click: as it came."));
+        hud.rows.push_back(rail(L"Gun list", c.barTime, 0.f, 5.f, .1f, 1.8f, 1.f, L"%.1f s", L"How long the list of weapons stays up the right side after a change. 0: never shown."));
+        hud.rows.push_back(Help(Toggle(L"Damage direction", c.damageArrows), L"Red marks round the middle show where a hit came from and which creature is about to attack."));
+        hud.rows.push_back(Help(Toggle(L"Hit markers", c.hitMarkers), L"A short mark in the middle when a shot hits."));
+        p.push_back(std::move(hud));
+    }
+    {   // the Startup menu was on Blizzard creatures' last page
+        Page menus{ L"Menus", {} };
+        for (Page& g : p)
+            if (!wcscmp(g.name, L"Blizzard creatures"))
+                for (const Row& r : g.rows)
+                    if (r.label == L"Startup menu")
+                        menus.rows.push_back(HelpEach(Row(r), [&c] { return int(c.combinedMenu); },
+                                                      { L"The game starts in Blizzard's own menu, made for the first-person mode.",
+                                                        L"The game starts in this menu: Platform and Blizzard side by side." }));
+        p.push_back(std::move(menus));
+    }
+    struct Part { const wchar_t* page; const wchar_t* header; std::vector<std::wstring> skip; std::vector<std::wstring> only; };   // header nullptr: the section goes on
+    const auto list = [&p](const wchar_t* name, const std::vector<Part>& parts) {
+        Page out{ name, {} };
+        out.scrolls = true;
+        size_t head = 0;
+        const wchar_t* section = nullptr;
+        std::vector<std::function<bool()>> shows;   // the section's rows' own visibility: its header shows with any of them
+        bool always = false;
+        const auto close = [&] {
+            if (out.rows.empty()) return;
+            if (head + 1 == out.rows.size()) { out.rows.pop_back(); return; }   // nothing under it
+            if (!always) out.rows[head].visible = [shows] { for (const auto& f : shows) if (f()) return true; return false; };
+        };
+        for (const Part& part : parts) {
+            const Page* src = nullptr;
+            for (const Page& g : p) if (!wcscmp(g.name, part.page)) src = &g;
+            if (!src) continue;
+            if (part.header) {
+                close();
+                head = out.rows.size();
+                section = part.header;
+                shows.clear();
+                always = false;
+                out.rows.push_back(Header(part.header));
+            }
+            if (!section) continue;   // a list starts with a header
+            for (const Row& r : src->rows) {
+                const auto named = [&r](const std::vector<std::wstring>& v) { return std::find(v.begin(), v.end(), r.label) != v.end(); };
+                if (r.button || named(part.skip) || (!part.only.empty() && !named(part.only))) continue;
+                Row copy = r;
+                copy.section = section;
+                copy.live = src->live;
+                out.live = out.live || src->live;
+                if (copy.visible) shows.push_back(copy.visible); else always = true;
+                out.rows.push_back(std::move(copy));
+            }
+        }
+        close();
+        p.push_back(std::move(out));
+    };
+    list(L"Santa", { { L"Look", L"Look" }, { L"Preview", L"Preview", { L"Finish" } }, { L"Moves", L"Moves" }, { L"Extra moves", L"Extra moves" },
+                     { L"FPS moves", L"Moves in Blizzard" } });
+    list(L"Enemies & Assists", { { L"Behaviour", L"Behaviour" }, { L"Strength", L"Strength" }, { L"Game mode", L"Game mode" }, { L"Helpers", L"Helpers" },
+                                 { L"Blizzard", L"Creatures in Blizzard", { L"Field of view" } }, { L"Blizzard creatures", nullptr, { L"Startup menu" } } });
+    list(L"Camera & Controls", { { L"Camera", L"Camera" }, { L"Controls", L"Controls" }, { L"Blizzard", L"Aim in Blizzard", {}, { L"Field of view" } },
+                                 { L"Keys", L"Blizzard keys" }, { L"More keys", nullptr }, { L"Weapon keys", nullptr }, { L"Key settings", nullptr } });
+    list(L"Weapons", { { L"Weapon view", L"Weapon view", { L"Things in the level" } }, { L"Weapon motion", L"Motion" }, { L"Fine tune", L"Fine tune" } });
+    list(L"HUD & Display", { { L"Display", L"Display" }, { L"On-screen info", L"On-screen info" }, { L"Blizzard HUD", L"Blizzard HUD" }, { L"Crosshair", L"Crosshair" },
+                             { L"Menus", L"Menus" } });
+    list(L"Audio", { { L"Volume", L"Volume" }, { L"Soundtrack", L"Soundtrack" }, { L"Blizzard sound", L"Blizzard sounds", { L"All of it" } } });
+}
+
 std::vector<Page> BuildPages() {
     core::ModConfig& c = Cfg();
     std::vector<Page> p;
@@ -818,7 +903,7 @@ std::vector<Page> BuildPages() {
         go.open = [] { StartPlay(); };
         press(go, L"On to the chapters, with the style, levels and difficulty above.");
         Row more{ L"Customise", nothing, [](int) {} };
-        more.open = [] { g_hubFrom = kNewGameGroup; branch=Combined()?Branch::Platform:Branch::Root; ShowHub(0); };
+        more.open = [] { g_hubFrom = kNewGameGroup; branch=Branch::Root; ShowHub(0); };   // v91: the one list of categories
         press(more, L"Adjust platform settings. A star marks changes from your preset.");
         Row mine{ L"My styles", nothing, [](int) {} };
         mine.open = [] { g_listFrom = kNewGameGroup; ShowSlots(); };
@@ -1606,6 +1691,13 @@ std::vector<Page> BuildPages() {
         rows.erase(rows.begin()+2,rows.begin()+4);
         rows.erase(rows.begin()+3,rows.end());
         for(auto& src:p)if(!wcscmp(src.name,L"Play"))rows.insert(rows.begin()+2,src.rows[1]);
+        if(Combined()){   // v91: Co-op was a category of Platform Mode's list, which is gone
+            Row coop{L"Co-op",[]{return std::wstring();},[](int){}};
+            coop.dynLabel=[]{return std::wstring(gameplay::coop::Active()?L"Co-op (playing)":L"Co-op");};
+            coop.button=true;
+            coop.open=[]{g_coopFromFirst=true;OpenGroup(kCoopGroup);};
+            rows.push_back(Help(std::move(coop),L"Beta: play together with a Steam friend who has the game and this mod."));
+        }
         Row original{L"Original options",[]{return std::wstring();},[](int){}};
         original.button=true;
         original.help=[]{return std::wstring(L"Open the original game options.");};
@@ -1641,6 +1733,7 @@ std::vector<Page> BuildPages() {
         for(auto& section:p)if(!wcscmp(section.name,L"Blizzard creatures"))
             section.rows.push_back(Choice(L"Startup menu",{L"Blizzard",L"Combined"},[&c]{return int(c.combinedMenu);},[&c](int i){c.combinedMenu=i!=0;}));
     }
+    if (Combined()) MakeLists(p, c);
     if (core::BlizzardOnly(c)) {
         // The first page: the two settings one changes most, and the ways on. All the rest of the platform mod has no page to be reached from.
         Page* first = page(L"Mod Options");
@@ -1718,21 +1811,21 @@ std::vector<Category>& Categories() {
                 for(auto label:pages)for(int j=0;j<int(Pages().size());++j)
                     if(!wcscmp(Pages()[j].name,label))v[id].pages.push_back(j);
             };
-            // Consolidated Platform Mode (4 groups) and FPS Mode (4 groups). Every page stays <= 8 rows.
+            // v91: by what the settings change, not by mode: each category one list (MakeLists), Blizzard's rows under
+            // headers of their own. Co-op is reached from Game.
             v[1]={L"",L"",{},{}};
+            v[5]={L"",L"",{},{}};
             v[10]={L"",L"",{},{}};
-            group(6,L"Play style",L"Presets, difficulty, level sets and original options.",{L"Mod Options"});
-            group(0,L"Santa & Camera",L"Appearance, animated preview, movement and camera.",{L"Look",L"Preview",L"Moves",L"Extra moves",L"Camera"});
-            group(11,L"Enemies & Assists",L"Enemy behaviour, strength, game modes and helpers.",{L"Behaviour",L"Strength",L"Game mode",L"Helpers"});
+            group(6,L"Game",L"Style, difficulty and levels; your own styles, co-op and the original options.",{L"Mod Options"});
+            group(0,L"Santa",L"His look with a preview, his moves, and his moves in Blizzard.",{L"Santa"});
+            group(11,L"Enemies & Assists",L"How creatures act and how strong they are, the game mode, the helpers, and Blizzard's creatures.",{L"Enemies & Assists"});
+            group(2,L"Camera & Controls",L"The camera, mouse and controller; Blizzard's aim and keys.",{L"Camera & Controls"});
+            group(14,L"Weapons",L"Blizzard's weapons: how they look, move and are held, with a preview.",{L"Weapons"});
+            group(13,L"Visuals & World",L"The scenery round the level in every mode, and Blizzard's effects.",{L"Visuals & World"});
+            group(3,L"HUD & Display",L"Window and frame rate, what shows on screen, Blizzard's HUD and crosshair.",{L"HUD & Display"});
+            group(9,L"Audio",L"Volume, soundtrack and Blizzard's sounds.",{L"Audio"});
             group(4,L"Co-op",L"Play together with a Steam friend.",{L"Co-op",L"Co-op style",L"Together"});
-            group(5,L"Gameplay",L"Difficulty, balance, reloads, creatures and FPS movement.",{L"Blizzard",L"Blizzard creatures",L"FPS moves"});
-            group(13,L"Visuals & World",L"The scenery round the level in every mode, and Blizzard's effects: one list.",{L"Visuals & World"});   // v91
-            group(14,L"Weapons",L"Style, animated previews, lighting, motion and position.",{L"Weapon view",L"Weapon motion",L"Fine tune"});
-            group(15,L"HUD & Keys",L"Crosshair style and movement/action/weapon key bindings.",{L"Crosshair",L"Keys",L"More keys",L"Weapon keys",L"Key settings"});
-            group(9,L"Audio",L"Volume mix, soundtrack and Blizzard combat sound previews.",{L"Volume",L"Soundtrack",L"Blizzard sound"});
-            v[2].name=L"Controls & Aim";
-            v[3].name=L"Display";
-            v[3].blurb=L"Window, resolution, frame rate and FPS counter.";
+            while(v.size()<16)v.push_back({L"",L"",{},{}});   // 15 (HUD & Keys) is empty now; the old FPS list still names it
         }
         return v;
     }();
@@ -1743,7 +1836,7 @@ static_assert(kAllGroups <= kHubRows);
 std::wstring PageTitle(const Category& k, const Page& page, int mine, int count) {
     std::wstring t = wcscmp(k.name, page.name) ? std::wstring(k.name) + L": " + page.name : std::wstring(page.name);
     if(Combined()){
-        if(!wcscmp(page.name,L"Mod Options"))t=L"Platform Mode: Play style";
+        if(!wcscmp(page.name,L"Mod Options"))t=L"Game";
         else if(!wcscmp(page.name,L"Blizzard"))t=L"FPS Mode: Combat";
         else if(!wcscmp(page.name,L"Visuals"))t=L"FPS Mode: Visuals";
         else if(!wcscmp(page.name,L"Scenery"))t=L"FPS Mode: Scenery";
@@ -1765,6 +1858,13 @@ Row* ShownAt(int place) {
     return place >= 0 && place < kNativeRows && i >= 0 && i < int(g_shown.size()) ? g_shown[size_t(i)] : nullptr;
 }
 bool Pickable(int i) { return i >= 0 && i < int(g_shown.size()) && !g_shown[size_t(i)]->header; }
+// v91: a row of this section (or its header) is among the rows shown now.
+bool SectionShown(const wchar_t* name) {
+    for (int r = 0; r < kNativeRows; ++r)
+        if (const Row* row = ShownAt(r))
+            if ((row->section && !wcscmp(row->section, name)) || (row->header && row->label == name)) return true;
+    return false;
+}
 // How a row is drawn: switches and pills only on a page that scrolls, when what it shows is one of its choices (not
 // "Custom", not a note on why it is locked) and every choice fits its pill.
 enum class Shape { Plain, Header, Switch, Pills };
@@ -1841,14 +1941,15 @@ bool Shows(int page) {   // a page with at least one row to show
     return false;
 }
 // The hints name the buttons of what was used last.
-enum class Hint { Sets, List, First, Page, Pages };
+enum class Hint { Sets, List, First, Page, Pages, Lists };
 std::wstring HintText(bool pad, Hint h) {
     switch (h) {
     case Hint::Sets:     return pad ? L"A: choose    B: back" : L"Enter: choose    Esc: back";
     case Hint::List:     return pad ? L"A: open    B: back" : L"Enter: open    Esc: back";
     case Hint::First:    return pad ? L"B: close" : L"Esc: close";
     case Hint::Page:     return pad ? L"B: back" : L"Esc: back";
-    default:             return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
+    case Hint::Lists:    return pad ? L"LB / RB: next list    B: back" : L"Q / E: next list    Esc: back";   // v91
+    default:            return pad ? L"LB / RB: page    B: back" : L"Q / E: page    Esc: back";
     }
 }
 
@@ -1887,7 +1988,7 @@ ListView SlotActList() {
 }
 constexpr int kPlatformLink=-1, kBlizzardLink=-2;
 const std::vector<int>& HubGroups(){
-    static const std::vector<int> root{kPlatformLink,kBlizzardLink,2,3,9};
+    static const std::vector<int> root{6,0,11,2,14,13,3,9};   // v91: one list of categories (it was Platform, FPS, Controls, Display, Audio)
     static const std::vector<int> platform{6,0,11,4};
     static const std::vector<int> blizzard{5,13,14,15};
     static const std::vector<int> standalone(std::begin(platformGroups),std::end(platformGroups));
@@ -1907,11 +2008,6 @@ ListView HubList() {
         if(i<0){
             l.names.push_back(i==kPlatformLink?L"Platform Mode":L"FPS Mode");
             l.helps.push_back(i==kPlatformLink?L"Third-person play style, Santa, camera, enemies, assists and co-op.":L"First-person gameplay, visuals, weapons, crosshair and key bindings.");
-            continue;
-        }
-        if(Combined() && branch==Branch::Root){
-            l.names.push_back(i==2?L"Controls & Aim":i==3?L"Display":L"Audio");
-            l.helps.push_back(Categories()[i].blurb);
             continue;
         }
         auto& cat=Categories()[i];
@@ -2033,7 +2129,8 @@ Hint HintNow() {
     if (g_view == View::Sets) return Hint::Sets;
     if (PickingLevel() || g_view == View::Hub) return Hint::List;
     if (IsList()) return Hint::Sets;
-    return g_cat == kMainGroup || g_cat == kNewGameGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Hint::Page;
+    if (g_cat == kMainGroup && Combined()) return Hint::Lists;   // v91: Game is the first of Settings' lists
+    return g_cat == kMainGroup || g_cat == kNewGameGroup ? Hint::First : PagesHere() > 1 ? Hint::Pages : Combined() && Pages()[size_t(g_page)].scrolls ? Hint::Lists : Hint::Page;
 }
 
 void SetNote() {
@@ -2290,8 +2387,19 @@ void ShowPageButton(int group, const wchar_t* label) {
     for (size_t i = 0; i < g_buttons.size(); ++i) if (g_buttons[i]->label == label) FocusButton(int(i));
 }
 
+void ApplyDisplayNow();
 // LB / RB: the next page of this group with something to show, round and round.
 void ChangePage(int dir, bool arrows = false) {
+    if (g_view == View::Page && Combined() && PagesHere() < 2) {   // v91: a list on its own: the next list of Settings
+        const std::vector<int>& groups = HubGroups();
+        const int at = IndexOf(groups, g_cat);
+        if (at < 0) return;
+        audio::music::EndPreview();
+        if (displayUntil) { UndoDisplay(); ApplyDisplayNow(); }
+        OpenGroup(groups[size_t(Wrap(at + dir, int(groups.size())))]);
+        PlayMenuSound(3);
+        return;
+    }
     if (g_view != View::Page || PagesHere() < 2) return;
     const std::vector<int>& pages = Categories()[size_t(g_cat)].pages;
     int at = std::max(0, IndexOf(pages, g_page));
@@ -2910,9 +3018,18 @@ bool __fastcall HookDeskCommand(void* desk, void* edx, int a, int cmd, int param
         return true;
     }
     if(!Cfg().fpsShell && cmd==0x45 && g_available)return Open(false,true);
-    if(!Cfg().fpsShell && cmd==0x44 && g_available){if(Open(true))OpenGroup(2);return true;}
+    if(!Cfg().fpsShell && cmd==0x44 && g_available){
+        if(Open(true)){
+            OpenGroup(2);
+            if(Combined() && shooter::Active()){   // v91: in Blizzard, its aim and keys first
+                for(int i=0;i<int(g_shown.size());++i)
+                    if(g_shown[size_t(i)]->header && g_shown[size_t(i)]->label==L"Aim in Blizzard"){g_scroll=i;Refresh();FocusRow(i+1);break;}
+            }
+        }
+        return true;
+    }
     if(cmd==0x43 && game::InLevel())return RequestRestartLevel();
-    if(Cfg().fpsShell && (cmd==0x44 || cmd==3) && g_available){
+    if(Cfg().fpsShell && cmd==0x44 && g_available){   // v91: not cmd 3, the main menu's Help, which opened Aim
         if(Open(game::InLevel()))OpenGroup(2);
         return true;
     }
@@ -3044,19 +3161,25 @@ void BuildTour() {
     g_tour.clear();
     int n = 0;
     if(Combined()){
-        for(Branch b:{Branch::Root,Branch::Platform,Branch::Blizzard}){
-            g_tour.push_back({-1,-1,0,ShotName(n++,L"settings"),[b]{branch=b;ShowHub(0);}});
-        }
-        for(int id:{6,0,11,4,5,13,14,15,2,3,9}){
-            for(int pi:Categories()[id].pages)if(Shows(pi))
-                g_tour.push_back({id,pi,0,ShotName(n++,Pages()[pi].name),{}});
+        g_tour.push_back({-1,-1,0,ShotName(n++,L"settings"),[]{branch=Branch::Root;ShowHub(0);}});
+        for(int id:{6,0,11,2,14,13,3,9,4}){
+            for(int pi:Categories()[id].pages){
+                if(!Shows(pi))continue;
+                if(!Pages()[size_t(pi)].scrolls){g_tour.push_back({id,pi,0,ShotName(n++,Pages()[pi].name),{}});continue;}
+                // v91: a list, eight rows at a time down to its end
+                int shown=0;
+                for(const Row& r:Pages()[size_t(pi)].rows)shown+=(!r.visible || r.visible())?1:0;
+                for(int from=0;;from+=kNativeRows){
+                    const int top=std::min(from,std::max(0,shown-kNativeRows));
+                    g_tour.push_back({-1,-1,0,ShotName(n++,std::wstring(Pages()[pi].name)+L"-"+std::to_wstring(top+1)),[id,top]{OpenGroup(id);g_scroll=top;Refresh();}});
+                    if(top+kNativeRows>=shown)break;
+                }
+            }
         }
         for(int gun=0;gun<8;++gun){
             g_tour.push_back({-1,-1,0,ShotName(gun,L"arsenal"),[gun]{
                 previewWeapon=gun; previewMotion=2;
                 OpenGroup(14);
-                for(int pi:Categories()[14].pages)
-                    if(!wcscmp(Pages()[pi].name,L"Weapon motion"))ShowPage(pi);
             }});
         }
         g_tour.push_back({-1,-1,0,L"settings-return",[]{previewMotion=0;previewWeapon=1;branch=Branch::Root;ShowHub(0);}});
@@ -3094,30 +3217,32 @@ void BuildPadTest() {
         g_pads.push_back({ b, what, std::move(before), std::move(ok), std::move(shot) });
     };
     auto at = [](int elem) { return [elem] { return FocusedElem() == elem; }; };
-    if(Combined()){
-        const auto openBranch=[](Branch b){return [b]{return g_view==View::Hub && branch==b;};};
+    if(Combined()){   // v91: Settings is one list of categories (HubGroups): Game, Santa, Enemies, Camera, Weapons, ...
+        const auto list=[](int cat){return [cat]{return g_view==View::Page && g_cat==cat;};};
+        const auto row=[](const wchar_t* label){return [label]{   // a row of the list, scrolled to and focused
+            for(int i=0;i<int(g_shown.size());++i)if(g_shown[size_t(i)]->label==label){ScrollTo(i);Refresh();FocusRow(i);return;}
+        };};
         add(XINPUT_GAMEPAD_DPAD_DOWN,"focus list",at(kHub0+1),L"",[]{branch=Branch::Root;ShowHub(0);});
-        add(XINPUT_GAMEPAD_DPAD_UP,"focus platform",at(kHub0));
-        add(XINPUT_GAMEPAD_A,"platform",openBranch(Branch::Platform),L"pad-platform");
+        add(XINPUT_GAMEPAD_DPAD_UP,"focus Game",at(kHub0));
+        add(XINPUT_GAMEPAD_A,"Game",list(kMainGroup),L"pad-game");
+        add(XINPUT_GAMEPAD_B,"back to the list on Game",at(kHub0));
         add(XINPUT_GAMEPAD_DPAD_DOWN,"Santa",at(kHub0+1));
-        add(XINPUT_GAMEPAD_A,"look",[]{return g_view==View::Page && g_cat==0;});
-        add(XINPUT_GAMEPAD_B,"restore Santa",at(kHub0+1));
-        add(XINPUT_GAMEPAD_B,"restore platform",at(kHub0));
-        add(XINPUT_GAMEPAD_DPAD_DOWN,"Blizzard",at(kHub0+1));
-        add(XINPUT_GAMEPAD_A,"Blizzard settings",openBranch(Branch::Blizzard));
-        add(XINPUT_GAMEPAD_DPAD_DOWN,"movement",at(kHub0+1));
-        add(XINPUT_GAMEPAD_DPAD_DOWN,"weapons",at(kHub0+2));
-        add(XINPUT_GAMEPAD_A,"weapon view",[]{return g_view==View::Page && g_cat==14;});
-        add(XINPUT_GAMEPAD_RIGHT_SHOULDER,"motion page",[]{return !wcscmp(Pages()[g_page].name,L"Weapon motion");});
-        add(XINPUT_GAMEPAD_DPAD_RIGHT,"preview selection",[]{return previewWeapon==2;},L"sample-weapon",[]{FocusElem(kValue0);});
-        add(XINPUT_GAMEPAD_DPAD_RIGHT,"preview draw",[]{return previewMotion==1;},L"sample-draw",[]{FocusElem(kValue0+1);});
+        add(XINPUT_GAMEPAD_A,"Santa's list",list(0),L"pad-santa");
+        add(XINPUT_GAMEPAD_RIGHT_SHOULDER,"RB: the next list",list(11));
+        add(XINPUT_GAMEPAD_LEFT_SHOULDER,"LB: back to Santa",list(0));
+        add(XINPUT_GAMEPAD_B,"back to the list on Santa",at(kHub0+1));
+        add(XINPUT_GAMEPAD_DPAD_DOWN,"Enemies",at(kHub0+2));
+        add(XINPUT_GAMEPAD_DPAD_DOWN,"Camera",at(kHub0+3));
+        add(XINPUT_GAMEPAD_DPAD_DOWN,"Weapons",at(kHub0+4));
+        add(XINPUT_GAMEPAD_A,"weapon list",list(14));
+        add(XINPUT_GAMEPAD_DPAD_RIGHT,"preview selection",[]{return previewWeapon==2;},L"sample-weapon",row(L"Preview weapon"));
+        add(XINPUT_GAMEPAD_DPAD_RIGHT,"preview draw",[]{return previewMotion==1;},L"sample-draw",row(L"Animation"));
         for(int action=2;action<=6;++action)
             add(XINPUT_GAMEPAD_DPAD_RIGHT,"preview cycle",[action]{return previewMotion==action;},ShotName(action,L"motion"));
-        add(XINPUT_GAMEPAD_B,"restore weapons",at(kHub0+2));
-        add(XINPUT_GAMEPAD_B,"restore Blizzard",at(kHub0+1));
-        add(XINPUT_GAMEPAD_DPAD_DOWN,"controls",at(kHub0+2));
-        add(XINPUT_GAMEPAD_A,"shared controls",[]{return g_view==View::Page && g_cat==2;});
-        add(XINPUT_GAMEPAD_B,"restore controls",at(kHub0+2));
+        add(XINPUT_GAMEPAD_B,"back to the list on Weapons",at(kHub0+4));
+        add(XINPUT_GAMEPAD_DPAD_UP,"Camera & Controls",at(kHub0+3));
+        add(XINPUT_GAMEPAD_A,"shared controls",list(2));
+        add(XINPUT_GAMEPAD_B,"back to the list on Camera",at(kHub0+3));
         add(XINPUT_GAMEPAD_B,"main",[]{return !g_open;},L"combined-title");
         return;
     }
@@ -3489,13 +3614,19 @@ void Install(bool native_window) {
 bool Available() { return g_available; }
 bool IsOpen() { return g_open; }
 bool PreviewSanta(SantaView& v){
-    if(!g_open || !g_win || g_view!=View::Page || Cfg().fpsShell || g_cat!=0 ||
-       wcscmp(Pages()[g_page].name,L"Preview"))return false;
+    if(!g_open || !g_win || g_view!=View::Page || Cfg().fpsShell || g_cat!=0)return false;
+    const bool list=Combined() && Pages()[size_t(g_page)].scrolls;   // v91: while the list shows its Preview rows, beside the window
+    if(list ? !SectionShown(L"Preview") : wcscmp(Pages()[g_page].name,L"Preview")!=0)return false;
     const auto* desk=*reinterpret_cast<uint8_t**>(g_win+0x4C);
     if(!desk)return false;
     const auto* r=reinterpret_cast<const short*>(desk+12);
     if(r[3]<=r[1])return false;
     v={previewAction,previewAngle,190.f/(r[3]-r[1])};
+    Place p;
+    if(list && WindowPlace(p)){
+        v.left=p.ox+(1024.f-18.f+14.f)*p.sx;   // the window's right edge, and a little room
+        v.top=p.oy+(kRowTop-18.f)*p.sy;
+    }
     return true;
 }
 static std::atomic<int> wheel{0};
@@ -3638,13 +3769,21 @@ static void DragWeaponView(){
 }
 
 int PreviewWeapon() { return previewWeapon; }
-int PreviewMotion() { return Combined() && g_cat==14 && !wcscmp(Pages()[g_page].name,L"Weapon motion")?previewMotion:0; }
+int PreviewMotion() { return Combined() && g_cat==14 && g_view==View::Page ? previewMotion : 0; }   // v91: one list, its Motion rows set it
 bool WeaponPanel() {
     return g_open && g_view == View::Page && (Cfg().fpsShell ? g_cat==3 : Combined() && g_cat==14);
 }
 int BlizzardPage() {
-    if (!g_open || g_view != View::Page || !g_fromPause || !game::InLevel() || (Cfg().fpsShell ? (g_cat!=3 && g_cat!=4 && g_cat!=2) : (g_cat!=kBlizzardGroup && !(Combined() && g_cat>=13)))) return 0;
-    return wcscmp(Pages()[size_t(g_page)].name, L"Crosshair") == 0 ? 2 : 1;
+    if (!g_open || g_view != View::Page || !g_fromPause || !game::InLevel()) return 0;
+    const bool crosshair = wcscmp(Pages()[size_t(g_page)].name, L"Crosshair") == 0;
+    if (Cfg().fpsShell) return g_cat == 2 || g_cat == 3 || g_cat == 4 ? (crosshair ? 2 : 1) : 0;
+    if (Combined()) {   // v91: Blizzard's own settings in the lists: the weapon stays up behind them, the crosshair shows by its rows
+        if (g_cat == 13 || g_cat == 14) return 1;
+        if (g_cat == 3) return SectionShown(L"Crosshair") ? 2 : SectionShown(L"Blizzard HUD") ? 1 : 0;
+        if (g_cat == 2) return SectionShown(L"Aim in Blizzard") || SectionShown(L"Blizzard keys") ? 1 : 0;
+        return 0;
+    }
+    return g_cat == kBlizzardGroup ? (crosshair ? 2 : 1) : 0;
 }
 float TryLeft() { return g_tryStage == 1 ? float(std::max(0.0, g_tryUntil - Now())) : 0.f; }
 void FeedPad(WORD raw_buttons) {
@@ -3911,8 +4050,9 @@ std::vector<MenuText> AllTexts() {
     out.push_back({ MenuText::Help, L"Playing together, creatures keep to their original paths." });
     out.push_back({ MenuText::Help, L"Paused while you play together: it is the Original Game for both of you." });
     for (Page& p : Pages()) {
-        if (p.live && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
+        if (p.live && !p.scrolls && wcscmp(p.name, L"Co-op style") != 0) continue;   // Co-op: names and status come from Steam
         for (Row& r : p.rows) {
+            if (r.live) continue;   // v91: a list's rows from a live page, as above
             if (r.button) { out.push_back({ MenuText::List, LabelOf(r) }); out.push_back({ MenuText::Help, r.help() }); continue; }
             if (r.header) { out.push_back({ MenuText::Title, LabelOf(r) }); continue; }   // v91: across the list, not in a label's box
             out.push_back({ MenuText::Label, LabelOf(r) });
@@ -3937,7 +4077,7 @@ std::vector<MenuPlace> Outline() {
         for (int pi : k.pages) {
             MenuPlace m{ k.name, Pages()[size_t(pi)].name, {}, 0 };
             m.scrolls = Pages()[size_t(pi)].scrolls;
-            for (const Row& r : Pages()[size_t(pi)].rows) { m.rows.push_back(r.label); m.buttons += r.button ? 1 : 0; m.shown += !r.visible || r.visible() ? 1 : 0; }
+            for (const Row& r : Pages()[size_t(pi)].rows) { m.rows.push_back(r.label); m.headers.push_back(r.header); m.buttons += r.button ? 1 : 0; m.shown += !r.visible || r.visible() ? 1 : 0; }
             out.push_back(std::move(m));
         }
     return out;

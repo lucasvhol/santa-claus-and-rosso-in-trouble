@@ -14,7 +14,7 @@ namespace scit::menu {
 void Install(bool native_window);
 bool Available();          // the button and window exist
 bool IsOpen();
-struct SantaView { int clip, angle; float height; };
+struct SantaView { int clip, angle; float height; float left = -1.f, top = -1.f; };   // v91: left / top (screen fractions) beside the window; -1 = in its middle
 bool PreviewSanta(SantaView&);
 // Coordinates are fractions of the game's virtual desktop.
 struct ViewTracks {
@@ -74,7 +74,7 @@ bool ContinueGame();
 // and puts the settings back.
 struct MenuText { enum Kind { Title, List, Label, Value, Help, Note, Small } kind; std::wstring text; };
 std::vector<MenuText> AllTexts();
-struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0, buttons = 0; bool scrolls = false; };   // v40: for the tests (v91: a page that scrolls holds any number)
+struct MenuPlace { std::wstring group, page; std::vector<std::wstring> rows; int shown = 0, buttons = 0; bool scrolls = false; std::vector<bool> headers; };   // v40: for the tests (v91: a page that scrolls holds any number; which rows are section headers)
 std::vector<MenuPlace> Outline();
 
 // v41: "Choose your levels": row 0-3 -> the chapter_levels setting, and choosing one.
