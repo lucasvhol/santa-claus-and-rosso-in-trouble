@@ -47,41 +47,115 @@ void Make(Mat m, std::vector<uint32_t>& out) {
             const float u = (float(x) + 0.5f) / kSize, v = (float(y) + 0.5f) / kSize;
             uint32_t& px = out[size_t(y) * kSize + x];
             if (m>=kFrostMark) {
-                const float dx=2*u-1, dy=2*v-1, r=std::hypot(dx,dy);
-                const float a=std::atan2(dy,dx), grain=Noise(u*40,v*40,40,40,72)-.5f;
-                const float sector=std::remainder(a,kTwoPi/6);
-                const float along=r*std::cos(sector), across=r*std::fabs(std::sin(sector));
-                const float edge=std::fabs(r-.965f);
-                const bool twig=across<.15f && (std::fabs(along-.45f-across*.76f)<.015f ||
-                                              std::fabs(along-.68f-across*.76f)<.012f);
-                const bool flake=across<.018f || twig;
-                const float ridge=std::fabs(std::sin(7*a+4*r+grain*.35f));
-                uint32_t colour=0x427dc3;
-                float alpha=.17f+.06f*grain;
-                if (m==kShadow) {
-                    colour=0x203255;
-                    alpha=.57f*std::max(0.f,1-r*r);
-                } else if (m==kScorch) {
-                    colour=ridge<.09f ? 0xff882a : grain>0 ? 0x552938 : 0x321c2a;
-                    alpha=.82f-.38f*r+.15f*grain;
-                } else if (m==kThorns) {
-                    colour=ridge<.12f ? 0x532437 : 0xa34642;
-                    alpha=ridge<.12f ? .85f : .23f;
-                    if (r>.66f && r<.9f && std::fabs(std::remainder(a,kTwoPi/12)) < (r-.66f)*.6f) {
-                        colour=0x97233a; alpha=.88f;
-                    }
+                auto ss = [](float e0, float e1, float v) {
+                    const float t = std::clamp((v - e0) / (e1 - e0), 0.f, 1.f);
+                    return t * t * (3.f - 2.f * t);
+                };
+                auto mixc = [](uint32_t c0, uint32_t c1, float t) {
+                    t = std::clamp(t, 0.f, 1.f);
+                    auto ch = [&](int s) {
+                        const float a = float((c0 >> s) & 255), b = float((c1 >> s) & 255);
+                        return uint32_t(std::clamp(a + (b - a) * t + 0.5f, 0.f, 255.f)) << s;
+                    };
+                    return ch(16) | ch(8) | ch(0);
+                };
+                auto bell = [](float v, float c, float w) {
+                    const float d = (v - c) / w;
+                    return std::exp(-d * d * 2.5f);
+                };
+                const float dx = 2.f * u - 1.f, dy = 2.f * v - 1.f;
+                const float r = std::hypot(dx, dy);
+                const float a = std::atan2(dy, dx);
+                const float nLow = Cloud(u, v, 4, 4, 3, 71);
+                const float nMid = Cloud(u, v, 9, 9, 3, 73);
+                const float nFine = Noise(u * 36.f, v * 36.f, 36, 36, 75);
+                const float warp = (nLow - 0.5f) * 0.14f + (nMid - 0.5f) * 0.06f;
+                const float rw = r + warp;
+                // Soft edge fade keeps the circle cleanly feathered inside the quad/fan.
+                const float edgeFade = 1.f - ss(0.84f, 0.99f, r);
+                uint32_t colour = 0x2C6FB0;
+                float alpha = 0.f;
+
+                if (m == kShadow) {
+                    const float body = std::max(0.f, 1.f - r * r);
+                    colour = mixc(0x142038, 0x24365C, nLow * 0.35f);
+                    alpha = 0.48f * std::pow(body, 1.65f);
+                } else if (m == kScorch) {
+                    // Organic soot wash so the underlying snow or cobblestone reads through.
+                    const float soot = (1.f - ss(0.18f, 0.90f, rw)) * (0.28f + 0.28f * nLow + 0.08f * nFine);
+                    // Soft domain-warped ember fissures inside the charred patch.
+                    const float crackFieldA = std::fabs(Cloud(u + warp * 0.22f, v - warp * 0.18f, 5, 5, 3, 81) - 0.5f);
+                    const float crackFieldB = std::fabs(Cloud(u - warp * 0.18f, v + warp * 0.22f, 8, 8, 2, 83) - 0.5f);
+                    const float fissureMask = 1.f - ss(0.28f, 0.80f, rw);
+                    const float glowWide = (1.f - ss(0.014f, 0.092f, std::min(crackFieldA, crackFieldB))) * fissureMask;
+                    const float glowCore = (1.f - ss(0.004f, 0.026f, std::min(crackFieldA, crackFieldB))) * fissureMask;
+                    // Smooth softly feathered ember perimeter glow (minimal warp so it reads as heat, not a wavy wire).
+                    const float rRim = r + warp * 0.18f;
+                    const float rimBreak = 0.62f + 0.38f * nMid;
+                    const float rimSoft = bell(rRim, 0.83f, 0.082f) * 0.42f * rimBreak;
+                    const float rimCore = bell(rRim, 0.83f, 0.024f) * 0.36f * rimBreak;
+                    // Faint glowing spark flecks drifting across the ash.
+                    const float spark = ss(0.84f, 0.96f, nFine) * (1.f - ss(0.15f, 0.86f, r)) * (0.5f + 0.5f * nLow);
+                    // Soft inner heat bloom.
+                    const float heatCenter = (1.f - ss(0.0f, 0.68f, r)) * 0.22f * (0.7f + 0.3f * nMid);
+
+                    colour = mixc(0x1C1217, 0x3D2120, nMid * 0.6f);
+                    colour = mixc(colour, 0xCC4416, std::clamp(heatCenter * 2.2f + glowWide * 0.80f + rimSoft * 1.45f, 0.f, 1.f));
+                    colour = mixc(colour, 0xFF9C2E, std::clamp(glowCore * 0.85f + rimCore * 1.25f, 0.f, 1.f));
+                    colour = mixc(colour, 0xFFE38A, std::clamp(glowCore * glowCore * 0.75f + spark * 0.9f, 0.f, 1.f));
+                    alpha = std::clamp(soot + heatCenter * 0.55f + glowWide * 0.34f + glowCore * 0.26f + rimSoft + rimCore + spark * 0.45f, 0.f, 0.78f);
+                } else if (m == kThorns) {
+                    // Ground contact shadow under the spikes while keeping the terrain readable underneath.
+                    const float base = (1.f - ss(0.12f, 0.82f, r + warp * 0.4f)) * (0.24f + 0.22f * nLow + 0.06f * nMid);
+                    // Subtle organic ground fissures radiating from the spike cluster.
+                    const float crackField = std::fabs(Cloud(u + warp * 0.15f, v - warp * 0.15f, 6, 6, 2, 87) - 0.5f);
+                    const float crackMask = (1.f - ss(0.32f, 0.72f, r)) * (0.45f + 0.55f * nMid);
+                    const float crackSoft = (1.f - ss(0.015f, 0.085f, crackField)) * crackMask;
+                    const float crackCore = (1.f - ss(0.004f, 0.024f, crackField)) * crackMask;
+                    // Clean, semi-transparent warning ring with soft feathered glow — unmistakable even on bright grass.
+                    const float rRim = r + warp * 0.14f;
+                    const float rimBreak = 0.72f + 0.28f * nMid;
+                    const float darkHalo = bell(rRim, 0.83f, 0.072f) * 0.44f * rimBreak;
+                    const float ringLine = bell(rRim, 0.83f, 0.024f) * 0.56f * rimBreak;
+                    // Soft subtle tick glow tucked inside the ring for readability from the platform camera.
+                    const float ticks = std::pow(std::max(0.f, std::cos(a * 12.f)), 6.f) * bell(rRim, 0.75f, 0.026f) * 0.34f;
+
+                    colour = mixc(0x21111B, 0x4E1B24, nMid * 0.55f);
+                    colour = mixc(colour, 0xA8282E, std::clamp(crackSoft * 0.75f + darkHalo * 1.45f, 0.f, 1.f));
+                    colour = mixc(colour, 0xE06834, std::clamp(crackCore * 0.65f + ringLine * 1.15f + ticks * 1.2f, 0.f, 1.f));
+                    colour = mixc(colour, 0xFAD292, std::clamp(ringLine * ringLine * 0.70f + ticks * 0.55f, 0.f, 1.f));
+                    alpha = std::clamp(base + crackSoft * 0.24f + crackCore * 0.20f + darkHalo + ringLine + ticks, 0.f, 0.74f);
                 } else {
-                    if (flake || (m==kPortal && std::fabs(r-.76f)<.014f)) {
-                        alpha=.94f; colour=m==kPortal ? 0xa1fffa : 0xbbeaff;
-                    } else if (ridge<.065f) { alpha=.65f; colour=0x3379ac; }
+                    // kFrostMark / kPortal: luminous crystalline snowflake filigree with feathered ice halo.
+                    const bool portal = (m == kPortal);
+                    const float sector = std::remainder(a, kTwoPi / 6.f);
+                    const float along = r * std::cos(sector), across = r * std::fabs(std::sin(sector));
+                    const float armDist = (along > 0.f && along < 0.84f) ? across : 1.f;
+                    const float twigA = (across < 0.22f && along > 0.32f) ? std::fabs((along - 0.38f) - across * 0.78f) : 1.f;
+                    const float twigB = (across < 0.16f && along > 0.52f) ? std::fabs((along - 0.58f) - across * 0.78f) : 1.f;
+                    const float flakeDist = std::min({ armDist, twigA, twigB });
+                    const float flakeCore = (1.f - ss(0.008f, 0.022f, flakeDist)) * (1.f - ss(0.76f, 0.88f, r));
+                    const float flakeGlow = (1.f - ss(0.014f, 0.055f, flakeDist)) * (1.f - ss(0.72f, 0.88f, r)) * 0.38f;
+                    // Delicate star hub.
+                    const float hub = (1.f - ss(0.04f, 0.12f, r)) * 0.45f;
+                    // Feathered outer perimeter ring + subtle inner ring for portal.
+                    const float swirl = portal ? 0.65f + 0.35f * std::sin(a * 3.f + r * 8.f + nLow * 2.f) : 0.72f + 0.28f * nMid;
+                    const float outerHalo = bell(r + warp * 0.35f, 0.84f, 0.068f) * 0.30f * swirl;
+                    const float outerCore = bell(r + warp * 0.25f, 0.84f, 0.018f) * 0.48f * swirl;
+                    const float innerRing = portal ? bell(r, 0.62f, 0.020f) * 0.36f * swirl : 0.f;
+                    // Soft frost mist fill.
+                    const float mistFill = (1.f - ss(0.10f, 0.90f, r)) * (0.06f + 0.14f * nLow + (portal ? 0.08f * nMid : 0.f));
+
+                    const uint32_t deepCol = portal ? 0x1A6882 : 0x2662A8;
+                    const uint32_t midCol  = portal ? 0x5CEEE8 : 0x8ED8FF;
+                    const uint32_t tipCol  = portal ? 0xE6FFFF : 0xF0FBFF;
+                    colour = mixc(deepCol, midCol, std::clamp(outerHalo * 1.4f + flakeGlow * 1.5f + innerRing * 1.3f, 0.f, 1.f));
+                    colour = mixc(colour, tipCol, std::clamp(flakeCore * 0.9f + outerCore * 0.95f + hub * 0.7f, 0.f, 1.f));
+                    alpha = std::clamp(mistFill + flakeGlow + flakeCore * 0.62f + hub * 0.5f + outerHalo + outerCore + innerRing, 0.f, portal ? 0.78f : 0.72f);
                 }
-                if (m!=kShadow && edge<.032f) {
-                    alpha=.96f;
-                    colour=m==kScorch ? 0xe96626 : m==kThorns ? 0x922636 : m==kPortal ? 0x277488 : 0x2365aa;
-                    if (edge<.012f) colour=m==kScorch || m==kThorns ? 0xffcf79 : 0xe5ffff;
-                }
-                alpha*=std::clamp((1-r)*55.f,0.f,1.f);
-                px=(uint32_t(alpha*255)<<24)|colour;
+
+                alpha *= edgeFade;
+                px = (uint32_t(std::clamp(alpha, 0.f, 1.f) * 255.f + 0.5f) << 24) | (colour & 0x00FFFFFFu);
                 continue;
             }
             switch (m) {

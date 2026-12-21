@@ -712,11 +712,15 @@ void Draw(IDirect3DDevice9* dev) {
                 dev->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
                 dev->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
                 dev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+                dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+                dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
                 dev->SetTexture(0,map);
                 dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
                 dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
                 dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
             } else if (b.glow) {   // the flash: its own colour, added to the picture
+                dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+                dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
                 dev->SetRenderState(D3DRS_LIGHTING, FALSE);
                 dev->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
                 dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
@@ -729,6 +733,8 @@ void Draw(IDirect3DDevice9* dev) {
                 tone(false);
                 glow += UINT(b.count / 3);
             } else {
+                dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+                dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
                 dev->SetRenderState(D3DRS_LIGHTING, TRUE);
                 dev->SetRenderState(D3DRS_SPECULARENABLE, TRUE);
                 dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);

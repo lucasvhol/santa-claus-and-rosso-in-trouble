@@ -38,46 +38,79 @@ void Log(const char* what, int colour) {
     diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "suit", what, colour);
 }
 
-void LoadThread(int colour) {
-    wchar_t exe[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring dir = exe;
-    dir = dir.substr(0, dir.find_last_of(L"\\/"));
-    std::string dds;
-    std::vector<uint8_t> rgba;
+// Cached on the worker thread so subsequent colour switches skip disk I/O, DDS decoding, and flood-fill masking.
+struct SuitCache {
+    bool tried = false, ok = false;
     uint32_t w = 0, h = 0;
-    if (!menu::PakReadFile(dir + L"\\data_textures_win32.pak", "textures/santa_claus_01_c.dds", dds) ||
-        !overlay::skin::DecodeDds(dds, rgba, w, h)) {
+    std::vector<uint8_t> source, finished;
+    anim::skin::SuitMask sourceMask, finishedMask;
+    std::vector<uint8_t> source512, finished512;
+    uint32_t w512 = 0, h512 = 0;
+    anim::skin::SuitMask sourceMask512, finishedMask512;
+};
+SuitCache g_cache;
+
+void DownscaleTo512(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
+    while (w > 512 && h > 512) {
+        std::vector<uint8_t> half(size_t(w / 2) * (h / 2) * 4);
+        for (uint32_t y = 0; y < h / 2; ++y)
+            for (uint32_t x = 0; x < w / 2; ++x)
+                for (int c = 0; c < 4; ++c) {
+                    const size_t p = (size_t(y) * 2 * w + size_t(x) * 2) * 4 + size_t(c);
+                    half[(size_t(y) * (w / 2) + x) * 4 + size_t(c)] =
+                        uint8_t((rgba[p] + rgba[p + 4] + rgba[p + size_t(w) * 4] + rgba[p + size_t(w) * 4 + 4] + 2) / 4);
+                }
+        rgba.swap(half);
+        w /= 2;
+        h /= 2;
+    }
+}
+
+void LoadThread(int colour) {
+    if (!g_cache.tried) {
+        g_cache.tried = true;
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring dir = exe;
+        dir = dir.substr(0, dir.find_last_of(L"\\/"));
+        std::string dds;
+        if (menu::PakReadFile(dir + L"\\data_textures_win32.pak", "textures/santa_claus_01_c.dds", dds) &&
+            overlay::skin::DecodeDds(dds, g_cache.source, g_cache.w, g_cache.h)) {
+            g_cache.finished = g_cache.source;
+            FinishSuit(g_cache.finished, g_cache.w, g_cache.h);
+            g_cache.sourceMask = anim::skin::BuildSuitMask(g_cache.source, g_cache.w, g_cache.h);
+            g_cache.finishedMask = anim::skin::BuildSuitMask(g_cache.finished, g_cache.w, g_cache.h);
+            g_cache.source512 = g_cache.source;
+            g_cache.w512 = g_cache.w;
+            g_cache.h512 = g_cache.h;
+            DownscaleTo512(g_cache.source512, g_cache.w512, g_cache.h512);
+            g_cache.finished512 = g_cache.finished;
+            uint32_t fw = g_cache.w, fh = g_cache.h;
+            DownscaleTo512(g_cache.finished512, fw, fh);
+            g_cache.sourceMask512 = anim::skin::BuildSuitMask(g_cache.source512, g_cache.w512, g_cache.h512);
+            g_cache.finishedMask512 = anim::skin::BuildSuitMask(g_cache.finished512, fw, fh);
+            g_cache.ok = true;
+        }
+    }
+    if (!g_cache.ok) {
         Log("the suit texture is unreadable: colour %d not available", colour);
         g_state = -1;
         return;
     }
-    if(colour>=5){
-        colour-=5;
-        FinishSuit(rgba,w,h);
-    }
-    if (colour != 4) {
-        if(colour) anim::skin::RecolourSuit(rgba, w, h, kHue[colour]);
-        g_images.push_back(overlay::skin::BuildMips(rgba, w, h));
+    const bool plus = colour >= 5;
+    const int base = plus ? colour - 5 : colour;
+    if (base != 4) {
+        std::vector<uint8_t> rgba = plus ? g_cache.finished : g_cache.source;
+        if (base) anim::skin::RecolourWithMask(rgba, plus ? g_cache.finishedMask : g_cache.sourceMask, kHue[base]);
+        g_images.push_back(overlay::skin::BuildMips(rgba, g_cache.w, g_cache.h));
     } else {
-        // Averaged down to 512 x 512 first: 18 full-size textures would be 400 MB.
-        while (w > 512 && h > 512) {
-            std::vector<uint8_t> half(size_t(w / 2) * (h / 2) * 4);
-            for (uint32_t y = 0; y < h / 2; ++y)
-                for (uint32_t x = 0; x < w / 2; ++x)
-                    for (int c = 0; c < 4; ++c) {
-                        const size_t p = (size_t(y) * 2 * w + size_t(x) * 2) * 4 + size_t(c);
-                        half[(size_t(y) * (w / 2) + x) * 4 + size_t(c)] =
-                            uint8_t((rgba[p] + rgba[p + 4] + rgba[p + size_t(w) * 4] + rgba[p + size_t(w) * 4 + 4] + 2) / 4);
-                    }
-            rgba.swap(half);
-            w /= 2;
-            h /= 2;
-        }
+        // Already averaged down to 512 x 512: 18 full-size textures would be 400 MB.
+        const auto& src = plus ? g_cache.finished512 : g_cache.source512;
+        const auto& mask = plus ? g_cache.finishedMask512 : g_cache.sourceMask512;
         for (int i = 0; i < kRainbowSteps; ++i) {
-            std::vector<uint8_t> copy = rgba;
-            anim::skin::RecolourSuit(copy, w, h, 360.f * float(i) / float(kRainbowSteps));
-            g_images.push_back(overlay::skin::BuildMips(copy, w, h));
+            std::vector<uint8_t> copy = src;
+            anim::skin::RecolourWithMask(copy, mask, 360.f * float(i) / float(kRainbowSteps));
+            g_images.push_back(overlay::skin::BuildMips(copy, g_cache.w512, g_cache.h512));
         }
     }
     g_state = 2;
@@ -108,14 +141,20 @@ void Release() {
 void OnFrame(IDirect3DDevice9* dev, const core::ModConfig& cfg) {
     g_want = std::clamp(cfg.suit_colour, 0, kColours - 1)+(cfg.plusSuit && !cfg.fpsShell?5:0);
     if (g_state == 2) {
-        Release();
-        for (const auto& img : g_images)
-            if (IDirect3DTexture9* t = Upload(dev, img)) g_tex.push_back(t);
-        g_images.clear();
-        g_images.shrink_to_fit();
-        g_have = g_tex.empty() ? 0 : g_loading;
-        g_state = g_tex.empty() ? -1 : 0;
-        Log(g_tex.empty() ? "couldn't create the textures of colour %d" : "colour %d ready", g_loading);
+        if (g_loading != g_want) {
+            g_images.clear();
+            g_images.shrink_to_fit();
+            g_state = 0;
+        } else {
+            Release();
+            for (const auto& img : g_images)
+                if (IDirect3DTexture9* t = Upload(dev, img)) g_tex.push_back(t);
+            g_images.clear();
+            g_images.shrink_to_fit();
+            g_have = g_tex.empty() ? 0 : g_loading;
+            g_state = g_tex.empty() ? -1 : 0;
+            Log(g_tex.empty() ? "couldn't create the textures of colour %d" : "colour %d ready", g_loading);
+        }
     }
     if (g_want == 0) { if (!g_tex.empty()) Release(); return; }
     if (g_want != g_have && g_state == 0) {

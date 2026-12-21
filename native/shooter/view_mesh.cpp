@@ -2244,7 +2244,7 @@ const Model& FxModel(int kind) {
                 const float a=n*2.4f,r=.23f*std::sqrt(float(n)),x=r*std::cos(a),y=r*std::sin(a);
                 const float h=.36f+.26f*(.5f+.5f*std::cos(n*1.7f));
                 Maker thorn{lac.part,Mul(Move(x,y,0),Mul(RotZ(a/kRad),RotY(11.f+float(n%4)*4)))};
-                snow.Ball(x,y,.035f,.19f,.16f,.078f,0xffc4d8e5,8,4);
+                snow.Ball(x,y,.028f,.14f,.12f,.055f,0xff8da0b4,8,4);
                 thorn.Bar(0,0,0,h*.48f,.105f,.071f,0xff42243a,7);
                 thorn.Bar(0,0,h*.48f,h*.65f,.071f,.053f,0xffbe4930,7);
                 Maker tip{lac.part,Mul(Mul(Move(x,y,0),Mul(RotZ(a/kRad),RotY(11.f+float(n%4)*4))),Mul(Move(0,0,h*.65f),RotY(13)))};
@@ -2393,12 +2393,17 @@ const Model& FxModel(int kind) {
             lac.Bar(0.f, 0.f, -0.1f, 0.1f, 0.635f, 0.635f, 0xFFD42A18, 18, false, false);  // a red band round its middle
 
             break;
-        // Embers sit just above the transparent scorch marking.
+        // Small irregular embers tucked naturally inside the feathered scorch ring.
         case 18:
-            for (int n = 0; n < 12; ++n) {
-                const float a = float(n) * 0.5236f, r = n % 2 ? 0.96f : 0.88f, sz = n % 3 ? 0.085f : 0.11f;
-                lac.Ball(std::cos(a) * r, std::sin(a) * r, 0.04f, sz, sz, sz * 0.75f, 0xFF2A2020, 7, 5);
-                lac.Ball(std::cos(a) * r, std::sin(a) * r, 0.07f, sz * 0.6f, sz * 0.6f, sz * 0.5f, n % 2 ? 0xFFF39A22 : 0xFFE8501A, 6, 4);
+            for (int n = 0; n < 10; ++n) {
+                const float j = std::sin(float(n) * 3.7f);
+                const float a = float(n) * 0.6283185f + 0.16f * j;
+                const float r = 0.78f + 0.08f * std::cos(float(n) * 2.3f);
+                const float sx = 0.048f + 0.018f * (0.5f + 0.5f * std::sin(float(n) * 1.9f));
+                const float sy = sx * (0.68f + 0.25f * (0.5f + 0.5f * j));
+                const float px = std::cos(a) * r, py = std::sin(a) * r;
+                lac.Ball(px, py, 0.022f, sx, sy, sx * 0.42f, 0xFF332322, 6, 4);
+                glow.Ball(px, py, 0.042f, sx * 0.55f, sy * 0.55f, sx * 0.30f, n % 2 ? 0xFFB85418 : 0xFF9E3012, 6, 4);
             }
             break;
         // v78: the glint of a weak spot, seen through the scope: a four-pointed gold star with a light of its own.

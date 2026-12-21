@@ -347,8 +347,8 @@ inline void Bases(const Plan& p, float mistBottom, bool hideStrays, std::vector<
     out.clear();
     if (ranges) ranges->clear();
     if (kinds) kinds->assign(p.props.size(), Base::None);
-    // v94: dark stone, rock and bark (see kNightRock).
-    static const float stone[3] = { 0.15f, 0.14f, 0.15f }, stoneLow[3] = { 0.085f, 0.08f, 0.095f }, stoneTop[3] = { 0.17f, 0.16f, 0.17f };
+    // Dark night-shadowed foundations so house extensions blend cleanly under black lower walls and into the mist.
+    static const float stone[3] = { 0.028f, 0.026f, 0.034f }, stoneLow[3] = { 0.014f, 0.013f, 0.022f }, stoneTop[3] = { 0.030f, 0.028f, 0.036f };
     const float* const snow = kDuskSnow;
     const float* const rock = kNightRock;
     const float* const rockLow = kNightRockLow;
@@ -389,7 +389,7 @@ inline void Bases(const Plan& p, float mistBottom, bool hideStrays, std::vector<
             const float x0 = cx - 0.78f * hx, x1 = cx + 0.78f * hx, z0 = cz - 0.78f * hz, z1 = cz + 0.78f * hz, y0 = feet + 0.4f;
             const float side[4][6] = { { x0, z0, x1, z0, 0, -1 }, { x1, z0, x1, z1, 1, 0 }, { x1, z1, x0, z1, 0, 1 }, { x0, z1, x0, z0, -1, 0 } };
             for (const auto& f : side) {
-                const float l = Light(f[4], f[5], false);
+                const float l = 0.72f + 0.28f * Light(f[4], f[5], false);
                 const uint32_t a = Shade(stone, l), b = Shade(stoneLow, l);
                 out.push_back({ f[0], y0, f[1], a }); out.push_back({ f[2], y0, f[3], a }); out.push_back({ f[0], bottom, f[1], b });
                 out.push_back({ f[2], y0, f[3], a }); out.push_back({ f[2], bottom, f[3], b }); out.push_back({ f[0], bottom, f[1], b });

@@ -52,6 +52,13 @@ bool ReadBone(Layout l, const float* regs, Bone34& out);
 void WriteBone(Layout l, const Bone34& b, float* regs);
 
 // ---- the suit ----
+// Precomputed mask of red-suit pixels so recolouring to new hues skips the full-image scan and flood fill.
+struct SuitMask {
+    struct Pixel { uint32_t index; float k, hue; };
+    std::vector<Pixel> pixels;
+};
+SuitMask BuildSuitMask(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h);
+size_t RecolourWithMask(std::vector<uint8_t>& rgba, const SuitMask& mask, float hueShift);
 // Saturated reds turn by `hueShift` degrees (skin, white fur, the black belt and gold stay). RGBA8.
 // Returns how many pixels changed.
 size_t RecolourSuit(std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, float hueShift);

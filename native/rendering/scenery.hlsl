@@ -33,7 +33,10 @@ float4 sheet : register(c219);    // x time (s), y strength, z radius (m), w eye
 float4 eyeAt : register(c220);
 
 float4 solid(V v) : COLOR0 {
-    return float4(lerp(fogColour.rgb, v.colour.rgb, v.visible), 1);
+    float2 u = float2((v.world.x + v.world.z) / 5.5, v.world.y / 6.5);
+    float n = tex2D(cloud, u).r * 0.6 + tex2D(cloud, float2(u.x * 2.7, u.y * 1.4)).r * 0.4;
+    float3 c = v.colour.rgb * (0.72 + 0.56 * n);
+    return float4(lerp(fogColour.rgb, c, v.visible), 1);
 }
 
 // v86: the valley's snow: its light in the corners, a little grain from the cloud picture, then the game's fog.
