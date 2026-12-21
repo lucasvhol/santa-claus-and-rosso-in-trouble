@@ -52,7 +52,7 @@ using ApplyFn = void(__thiscall*)(uint8_t* env, uint8_t* settings);
 ApplyFn g_apply = nullptr;
 uint8_t* g_env = nullptr;
 
-struct Wish { bool sky = false, solid = false, bases = false, layers = false, strays = false, valley = false, dark = false, night = false; int mist = 0; float light = 0.f; };
+struct Wish { bool sky = false, solid = false, bases = false, layers = false, strays = false, valley = false, dark = false, night = false, crowns = false; int mist = 0; float light = 0.f; };
 // v90: the World look in every mode (world_enabled 2) or in Blizzard only (1), never on the menu's background level.
 Wish Wanted() {
     Wish w;
@@ -70,6 +70,9 @@ Wish Wanted() {
     w.layers = c.world_mist_surface && w.mist > 0;
     w.strays = c.world_hide_far;
     w.valley = c.world_valley && w.mist > 0;   // v86: its edges go into the mist
+    // v94: firs on the giant trunks' tops, in first person only: the platform and Long Night cameras look down from
+    // high up, where a crown could stand between them and Santa.
+    w.crowns = w.bases && blizzard;
     return w;
 }
 
@@ -89,6 +92,7 @@ bool PropLog() {
     static const bool on = [] { char v[8]{}; return GetEnvironmentVariableA("SCIT_BACKDROP_LOG", v, sizeof v) > 0 && v[0] == '1'; }();
     return on;
 }
+bool DrawLog();
 std::wstring GameDir() {
     wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -131,7 +135,7 @@ std::shared_ptr<Loaded> LoadPlan(int episode, int levelNo) {
     if (!(Loose(dir, name, dat) || data->Read(name, dat)) || !level::Unpack(dat, raw, &lv, err)) { r->why = std::string(name) + " unreadable"; return r; }
     r->plan = plan::Make(lv, *elements);
     r->field = plan::MakeField(r->plan);
-    if (PropLog()) for (const plan::Prop& p : r->plan.props) r->names.push_back(elements->Get(p.element).name);
+    if (PropLog() || DrawLog()) for (const plan::Prop& p : r->plan.props) r->names.push_back(elements->Get(p.element).name);
     for (const level::Record& rec : lv.records) {
         const levelwalk::Kind k = rec.kind == 1 ? elements->Of(rec.element) : levelwalk::kOther;
         if (k == levelwalk::kSave || k == levelwalk::kExit) r->checks.push_back(rec.a);
@@ -372,6 +376,45 @@ void PropDrawnAt(float x, float y, float z, uint8_t how) {
 }
 bool PropShown(uint32_t i) { return i >= g_propFound.size() || !g_propFound[i] || g_propSeen[i] + 1 >= g_picture; }
 
+// ---- v94 developer switch SCIT_BACKDROP_DRAWS=1: every lit draw of one picture, ten seconds into a level, with the
+// prop nearest each translation it carries (how the game draws its trees, trunks and houses).
+bool DrawLog() {
+    static const bool on = [] { char v[8]{}; return GetEnvironmentVariableA("SCIT_BACKDROP_DRAWS", v, sizeof v) > 0 && v[0] == '1'; }();
+    return on;
+}
+struct DrawNote { D3DPRIMITIVETYPE type = D3DPT_TRIANGLELIST; INT base = 0; UINT minIndex = 0, vertices = 0, start = 0, primitives = 0; };
+DrawNote g_note;
+uint32_t g_dumpPicture = 0;
+int g_dumpLines = 0;
+
+// ---- v94: copies of the game's own trunk and fir (plan::Echoes) ---------------------------------------------------
+// The first draw in a level of a trunk's middle piece and of a big or giant fir (found by their places, as the props
+// are) is kept with all the device's state as the game had set it (a state block: shaders, textures, the lightmap,
+// buffers); after the world, it is drawn again at each echo's matrix, with this picture's camera and fog.
+// Every trunk mesh and every fir is one mesh at its own scale (seen in the draws: 2-4, SCIT_BACKDROP_DRAWS).
+struct Template { IDirect3DStateBlock9* block = nullptr; DrawNote draw; };
+Template g_template[2];                                          // 0: the trunk's middle piece, 1: the fir
+std::unordered_map<uint64_t, int> g_sourceAt;                    // a draw's translation -> the mesh it shows
+std::unordered_map<uint64_t, std::vector<uint32_t>> g_stackAt;   // a trunk piece's place -> its prop
+std::vector<uint32_t> g_stackSeen;                               // the picture a piece of each trunk was last drawn in
+float g_stackReach = 0.f;                                        // the farthest from the eye a trunk piece was drawn
+std::vector<plan::Echo> g_echoes;
+bool g_echoSaid = false;
+
+void DropTemplates() {
+    for (Template& t : g_template) {
+        if (t.block) t.block->Release();
+        t = Template{};
+    }
+}
+void Keep(IDirect3DDevice9* dev, int mesh) {
+    Template& t = g_template[mesh];
+    if (t.block || g_note.primitives == 0) return;
+    if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &t.block)) || !t.block) { t.block = nullptr; return; }   // made with the state as it is
+    t.draw = g_note;
+    Log("the game's %s is kept to be drawn again (%u corners, %u triangles)", mesh ? "fir" : "trunk", g_note.vertices, g_note.primitives);
+}
+
 // ---- v85: the bases and the mist sheets --------------------------------------------------------------------------
 struct SceneCorner { float x, y, z; D3DCOLOR c; };
 IDirect3DVertexDeclaration9* g_sceneLayout = nullptr;
@@ -476,7 +519,7 @@ bool MakeScene(IDirect3DDevice9* dev) {
 // The valley's ground and the bases' corners, again when the plan, the hiding, the settings or the mist changed.
 void MakeBases(IDirect3DDevice9* dev, const Wish& w) {
     const float bottom = g_fogNow.heightFrom;
-    const uint64_t key = g_planVersion * 8 + (w.strays ? 1 : 0) + (w.bases ? 2 : 0) + (w.valley ? 4 : 0);
+    const uint64_t key = g_planVersion * 16 + (w.strays ? 1 : 0) + (w.bases ? 2 : 0) + (w.valley ? 4 : 0) + (w.crowns ? 8 : 0);
     const bool sameColour = std::fabs(g_fogNow.colour[0] - g_basesColour[0]) < 0.002f && std::fabs(g_fogNow.colour[1] - g_basesColour[1]) < 0.002f &&
                             std::fabs(g_fogNow.colour[2] - g_basesColour[2]) < 0.002f;
     if (key == g_basesMadeFor && std::fabs(bottom - g_basesBottom) < 0.05f && sameColour) return;
@@ -486,6 +529,7 @@ void MakeBases(IDirect3DDevice9* dev, const Wish& w) {
     if (g_bases) { g_bases->Release(); g_bases = nullptr; }
     g_baseCount = g_groundCount = 0;
     g_ranges.clear();
+    g_echoes.clear();
     if (!(w.bases || w.valley) || !g_plan) return;
     std::vector<plan::Corner> ground, bases;
     plan::Valley valley;
@@ -502,6 +546,11 @@ void MakeBases(IDirect3DDevice9* dev, const Wish& w) {
         for (plan::Base b : kinds) ++count[int(b)];
         Log("bases%s: %d foundations, %d pillars, %d stems, %d rock islands, %d trunks", g_plan->plan.tall ? " (a tall level)" : "",
             count[1], count[2], count[3], count[4], count[5]);
+        // v94: the game's trunk going on down, and firs on the giant trunks' tops.
+        plan::Echoes(g_plan->plan, bottom, valley.Valid() ? &valley : nullptr, w.crowns, g_echoes);
+        int crowns = 0;
+        for (const plan::Echo& e : g_echoes) crowns += e.mesh;
+        if (!g_echoes.empty()) Log("the game's trunk drawn %d more times under trunks, its fir on %d tops", int(g_echoes.size()) - crowns, crowns);
     }
     // v89: for SCIT_BACKDROP_LOG, written after ten seconds of the level (OnPresent), when the draws are known.
     if (PropLog() && w.bases) {
@@ -529,12 +578,46 @@ void MakeBases(IDirect3DDevice9* dev, const Wish& w) {
     Log("valley floor: %u triangles; bases: %u triangles; the mist thick from %.1f m", g_groundCount, g_baseCount, double(bottom));
 }
 
+// v94: a trunk is copied where a piece of it was drawn in this picture or the one before, or where it is nearer the
+// eye than any trunk piece the game has drawn in this level (looking up at a crown, the pieces under it can be out of
+// view): so the copies come and go with the game's own pieces.
+bool EchoShown(const plan::Echo& e, const float* eye) {
+    if (e.prop < g_stackSeen.size() && g_stackSeen[e.prop] && g_stackSeen[e.prop] + 1 >= g_picture) return true;
+    return g_stackReach > 0.f && std::hypot(e.rows[0][3] - eye[0], e.rows[2][3] - eye[2]) < g_stackReach;
+}
+
+UINT DrawEchoes(IDirect3DDevice9* dev, const Wish& w) {
+    UINT drawn = 0;
+    const float* eye = g_camera.rows[4];
+    for (int mesh = 0; mesh < 2; ++mesh) {
+        const Template& t = g_template[mesh];
+        if (!t.block) continue;
+        bool ready = false;
+        for (const plan::Echo& e : g_echoes) {
+            if (e.mesh != mesh || !EchoShown(e, eye)) continue;
+            if (!ready) {
+                ready = true;
+                t.block->Apply();                                          // the game's state for that piece
+                dev->SetViewport(&g_levelViewport);
+                dev->SetVertexShaderConstantF(3, &g_camera.rows[0][0], 7);   // this picture's camera, eye and fog (c3..c9)
+                const float floorLight[4] = { w.light, 0.f, 0.f, 0.f };
+                dev->SetPixelShaderConstantF(shaders::kFloorRegister, floorLight, 1);
+                if (w.solid) dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+            }
+            dev->SetVertexShaderConstantF(0, &e.rows[0][0], 3);
+            if (SUCCEEDED(dev->DrawIndexedPrimitive(t.draw.type, t.draw.base, t.draw.minIndex, t.draw.vertices, t.draw.start, t.draw.primitives))) ++drawn;
+        }
+    }
+    return drawn;
+}
+
 void DrawScenery(IDirect3DDevice9* dev) {
     const Wish w = Wanted();
     if (!(w.bases || w.layers || w.valley) || !g_camera.have || !g_levelTarget || !g_levelDepth || !MakeScene(dev)) return;
     MakeBases(dev, w);
     const bool sheets = w.layers && g_fogMist;
-    if (!g_baseCount && !g_groundCount && !sheets) return;
+    const bool echoes = !g_echoes.empty() && (g_template[0].block || g_template[1].block);
+    if (!g_baseCount && !g_groundCount && !sheets && !echoes) return;
 
     g_sceneState->Capture();
     IDirect3DSurface9 *target = nullptr, *depth = nullptr;
@@ -546,6 +629,14 @@ void DrawScenery(IDirect3DDevice9* dev) {
         dev->SetDepthStencilSurface(g_levelDepth);
     }
     dev->SetViewport(&g_levelViewport);
+    // v94: the copies of the game's trunk and fir first, with its own state (everything below is set again after).
+    if (echoes) {
+        const UINT drawn = DrawEchoes(dev, w);
+        if (!g_echoSaid && drawn) {
+            g_echoSaid = true;
+            Log("drawn into the level: %u copies of the game's trunk and fir", drawn);
+        }
+    }
     // The camera and fog the game's lit pieces had: rows c3..c6, eye c7, fog c8; the fog's colour c9.
     dev->SetVertexShaderConstantF(249, &g_camera.rows[0][0], 6);
     const float* fogColour = g_camera.rows[6];
@@ -598,6 +689,7 @@ void DrawScenery(IDirect3DDevice9* dev) {
             };
             for (const plan::Range& r : g_ranges) {
                 if (!PropShown(r.prop)) continue;
+                if (r.kind == plan::Base::Trunk && g_template[0].block) continue;   // v94: the game's own trunk goes on down
                 if (count && from + count != r.first) flush();
                 if (!count) from = r.first;
                 count += r.count;
@@ -676,6 +768,14 @@ void ForgetProps() {
     g_propFound.clear();
     g_seenSingles = g_seenBatched = 0;
     g_seenSaidAt = 0;
+    // v94: the kept draws hold the level's buffers and textures: let them go with the level.
+    g_sourceAt.clear();
+    g_stackAt.clear();
+    g_stackSeen.clear();
+    g_stackReach = 0.f;
+    g_echoes.clear();
+    g_echoSaid = false;
+    DropTemplates();
 }
 
 void UsePlan(std::shared_ptr<Loaded> l, const Wish& w) {
@@ -690,6 +790,12 @@ void UsePlan(std::shared_ptr<Loaded> l, const Wish& w) {
         g_propSeen.assign(props.size(), 0);
         g_propFound.assign(props.size(), 0);
         for (uint32_t i = 0; i < props.size(); ++i) g_propAt[PlaceKey(props[i].pos.x, props[i].pos.y, props[i].pos.z)].push_back(i);
+        // v94: the draws to keep, and every trunk piece's place.
+        for (const plan::V3& v : g_plan->plan.trunkMids) g_sourceAt.emplace(PlaceKey(v.x, v.y, v.z), 0);
+        for (const plan::V3& v : g_plan->plan.firs) g_sourceAt.emplace(PlaceKey(v.x, v.y, v.z), 1);
+        g_stackSeen.assign(props.size(), 0);
+        for (uint32_t i = 0; i < props.size(); ++i)
+            for (const plan::V3& v : props[i].stack) g_stackAt[PlaceKey(v.x, v.y, v.z)].push_back(i);
         g_seenSaidAt = g_picture;
         Log("level %d-%d: the route's floors %.1f to %.1f m%s; %zu props, %d floating (%d far from the route)", g_plan->episode, g_plan->level,
             double(g_routeLow), double(g_plan->plan.routeHigh), g_plan->plan.tall ? " (a tall level)" : "", props.size(), g_plan->plan.floating, g_plan->plan.strays);
@@ -891,6 +997,10 @@ void BeforeAnyDraw(IDirect3DDevice9* dev) {
     if (g_isScreen) FinishWorld(dev);
 }
 
+void NoteDraw(D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT startIndex, UINT primitives) {
+    g_note = { type, base, minIndex, vertices, startIndex, primitives };
+}
+
 bool SkipDraw() {
     if (!g_isLevel || g_isInstanced || !g_hideOn || g_hide.empty()) return false;
     if (!Hidden(g_vc[0][3], g_vc[1][3], g_vc[2][3])) return false;
@@ -909,6 +1019,44 @@ bool BeforeDraw(IDirect3DDevice9* dev) {
         g_floorSet = w.light;
     }
     if (!inLevel) return false;
+    if (g_dumpPicture && g_picture == g_dumpPicture && g_plan && g_dumpLines < 900) {
+        const auto nearest = [](float x, float y, float z, float& d) {
+            d = 1e9f;
+            size_t best = SIZE_MAX;
+            const auto& props = g_plan->plan.props;
+            for (size_t i = 0; i < props.size(); ++i) {
+                const float e = std::sqrt((props[i].pos.x - x) * (props[i].pos.x - x) + (props[i].pos.y - y) * (props[i].pos.y - y) + (props[i].pos.z - z) * (props[i].pos.z - z));
+                if (e < d) { d = e; best = i; }
+            }
+            return best < g_plan->names.size() ? g_plan->names[best].c_str() : "-";
+        };
+        float d = 0.f;
+        const char* n = nearest(g_vc[0][3], g_vc[1][3], g_vc[2][3], d);
+        ++g_dumpLines;
+        Log("draw%s v%u p%u base %d min %u start %u; c0 %.3f %.3f %.3f %.2f c1 %.3f %.3f %.3f %.2f c2 %.3f %.3f %.3f %.2f; nearest prop %s %.2f m; rows to c%u",
+            g_isInstanced ? " (instanced)" : "", g_note.vertices, g_note.primitives, g_note.base, g_note.minIndex, g_note.start,
+            double(g_vc[0][0]), double(g_vc[0][1]), double(g_vc[0][2]), double(g_vc[0][3]), double(g_vc[1][0]), double(g_vc[1][1]), double(g_vc[1][2]), double(g_vc[1][3]),
+            double(g_vc[2][0]), double(g_vc[2][1]), double(g_vc[2][2]), double(g_vc[2][3]), n, double(d), g_rowsTop);
+        if (g_isInstanced)
+            for (UINT r = 11, k = 0; r + 2 <= g_rowsTop && r + 2 < 256 && k < 8; r += 3, ++k) {
+                n = nearest(g_vc[r][3], g_vc[r + 1][3], g_vc[r + 2][3], d);
+                ++g_dumpLines;
+                Log("  instance %u: %.3f %.3f %.3f %.2f | %.3f %.3f %.3f %.2f | %.3f %.3f %.3f %.2f; nearest prop %s %.2f m", k,
+                    double(g_vc[r][0]), double(g_vc[r][1]), double(g_vc[r][2]), double(g_vc[r][3]), double(g_vc[r + 1][0]), double(g_vc[r + 1][1]), double(g_vc[r + 1][2]),
+                    double(g_vc[r + 1][3]), double(g_vc[r + 2][0]), double(g_vc[r + 2][1]), double(g_vc[r + 2][2]), double(g_vc[r + 2][3]), n, double(d));
+            }
+    }
+    // v94: a trunk piece or a fir: kept to be drawn again (the first of each in the level), and when trunks are drawn.
+    if (!g_isInstanced && (!g_sourceAt.empty() || !g_stackAt.empty())) {
+        const uint64_t at = PlaceKey(g_vc[0][3], g_vc[1][3], g_vc[2][3]);
+        const auto source = g_sourceAt.find(at);
+        if (source != g_sourceAt.end()) Keep(dev, source->second);
+        const auto stack = g_stackAt.find(at);
+        if (stack != g_stackAt.end()) {
+            g_stackReach = std::max(g_stackReach, std::hypot(g_vc[0][3] - g_vc[7][0], g_vc[2][3] - g_vc[7][2]));
+            for (uint32_t i : stack->second) if (i < g_stackSeen.size()) g_stackSeen[i] = g_picture;
+        }
+    }
     // v89: which props this is (their bases are drawn with them).
     if (!g_propAt.empty()) {
         if (!g_isInstanced) PropDrawnAt(g_vc[0][3], g_vc[1][3], g_vc[2][3], 1);
@@ -962,6 +1110,7 @@ void OnPresent() {
     // v89: after ten seconds of a level, how many props' draws were found (the rest keep their bases always).
     if (g_seenSaidAt && g_picture - g_seenSaidAt > 600 && g_plan) {
         g_seenSaidAt = 0;
+        if (DrawLog()) { g_dumpPicture = g_picture + 1; g_dumpLines = 0; Log("the lit draws of the next picture:"); }
         int floating = 0;
         for (const plan::Prop& p : g_plan->plan.props) floating += p.floating ? 1 : 0;
         Log("props whose draw was found: %d alone and %d in batches, of %zu (%d floating); bases follow those, the others keep theirs",
@@ -992,11 +1141,13 @@ void OnReset() {
     g_levelDrawn = g_sceneryDone = false;
     g_floorSet = -1.f;
     DropScene();   // the state block may not outlive a reset; the rest is made again with it
+    DropTemplates();   // v94: nor the kept draws (they hold the game's buffers); kept again at their next draw
 }
 
 void OnDeviceGone() {
     DropSky();
     DropScene();
+    DropTemplates();
     ForgetTargets();
     g_skyShaders.clear();
     g_levelShaders.clear();

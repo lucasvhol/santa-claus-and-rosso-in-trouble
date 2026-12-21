@@ -470,6 +470,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETY
     rendering::backdrop::BeforeAnyDraw(real_);   // v85: bases and mist sheets, before the interface
     if (rendering::backdrop::DrawSky(real_)) return D3D_OK;   // the whole sky in place of the game's ring
     if (rendering::backdrop::SkipDraw()) return D3D_OK;      // v85: a far floating prop, hidden
+    rendering::backdrop::NoteDraw(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);   // v94
     const bool bothSides = rendering::backdrop::BeforeDraw(real_);
     rendering::suit::BeforeDraw(real_, NumVertices, primCount);   // v17.1: your own suit colour
     rendering::foot_fit::BeforeDraw(real_, NumVertices, primCount);   // v22.1

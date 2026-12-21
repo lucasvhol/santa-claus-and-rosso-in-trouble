@@ -24,6 +24,20 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v94 Giant trees on the tall trunks, dark bases
+
+- **The giant trunks are trees now.** A trunk whose top the route never reaches (as in the tall levels of chapter 2)
+  wears the game's own big fir as a crown, 3.5 times the trunk's size and turned at random. This is first person
+  only (Blizzard), where you look up at them; the platform camera looks down from above.
+- **The trunks go on down at full width.** Under a floating trunk the game's own trunk piece is drawn again, piece
+  by piece, into the mist or the valley's snow. Before, a thin brown pole carried them down. The copies come and go
+  with the game's own pieces, so a trunk out of view costs nothing.
+- **Dark bases.** The stone and snow under floating trees, houses and props are night-dark. The rock islands are
+  deeper and rougher, with a dusk-snow top. Pillars under trees widen as they go down, so they no longer look
+  like flower pots.
+- Developer: `SCIT_BACKDROP_DRAWS=1` writes every lit draw of one picture to the log, 10 s into a level.
+  `scit_level_tool backdrop` counts the trunk copies and crowns, and with `-v` lists every trunk.
+
 ### v93 The older chapters, up to the Machinations standard
 
 - **Every plan chapter** (Towers, Journeys, Homeward, Machinations, Long Night) now keeps the habits the Machinations

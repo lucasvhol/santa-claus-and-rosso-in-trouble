@@ -38,6 +38,7 @@ void BeforeTargetChange(IDirect3DDevice9* dev, IDirect3DSurface9* next, bool dep
 void BeforeCopy(IDirect3DDevice9* dev, IDirect3DSurface9* source);
 void FinishWorld(IDirect3DDevice9* dev);
 bool SkipDraw();                           // v85: true: a hidden prop, leave the draw out
+void NoteDraw(D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT startIndex, UINT primitives);   // v94: the coming indexed draw
 bool BeforeDraw(IDirect3DDevice9* dev);    // true: call AfterDraw after the draw
 void AfterDraw(IDirect3DDevice9* dev);
 void OnPresent();                          // v85: the picture is done

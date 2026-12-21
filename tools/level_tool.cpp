@@ -919,6 +919,19 @@ int BackdropReport(const Level& lv, const levelwalk::Elements& el, bool all) {
     }
     printf("bases: %zu triangles; none %d, foundations %d, pillars %d, stems %d, islands %d, trunks %d; the longest column %.1f m\n", out.size() / 3,
            count[0], count[1], count[2], count[3], count[4], count[5], double(longest));
+    // v94: the game's own trunk copied on down, and its fir on the tops the route never reaches.
+    std::vector<bp::Echo> echoes;
+    bp::Echoes(p, mistBottom, v.Valid() ? &v : nullptr, true, echoes);
+    int crowns = 0, open = 0, stacks = 0;
+    for (const bp::Echo& e : echoes) crowns += e.mesh;
+    for (const bp::Prop& pr : p.props) if (pr.kind == bp::Kind::Trunk) { ++stacks; open += pr.capped ? 0 : 1; }
+    printf("trunks: %d stacks (%d open at the top); the game's trunk drawn %d more times under them, its fir on %d tops\n", stacks, open,
+           int(echoes.size()) - crowns, crowns);
+    if (all)
+        for (const bp::Prop& pr : p.props)
+            if (pr.kind == bp::Kind::Trunk)
+                printf("  trunk at %7.1f %7.1f: %.1f .. %.1f m, scale %.1f%s%s%s\n", double(pr.pos.x), double(pr.pos.z), double(pr.box.y0), double(pr.box.y1),
+                       double(pr.scale), pr.capped ? ", capped" : "", pr.lowEnd ? ", end piece at the bottom" : "", pr.crown ? ", a fir on top" : "");
     printf("floating:");
     for (const auto& n : names) printf(" %s x%d,", n.first.c_str(), n.second);
     printf("\n");

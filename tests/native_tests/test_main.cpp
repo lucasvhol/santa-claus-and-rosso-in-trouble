@@ -5218,6 +5218,71 @@ int TestBackdrop() {
         size_t sum = 0;
         for (const auto& r : ranges) { CHECK(r.first == sum); sum += r.count; }   // in order, covering every corner
         CHECK(sum == corners.size());
+        // v94: the trunk's base is as wide as the trunk (it was a pole of 0.42 of it), and dark.
+        float trunkBase = 1e9f;   // how deep the trunk's own base goes (into the valley's ground)
+        for (size_t i = 0; i < t.props.size(); ++i) {
+            if (t.props[i].kind != bd::plan::Kind::Trunk) continue;
+            float widest = 0.f;
+            for (const auto& r : ranges) if (r.prop == i) {
+                CHECK(r.kind == bd::plan::Base::Trunk);
+                for (uint32_t c = r.first; c < r.first + r.count; ++c) {
+                    widest = std::max(widest, std::hypot(corners[c].x - 20.f, corners[c].z - 30.f));
+                    trunkBase = std::min(trunkBase, corners[c].y);
+                }
+            }
+            CHECK(widest > 1.85f && widest < 2.3f);   // its box is 2 m round
+        }
+        for (const auto& c : corners) CHECK(((c.colour >> 16) & 0xFF) < 0x80 && (c.colour & 0xFF) < 0x80);   // no bright stone, rock or snow
+        // v94: the game's trunk copied on down from the stack's lowest piece into the mist; a capped stack (a
+        // platform, Tree_Top) gets no crown.
+        CHECK(trunk && trunk->scale == 6.3f && trunk->capped && !trunk->crown && !trunk->lowEnd && trunk->stack.size() == 2);
+        CHECK(t.trunkMids.size() == 1 && t.firs.empty());
+        std::vector<bd::plan::Echo> echoes;
+        bd::plan::Echoes(t, mist, &tv, true, echoes);
+        CHECK(!echoes.empty());
+        float deepest = 1e9f;
+        for (const auto& e : echoes) {
+            CHECK(e.mesh == 0 && std::fabs(e.rows[1][1] - 6.3f) < 1e-4f && std::fabs(e.rows[0][3] - 20.f) < 1e-4f && std::fabs(e.rows[2][3] - 30.f) < 1e-4f);
+            CHECK(e.rows[1][3] <= 29.f - 12.f + 0.16f);   // starts inside the middle piece's last 15 cm, then on down
+            deepest = std::min(deepest, e.rows[1][3] - bd::plan::kTrunkUnit * 6.3f);
+        }
+        CHECK(deepest <= trunkBase + 0.01f && deepest < trunk->box.y0 - 10.f);   // as deep as its own base went
+        bd::plan::Echoes(t, mist, nullptr, true, echoes);   // with no valley: into the mist
+        deepest = 1e9f;
+        for (const auto& e : echoes) deepest = std::min(deepest, e.rows[1][3] - bd::plan::kTrunkUnit * 6.3f);
+        CHECK(deepest < mist + 0.01f);
+        // Two open stacks: one rising 20 m over everything (its top gets a fir), one by the ground floor (none).
+        level::Level tw2 = tw;
+        levelwalk::ElementInfo end = mid;
+        end.name = "Tree_End_Big"; end.visual = { 0, 0, 2.f, 2.f, -6.f, 0.f };
+        el.info[402] = end;
+        const auto putT2 = [&](uint32_t id, float x, float y, float z) { level::Record r; r.element = id; r.a = { x, y, z }; r.b = r.a; tw2.records.push_back(r); };
+        putT2(401, 90.f, 60.f, 70.f); putT2(401, 90.f, 48.f, 70.f); putT2(402, 90.f, 36.f, 70.f);
+        putT2(401, 10.f, 1.f, 12.f);
+        const bd::plan::Plan t2 = bd::plan::Make(tw2, el);
+        int crowned = 0, open = 0;
+        for (const auto& pr : t2.props) {
+            if (pr.kind != bd::plan::Kind::Trunk) continue;
+            if (std::fabs(pr.pos.x - 90.f) < 0.1f) { CHECK(pr.crown && pr.lowEnd && pr.scale == 8.4f && pr.pos.y == 36.f); ++crowned; }
+            if (std::fabs(pr.pos.x - 10.f) < 0.1f) { CHECK(!pr.crown && !pr.capped); ++open; }
+        }
+        CHECK(crowned == 1 && open == 1);
+        bd::plan::Echoes(t2, mist, nullptr, true, echoes);
+        int firs = 0;
+        for (const auto& e : echoes) {
+            if (e.mesh != 1) continue;
+            ++firs;
+            const float s = bd::plan::kCrownScale * 8.4f;
+            CHECK(std::fabs(e.rows[1][1] - s) < 1e-3f && e.rows[1][3] > 60.f && e.rows[1][3] < 61.f);   // on the top, the game's giant fir 3.5 times its trunk
+            CHECK(std::fabs(std::hypot(e.rows[0][0], e.rows[0][2]) - s) < 1e-3f);
+        }
+        CHECK(firs == 1);
+        bd::plan::Echoes(t2, mist, nullptr, false, echoes);   // no crowns outside first person
+        for (const auto& e : echoes) CHECK(e.mesh == 0);
+        // The end piece's copy starts in its lower half, so its fringe shows the trunk through its gaps.
+        bool endCopied = false;
+        for (const auto& e : echoes) if (std::fabs(e.rows[0][3] - 90.f) < 0.1f && e.rows[1][3] < 36.f && e.rows[1][3] > 36.f - bd::plan::kTrunkEnd * 8.4f) endCopied = true;
+        CHECK(endCopied);
     }
     // The mist under the route.
     bd::mist::Fog own{};
