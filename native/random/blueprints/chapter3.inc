@@ -18,8 +18,9 @@ line Raven_Elevator 2.6 9.6 6  8 9.6 6
 line Raven_Elevator 8 9.6 10  2.6 9.6 10
 # for those who climb
 hop stone d5 -5 8 3.2  -5 10 5.6  -5 12 8  -5 14 10.4
+row a -5 8 3.2  -5 14 10.4 7
 foe Snowman_Standing -3 13 13 w
-walk PolarBear -2 12 13  2 14 13
+walk PolarBear -1.5 11.5 13  2.5 13.5 13
 save 1 15
 sign n 2 15 13
 # through the air
@@ -27,30 +28,35 @@ lift L 0 17.8 13  0 22.4 17
 line Raven_Elevator -2.4 19 15.6  2.4 19 15.6
 line Raven_Elevator 2.4 21.4 17.6  -2.4 21.4 17.6
 floor -3 25 6 4 17.4 d23
-walk Yeti_Little -2 26 17.4  1 26 17.4
+walk Yeti_Little -2 26 17.4  0.25 26 17.4
 walk Yeti_Little 1 27 17.4  -2 27 17.4
 foe Snowman_Standing 2 28 17.4 s
 save 2 25
 sign e 2 26 17.4
 base iron
+look bare
 road 17.4 4 27 9 27
-push n 6 27 17.4
-mill e 8 27 17.4
+push n 6 27 17.4 clear
+mill e 8 27 17.4 clear
+look ridge
 lift S 11 25.6 17.4  11 19.4 22
 line Raven_Elevator 13 22.6 21  9 22.6 21
 base snow
 floor 10 14 4 4 22 d28
-walk PolarBear 11 15 22  12 16 22
+walk PolarBear 12 15 22  13 16 22
 foe Snowman_Standing 13 14 22 w
 save 10 15
+save 1.0 8.0 25.0
 sign w 10 14 22
 # over the cliff, over the yard
 trap A 7.8 15 22.2
 hop iceL 5.4 14.4 21
 jump 3.4 12.4 20
 base iron
+look bare
 road 25 1 10 1 5
-mill n 1 8 25
+mill n 1 8 25 clear
+look ridge
 lift S -0.6 3.6 25  -5.6 1.6 22
 line Raven_Elevator -3 4.4 24.5  -3 0.6 24.5
 exit -7.8 1 21.6
@@ -73,6 +79,7 @@ life -5 14 10.4
 row a 5.3 9.6 3  5.3 9.6 11 3
 row a 0 18.6 14  0 22 17 3
 fill
+sign s 9.3 27.0 17.4
 woods 31 50 0 -10 hills 18 vulcan 2 giants 8
 )PLAN",
 R"PLAN(
@@ -111,10 +118,12 @@ sign e 2 17 7.6
 # above: a jump pad and the machines
 jump -1.6 19.2 7.4
 base iron
+look bare
 road 13.4 -4 21 -4 26
-push e -4 22 13.4
-mill n -4 25 13.4
+push e -4 22 13.4 clear
+mill n -4 25 13.4 clear
 base snow
+look ridge
 # below: a lane of ice and what runs on it
 hop ice d6 2 19.2 6.2
 floor 1 21 3 8 5 ice d10
@@ -126,7 +135,7 @@ hop stone d6 -1 31 9.6
 hop stone d6 -3 30 11.8
 # and meet again
 floor -8 28 4 4 13.4 d19
-walk PolarBear -7 29 13.4  -6 30 13.4
+walk PolarBear -8.5 30.5 13.4  -7.5 31.5 13.4
 save -7 29
 sign w -8 31 13.4
 # the ride
@@ -143,7 +152,7 @@ line Raven_Elevator -8.4 21.4 16.2  -12 21.4 16.2
 line Raven_Elevator -12 16.4 16.8  -8.4 16.4 16.8
 floor -13 5 5 4 17 d23
 walk Yeti_Little -12 6 17  -10 6 17
-walk PolarBear -10 7 17  -12 7 17
+walk PolarBear -10 6 17  -12 6 17
 save -10 8
 sign e -9 5 17
 trap A -7 6 17.4
@@ -161,6 +170,8 @@ c 10 2  3 28
 
 row b -10.2 27 15  -10.2 13 17.4 5
 fill
+sign s -9.9 25.0 14.2
+sign w -4.0 25.7 13.4
 woods 32 50 0 -10 hills 18 vulcan 2 giants 8
 )PLAN",
 R"PLAN(
@@ -185,8 +196,9 @@ lift L 12 11.4 39  12 16 33
 line Raven_Elevator 9.6 13.4 36.6  14.4 13.4 36.6
 floor 9 19 4 2 32 ice
 floor 8 18 6 4 32 d12
-walk PolarBear_Quick 9 19 32  12 19 32
-walk Yeti_Little 12 20 32  9 20 32
+walk PolarBear_Quick 9 21 32  12 21 32
+walk Yeti_Little 12 21 32  9 21 32
+save 11.0 9.0 39.0
 save 10 19
 sign w 8 18 32
 # to the west, on trunks and traps
@@ -196,36 +208,41 @@ spin L -0.4 20.4 28.6
 hop treeS -4.4 20 27.6
 floor -10 19 3 3 26 ice
 floor -11 18 5 5 26 d13
-walk PolarBear -10 19 26  -8 21 26
+walk PolarBear -9 18 26  -7 20 26
 foe Snowman_Standing -11 22 26 e
 foe Snowman_Standing -11 18 26 n
 save -9 21
 sign n -7 22 26
 # the slide
+look bare
 road 25 -9 24 -9 33 ice d5
-push e -9 27 25
-push e -9 31 25
+push e -9 27 25 clear
+push e -9 31 25 clear
+look ridge
 line Raven_Elevator -11 29 26.4  -7 29 26.4
 floor -11 35 5 4 22.6 d11
-walk Yeti_Little -10 36 22.6  -8 36 22.6
+walk Yeti_Little -10.5 36.5 22.6  -8.5 36.5 22.6
 walk Yeti_Little -8 37 22.6  -10 37 22.6
 # down and east
 lift L -4.6 36.6 22.6  2 36.6 17
 line Raven_Elevator -1.4 39 20.6  -1.4 34 20.6
 floor 4 35 5 4 16 d10
-walk PolarBear 5 36 16  7 37 16
+walk PolarBear 3.5 37.5 16  5.5 38.5 16
+save -7.0 35.0 22.6
 save 5 36
 sign e 8 35 16
 base iron
+look bare
 road 15 10 36 18 36
-mill e 12 36 15
-push n 14 36 15
-mill e 16 36 15
+mill e 12 36 15 clear
+push n 14 36 15 clear
+mill e 16 36 15 clear
 base snow
+look ridge
 floor 21 35 3 3 12.4 ice
 floor 20 34 5 5 12.4 d9
-walk PolarBear_Quick 21 35 12.4  23 35 12.4
-walk PolarBear 23 37 12.4  21 37 12.4
+walk PolarBear_Quick 21 34 12.4  23 34 12.4
+walk PolarBear 23 38 12.4  21 38 12.4
 foe Yeti_Short 24 38 12.4 w
 save 21 36
 sign s 22 34 12.4
@@ -245,6 +262,7 @@ c -11 38  8 38
 life -11 35 22.6
 row a 12 12 38.4  12 15.6 34 3
 fill
+sign e 0.0 5.3 45.0
 woods 33 50 0 -8 hills 22 vulcan 2 giants 10
 )PLAN",
 R"PLAN(
@@ -265,25 +283,27 @@ line Raven_Elevator 4 3.8 7  8.8 3.8 7
 floor 4 7 6 4 13 ice
 floor 3 6 8 7 13 d6
 walk PolarBear 4 8 13  9 8 13
-walk PolarBear 9 10 13  4 10 13
+walk PolarBear 9 10 13  6.5 10 13
 foe Snowman_Standing 10 12 13 w
-foe Ice_Prick_A 6 9 13 s
-foe Ice_Prick_B 7 9 13 s
+spike dark 6 9 13 s
+spike dark 7 9 13 s
 save 4 11
 sign w 3 12 13
 base iron
+look bare
 road 13 1 11 -4 11
-mill e 0 11 13
-push n -2 11 13
+mill e 0 11 13 clear
+push n -2 11 13 clear
 base snow
+look ridge
 floor -8 10 3 3 13 d5
-walk Yeti_Little -8 11 13  -6 11 13
+walk Yeti_Little -8.5 11 13  -6.5 11 13
 lift L -7 7.6 13  -7 7.6 24.6
 line Raven_Elevator -9.4 7.6 18  -4.6 7.6 18
 line Raven_Elevator -4.6 7.6 22  -9.4 7.6 22
 # the third: in the aim of three
 floor -8 0 7 6 25 d6
-walk Penguin_Walk_Only -7 3 25  -3 3 25
+walk Penguin_Walk_Only -7 2 25  -3 2 25
 walk Yeti_Little -3 1 25  -7 1 25
 foe Snowman_Standing -2 5 25 w
 foe Snowman_Standing -8 0 25 e
@@ -295,7 +315,7 @@ line Raven_Elevator 2.4 4.6 27.6  2.4 -0.6 27.6
 hop iceS 6.8 2.6 28
 trap A 8.8 3.6 28.4
 floor 11 3 4 4 29 d9
-walk PolarBear 12 4 29  13 5 29
+walk PolarBear 13 3 29  14 4 29
 save 12 5
 sign n 14 6 29
 spin L 12.6 9 30
@@ -305,7 +325,7 @@ line Raven_Elevator 12.4 14.6 34.4  9.4 14.6 34.4
 # the last
 floor 3 14 5 4 37 ice
 floor 2 13 7 6 37 d8
-walk PolarBear_Quick 3 15 37  7 15 37
+walk PolarBear_Quick 3 15 37  5 15 37
 walk PolarBear_Quick 7 17 37  3 17 37
 foe Yeti_Short 2 18 37 s
 save 7 14
@@ -325,5 +345,7 @@ life 14 3
 row a 6.4 3.8 3  6.4 3.8 11 3
 row a -7 7.6 15  -7 7.6 23 3
 fill
+sign s -5.7 10.0 13.0
+sign n 6.1 3.8 2.5
 woods 34 50 0 -10 hills 18 vulcan 3 giants 10
 )PLAN",

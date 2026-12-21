@@ -24,6 +24,45 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v93 The older chapters, up to the Machinations standard
+
+- **Every plan chapter** (Towers, Journeys, Homeward, Machinations, Long Night) now keeps the habits the Machinations
+  chapters were built with. Each level rebuilds once.
+  - A checkpoint at least every 70 m of the way, and at least four on a level of more than 200 m. None stands on a trap,
+    a fan or a turning trunk, under a machine or next to a creature. Machinations also has one inside its longest legs.
+  - A sign at every turn of the way.
+  - No creature walks where a jump lands, and no spike stands there or next to a checkpoint. The pale ice spikes on
+    wide snow floors are dark spikes now (one in front of the 12-1 exit is gone).
+  - Walkways with a mill, a pusher or a hammer are bare, with no scenery in the way of the blades.
+- **Towers (11-15)**: seven of the snowball throwers on pillars that knocked Santa off mid-jump are gone. Four of the
+  ring stairs (11-1, 11-4 and both in 14-4) leave a tile of air between the steps and the wall. *Nothing Below*
+  (15-3) has fewer fences on its small pads (14 instead of 23) and more lanterns (13 instead of 4). Rows of presents mark the
+  main ascents.
+- **Journeys (21-25)**: lanterns in the forest, the caves and on the ridges. In *Lantern Town*, the floating slabs
+  stand on houses now, so they read as rooftops. In the caves and the clockwork, every fight on a one-tile way has a
+  tile of room beside it to dodge, and the chapters stay narrow (83-91% narrow floor).
+- **Homeward (31-35)**: the slab runs of *The Last Chimney*, *Echoes of the Road* and *Lantern Valley* stand on
+  houses. Rows of presents mark the second acts.
+  - The twelve copies of one stone climb in the second acts have become set pieces: five lifts up the side of the
+    block and seven runs of fan steps.
+  - Every second act has a side path (a step up to a ledge with presents and a lantern) and a secret that only a dash
+    reaches (a gold present).
+- **Long Night**: in the rooms where the way turns, the checkpoint stands in the doorway the way leaves by. Before, 9 of
+  them could be walked past at 20 m.
+- **Remix (1-5)**: when every other checkpoint is taken out, the two at the ends of a spliced-in stretch stay
+  (Remix version 4, so the chapters rebuild once).
+- **Ghost runs** of a plan chapter go with its layout: after a change, the next finished run becomes the ghost.
+  Best times and ranks stay.
+- Developer: the plan check (`scit_level_tool plan`, the native tests) reports each of the habits above with the line
+  that fixes it. It also covers `open` plans, and it judges "can be passed by" on the way without scenery. New plan words:
+  - `clear x z ...` keeps scenery off those tiles;
+  - `fences f` sets how often a fence stands;
+  - `roof ... bare` makes a house without its snow cap, to stand under a slab;
+  - `ring ... gap` adds a tile of air from the wall.
+
+  Signs no longer push presents aside, and `plan` reads a plan `.inc` directly. `make_night_plan.py` places the
+  doorway checkpoints. `SCIT_HARD_WHY` also counts the checkpoints kept at spliced stretches.
+
 ### v92 Machinations Carols
 
 - **The Machinations chapters (51-55) have music of their own** in all three curated soundtracks (Starlight, Nocturne

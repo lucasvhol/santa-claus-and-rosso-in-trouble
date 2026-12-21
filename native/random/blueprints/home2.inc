@@ -9,7 +9,7 @@ look forest
 base snow
 floor -1 -1 3 3 3 d8
 road 3 0 2 0 5 -3 5 -3 8 d8
-foe Ice_Prick_A -3 6.4 3 s
+spike dark -3 6.4 3 s
 look cave
 floor -6 10 6 4 2.4 ice d6
 walk Penguin_Walk_Only -5 13 2.4  -2 13 2.4
@@ -35,17 +35,19 @@ base stone
 floor 36 19 4 4 15.2 d18
 ring 36 19 4 4 stone 17 6 2 8.2 1.3 d2
 foe Campfire 39 19 15.2 s
+save 38.0 16.0 7.0
 save 37 21
 look ridge
 base snow
 road 15.2 40 21 47 21 47 17 d4
-walk Yeti_Little 44 21 15.2  47 21 15.2  47 18 15.2
+walk Yeti_Little 44 21 15.2  47 21 15.2  47 19.5 15.2
 look cave
 hop iceS 47 14.8 16.2
 hop iceL 49 13.2 17
 cap A 51.4 12 18.2
 cap B 53.8 10.6 19.4
 floor 56 8 4 4 20 ice d10
+save 47.0 17.0 15.2
 save 59 9
 # ---- the second act (v51)
 look cave
@@ -73,7 +75,10 @@ road 25.2 87.3 28.4 89.3 28.4 d6
 hop iceL 91.6 28.8 25.8
 hop iceL 94.2 28.1 26.4
 floor 96.5 26.4 5 5 26.8 d8 ice
+save 86.3 23.4 24.6
 save 97.5 28.4
+save 109.5 28.4 28.0
+save 121.5 25.4 29.4
 walk Penguin_Walk_Only 100.5 30.4 26.8  100.5 27.4 26.8
 tube 27.4 102.5 28.4 107.5 28.4
 road 28 109.5 28.4 113.5 28.4 d6
@@ -89,6 +94,24 @@ floor 124.0 25.4 5 5 33.4 d8
 prop DECO_Lantern 128.3 29.7 34.4
 prop DECO_Lantern 128.3 25.1 34.4
 exit 126.0 27.4 33.4
+look cave
+base snow
+look clearing
+base snow
+# v93: a side path
+hop ground 89.7 9 22.6
+floor 91.2 8 3 3 23.4 d6
+prop DECO_Lantern 90.85 10.35 24.4
+b 89.7 9  92.2 9
+c 93.2 9
+look cave
+base snow
+# v93: a secret, only with a dash
+clear 85.3 12.55
+side
+hop ground 85.3 14.1 22
+c 85.3 14.1
+endside
 look cave
 base snow
 # a fisherman's hut
@@ -114,6 +137,12 @@ hop snowS 28 18.1 4.4
 c 28 18.1
 endside
 fill
+sign e 88.3 28.7 25.2
+sign s 45.3 21.0 15.2
+sign e 37.0 23.3 14.7
+sign n 37.7 16.0 7.0
+sign e 3.8 14.9 2.4
+sign n -3.3 7.0 3.0
 woods 85 40 0 -8 hills 18 giants 8
 )PLAN",
 R"PLAN(
@@ -132,8 +161,10 @@ cap B 3 13.6 5.2
 floor 5 12 5 5 5.8 d10
 walk PolarBear 6 15 5.8  8 15 5.8
 save 9 12
+look bare
 road 6.6 10 14 14 14 d10
 hammer e 12 14 6.6
+look cave
 lift S 16.4 14 6.6  20.6 14 2.6
 line Raven_Elevator 18.5 11.5 6.6  18.5 16.5 6.6
 # the great hall
@@ -148,15 +179,20 @@ cap D 27.6 19.6 10
 save 27.6 19.6
 tube 10.6 24 19.6 18 19.6
 floor 14 18 3 4 11 d12
+look bare
 road 11.6 15 22 15 27 19 27 d12
 hammer n 15 24 11.6
+look cave
 walk Yeti_Little 16 27 11.6  19 27 11.6
 floor 21 26 4 3 12 d12
+save 16.0 21.0 11.0
 save 22 27
 tube 12.6 26 27 31 27
 cap A 33 27.8 13.8
+look bare
 road 14.4 35 28 35 33 d9
 hammer n 35 31 14.4
+look cave
 lift S 35 35.4 14.6  35 39.6 19
 line Raven_Elevator 32.5 37.5 18.4  37.5 37.5 18.4
 road 19.4 35 42 31 42 d9
@@ -170,21 +206,28 @@ tube 22 24 44 24 49
 cap A 23.6 50.9 23.2
 cap B 24.4 53.6 24.4
 floor 22 56.5 5 5 25 d8
+save 35.0 33.0 14.4
+save 24.0 45.0 22.0
 save 25 57.5
 walk PolarBear 22 60.5 25  25 60.5 25
+look bare
 road 25 27 59.5 31 59.5 d6
 hammer e 29 59.5 25
+look cave
 lift S 33.2 59.5 25.2  38.2 59.5 29.4
 line Raven_Elevator 35.7 62 28.7  35.7 57 28.7
 road 29.8 40.5 59.5 42.5 59.5 d6
 cap B 44.9 59.9 31
 cap D 48.3 59.5 32.2
+save 40.5 59.5 29.8
 save 48.3 59.5 32.2
 tube 32.8 51.4 59.5 56.4 59.5
 road 33.4 58.4 59.5 61.4 59.5 d6
 walk Yeti_Little 59.4 59.5 33.4  61.4 59.5 33.4
+look bare
 road 33.4 61.4 60.5 61.4 64.5 d6
 hammer n 61.4 62.5 33.4
+look cave
 floor 59.4 65.5 5 5 33.4 d8
 save 61.4 66.5
 walk Wintertroll 59.4 69.5 33.4  62.4 69.5 33.4
@@ -196,6 +239,24 @@ floor 59.4 83 5 5 37 d8
 prop DECO_Lantern 59.1 87.3 38
 prop DECO_Lantern 63.7 87.3 38
 exit 61.4 85 37
+look cave
+base snow
+look clearing
+base snow
+# v93: a side path
+hop ground 19.6 58.5 26
+floor 16.1 57.5 3 3 26.8 d6
+prop DECO_Lantern 18.45 59.85 27.8
+b 19.6 58.5  17.1 58.5
+c 16.1 58.5
+look cave
+base snow
+# v93: a secret, only with a dash
+clear 24 61.95
+side
+hop ground 24 63.4 25.4
+c 24 63.4
+endside
 look cave
 base snow
 # a blind passage
@@ -216,6 +277,13 @@ hop snowS 9.1 19 11.8
 c 9.1 19
 endside
 fill
+sign n 59.1 59.5 33.4
+sign e 28.0 59.8 25.0
+sign n 25.7 42.0 21.4
+sign w 35.0 39.3 19.0
+sign n 32.7 27.8 13.8
+sign e 15.0 25.3 11.6
+sign e 0.6 12.6 3.8
 woods 86 30 0 -10 hills 18
 )PLAN",
 R"PLAN(
@@ -252,11 +320,12 @@ tube 28 25 18 30 18
 cap A 32 17 29.2
 look ridge
 road 29.8 34 17 38 17 38 13 d10
-walk Yeti_Little 37 17 29.8  38 17 29.8  38 14 29.8
+walk Yeti_Little 37.5 15.5 29.8  38.5 15.5 29.8  38.5 12.5 29.8
 look cave
 hop iceS 38 10.8 31
 hop iceL 36 9.2 32.2
 floor 31 7 4 4 32.6 ice d12
+save 36.0 17.0 29.8
 save 32 7
 # ---- the second act (v51)
 look cave
@@ -265,18 +334,21 @@ tube 33.2 32 5 32 0
 cap A 32.4 -1.9 34.4
 cap B 31.6 -4.6 35.6
 floor 30 -10.5 5 4 36.2 d8 ice
-walk Penguin_Walk_Only 34 -10.5 36.2  31 -10.5 36.2
+walk Penguin_Walk_Only 34 -9.5 36.2  31 -9.5 36.2
 road 36.2 32 -11.5 32 -13.5 d6
 hop ice d2 32 -14.5 37.4
 hop ice d2 30 -14.5 38.6
-hop ice d2 29 -15.5 39.8
-hop ice d2 29 -17.5 41
-hop ice d2 29 -19.5 42.2
-hop ice d2 30 -20.5 43.4
+fan 29 -15.5 39.8   # v93: fan steps
+fan 29 -17.5 41   # v93: fan steps
+fan 29 -19.5 42.2   # v93: fan steps
+fan 30 -20.5 43.4   # v93: fan steps
 hop ice d2 32 -20.5 44.6
 hop ice d2 34 -20.5 45.8
+row a 29 -15.5 39.8  29 -19.5 42.2 5
+row a 30 -20.5 43.4  34 -20.5 45.8 5
 floor 30 -19.5 5 5 47 d16.8 ice
 foe Wintertroll_Auto 30 -15.5 47 s
+save 32.0 -11.5 36.2
 save 30 -17.5
 tube 47.6 28 -17.5 23 -17.5
 road 48.2 21 -17.5 18 -17.5 d6
@@ -286,10 +358,14 @@ hop iceL 13.1 -17.1 50.2
 cap A 11.1 -17.9 51.4
 cap B 8.4 -17.1 52.6
 floor 1.4 -19.5 5 5 53.2 d8 ice
+save 23.0 -17.5 47.6
 save 4.4 -18.5
+save 2.4 -34.0 58.4
 walk Penguin_Walk_Only 1.4 -19.5 53.2  1.4 -16.5 53.2
+look bare
 road 53.2 2.4 -20.5 2.4 -24.5 d6
 hammer n 2.4 -22.5 53.2
+look cave
 lift S 2.4 -26.7 53.4  2.4 -31.7 57.6
 line Raven_Elevator 4.9 -29.2 56.9  -0.1 -29.2 56.9
 tube 58.4 2.4 -34 2.4 -39
@@ -299,6 +375,24 @@ floor 0.4 -50.5 5 5 61.4 d8 ice
 prop DECO_Lantern 4.7 -50.8 62.4
 prop DECO_Lantern 0.1 -50.8 62.4
 exit 2.4 -48.5 61.4
+look cave
+base snow
+look clearing
+base snow
+# v93: a side path
+hop ground 36.4 -17.5 48
+floor 37.9 -18.5 3 3 48.8 d6
+prop DECO_Lantern 37.55 -16.15 49.8
+b 36.4 -17.5  38.9 -17.5
+c 39.9 -17.5
+look cave
+base snow
+# v93: a secret, only with a dash
+clear 32 -14.05
+side
+hop ground 32 -12.6 47.4
+c 32 -12.6
+endside
 look cave
 base snow
 # below the start
@@ -319,6 +413,9 @@ hop snowS -11.1 20 11.4
 c -11.1 20
 endside
 fill
+sign s 38.3 15.0 29.8
+sign s 3.3 19.0 12.6
+sign e -4.0 19.3 10.6
 woods 87 30 0 -9 hills 18
 )PLAN",
 R"PLAN(
@@ -330,8 +427,10 @@ lamps 0.06
 look cave
 base snow
 floor -1 -1 3 3 0 d6
+look bare
 road 0 0 2 0 6 d6
 hammer n 0 4 0
+look cave
 cap A 1.4 8.2 1.4
 cap B 4 9.4 3
 cap C 7.3 10 5
@@ -345,9 +444,12 @@ road 12.4 12 17 12 20 8 20 d12
 walk Wintertroll 11 20 12.4  8 20 12.4
 lift S 5.5 20 12.6  5.5 20 19
 floor 1 18 3 5 19.4 d16
+save 12.0 18.0 12.4
 save 2 19
+look bare
 road 20 2 23 2 27 d14
-mill n 2 25 20
+mill n 2 25 20 clear
+look ridge
 look forest
 spin L 2 30.4 20.8
 hop treeS 5 31.6 22.2  7 33 23.6
@@ -359,20 +461,23 @@ foe Campfire 17 35 24.8 s
 walk Yeti_Little 17 33 24.8  19 33 24.8
 save 16 31
 road 25.6 20 32 24 32 24 35 d12
-foe Ice_Prick_A 24 33.6 25.6 s
+spike dark 24 33.6 25.6 s
 floor 22 37 5 4 26 d14
 save 24 39
 look ridge
 lift S 28.4 39 26  32.6 39 30
 line Raven_Elevator 30.5 36.5 29.4  30.5 41.5 29.4
+look bare
 road 30.4 35 39 39 39 39 43 d10
-mill n 39 41 30.4
+mill n 39 41 30.4 clear
+look ridge
 look forest
 hop ground 39 45.2 31.6
 hop groundS 37 47 33
 spin S 34.6 48.4 34
 look clearing
 floor 29 46 4 4 34.6 d14
+save 39.0 41.0 30.4
 save 30 49
 # ---- the second act (v51)
 look ridge
@@ -391,6 +496,7 @@ look forest
 spin S 40.5 61.3 48.2
 hop ground 40.1 64.3 49.4
 hop ground 40.9 66.8 50.6
+save 40.9 66.8 50.6
 lift S 40.5 69.2 50.8  40.5 74.2 55
 line Raven_Elevator 38 71.8 54.3  43 71.8 54.3
 log 55.8 40.5 76.5 40.5 80.5
@@ -404,13 +510,13 @@ road 56.4 40.5 87.6 40.5 89.6 d6
 base stone
 hop stone d2 40.5 90.6 57.6
 hop stone d2 42.5 90.6 58.8
-hop stone d2 43.5 91.6 60
-hop stone d2 43.5 93.6 61.2
-hop stone d2 43.5 95.6 62.4
+lift S 43.5 91.6 60  43.5 95.6 62.4   # v93: up the side
 hop stone d2 42.5 96.6 63.6
 hop stone d2 40.5 96.6 64.8
+row a 43.5 91.6 60  43.5 95.6 62.4 5
 floor 38.5 91.6 5 5 66 d15.6
 save 42.5 93.6
+save 50.5 109.8 69.6
 base snow
 fan 46.2 94.0 66.8
 fan 48.0 99.6 67.8
@@ -425,6 +531,24 @@ prop DECO_Lantern 36.2 117.3 72.2
 prop DECO_Lantern 39.8 117.3 72.2
 prop Torch 37.0 114.6 71.4
 exit 38.5 116.0 71.2
+look clearing
+base snow
+look clearing
+base snow
+# v93: a side path
+hop ground 36.1 84.6 57.4
+floor 32.6 83.6 3 3 58.2 d6
+prop DECO_Lantern 34.95 85.95 59.2
+b 36.1 84.6  33.6 84.6
+c 32.6 84.6
+look clearing
+base snow
+# v93: a secret, only with a dash
+clear 43.95 84.6
+side
+hop ground 45.4 84.6 56.8
+c 45.4 84.6
+endside
 look clearing
 base snow
 # the last cave
@@ -449,5 +573,13 @@ hop snowS 17.1 19 13.2
 c 17.1 19
 endside
 fill
+sign w 50.5 113.7 69.6
+sign e 42.5 95.9 66.0
+sign n 29.7 51.2 34.8
+sign n 38.7 41.0 30.4
+sign n 21.7 32.0 25.6
+sign e 2.0 30.7 20.9
+sign n 2.7 21.0 19.4
+sign w 12.0 17.7 12.4
 woods 88 40 0 -10 hills 18 giants 8
 )PLAN",

@@ -1,6 +1,7 @@
 #pragma once
 // v10 ghost runs (Time Attack): Santa's way through a level, sampled every 0.05 s of run time; the best
-// run of each level is kept in scit-ghosts\<record key>.ghost and, with "Race your best run" on, shown
+// run of each level is kept in scit-ghosts\<record key>.ghost (v93: a plan chapter's key ends in its layout version,
+// _l<HardVersionOf>, so a ghost is never raced on a changed layout) and, with "Race your best run" on, shown
 // as a marker that moves along it while you play (overlay, through the captured camera). This is also
 // step 1 of online co-op (docs/COOP.md): a partner is a ghost fed from the network. Game thread only.
 #include <string>

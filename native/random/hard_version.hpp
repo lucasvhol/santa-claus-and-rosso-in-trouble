@@ -7,8 +7,8 @@
 #include <string>
 
 namespace scit::random {
-constexpr int kHardVersion = 3;   // Remix: bump whenever BuildHardChapter's output changes (v12). 3 (v77): one-way movers of a level played backwards
-constexpr int kPlanBuilder = 4;   // New: bump when BuildBlueprints or its light changes; 4: movement commands + dressed Towers
+constexpr int kHardVersion = 4;   // Remix: bump whenever BuildHardChapter's output changes (v12). 3 (v77): one-way movers of a level played backwards; 4 (v93): checkpoints at the ends of a spliced-in stretch stay
+constexpr int kPlanBuilder = 5;   // New: bump when BuildBlueprints or its light changes; 4: movement commands + dressed Towers; 5 (v93): presents may lie by signs, clear, fences, roof ... bare, ring ... gap
 
 constexpr int kPlanBuilder2 = 3;  // the same for Hard 2: its look is made by blueprint_dress.inc
 

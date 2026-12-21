@@ -249,6 +249,7 @@ struct Draft {
     std::string name;
     uint32_t woodSeed = 0;
     float lamps = -1.f;        // v51: how often a lantern stands at an open side (0..1), for every look; -1: as the look has it
+    float fences = -1.f;       // v93: the same for fences (tiny pads read cramped with a fence on every side)
     bool mixed = false;        // v50: narrow ways and wide places
     bool open = false;         // full look dressing without corridor-width checks (Towers)
     bool looks = false;        // v30: the plan asks for a look along the way
@@ -286,6 +287,7 @@ public:
         const std::string c = r.t[0];
         if (c == "side") side_ = true;
         else if (c == "lamps") D.lamps = r.F();
+        else if (c == "fences") D.fences = r.F();
         else if (c == "mixed") D.mixed = true;
         else if (c == "open") D.open = true;
         else if (c == "look") {
@@ -306,6 +308,9 @@ public:
                 q.rotation = uint8_t(alongX ? (end && !first ? 2 : 0) : (end && first ? 3 : 1));
                 Add(q);
             }
+        }
+        else if (c == "clear") {   // v93: no scenery around these tiles (a dash to a side pad: the dressing knows only the jumps it can see)
+            while (r.Num()) { const float x = r.F(), z = r.F(); D.clear.push_back({ x * kCell, 0.f, z * kCell }); }
         }
         else if (c == "base") {
             const std::string m = r.W();
@@ -351,10 +356,14 @@ public:
             Record building;
             building.element = Need(tower ? "House_05" : "House_02");
             building.rotation = uint8_t(int(r.F()) & 3);
-            building.a = building.b = { landing.x, landing.y - (tower ? 14.9f : 6.25f), landing.z };
+            // v93: `bare`: the building alone, 0.75 m lower, under a run of snowy slabs (`plat` at y): they lie in its crown
+            // as the cap does, and the walkway no longer floats over the town.
+            const bool bare = r.Has("bare");
+            building.a = building.b = { landing.x, landing.y - (tower ? 14.9f : 6.25f) - (bare ? 0.75f : 0.f), landing.z };
             Add(building);
             D.items.back().front = true;
             D.clear.push_back(landing);
+            if (bare) return;
             Record cap;
             cap.element = Need("Snow_Platform_Small");
             cap.a = cap.b = landing;
@@ -509,14 +518,33 @@ public:
             const std::string kind = r.W();
             const int from = int(r.F()), count = int(r.F()), stride = int(r.F());
             const float y = r.F(), rise = r.F();
-            std::vector<std::pair<float, float>> around;   // up the west side, east along the north one, and back
-            for (int j = -1; j <= nz; ++j) around.push_back({ x - 1.f, z + float(j) });
-            for (int i = 0; i <= nx; ++i) around.push_back({ x + float(i), z + float(nz) });
-            for (int j = nz - 1; j >= -1; --j) around.push_back({ x + float(nx), z + float(j) });
-            for (int i = nx - 1; i >= 0; --i) around.push_back({ x + float(i), z - 1.f });
-            const int n = int(around.size()), dir = r.Has("ccw") ? -1 : 1;
+            // v93: "gap": a tile of air between the stones and the block's wall (a tall wall right beside a climb crowds Santa
+            // and the camera); the first stone stays where it was, moved out.
+            const auto ringAt = [&](int g) {
+                std::vector<std::pair<float, float>> around;   // up the west side, east along the north one, and back
+                for (int j = -g; j <= nz - 1 + g; ++j) around.push_back({ x - float(g), z + float(j) });
+                for (int i = 1 - g; i <= nx - 1 + g; ++i) around.push_back({ x + float(i), z + float(nz - 1 + g) });
+                for (int j = nz - 2 + g; j >= -g; --j) around.push_back({ x + float(nx - 1 + g), z + float(j) });
+                for (int i = nx - 2 + g; i >= 1 - g; --i) around.push_back({ x + float(i), z - float(g) });
+                return around;
+            };
+            const int g = 1 + (r.Has("gap") ? 1 : 0);
+            const auto inner = ringAt(1), around = ringAt(g);
+            const int dir = r.Has("ccw") ? -1 : 1;
+            int start = ((from % int(inner.size())) + int(inner.size())) % int(inner.size());
+            if (g > 1) {
+                const auto& p0 = inner[size_t(start)];
+                const float cx = x + float(nx - 1) / 2, cz = z + float(nz - 1) / 2;   // out from the middle of the block
+                float best = 1e9f;
+                for (size_t i = 0; i < around.size(); ++i) {
+                    const float ax = around[i].first - cx, az = around[i].second - cz, px = p0.first - cx, pz = p0.second - cz;
+                    const float d = std::fabs(std::atan2(az, ax) - std::atan2(pz, px));
+                    if (const float a = std::min(d, 6.2831853f - d); a < best) { best = a; start = int(i); }
+                }
+            }
+            const int n = int(around.size());
             for (int k = 0; k < count; ++k) {
-                const auto& p = around[size_t((((from + dir * k * stride) % n) + n) % n)];
+                const auto& p = around[size_t((((start + dir * k * stride) % n) + n) % n)];
                 Place(kind, p.first, p.second, y + rise * float(k), r.Deep());
             }
         } else if (c == "lift") {
@@ -752,13 +780,14 @@ public:
 private:
     // The missing presents, each where the others are farthest away: first the green ones, then gold, then purple.
     void Fill() {
-        std::vector<Vec3> spots, taken, hurts;
+        std::vector<Vec3> spots, taken, hurts, signs;
         std::vector<Rect> solid, tmp;
         for (const Item& i : D.items) {
             const auto& e = S.el.Get(i.r.element);
             const std::string& n = e.name;
             if (n.rfind("Collect_", 0) == 0) { taken.push_back(i.r.a); continue; }
-            if (n == "Campfire" || n.find("Prick") != std::string::npos || n.find("FirePlace") != std::string::npos || n == "Platform_Exit" || n == "Sign" ||
+            if (n == "Sign") { signs.push_back(i.r.a); continue; }   // v93: a sign stands beside the way, only not in it (it had 2.6 m, as the things that hurt; its mesh box is no wall)
+            if (n == "Campfire" || n.find("Prick") != std::string::npos || n.find("FirePlace") != std::string::npos || n == "Platform_Exit" ||
                 n.rfind("Jumper", 0) == 0 || e.kind == levelwalk::kEnemy) hurts.push_back(i.r.a);
             if (e.kind == levelwalk::kEnemy || i.front || !e.Phys()) continue;
             tmp.clear();
@@ -775,6 +804,7 @@ private:
         for (Vec3 s : spots) {
             bool ok = true;
             for (Vec3 h : hurts) ok = ok && !(std::hypot(h.x - s.x, h.z - s.z) < 2.6f && std::fabs(h.y - s.y) < 3.f);
+            for (Vec3 h : signs) ok = ok && !(std::hypot(h.x - s.x, h.z - s.z) < 0.6f && std::fabs(h.y - 1.f - s.y) < 3.f);   // (0.9-1 m beside a tile's middle: the tile stays free)
             for (const Rect& b : solid) ok = ok && !(s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1 && b.y1 > s.y + 0.4f && b.y0 < s.y + 1.7f);
             if (ok) free.push_back({ s.x, s.y + 1.f, s.z });
         }
@@ -928,13 +958,17 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
     const float harder = float(std::clamp(D.like / 100 - 1, 0, 4));
     plain.up = 2.7f + 0.08f * harder;         // the way itself: comfortable jumps, longer ones later (the originals ask for up to 3.5 and 7)
     plain.gap = 4.8f + 0.25f * harder;
-    levelwalk::Graph g, gm;
-    std::vector<char> skip(side.size());
+    levelwalk::Graph g, gm, gp;
+    std::vector<char> skip(side.size()), planned(side.size());
     for (size_t i = 0; i < skip.size(); ++i) skip[i] = side[i] || front[i];
+    // v93: the longest jumps over the plan's own pieces only. Dressing comes from a random stream that any change of the
+    // plan stirs, so a checkpoint check on it came and went with lines far away; the fast way is the plan's.
+    for (size_t i = 0; i < planned.size(); ++i) planned[i] = front[i] || (i < D.items.size() && D.items[i].dress);
     g.Build(lv.records, el, plain, &skip);
     gm.Build(lv.records, el, moves, &front);
-    const int start = levelwalk::StartNode(g, lv), startM = levelwalk::StartNode(gm, lv);
-    if (start < 0 || startM < 0) { say("no floor under the start"); return; }
+    gp.Build(lv.records, el, moves, &planned);
+    const int start = levelwalk::StartNode(g, lv), startM = levelwalk::StartNode(gm, lv), startP = levelwalk::StartNode(gp, lv);
+    if (start < 0 || startM < 0 || startP < 0) { say("no floor under the start"); return; }
     const auto dist = g.Distances(start), distM = gm.Distances(startM);
     lowest = 1e9f;
     for (size_t i = 0; i < gm.Nodes().size(); ++i) if (distM[i] >= 0) lowest = std::min(lowest, gm.Nodes()[i].r.y1);
@@ -988,6 +1022,8 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
     float last = -1.f;
     int exits = 0;
     std::vector<Vec3> landings;
+    std::vector<std::pair<float, Vec3>> savesOnWay;   // v93: each checkpoint by how far along the way it is
+    std::vector<int> exitWay;                         // v93: the shortest way's nodes to the exit
     std::vector<int> island(g.Nodes().size(), -1);   // floor you can walk on without a jump (steps are 1 m): cutting its corners is no landing
     for (size_t i = 0; i < island.size() && D.looks; ++i) {
         if (island[i] >= 0) continue;
@@ -1013,12 +1049,14 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             ++rep.saves;
             if (dist[size_t(n)] <= last) say("checkpoint nearer than the one before it at " + Cells(r.a));
             last = dist[size_t(n)];
+            savesOnWay.push_back({ dist[size_t(n)], r.a });
             continue;
         }
         ++exits;
         rep.length = dist[size_t(n)];
         int prev = -1, from = -1;
-        for (int q : g.Route(start, n)) {
+        exitWay = g.Route(start, n);
+        for (int q : exitWay) {
             const auto& node = g.Nodes()[size_t(q)];
             if (node.record == prev) continue;
             prev = node.record;
@@ -1031,19 +1069,166 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             rep.route += "(" + Cells((node.r.x0 + node.r.x1) * 0.5f, (node.r.z0 + node.r.z1) * 0.5f, node.r.y1) + ") ";
         }
     }
+    // v93: the habits of the Machinations chapters, for every plan with a look. Each problem says what would fix it.
+    if (D.looks && !broken && exits == 1 && !exitWay.empty()) {
+        const auto nodeAt = [&](int q) { const Rect& b = g.Nodes()[size_t(q)].r; return Vec3{ (b.x0 + b.x1) / 2, b.y1, (b.z0 + b.z1) / 2 }; };
+        const auto line = [](const char* cmd, Vec3 p) {
+            char b[80];
+            snprintf(b, sizeof b, "%s %.1f %.1f %.1f", cmd, double(p.x / kCell), double(p.z / kCell), double(p.y));
+            return std::string(b);
+        };
+        // A checkpoint at least every 70 m of the way; the fix names a whole tile near the middle of the gap.
+        constexpr float kSaveGap = 70.f;
+        std::vector<int> fastWay;   // the way with the longest jumps: a checkpoint off it can be passed by (see below)
+        for (size_t i = 0; i < lv.records.size() && fastWay.empty(); ++i)
+            if (el.Of(lv.records[i].element) == levelwalk::kExit)
+                if (const int to = levelwalk::TargetNode(gp, lv, el, int(i)); to >= 0) fastWay = gp.Route(startP, to);
+        const auto onFastWay = [&](Vec3 p) {
+            for (int n : fastWay)
+                if (levelwalk::GapXZ(gp.Nodes()[size_t(n)].r, Rect{ p.x, p.x, p.z, p.z, 0, 0 }) + 2.f * std::fabs(gp.Nodes()[size_t(n)].r.y1 - p.y) < 4.f) return true;
+            return false;
+        };
+        // Where no checkpoint goes: by a creature's beat (the checks below ask 5.5 m) or under a machine (4 m).
+        std::vector<std::pair<Vec3, float>> keepOff;
+        for (const Record& r : lv.records) {
+            const std::string& n = el.Get(r.element).name;
+            if (n.rfind("Hammer", 0) == 0 || n == "Buffer" || n == "Pusher_C") {
+                keepOff.push_back({ { r.a.x, r.a.y - (n == "Buffer" ? 8.f : n == "Pusher_C" ? 9.f : 18.f), r.a.z }, 4.5f });
+                continue;
+            }
+            if (el.Of(r.element) != levelwalk::kEnemy || n.find("Raven") != std::string::npos) continue;
+            std::vector<Vec3> pts = { r.a, r.b };
+            if (r.path >= 0) pts = D.paths[size_t(r.path)].points;
+            for (size_t i = 0; i + 1 < pts.size(); ++i)
+                for (int f = 0; f <= 10; ++f) {
+                    const float t = 0.1f * float(f);
+                    keepOff.push_back({ { pts[i].x + (pts[i + 1].x - pts[i].x) * t, pts[i].y + (pts[i + 1].y - pts[i].y) * t, pts[i].z + (pts[i + 1].z - pts[i].z) * t }, 6.f });
+                }
+            if (pts.size() == 1) keepOff.push_back({ pts[0], 6.f });
+        }
+        const auto clearOf = [&](Vec3 p) {
+            for (const auto& [k, reach] : keepOff)
+                if (std::hypot(k.x - p.x, k.z - p.z) < reach && std::fabs(k.y - p.y) < 3.f) return false;
+            return true;
+        };
+        const auto middle = [&](float from, float to) {
+            const float want = (from + to) / 2;
+            int best = -1;
+            float score = 1e9f;
+            for (int q : exitWay) {
+                if (!clearOf(nodeAt(q))) continue;
+                const auto& nd = g.Nodes()[size_t(q)];
+                const Rect& b = nd.r;
+                if (nd.jumper || b.x1 - b.x0 < 2.5f || b.z1 - b.z0 < 2.5f || !onFastWay(nodeAt(q))) continue;
+                if (nd.record >= 0 && (el.Get(lv.records[size_t(nd.record)].element).Moves() || el.Of(lv.records[size_t(nd.record)].element) == levelwalk::kEnemy)) continue;
+                if (nd.record >= 0) {   // no checkpoint on a trunk, on ice (one comes back sliding) or on a pad in the air
+                    const std::string& on = el.Get(lv.records[size_t(nd.record)].element).name;
+                    if (on.rfind("Tree", 0) == 0 || on.find("Ice") != std::string::npos || on.rfind("Platform_", 0) == 0 || on.rfind("Trap_", 0) == 0 || on.rfind("Propeller", 0) == 0 || on.find("Rotating") != std::string::npos) continue;
+                }
+                if (dist[size_t(q)] < from + 15.f || dist[size_t(q)] > to - 15.f) continue;   // not by either end
+                if (const float s = std::fabs(dist[size_t(q)] - want); s < score) { score = s; best = q; }
+            }
+            return best < 0 ? std::string("(no whole tile on the way there)") : line("save", nodeAt(best));
+        };
+        std::sort(savesOnWay.begin(), savesOnWay.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        float before = 0.f;
+        std::string from = "the start";
+        for (const auto& [d, p] : savesOnWay) {
+            if (d - before > kSaveGap) say(std::to_string(int(d - before)) + " m from " + from + " to the checkpoint at " + Cells(p) + " (add: " + middle(before, d) + ")");
+            before = d;
+            from = "the checkpoint at " + Cells(p);
+        }
+        if (rep.length - before > kSaveGap) say(std::to_string(int(rep.length - before)) + " m from " + from + " to the exit (add: " + middle(before, rep.length) + ")");
+        if (rep.length > 200.f && savesOnWay.size() < 4) {   // and no long level with fewer than four, unless they are spread evenly: the fix splits the longest stretch
+            float gapFrom = 0.f, gapTo = 0.f, prev = 0.f;
+            std::string gapEnd;
+            for (const auto& sv : savesOnWay) {
+                if (sv.first - prev > gapTo - gapFrom) { gapFrom = prev; gapTo = sv.first; gapEnd = "the checkpoint at " + Cells(sv.second); }
+                prev = sv.first;
+            }
+            if (rep.length - prev > gapTo - gapFrom) { gapFrom = prev; gapTo = rep.length; gapEnd = "the exit"; }
+            // (not on a fork, where no tile is on every way: a checkpoint there could be passed by)
+            if (const std::string fix = middle(gapFrom, gapTo); gapTo - gapFrom > 65.f && fix[0] != '(')
+                say("only " + std::to_string(savesOnWay.size()) + " checkpoints in " + std::to_string(int(rep.length)) + " m, the longest stretch is " +
+                    std::to_string(int(gapTo - gapFrom)) + " m up to " + gapEnd + " (add: " + fix + ")");
+        }
+
+        // A sign at every turn: where the way's heading over 15 m before and after a point differs by 55 degrees or more,
+        // not inside a climb (a ring of stairs turns at every corner) and not in the first or last 12 m.
+        std::vector<Vec3> pts;
+        std::vector<char> whole;   // a whole tile to stand on (a sign there stands on floor, not on a pillar)
+        for (int q : exitWay)
+            if (pts.empty() || std::hypot(nodeAt(q).x - pts.back().x, nodeAt(q).z - pts.back().z) > 0.5f) {
+                const Rect& b = g.Nodes()[size_t(q)].r;
+                pts.push_back(nodeAt(q));
+                whole.push_back(!g.Nodes()[size_t(q)].jumper && b.x1 - b.x0 >= 2.5f && b.z1 - b.z0 >= 2.5f);
+            }
+        std::vector<float> s(pts.size(), 0.f);
+        for (size_t i = 1; i < pts.size(); ++i) s[i] = s[i - 1] + std::hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        const auto along = [&](float at) {   // the point at `at` m of the way
+            if (at <= 0.f) return pts.front();
+            for (size_t i = 1; i < pts.size(); ++i)
+                if (s[i] >= at) { const float f = (at - s[i - 1]) / std::max(1e-3f, s[i] - s[i - 1]); return Vec3{ pts[i - 1].x + (pts[i].x - pts[i - 1].x) * f, pts[i - 1].y + (pts[i].y - pts[i - 1].y) * f, pts[i - 1].z + (pts[i].z - pts[i - 1].z) * f }; }
+            return pts.back();
+        };
+        constexpr float kLook = 15.f;
+        struct Turn { float at, angle; Vec3 p; float hx, hz; };
+        std::vector<Turn> turns;
+        const float total = s.empty() ? 0.f : s.back();
+        for (size_t i = 1; i + 1 < pts.size(); ++i) {
+            if (s[i] < 12.f || s[i] > total - 12.f) continue;
+            const Vec3 a = along(s[i] - kLook), m = pts[i], b = along(s[i] + kLook);
+            const float ax = m.x - a.x, az = m.z - a.z, bx = b.x - m.x, bz = b.z - m.z;
+            const float la = std::hypot(ax, az), lb = std::hypot(bx, bz);
+            if (la < 6.f || lb < 6.f) continue;
+            if (std::fabs(m.y - a.y) >= 1.5f && std::fabs(b.y - m.y) >= 1.5f) continue;   // inside a climb or a descent (a ring's corners)
+            const float angle = std::acos(std::clamp((ax * bx + az * bz) / (la * lb), -1.f, 1.f)) * 57.2958f;
+            if (angle < 55.f) continue;
+            Vec3 stand = m;   // the whole tile nearest the turn, within 8 m of the way
+            float near = 1e9f;
+            for (size_t j = 0; j < pts.size(); ++j)
+                if (whole[j] && std::fabs(s[j] - s[i]) < 8.f && std::fabs(s[j] - s[i]) < near) { near = std::fabs(s[j] - s[i]); stand = pts[j]; }
+            if (!turns.empty() && s[i] - turns.back().at < kLook) {
+                if (angle > turns.back().angle) turns.back() = { s[i], angle, stand, bx / lb, bz / lb };
+                continue;
+            }
+            turns.push_back({ s[i], angle, stand, bx / lb, bz / lb });
+        }
+        for (const Turn& t : turns) {
+            bool signed_ = false;
+            const Vec3 turnAt = along(t.at);
+            for (const Record& r : lv.records)
+                for (const Vec3& q : { t.p, turnAt })
+                    signed_ = signed_ || (el.Get(r.element).name == "Sign" && std::hypot(r.a.x - q.x, r.a.z - q.z) < 10.f && std::fabs(r.a.y - 1.f - q.y) < 5.f);
+            if (signed_) continue;
+            const bool ew = std::fabs(t.hx) >= std::fabs(t.hz);
+            const char* dir = ew ? (t.hx > 0 ? "e" : "w") : (t.hz > 0 ? "n" : "s");
+            const Vec3 at{ t.p.x - (ew ? 0.f : t.hz > 0 ? 1.f : -1.f), t.p.y, t.p.z + (ew ? (t.hx > 0 ? 1.f : -1.f) : 0.f) };   // a metre to the left
+            say("no sign at the turn at " + Cells(t.p) + " (add: " + line((std::string("sign ") + dir).c_str(), at) + ")");
+        }
+
+        // Pale ice spikes vanish on snow; the dark ones read at a glance (see the spike command).
+        for (const Record& r : lv.records) {
+            if (el.Get(r.element).name.rfind("Ice_Prick", 0) != 0) continue;
+            bool snow = false;
+            for (const Cell& c : D.cells)
+                snow = snow || (c.family == kSnow && std::fabs(c.x * kCell - r.a.x) <= 1.6f && std::fabs(c.z * kCell - r.a.z) <= 1.6f && std::fabs(c.y - r.a.y) < 1.5f);
+            if (snow) say("pale ice spike on snow at " + Cells(r.a) + " (a dark spike reads better)");
+        }
+    }
     // Even with the longest jumps nobody passes a checkpoint by: the shortest way goes near each.
     for (size_t i = 0; i < lv.records.size() && !broken; ++i) {
         if (el.Of(lv.records[i].element) != levelwalk::kExit) continue;
-        const int to = levelwalk::TargetNode(gm, lv, el, int(i));
+        const int to = levelwalk::TargetNode(gp, lv, el, int(i));
         if (to < 0) break;
-        const auto way = gm.Route(startM, to);
+        const auto way = gp.Route(startP, to);
         for (const Record& r : lv.records) {
             if (el.Of(r.element) != levelwalk::kSave) continue;
             float best = 1e9f;
-            for (int n : way) best = std::min(best, levelwalk::GapXZ(gm.Nodes()[size_t(n)].r, Rect{ r.a.x, r.a.x, r.a.z, r.a.z, 0, 0 }) + 2.f * std::fabs(gm.Nodes()[size_t(n)].r.y1 - r.a.y));
+            for (int n : way) best = std::min(best, levelwalk::GapXZ(gp.Nodes()[size_t(n)].r, Rect{ r.a.x, r.a.x, r.a.z, r.a.z, 0, 0 }) + 2.f * std::fabs(gp.Nodes()[size_t(n)].r.y1 - r.a.y));
             if (best > 9.f) {
                 say("the checkpoint at " + Cells(r.a) + " can be passed by (" + std::to_string(int(best)) + " m)");
-                if (getenv("ROUTE")) { std::string s; for (int n : way) s += "(" + Cells((gm.Nodes()[size_t(n)].r.x0 + gm.Nodes()[size_t(n)].r.x1) / 2, (gm.Nodes()[size_t(n)].r.z0 + gm.Nodes()[size_t(n)].r.z1) / 2, gm.Nodes()[size_t(n)].r.y1) + ") "; say("   " + s); }
+                if (getenv("ROUTE")) { std::string s; for (int n : way) s += "(" + Cells((gp.Nodes()[size_t(n)].r.x0 + gp.Nodes()[size_t(n)].r.x1) / 2, (gp.Nodes()[size_t(n)].r.z0 + gp.Nodes()[size_t(n)].r.z1) / 2, gp.Nodes()[size_t(n)].r.y1) + ") "; say("   " + s); }
             }
         }
     }
@@ -1103,6 +1288,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             if (column && (ni.rfind("Mushroom_Ice", 0) == 0 || nj.rfind("Mushroom_Ice", 0) == 0)) continue;   // stands on it
             if (ni.rfind("Capsule_", 0) == 0 && nj.rfind("Capsule_", 0) == 0) continue;
             if (ni.rfind("SnowPlat", 0) == 0 && nj.rfind("SnowPlat", 0) == 0) continue;       // slabs overlap, as in the game
+            if ((ni.rfind("House_", 0) == 0 && nj.rfind("SnowPlat", 0) == 0) || (nj.rfind("House_", 0) == 0 && ni.rfind("SnowPlat", 0) == 0)) continue;   // v93: a walkway laid over a roof
             if (!told.insert({ i, j }).second) continue;
             say(el.Get(lv.records[size_t(i)].element).name + " at " + Cells(lv.records[size_t(i)].a) + " cuts into " + el.Get(lv.records[size_t(j)].element).name + " at " +
                 Cells(lv.records[size_t(j)].a));
@@ -1148,7 +1334,7 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
         bool ok = true;
         for (size_t i = 0; i + 1 < pts.size(); ++i) for (int f = 0; f <= 10; ++f) ok = ok && floorAt(between(pts[i], pts[i + 1], 0.1f * float(f)));
         if (!ok) say(n + " walks on air at " + Cells(r.a));
-        if (!D.looks || D.open) continue;   // v30: room to get up again at a checkpoint, and to land (Pass 2 for open Towers)
+        if (!D.looks) continue;   // v30: room to get up again at a checkpoint, and to land (v93: open plans too, Towers had patrols through checkpoints)
         const auto away = [&](Vec3 p) {
             float best = 1e9f;
             for (size_t i = 0; i + 1 < pts.size(); ++i)
@@ -1162,6 +1348,23 @@ void Check(const Stock& S, const Draft& D, const Level& lv, const std::vector<ch
             if (el.Of(s.element) == levelwalk::kSave && away(s.a) < (stands ? 4.f : 5.5f)) say(n + " at " + Cells(r.a) + " is " + std::to_string(int(away(s.a))) + " m from the checkpoint at " + Cells(s.a));
         for (const Vec3& p : landings)
             if (away(p) < 2.5f) say(n + " at " + Cells(r.a) + " is where a jump lands, at " + Cells(p));
+    }
+    // v93: no checkpoint on a trap, which tips Santa off as he comes back, nor on a fan or a turning trunk.
+    for (const Record& s : lv.records)
+        if (D.looks && el.Of(s.element) == levelwalk::kSave)
+            for (const Record& t : lv.records)
+                if (const std::string& n = el.Get(t.element).name; (n.rfind("Trap_", 0) == 0 || n.rfind("Propeller", 0) == 0 || n.find("Rotating") != std::string::npos) &&
+                    std::hypot(t.a.x - s.a.x, t.a.z - s.a.z) < 2.5f && std::fabs(t.a.y - s.a.y) < 2.f) say("the checkpoint at " + Cells(s.a) + " is on a trap or a turning piece");
+    // v93: spikes hurt within their radius (elements.txt): never where a jump comes down or by a checkpoint.
+    for (const Record& r : lv.records) {
+        const std::string& n = el.Get(r.element).name;
+        if (!D.looks || el.Of(r.element) != levelwalk::kEnemy || n.find("Prick") == std::string::npos) continue;
+        const float reach = n.rfind("Ice_Prick", 0) == 0 ? 0.8f : n == "Pricks_Death" ? 1.6f : 2.1f;
+        for (const Vec3& p : landings)
+            if (std::hypot(p.x - r.a.x, p.z - r.a.z) < reach + 1.f && std::fabs(p.y - r.a.y) < 2.f) { say(n + " at " + Cells(r.a) + " is where a jump lands, at " + Cells(p)); break; }
+        for (const Record& s : lv.records)
+            if (el.Of(s.element) == levelwalk::kSave && std::hypot(s.a.x - r.a.x, s.a.z - r.a.z) < reach + 2.f && std::fabs(s.a.y - r.a.y) < 3.f)
+                say(n + " at " + Cells(r.a) + " is by the checkpoint at " + Cells(s.a));
     }
 }
 } // namespace

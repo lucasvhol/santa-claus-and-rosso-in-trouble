@@ -59,8 +59,8 @@ rail w 14 57 2 6
 rail w 16 59 7 6
 save 0 18
 save 0 36
-save 0 54
-save 18 54
+save 4 52
+save 16 58
 exit 18 75 6
 walk Wintertroll 2.3 19.0 6  2.3 21.0 6
 walk Yeti_Short 0.5 15.0 6  2.5 15.0 6
@@ -183,8 +183,8 @@ rail w -2 25 5 6
 rail w -2 43 7 6
 save 0 18
 save 0 36
-save 0 54
-save -18 54
+save -5 52
+save -16 58
 save -18 72
 exit -18 93 6
 walk PolarBear -2.8 20.4 6  -2.8 22.4 6
@@ -325,11 +325,11 @@ rail w -5 13 3 6
 rail w -5 21 3 6
 rail w -3 -3 7 6
 rail w -2 4 9 6
-save 0 18
-save -18 18
+save -5 16
+save -16 23
 save -18 36
 save -18 54
-save -18 72
+save -14 70
 exit 0 75 6
 walk Wintertroll 0.1 16.9 6  0.1 14.9 6
 walk Yeti_Little -1.4 18.2 6  -1.4 16.2 6
@@ -482,11 +482,11 @@ rail w -23 3 3 6
 rail w -3 -3 1 6
 rail w -3 3 1 6
 save -18 0
-save -36 0
+save -34 5
 save -36 18
 save -36 36
 save -36 54
-save -36 72
+save -40 70
 exit -54 75 6
 walk Wintertroll -15.4 2.6 6  -15.4 0.6 6
 walk Wintertroll -17.6 3.6 6  -16.6 4.0 6

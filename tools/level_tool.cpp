@@ -150,6 +150,8 @@ int Generate(const std::wstring& dir, uint32_t seed, const std::wstring& out, bo
             std::ifstream f(plan, std::ios::binary);
             text.assign(std::istreambuf_iterator<char>(f), {});
             for (const char* junk : { "R\"PLAN(", ")PLAN\"," }) for (size_t p; (p = text.find(junk)) != std::string::npos;) text.erase(p, strlen(junk));
+            for (size_t p = 0; (p = text.find("//", p)) != std::string::npos;)   // v93: a blueprints/*.inc as it is (its C++ comment lines)
+                if (p == 0 || text[p - 1] == '\n') text.erase(p, text.find('\n', p) - p); else p += 2;
         }
         std::vector<scit::random::BlueprintReport> br;
         if (!scit::random::BuildBlueprints(Reader(g), text, ch, br, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }

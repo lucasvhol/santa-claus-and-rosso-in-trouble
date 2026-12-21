@@ -14,38 +14,51 @@ base stone
 floor -1 9 3 2 4.6 d9
 save 0 10
 base iron
+look bare
 road 5.2 3 10 8 10 8 14
-push n 5 10 5.2
+push n 5 10 5.2 clear
+look works
 walk Wintertroll 6.6 10 5.2  8 10 5.2  8 11.4 5.2
+floor 6.6 9 2 1 5.2 d6   # v93: room to fight
 drum n M 8 18.3 5.8
 base stone
 floor 7 22 3 2 6 d10
 save 8 23
 base iron
+look bare
 road 6.6 5 23 0 23 0 27
-mill e 3 23 6.6
+mill e 3 23 6.6 clear
+look works
 walk Wintertroll 0 23 6.6  0 24.5 6.6
+floor 1 23 1 3 6.6 d6   # v93: room to fight
 hop stone d3 0 29.4 7.6  2.2 30.6 8.8  4.6 31 10
+look bare
 road 10.4 7 31 12 31
 buffer 9.5 31 10.4
+look works
 prop Danger_A 7.2 30.2 10.6
-foe Ice_Prick_A 11.4 31 10.4 w
+spike dark 11.4 31 10.4 w
 base stone
 floor 14 30 3 2 10.8 d12
+save 0.0 29.4 7.6
 save 15 31
 base iron
+look bare
 road 11.4 15 28 15 21
-push e 15 26 11.4
+push e 15 26 11.4 clear
+look works
 walk PolarBear_Quick 15 24 11.4  15 21 11.4
+floor 16 21 1 4 11.4 d6   # v93: room to fight
 drum e M 19.4 21 12
 base stone
 floor 23 20 3 2 12.2 d14
 save 24 21
 base iron
 road 12.8 24 23 24 30 28 30
-mill n 24 26 12.8
+mill n 24 26 12.8 clear
 buffer 26.4 27.4 12.8
 walk Wintertroll 25.6 30 12.8  28 30 12.8
+floor 25.6 31 3 1 12.8 d6   # v93: room to fight
 hop stone d3 28 32.2 14
 base stone
 floor 27 34 3 2 14.6 d15
@@ -62,6 +75,7 @@ hop stone d3 10.6 14.4 6.4  12.6 13 7.8
 base iron
 road 8.4 14 11 14 8 18 8
 walk Penguin_Walk_Only 14 9 8.4  14 8 8.4  17 8 8.4
+floor 15 8 1 2 8.4 d6   # v93: room to fight
 base stone
 floor 20 7 3 2 9 d12
 foe Snowman_Standing 22 8 9 w
@@ -74,6 +88,13 @@ hop snowS 13.9 23 6.8
 c 13.9 23
 endside
 fill
+sign n 22.7 21.0 12.2
+sign e 15.0 22.3 11.4
+sign s 14.3 30.0 10.8
+sign e 0.0 29.7 7.6
+sign w 7.0 21.7 6.0
+sign n 7.7 12.0 5.2
+sign e 1.0 9.3 4.6
 woods 71 10 24 -4 hills 10
 )PLAN",
 R"PLAN(
@@ -90,23 +111,29 @@ row a 0 7.8 7  0 10.8 7 4
 base iron
 road 7.4 0 13 4 13
 walk Wintertroll 2 13 7.4  4 13 7.4
+floor 2 14 3 1 7.4 d6   # v93: room to fight
 drum e L 7.6 13 8
 row a 6.8 13 8  8.4 13 8 3
 base stone
 floor 11 12 3 2 8.4 d11
 save 12 12
 base iron
+look bare
 road 9 12 10 12 6
 hammer n 12 8 9
+look works
 drum n XL 12 1.6 9.6
 row a 12 -0.4 9.6  12 3.6 9.6 5
 base stone
 floor 11 -4 3 2 10 d12
 save 12 -3
 base iron
+look bare
 road 10.6 15 -3 19 -3 19 1
-push n 17 -3 10.6
+push n 17 -3 10.6 clear
+look works
 walk Penguin_Walk_Only 19 -2 10.6  19 1 10.6
+floor 20 -2 1 4 10.6 d6   # v93: room to fight
 drum n S 19 3.9 11.2
 row a 19 3.3 11.2  19 4.5 11.2 2
 drum n S 19 8 12
@@ -116,10 +143,12 @@ row a 19 11.1 12.8  19 14.1 12.8 4
 base stone
 floor 18 16 3 2 13 d14
 save 19 17
+save 10.6 28.0 15.0
 fan 19 21.4 13.6
 base iron
 road 14.4 19 26 19 28 15 28
 walk PolarBear_Quick 18 28 14.4  15 28 14.4
+floor 15 29 4 1 14.4 d6   # v93: room to fight
 drum e XL 10.6 28 15
 row a 8.6 28 15  12.6 28 15 5
 base stone
@@ -130,6 +159,7 @@ hop stone d3 -3 0.4 5  -5.2 1.8 3.8
 base iron
 road 2.4 -7 3 -7 8 -3 8
 walk Wintertroll -7 5 2.4  -7 8 2.4
+floor -6 5 1 4 2.4 d6   # v93: room to fight
 base stone
 floor -4 10 3 2 3 d7
 foe Campfire -4 11 3 e
@@ -150,6 +180,11 @@ hop snowS 5.1 -3 10.8
 c 5.1 -3
 endside
 fill
+sign w 19.0 25.7 14.4
+sign n 18.7 -1.0 10.6
+sign e 13.0 -2.7 10.0
+sign s 11.3 12.0 8.4
+sign e 2.0 12.7 8.6
 woods 72 10 24 -4 hills 10
 )PLAN",
 R"PLAN(
@@ -165,37 +200,49 @@ prop Danger_A 0.7 2.4 4.2
 cog e S L 0 8.2 2.4
 road 6.4 0 10 5 10
 walk Wintertroll 3 10 6.4  5 10 6.4
+floor 3 11 3 1 6.4 d6   # v93: room to fight
 cog e S R 7.8 10 3.8
 lift S 10.0 10 7.6  11.6 10 10.6
 base stone
 floor 13 9 3 2 11 d13
 save 14 10
 base iron
+look bare
 road 11.6 14 7 14 1
 mill3 n 14 4 11.6
+look works
 drum n S 14 -1.9 12.2
 row a 14 -2.5 12.2  14 -1.3 12.2 2
 hop stone d3 14 -4.8 13.4
+look bare
 road 14.4 12 -6 7 -6
-push n 10 -6 14.4
+push n 10 -6 14.4 clear
+look works
 prop Danger_A 11.8 -5.2 14.6
 base stone
 floor 3 -7 3 2 15 d16
+save 14.0 -4.8 13.4
 save 4 -6
 fan -0.6 -6 15.6
 base iron
 road 16.2 -5 -6 -8 -6 -8 -2
-walk Wintertroll -8 -5 16.2  -8 -2 16.2
+walk Wintertroll -8 -5 16.2  -8 -4.25 16.2
+floor -7 -5 1 2 16.2 d6   # v93: room to fight
 hop stone d3 -8 0.6 17.6  -8 3 19
+look bare
 road 19.4 -8 5 -8 11
 mill3 n -8 8 19.4
+look works
 prop Danger_A -8.7 5.2 19.6
 base stone
 floor -9 13 3 2 20 d18
+save -8.0 -2.0 16.2
 save -8 14
 base iron
+look bare
 road 20.6 -6 14 0 14
 hammer e -3 14 20.6
+look works
 drum e S 3 14 21.2
 row a 2.4 14 21.2  3.6 14 21.2 2
 base stone
@@ -214,6 +261,7 @@ hop stone d3 21 10.4 12.6
 base iron
 road 13.2 23 10 24 10 24 14
 walk Penguin_Walk_Only 24 12 13.2  24 14 13.2
+floor 25 12 1 3 13.2 d6   # v93: room to fight
 base stone
 floor 23 16 3 2 13.8 d14
 foe Snowman_Standing 23 17 13.8 s
@@ -226,6 +274,11 @@ hop snowS 4 -12.1 15.8
 c 4 -12.1
 endside
 fill
+sign e -8.0 11.3 19.4
+sign n -5.3 -6.0 16.2
+sign w 14.0 -5.1 13.4
+sign s 13.3 9.0 11.0
+sign e 0.0 8.5 6.3
 woods 73 10 24 -5 hills 10
 )PLAN",
 R"PLAN(
@@ -236,32 +289,42 @@ look works
 base stone
 floor -1 -1 3 3 5 d9
 base iron
+look bare
 road 5 0 2 0 8
 hammer n 0 5 5
+look works
 drum n M 0 12 5.8
 base stone
 floor -1 16 3 2 6.2 d10
 save 0 17
 base iron
+look bare
 road 6.8 3 17 8 17
-push n 6 17 6.8
+push n 6 17 6.8 clear
 base stone
+look works
 hop stone d3 10 17.6 8  12 16.6 9.4
 floor 14 15 3 2 10 d12
 save 15 16
 base iron
+look bare
 road 10.6 15 13 15 6
 mill3 n 15 10 10.6
 stamp 15 12 10.6
+look works
 walk PolarBear_Quick 15 8 10.6  15 6 10.6
+floor 16 6 1 3 10.6 d6   # v93: room to fight
 fan 15 1.6 11.2
 base stone
 floor 14 -4 3 2 11.6 d13
 save 15 -3
 base iron
+look bare
 road 12.2 18 -3 23 -3 23 0
 hammer e 20 -3 12.2
+look works
 walk Wintertroll 23 -2 12.2  23 0 12.2
+floor 24 -2 1 3 12.2 d6   # v93: room to fight
 lift S 23 2.4 12.4  23 6.4 16.4
 drum n L 23 9.8 17.2
 base stone
@@ -270,18 +333,23 @@ save 23 14
 base iron
 road 18 23 16 23 20
 walk Penguin_Walk_Only 23 18 18  23 20 18
+floor 24 18 1 3 18 d6   # v93: room to fight
 trap A 23 22.3 18.6
 hop stone d3 23 24.6 19.4
+look bare
 road 20 21 25 15 25
 hammer e 18 25 20
+look works
 drum e XL 11 25 20.8
 base stone
 floor 5 24 3 2 21.2 d18
+save 21.0 25.0 20.0
 save 6 25
 fan 2 25 21.8
 base iron
 road 22.4 -2 25 -5 25 -5 28
-walk Wintertroll -4 25 22.4  -5 25 22.4  -5 28 22.4
+walk Wintertroll -4.5 25 22.4  -5.5 25 22.4  -5.5 28 22.4
+floor -5.5 24 2 1 22.4 d6   # v93: room to fight
 base stone
 floor -6 30 3 2 23 d20
 exit -5 31 23
@@ -290,6 +358,7 @@ hop stone d3 -3 16.6 7.4  -5.2 17.6 8.8
 base iron
 road 9.4 -7 17 -12 17 -12 13
 walk Wintertroll -9 17 9.4  -12 17 9.4
+floor -12 18 4 1 9.4 d6   # v93: room to fight
 drum n S -12 10.1 10
 base stone
 floor -13 6 3 2 10.4 d12
@@ -310,5 +379,9 @@ hop snowS 8.1 -3 12.4
 c 8.1 -3
 endside
 fill
+sign n -2.3 25.0 22.4
+sign w 23.0 24.3 19.4
+sign n 20.7 -3.0 12.2
+sign e 1.0 16.3 6.2
 woods 74 10 26 -5 hills 10
 )PLAN",

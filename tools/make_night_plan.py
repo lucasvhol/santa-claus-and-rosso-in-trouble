@@ -85,9 +85,18 @@ def level(number, like, name, seed, count, per_room, kinds, big):
                 run = []
             if t:
                 run.append(t)
-    # Checkpoints at every room's middle but the last, the exit at the far end of the last.
+    # Checkpoints at every room's middle but the last, the exit at the far end of the last. v93: where the chain turns,
+    # the way cuts across the room's inside corner and can pass the middle 20 m off: there the checkpoint stands in
+    # the doorway the way leaves by, on its inside edge (the passage is five tiles wide).
     for i, (sx, sz) in enumerate(slots[1:-1], 1):
-        out.append(f"save {sx * PITCH} {sz * PITCH}")
+        (px, pz), (nx_, nz_) = slots[i - 1], slots[i + 1]
+        dx, dz = nx_ - sx, nz_ - sz
+        ix, iz = sx - px, sz - pz
+        if (ix, iz) != (dx, dz):
+            _, _, rx, rz = rooms[i]
+            out.append(f"save {sx * PITCH + dx * (rx // 2) - ix * 2} {sz * PITCH + dz * (rz // 2) - iz * 2}")
+        else:
+            out.append(f"save {sx * PITCH} {sz * PITCH}")
     lx, lz = slots[-1]
     out.append(f"exit {lx * PITCH} {lz * PITCH + 3} {Y:g}")
     # The packs.

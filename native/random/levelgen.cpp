@@ -1465,7 +1465,7 @@ bool BuildChapter(const Library& lib, uint32_t seed, Chapter& out, std::string& 
 // ---- Hard chapters ----------------------------------------------------------------------------------
 namespace {
 bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, int chapter, HardLevel& out,
-            std::vector<int>* newIndexOut, std::string& err);   // below, with BuildHard
+            std::vector<int>* newIndexOut, std::string& err, const std::set<int>* keepSaves);   // below, with BuildHard
 // The sections of seq joined in this order (no choice of sections): each placed by the first of its joins
 // whose route works (a section that follows its own predecessor keeps its place in its own level).
 bool StitchSequence(const std::vector<const Section*>& seq, Rng& rng, const Elements& el, const levelwalk::Limits& lim,
@@ -1725,6 +1725,7 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
     out.sourceMs = lib.loadMs;
     PieceCache cache(el);
     std::set<const Section*> usedDetours;   // variety: a stretch is a detour in one level of the chapter only
+    std::set<const Section*> spliced;       // v93: the stretches put into this chapter's levels
     bool reversedOne = false;
     const int reverseFrom = 1 + int(HardSeed(chapter * 100) % 3u);   // v12: tried from this level on
     for (int lvl = 1; lvl <= 4; ++lvl) {
@@ -1779,6 +1780,7 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
                 snprintf(det, sizeof det, "%03d s%d after s%zu", d->src->number, d->index, own[cut].index);
                 rep.detour = det;
                 usedDetours.insert(d);
+                spliced.insert(d);
                 out = std::move(trial);
                 chosen = seq;
                 firstAt = cut + 1;
@@ -1844,6 +1846,7 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
                              d->src->number / 100);
                     r2.detour = det;
                     usedDetours.insert(d);
+                    spliced.insert(d);
                     out = std::move(trial);
                     rep = std::move(r2);
                     chosen = std::move(seq);
@@ -1869,9 +1872,18 @@ bool BuildHardChapter(const Library& lib, int chapter, Chapter& out, std::string
         Source built;
         if (!ReloadAsSource(out, el, lim, number, built, err)) { err = "level " + std::to_string(n) + " reread: " + err; return false; }
         if (reversed) built.links = fwdLinks;   // learned backwards, links could explain moves that only work forwards
+        // v93: the checkpoints on either side of a spliced-in stretch stay when every other one goes: the one into
+        // its slot and the one into the slot after it (forwards or backwards, those two are its ends).
+        std::set<int> keepSaves;
+        for (size_t i = 0; i < built.lv.records.size() && i < rep.slotOf.size(); ++i) {
+            const size_t slot = rep.slotOf[i];
+            const bool at = (slot < chosen.size() && spliced.count(chosen[slot])) || (slot > 0 && slot - 1 < chosen.size() && spliced.count(chosen[slot - 1]));
+            if (at && built.lv.records[i].kind == 1 && el.Of(built.lv.records[i].element) == kSave) keepSaves.insert(int(i));
+        }
+        if (getenv("SCIT_HARD_WHY")) fprintf(stderr, "hard %d: %zu checkpoints at the ends of spliced stretches\n", n, keepSaves.size());
         HardLevel hl;
         std::vector<int> newIndex;
-        if (!Harden(built, el, lim, seed ^ 0x9E3779B9u, chapter, hl, &newIndex, err)) { err = "level " + std::to_string(n) + ": " + err; return false; }
+        if (!Harden(built, el, lim, seed ^ 0x9E3779B9u, chapter, hl, &newIndex, err, &keepSaves)) { err = "level " + std::to_string(n) + ": " + err; return false; }
         Level lv;
         std::string raw;
         if (!Unpack(hl.files.at(std::string("levels/") + std::to_string(number) + ".dat"), raw, &lv, err)) return false;
@@ -2305,7 +2317,7 @@ namespace {
 // result (-1 = out); records after the kept ones are added creatures. chapter: 1-5 for a Hard chapter
 // level (thinned checkpoints and the v12 obstacles, more of them in later chapters), 0 for BuildHard.
 bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, uint32_t seed, int chapter, HardLevel& out,
-            std::vector<int>* newIndexOut, std::string& err) {
+            std::vector<int>* newIndexOut, std::string& err, const std::set<int>* keepSaves) {
     const bool thin = chapter > 0;   // Hard chapters (v10): fewer checkpoints; v12: obstacles (HardenObstacles)
     const int number = s.number;
     out = {};
@@ -2326,6 +2338,7 @@ bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, u
             if (!el.Get(s.lv.records[size_t(s.nodeRecord[k])].element).randomRotation) saves.push_back(s.nodeRecord[k]);
         for (size_t k = 1; k < saves.size(); k += 2) {
             const int r = saves[k];
+            if (keepSaves && keepSaves->count(r)) continue;   // v93: at the ends of a spliced-in stretch (keepSaves)
             const auto oldTargets = st.targets;
             st.keep[size_t(r)] = 0;
             st.targets.erase(std::remove(st.targets.begin(), st.targets.end(), r), st.targets.end());
@@ -3032,7 +3045,7 @@ bool BuildHard(const Library& lib, int number, HardLevel& out, std::string& err)
     if (!lib.Loaded()) { err = "source levels not loaded"; return false; }
     auto it = lib.impl_->sources.find(number);
     if (it == lib.impl_->sources.end()) { err = "level " + std::to_string(number) + " is not a chapter level"; return false; }
-    return Harden(it->second, lib.impl_->el, lib.impl_->lim, 0x4A5D0000u + uint32_t(number) * 7919u, 0, out, nullptr, err);
+    return Harden(it->second, lib.impl_->el, lib.impl_->lim, 0x4A5D0000u + uint32_t(number) * 7919u, 0, out, nullptr, err, nullptr);
 }
 
 std::string DescribeHard(const HardReport& r) {

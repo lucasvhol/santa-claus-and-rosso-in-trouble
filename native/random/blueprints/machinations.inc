@@ -42,6 +42,25 @@ constexpr Course kCourses[5][4] = {
 
 // Expand to the normal text format so versioning, editor reports and the game
 // all consume exactly the same plan. No run-time random draws or extra assets.
+// v93: a leg of 21 tiles (63 m) and more gets a checkpoint of its own on a landing, with 8 tiles at least on each side.
+constexpr float kLongLeg = 21.f, kLegPart = 8.f;
+float Tiles(char kind) {   // about how far a crossing and its landing take the way (see the steps below)
+    switch (kind) {
+    case 'p': case 'h': case 'm': case 'x': return 5.f;
+    case 'b': return 8.f;
+    case 'r': case 't': return 6.3f;
+    case 'g': case 'G': return 7.9f;
+    case 'k': return 10.8f;
+    case 's': return 6.8f;
+    case 'f': return 8.9f;
+    case 'd': return 9.3f;
+    case 'D': return 10.5f;
+    case 'j': return 10.6f;
+    case 'l': return 10.8f;
+    default: return 0.f;
+    }
+}
+
 std::string Machinations(int chapter) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
@@ -53,7 +72,8 @@ std::string Machinations(int chapter) {
             << " face 0 name " << course.name << "\nopen\nlook " << looks[chapter - 1] << "\nlamps 0.32\n";
         float x = 0, z = 0, y = 6;
         int dx = 0, dz = 1, turn = 0, swings = 0, roofs = 0;
-        const auto step = [&](float n) { x += dx * n; z += dz * n; };
+        float sinceSave = 0;   // v93: tiles since the last checkpoint; a long leg gets one on a landing too (70 m at most)
+        const auto step = [&](float n) { x += dx * n; z += dz * n; sinceSave += std::fabs(n); };
         const auto at = [&](float ahead = 0, float side = 0) {
             out << ' ' << x + ahead * dx + side * dz << ' ' << z + ahead * dz - side * dx;
         };
@@ -74,6 +94,7 @@ std::string Machinations(int chapter) {
             if (turn) {
                 out << "save"; at(); out << ' ' << y << "\nsign " << dir; at(0, -1); out << ' ' << y << '\n';
             }
+            sinceSave = 0;
             ++turn;
             step(2);
             walk(2);
@@ -151,6 +172,12 @@ std::string Machinations(int chapter) {
                 if (link) step(exit - 2.f);
                 else {
                     step(exit);
+                    float ahead = 2;   // tiles still to go in this leg, about
+                    for (size_t k = index + 1; k < leg.size(); ++k) ahead += Tiles(leg[k]);
+                    if (sinceSave >= kLegPart && ahead >= kLegPart && sinceSave + ahead >= kLongLeg) {   // the landing after a crossing: safe to wait on
+                        out << "save"; at(); out << ' ' << y << '\n';
+                        sinceSave = 0;
+                    }
                     walk(index + 1 == leg.size() ? 2 : 3);
                 }
             }

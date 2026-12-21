@@ -18,6 +18,7 @@
 #include "menu/menu_files.hpp"
 #include "menu/native_menu.hpp"
 #include "random/level.hpp"
+#include "random/hard_version.hpp"
 #include <regex>
 #include <set>
 #include <Windows.h>
@@ -102,6 +103,18 @@ std::string RecordKey(int mode) {
     else
         std::snprintf(b, sizeof b, "level_%d_%d_%d", g_ep, g_lvl, mode);
     return b;
+}
+// v93: a ghost goes with the layout it was run on. A plan chapter's levels change with its plans (HardVersionOf), so
+// its ghost file names the layout: a ghost from before a change is not raced (the next finished run becomes the ghost).
+// Best times and ranks stay by level.
+std::string GhostKey(int mode) {
+    std::string k = RecordKey(mode);
+    if (g_ep == random_chapter::kEpisode && random_chapter::CurrentHard()) {
+        char b[16];
+        std::snprintf(b, sizeof b, "_l%08X", unsigned(scit::random::HardVersionOf(random_chapter::CurrentHard())));
+        k += b;
+    }
+    return k;
 }
 
 int BestOf(int hard, int episode, int level, int mode) {
@@ -375,7 +388,7 @@ void Frame(const core::ModConfig& c, double dt) {
     if (!g_started && havePos) {
         g_started = true;
         StartLevel(c, feet);
-        if (mode == 3) ghost::Begin(RecordKey(mode), c.ta_ghost);   // v10: Time Attack records the run
+        if (mode == 3) ghost::Begin(GhostKey(mode), c.ta_ghost);   // v10: Time Attack records the run
         else ghost::Clear();
     }
     Count(g_view.presents_total, g_view.presents_found, g_view.creatures_total, g_view.creatures_defeated);
