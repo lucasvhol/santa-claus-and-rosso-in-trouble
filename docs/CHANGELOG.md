@@ -41,6 +41,9 @@
   without its `scit-levels.exe`, every start rebuilt the mod's chapters with the old program, and none of them ever
   became ready (the Remix chapters were built as version 3, the DLL wants 4). The log now says that the two are
   not from the same version, the chapter list shows *Builder out of date*, and it stops trying.
+- **One Present finder.** In the Combined Settings, *Enemies & Assists > Helpers > Present finder* (Off / Hidden
+  first / Nearest) sets the finder of both modes; Blizzard's *Finder points to* (a second copy of the same choice
+  under *Blizzard keys*) is gone from the lists. The Blizzard-only menu keeps its own row.
 - Developer: a `SCIT_CHECK_VIEWS` line of `0 0 0 yaw pitch dark` looks round from where Santa stands (the start),
   and the log says where that is.
 

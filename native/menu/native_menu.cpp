@@ -588,10 +588,18 @@ Row SpeedRow(core::ModConfig& c) {
                  c.santa_speed = k[size_t(std::clamp(i + dir, 0, int(k.size()) - 1))];
              } };
 }
+bool Combined();
+// v95: in the Combined menu one row sets both modes' finders (Blizzard's "Finder points to" was a second copy of it).
 Row FinderRow(core::ModConfig& c) {
-    return Choice(L"Gift finder (LB/Tab)", { L"Off", L"Hidden first", L"Nearest" },
-                  [&c] { return c.gift_finder ? 1 + c.gift_finder_mode : 0; },
-                  [&c](int i) { c.gift_finder = i > 0; if (i > 0) c.gift_finder_mode = i - 1; });
+    Row r = Choice(L"Gift finder (LB/Tab)", { L"Off", L"Hidden first", L"Nearest" },
+                   [&c] { return c.gift_finder ? 1 + c.gift_finder_mode : 0; },
+                   [&c](int i) {
+                       c.gift_finder = i > 0;
+                       if (i > 0) c.gift_finder_mode = i - 1;
+                       if (Combined()) c.blizzard_finder = i;
+                   });
+    if (Combined()) r.label = L"Present finder";
+    return r;
 }
 Row FovRow(core::ModConfig& c) {
     auto r=Number(L"Field of view",c.fov_degrees,70,130,1,L"%.0f");
@@ -856,7 +864,8 @@ void MakeLists(std::vector<Page>& p, core::ModConfig& c) {
     list(L"Enemies & Assists", { { L"Behaviour", L"Behaviour" }, { L"Strength", L"Strength" }, { L"Game mode", L"Game mode" }, { L"Helpers", L"Helpers" },
                                  { L"Blizzard", L"Creatures in Blizzard", { L"Field of view" } }, { L"Blizzard creatures", nullptr, { L"Startup menu" } } });
     list(L"Camera & Controls", { { L"Camera", L"Camera" }, { L"Controls", L"Controls" }, { L"Blizzard", L"Aim in Blizzard", {}, { L"Field of view" } },
-                                 { L"Keys", L"Blizzard keys" }, { L"More keys", nullptr }, { L"Weapon keys", nullptr }, { L"Key settings", nullptr } });
+                                 { L"Keys", L"Blizzard keys" }, { L"More keys", nullptr }, { L"Weapon keys", nullptr },
+                                 { L"Key settings", nullptr, { L"Finder points to" } } });   // v95: one Present finder (Helpers) for both
     list(L"Weapons", { { L"Weapon view", L"Weapon view", { L"Things in the level" } }, { L"Weapon motion", L"Motion" }, { L"Fine tune", L"Fine tune" } });
     list(L"HUD & Display", { { L"Display", L"Display" }, { L"On-screen info", L"On-screen info" }, { L"Blizzard HUD", L"Blizzard HUD" }, { L"Crosshair", L"Crosshair" },
                              { L"Menus", L"Menus" } });

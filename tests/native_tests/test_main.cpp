@@ -2835,8 +2835,10 @@ int TestCreatures() {
             if(std::find(named.begin(),named.end(),k)==named.end())std::fprintf(stderr,"Missing menu entry: %ls\n",k);
             CHECK(std::find(named.begin(), named.end(), k) != named.end());
         }
-        for (const wchar_t* k : { L"Audio/All of it", L"Weapons/Things in the level", L"Enemies & Assists/Startup menu", L"Enemies & Assists/Field of view", L"Santa/Finish" })   // v91: duplicates left out
+        for (const wchar_t* k : { L"Audio/All of it", L"Weapons/Things in the level", L"Enemies & Assists/Startup menu", L"Enemies & Assists/Field of view", L"Santa/Finish",
+                                  L"Camera & Controls/Finder points to", L"Enemies & Assists/Gift finder (LB/Tab)" })   // v91: duplicates left out; v95: one Present finder
             CHECK(std::find(named.begin(), named.end(), k) == named.end());
+        CHECK(std::find(named.begin(), named.end(), std::wstring(L"Enemies & Assists/Present finder")) != named.end());
         std::printf("  menu: %d settings, %d lists that scroll\n", int(rows), scrolling);
         CHECK(scrolling == 7);   // v91: every category of Settings but Game (Santa ... Audio)
     }
