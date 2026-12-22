@@ -249,6 +249,14 @@ Clip MakeSwing(int id, const Clip& walk, const Clip& idle, const std::vector<Bon
 inline bool IsDive(int id) { return id >= kMvDive && id <= kMvDiveB; }
 constexpr float kDiveHold = 0.55f, kDiveOut = 0.2f;
 Clip MakeDive(int id, const Clip& walk, const Clip& idle, const std::vector<Bone>& bones);
+// v97: the other moves again, with planted boots, a sack with weight and a hat that follows (Enhanced and Enhanced Plus). The
+// stances (guard, ready) come up until kStanceIn and then go round from there to the end.
+constexpr bool IsStunt(int id) {
+    return id == kMvJumpAtk || id == kMvJumpAtkLand || id == kMvPoundDrop || id == kMvPoundLand || id == kMvKnock || id == kMvKick || id == kMvGuard ||
+           id == kMvReady || id == kMvSlide || id == kMvSideHopL || id == kMvSideHopR;
+}
+constexpr float kStanceIn = 6.f / 64.f, kStanceTurn = 1.8f;   // part of the clip; seconds for one breath
+Clip MakeStunt(int id, const Clip& idle, const std::vector<Bone>& bones);
 // The moves made from the run as well as the idle pose.
 inline bool NeedsWalk(int id) { return IsSwing(id) || IsDive(id); }
 inline Clip MakeFromWalk(int id, const Clip& walk, const Clip& idle, const std::vector<Bone>& bones) {

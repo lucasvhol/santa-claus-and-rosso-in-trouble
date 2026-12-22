@@ -362,8 +362,8 @@ bool HideDraw(IDirect3DDevice9* dev, UINT numVertices, UINT primCount) {
 struct Crop { float x0, x1, y0, y1; };
 Crop PanelCrop() {
     const vm::Look l = shooter::WeaponLook();
-    if (l.centre) return { -0.46f, 0.46f, -1.f, -0.04f };
-    return l.left ? Crop{ -1.f, -0.08f, -1.f, -0.04f } : Crop{ 0.08f, 1.f, -1.f, -0.04f };
+    if (l.centre) return { -0.62f, 0.62f, -1.f, 0.29f };
+    return l.left ? Crop{ -1.f, 0.24f, -1.f, 0.29f } : Crop{ -0.24f, 1.f, -1.f, 0.29f };   // v97: as far as the muzzle (it was cut off at the middle)
 }
 bool PanelRect(float W, float H, Panel& p) {
     if (H < 1.f || (!menu::WeaponPanel() && (menu::BlizzardPage() <= 0 || !shooter::Active()))) return false;

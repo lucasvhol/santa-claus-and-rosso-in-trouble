@@ -1139,6 +1139,50 @@ int TestMoveClips() {
             CHECK(slide < 0.06f);
         }
     }
+    // v97: the moves of Adventure and Extra moves: no jolt inside a clip, the boots stay above the floor where he stands, the
+    // eyes ahead, the one-shots end in the standing pose, and what holds goes round without a seam.
+    {
+        auto joint = [&](const char* n) { for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == n) return i; return size_t(0); };
+        const size_t foot[2] = { joint("Bip01LFoot"), joint("Bip01RFoot") }, headJ = joint("Bip01Head"), eyes = joint("KnochenAugen");
+        const auto rest = santa_anim::JointPositions(idle, bones, 0.f);
+        auto apart = [](const auto& a, const auto& b) {
+            float far1 = 0.f;
+            for (size_t i = 0; i < a.size(); ++i) far1 = std::max(far1, std::hypot(a[i][0] - b[i][0], a[i][1] - b[i][1], a[i][2] - b[i][2]));
+            return far1;
+        };
+        int stunts = 0;
+        for (int id = 0; id < santa_anim::kMvCount; ++id) {
+            if (!santa_anim::IsStunt(id)) continue;
+            ++stunts;
+            const santa_anim::Clip c = santa_anim::MakeStunt(id, idle, bones);
+            const bool ok = santa_anim::Validate(c, err);
+            if (!ok) std::printf("  move %s: %s\n", santa_anim::MoveClipName(id), err.c_str());
+            CHECK(ok && c.loop == 0 && c.tracks.size() == idle.tracks.size() && !santa_anim::NeedsWalk(id));
+            const bool stands = id == santa_anim::kMvGuard || id == santa_anim::kMvReady, holds = stands || id == santa_anim::kMvSlide;
+            const bool ends = id == santa_anim::kMvJumpAtkLand || id == santa_anim::kMvPoundLand || id == santa_anim::kMvKnock ||
+                              id == santa_anim::kMvSideHopL || id == santa_anim::kMvSideHopR;
+            float step = 0.f;
+            auto last = santa_anim::JointPositions(c, bones, 0.f);
+            for (int k = 1; k <= 64; ++k) {
+                const auto p = santa_anim::JointPositions(c, bones, float(k) / 64.f * 0.999f);
+                if (!holds || float(k - 1) / 64.f >= santa_anim::kStanceIn) step = std::max(step, apart(p, last));   // (what holds comes up in 0.15 s)
+                if (stands || ends) for (size_t f : foot) CHECK(p[f][1] > rest[f][1] - 0.03f);
+                last = p;
+            }
+            CHECK(step < 0.30f);
+            if (ends) CHECK(apart(last, rest) < 0.05f);
+            if (holds) {
+                const float seam = apart(santa_anim::JointPositions(c, bones, santa_anim::kStanceIn), last);
+                CHECK(seam < 0.02f);
+            }
+            if (stands) {
+                const float face = std::atan2(-(last[eyes][0] - last[headJ][0]), -(last[eyes][2] - last[headJ][2])) * 57.29578f;
+                CHECK(std::fabs(face) < 12.f);
+            }
+            std::printf("  anim: %s (v97), largest step of a key %.0f mm\n", santa_anim::MoveClipName(id), double(step * 1500.f));
+        }
+        CHECK(stunts == 11);
+    }
     // v44: the dive. It takes over from the jump at its top and gives back to the fall without a jolt; in between he is
     // stretched out along the way he goes, the sack behind him, and nothing jumps from one key to the next.
     {
@@ -2845,7 +2889,7 @@ int TestCreatures() {
     {   // v41: "Choose your levels": each choice brings its own five chapters
         auto& c = scit::core::PluginMain::Instance().GetConfig();
         const auto saved = c;
-        const int first[] = { 0, 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kHome, scit::random::kMachinations };
+        const int first[] = { 0, 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kMachinations, scit::random::kHome };
         CHECK(scit::menu::LevelSet(6) == 6); // Long Night stays separate
         for (int row = 0; row < 6; ++row) {
             scit::menu::UseLevels(scit::menu::LevelSet(row));

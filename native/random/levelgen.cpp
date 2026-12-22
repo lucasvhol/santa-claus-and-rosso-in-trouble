@@ -2533,17 +2533,83 @@ bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, u
         });
         return clear;
     };
-    // Tops Santa can reach: still floors wide enough to stand on, how far off the route, how high above it.
+    // Tops Santa can genuinely reach from the route with normal jumps (no 3.5 m wall climbs, 7 m gaps, or spinning traps).
+    // Allows static floors and climbable house roofs (House_01/02/03, e.g. via a nearby DECO_Lantern stepping stone).
+    auto isClimbableHouse = [](const ElementInfo& e) {
+        return e.name == "House_01" || e.name == "House_02" || e.name == "House_03";
+    };
+    auto canStepThrough = [&](int n) {
+        const ElementInfo& e = el.Get(walk.lv.records[nodes[n].record].element);
+        if (e.Moves() || e.cls == "Jumper" || e.cls == "SelfRotating" || e.cls == "SelfMoving" || e.cls == "Dynamic") return false;
+        return e.kind == kFloor || isClimbableHouse(e);
+    };
+    std::vector<char> strictReach(nodes.size(), 0);
+    {
+        constexpr float kStrictUp = 2.5f;
+        constexpr float kStrictGap = 4.6f;
+        std::vector<int> q;
+        for (int n : routeNodes) {
+            if (n >= 0 && size_t(n) < nodes.size() && walk.dist[size_t(n)] >= 0) {
+                strictReach[size_t(n)] = 1;
+                q.push_back(n);
+            }
+        }
+        std::unordered_map<int64_t, std::vector<int>> nodeGrid;
+        for (size_t n = 0; n < nodes.size(); ++n) {
+            if (!canStepThrough(int(n))) continue;
+            const Rect& r = nodes[n].r;
+            for (int cx = int(floorf(r.x0 / 6.f)); cx <= int(floorf(r.x1 / 6.f)); ++cx)
+                for (int cz = int(floorf(r.z0 / 6.f)); cz <= int(floorf(r.z1 / 6.f)); ++cz)
+                    nodeGrid[(int64_t(cx) << 32) ^ uint32_t(cz)].push_back(int(n));
+        }
+        for (size_t head = 0; head < q.size(); ++head) {
+            const Rect& a = nodes[size_t(q[head])].r;
+            const float pad = kStrictGap + 2.0f;
+            for (int cx = int(floorf((a.x0 - pad) / 6.f)); cx <= int(floorf((a.x1 + pad) / 6.f)); ++cx)
+                for (int cz = int(floorf((a.z0 - pad) / 6.f)); cz <= int(floorf((a.z1 + pad) / 6.f)); ++cz) {
+                    auto it = nodeGrid.find((int64_t(cx) << 32) ^ uint32_t(cz));
+                    if (it == nodeGrid.end()) continue;
+                    for (int bIdx : it->second) {
+                        if (strictReach[size_t(bIdx)]) continue;
+                        const Rect& b = nodes[size_t(bIdx)].r;
+                        const float dy = b.y1 - a.y1;
+                        if (dy > kStrictUp) continue;
+                        const float reach = dy > 0.f ? kStrictGap * (1.f - 0.35f * dy / kStrictUp)
+                                                     : kStrictGap + std::min(2.0f, 0.6f * sqrtf(-dy));
+                        if (levelwalk::GapXZ(a, b) <= reach) {
+                            strictReach[size_t(bIdx)] = 1;
+                            q.push_back(bIdx);
+                        }
+                    }
+                }
+        }
+    }
+    // v97: and back again. A present on a roof that one can only drop off is no place for it (Remix 1-4 had one): from every
+    // spot the walk's own jumps lead back to the route.
+    std::vector<char> leadsBack(nodes.size(), 0);
+    {
+        std::vector<std::vector<int>> into(nodes.size());
+        for (size_t n = 0; n < nodes.size(); ++n)
+            if (strictReach[n]) walk.g.EachNext(int(n), [&](int to) { into[size_t(to)].push_back(int(n)); });
+        std::vector<int> q;
+        for (int n : routeNodes) if (n >= 0) { leadsBack[size_t(n)] = 1; q.push_back(n); }
+        for (size_t head = 0; head < q.size(); ++head)
+            for (int n : into[size_t(q[head])]) if (!leadsBack[size_t(n)]) { leadsBack[size_t(n)] = 1; q.push_back(n); }
+    }
     struct Spot { Vec3 p; float off, above; };
     std::vector<Spot> spots;
     for (size_t n = 0; n < nodes.size(); ++n) {
-        if (walk.dist[n] < 0) continue;
+        if (!strictReach[n] || !leadsBack[n]) continue;
         const Rect& r = nodes[n].r;
         const ElementInfo& e = el.Get(walk.lv.records[nodes[n].record].element);
-        if (e.Moves() || e.cls == "Jumper" || r.x1 - r.x0 < 1.2f || r.z1 - r.z0 < 1.2f) continue;
+        if (e.Moves() || e.cls == "Jumper" || e.cls == "SelfRotating" || e.cls == "SelfMoving" || e.cls == "Dynamic") continue;
+        const bool okFloor = e.kind == kFloor && e.name != "DECO_Lantern";
+        if (!okFloor && !isClimbableHouse(e)) continue;
+        if (r.x1 - r.x0 < 1.2f || r.z1 - r.z0 < 1.2f) continue;
         const Vec3 p{(r.x0 + r.x1) * 0.5f, r.y1, (r.z0 + r.z1) * 0.5f};
         float off, top;
         nearestRoute(p, off, top);
+        if (p.y - top > 8.f) continue;
         spots.push_back({p, off, p.y - top});
     }
 
@@ -2559,10 +2625,16 @@ bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, u
         return false;
     };
     std::vector<int> toMove = relocate;
+    // Also rescue any existing present left over an unreachable surface (e.g. cut edge or removed/moved platform).
+    for (int i : presents) {
+        if (std::find(toMove.begin(), toMove.end(), i) != toMove.end()) continue;
+        const int u = walk.g.Under(st.recs[i].a, 3.0f, 1.0f);
+        if (u < 0 || walk.dist[size_t(u)] < 0) toMove.push_back(i);
+    }
     {
         std::vector<int> onRoute;
         for (int i : presents) {
-            if (std::find(relocate.begin(), relocate.end(), i) != relocate.end()) continue;
+            if (std::find(toMove.begin(), toMove.end(), i) != toMove.end()) continue;
             float off, top;
             nearestRoute(st.recs[i].a, off, top);
             if (off < 4.f) onRoute.push_back(i);
@@ -2578,10 +2650,10 @@ bool Harden(const Source& s, const Elements& el, const levelwalk::Limits& lim, u
         for (int tries = 0; tries < 40 && !spots.empty(); ++tries) {
             const int k = rng.Int(int(spots.size()));
             const Spot& sp = spots[k];
-            if (sp.off > 25.f || (sp.off < 6.f && sp.above < 2.5f)) continue;   // off the route, or well above it
+            if (sp.off > 18.f || (sp.off < 6.f && sp.above < 2.5f) || sp.above > 8.f) continue;   // off the route, or comfortably above it
             const Vec3 at{sp.p.x, sp.p.y + 1.f, sp.p.z};
             if (presentNear(at, i) || !spaceFree(sp.p, 0.5f, 1.8f)) continue;
-            const float score = sp.off + 2.f * std::max(0.f, sp.above);
+            const float score = sp.off + std::min(6.f, 1.5f * std::max(0.f, sp.above));
             if (score > bestScore) { bestScore = score; bestSpot = k; }
         }
         if (bestSpot < 0) continue;

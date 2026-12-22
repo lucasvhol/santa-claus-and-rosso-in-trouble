@@ -184,6 +184,34 @@ Elements LoadElements(const std::string& text, const std::string& physicsText, c
     return e;
 }
 
+void PlanShapes(Elements& el) {
+    // v32: the shapes of round pieces, for plans. Physics capsules lie along the mesh (levelwalk takes them as upright), and
+    // only the middle of a round top is good to stand on.
+    for (auto& [id, e] : el.info) {
+        const std::string& n = e.name;
+        if (n == "Torch" || n == "Smoke" || n == "Danger_A" || n == "Danger_B" || n == "Mushroom_Tree" || n == "DECO_Santa_Claus") {
+            e.boxes.clear();
+            continue;
+        }
+        const bool large = n.rfind("Capsule_Large_", 0) == 0;
+        if (large || n.rfind("Capsule_A_", 0) == 0 || n.rfind("Capsule_B_", 0) == 0) {
+            const char size = n[large ? 14 : 8];
+            const float r = large ? 3.05f : 1.55f, half = r + (size == 'A' ? 3.f : size == 'B' ? 6.f : 9.f) - (large ? 1.5f : 0.7f), wide = large ? 1.6f : 0.9f;
+            const bool x = n.size() > 2 && n.compare(n.size() - 2, 2, "_X") == 0;
+            e.boxes = { { 0, 0, x ? half : wide, x ? wide : half, -r, r } };
+        } else if (n == "Capsule_End" || n == "Capsule_Length_A" || n == "Capsule_Length_B" || n == "Capsule_Single") e.boxes = { { 0, 0, 1.5f, 1.5f, -2.8f, 0.f } };
+        else if (n.rfind("Cogwheel", 0) == 0) {
+            const float r = n.find("Little") != std::string::npos ? 3.9f : 7.7f, thick = r * 0.2f;
+            const bool x = n.compare(n.size() - 2, 2, "_X") == 0;
+            e.boxes = { { 0, 0, x ? thick : r, x ? r : thick, -r, r } };
+        }
+        else if (n == "Mushroom_Ice_A") e.boxes = { { 0, 0, 1.7f, 1.7f, 0.f, 3.1f } };
+        else if (n == "Mushroom_Ice_B") e.boxes = { { 0, 0, 2.7f, 2.7f, 0.f, 4.7f } };
+        else if (n == "Mushroom_Ice_C") e.boxes = { { 0, 0, 3.6f, 3.6f, 0.f, 6.4f } };
+        else if (n == "Mushroom_Ice_D") e.boxes = { { 0, 0, 6.f, 6.f, 0.f, 10.4f } };
+    }
+}
+
 void BoxesAt(const ElementInfo& e, const Record& r, Vec3 p, bool visual, std::vector<Rect>& out) {
     auto add = [&](const Box& b) {
         // Quarter turns about y: offsets turn with the piece, half sizes swap on odd turns.
@@ -315,6 +343,12 @@ template <class F> void Graph::Linked(int node, F&& f) const {
         auto n = recordNodes_.find(rec);
         if (n != recordNodes_.end()) for (int id : n->second) f(id);
     }
+}
+
+void Graph::EachNext(int node, const std::function<void(int)>& f) const {
+    const Node& a = nodes_[size_t(node)];
+    Candidates(a, lim_.gap + 4.f, [&](int v) { if (v != node && CanReach(a, nodes_[size_t(v)])) f(v); });
+    Linked(node, [&](int v) { f(v); });
 }
 
 float Graph::Need(const Node& a, const Node& b) const {

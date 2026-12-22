@@ -2260,4 +2260,224 @@ Clip MakeDive(int id,const Clip& walk,const Clip& idle,const std::vector<Bone>& 
     c.loop=0;
     return c;
 }
+
+// ---- v97: the moves of Adventure and Extra moves, made like the swings and the dive: planted or trailing boots, a sack with
+// weight and a hat that follows. The clips they replace turned single joints and then stood still while a move went on.
+namespace {
+struct StuntKey {
+    float u=0, w=1;                                     // time; how far out of the idle pose
+    float yaw=0, pitch=0, roll=0, chest=0, twist=0, head=0;   // degrees: turned right, leaning ahead, leaning right; the chest's own; the chin down
+    float down=0, forth=0, side=0;                      // the body, in model units
+    float hand=60, reach=.32f, high=.85f, grip=1;       // the right wrist around him, and how much the arm follows it
+    float sack=-30, rise=150, drag=0, stretch=1, hold=1; // where the sack flies (rise over 90 = up and over behind him), its tip later by `drag`
+    float left=-60, leftReach=.32f, leftHigh=.6f, leftGrip=1;
+    float air=0;                                        // 0 boots on the floor, 1 hanging from the hips
+    float aL=0, dL=.27f, sL=0, hL=0, aR=0, dR=.28f, sR=0, hR=0;   // each ankle: ahead, below the hip, outward, heel up
+    float hatBack=.5f, hatUp=-.5f, hatW=0;
+};
+constexpr int kStuntFields=sizeof(StuntKey)/sizeof(float);
+StuntKey StuntAt(const std::vector<StuntKey>& keys,float u) {
+    u=std::clamp(u,0.f,1.f);
+    size_t i=0;
+    while(i+2<keys.size() && u>keys[i+1].u) ++i;
+    const float *a=&keys[i].u,*b=&keys[i+1].u,*before=i?&keys[i-1].u:nullptr,*after=i+2<keys.size()?&keys[i+2].u:nullptr;
+    const float h=b[0]-a[0],t=std::clamp((u-a[0])/h,0.f,1.f),t2=t*t,t3=t2*t;
+    StuntKey out{}; float* o=&out.u;
+    auto slope=[](float l,float r) { return l*r<=0.f?0.f:2.f*l*r/(l+r); };
+    for(int f=0;f<kStuntFields;++f) {
+        const float now=(b[f]-a[f])/h;
+        const float m0=before?slope((a[f]-before[f])/(a[0]-before[0]),now):now, m1=after?slope(now,(after[f]-b[f])/(after[0]-b[0])):0.f;
+        o[f]=(2*t3-3*t2+1)*a[f]+(t3-2*t2+t)*h*m0+(3*t2-2*t3)*b[f]+(t3-t2)*h*m1;
+    }
+    out.u=u;
+    return out;
+}
+std::vector<StuntKey> StuntKeys(int id,float& duration) {
+    std::vector<StuntKey> k;
+    auto key=[&](float u,auto set) { StuntKey q=k.empty()?StuntKey{}:k.back(); q.u=u; set(q); k.push_back(q); };   // what is not named goes on
+    auto rest=[&](float u) { key(u,[](StuntKey& q){ const float at=q.u; const float sack=q.sack; q=StuntKey{}; q.u=at; q.w=0; q.grip=q.leftGrip=q.hold=0; q.sack=sack>40.f||sack<-60.f?sack*.4f:sack; q.rise=70; q.hatW=0; }); };
+    switch(id) {
+    case kMvJumpAtk:   // up over the head, arched back; then falling with the sack streaming above him
+        duration=.6f;
+        key(0,[](StuntKey& q){ q.pitch=-2; q.air=.7f; q.aL=.05f; q.aR=-.05f; q.hL=28; q.hR=36; q.hatW=.4f; });
+        key(.17f,[](StuntKey& q){ q.pitch=-15; q.chest=-14; q.head=8; q.hand=22; q.reach=.13f; q.high=1.20f; q.sack=0; q.rise=138; q.drag=18; q.stretch=1.12f; q.left=-32; q.leftReach=.44f; q.leftHigh=.92f;
+            q.air=1; q.aL=.13f; q.dL=.20f; q.hL=24; q.aR=.00f; q.dR=.23f; q.hR=62; q.hatBack=1; q.hatUp=-.35f; q.hatW=.8f; });
+        key(.36f,[](StuntKey& q){ q.pitch=-9; q.chest=-10; q.rise=122; q.drag=-8; q.high=1.23f; q.aL=.15f; q.hatBack=.8f; q.hatUp=.35f; });
+        key(.68f,[](StuntKey& q){ q.pitch=5; q.chest=-4; q.hand=14; q.reach=.17f; q.rise=106; q.drag=-16; q.stretch=1.2f; q.left=-26; q.leftHigh=.84f; q.aL=.17f; q.dL=.215f; q.aR=-.05f; q.dR=.25f; q.hatBack=.35f; q.hatUp=1; });
+        key(1,[](StuntKey& q){ q.pitch=9; q.chest=-2; q.rise=101; q.drag=-10; q.leftHigh=.88f; q.dL=.225f; q.hatBack=.5f; });
+        break;
+    case kMvJumpAtkLand:   // the sack comes down in front of him with the whole body behind it
+        duration=.36f;
+        key(0,[](StuntKey& q){ q.pitch=9; q.hand=12; q.reach=.2f; q.high=1.16f; q.sack=0; q.rise=96; q.drag=14; q.stretch=1.2f; q.left=-28; q.leftReach=.42f; q.leftHigh=.85f; q.air=.8f; q.aL=.16f; q.dL=.24f; q.aR=-.06f; q.hR=30; q.hatBack=.4f; q.hatUp=1; q.hatW=.8f; });
+        key(.14f,[](StuntKey& q){ q.pitch=27; q.chest=10; q.head=-12; q.down=.12f; q.hand=6; q.reach=.50f; q.high=.52f; q.rise=12; q.drag=34; q.stretch=1.34f; q.left=-105; q.leftReach=.42f; q.leftHigh=.62f; q.air=0; q.aL=.13f; q.aR=-.10f; q.hR=34; });
+        key(.26f,[](StuntKey& q){ q.pitch=32; q.chest=14; q.down=.17f; q.reach=.50f; q.high=.40f; q.rise=-14; q.drag=-4; q.stretch=1.16f; q.left=-122; q.leftHigh=.70f; q.hatBack=.35f; q.hatUp=.7f; });
+        key(.42f,[](StuntKey& q){ q.pitch=28; q.chest=11; q.down=.155f; q.high=.42f; q.rise=-11; q.drag=3; q.stretch=1.05f; q.hatBack=.5f; q.hatUp=-.7f; });
+        key(.70f,[](StuntKey& q){ q.pitch=13; q.chest=4; q.head=-4; q.down=.07f; q.hand=26; q.reach=.42f; q.high=.62f; q.rise=8; q.drag=-12; q.left=-90; q.leftReach=.36f; q.leftHigh=.62f; q.aL=.07f; q.aR=-.05f; q.hR=14; q.hold=.8f; q.hatW=.4f; });
+        rest(1);
+        break;
+    case kMvPoundDrop:   // boots first, both arms up, everything loose above him
+        duration=.5f;
+        key(0,[](StuntKey& q){ q.pitch=14; q.air=1; q.aL=.13f; q.dL=.17f; q.hL=30; q.aR=.10f; q.dR=.17f; q.hR=38; q.hand=40; q.reach=.3f; q.high=.95f; q.sack=0; q.rise=140; q.left=-45; q.leftReach=.34f; q.leftHigh=.9f; q.hatBack=.4f; q.hatUp=1; q.hatW=.7f; });
+        key(.24f,[](StuntKey& q){ q.pitch=2; q.chest=6; q.head=14; q.hand=30; q.reach=.18f; q.high=1.20f; q.rise=98; q.drag=-10; q.stretch=1.28f; q.left=-40; q.leftReach=.24f; q.leftHigh=1.14f; q.aL=.09f; q.dL=.235f; q.hL=-6; q.aR=.06f; q.dR=.245f; q.hR=-2; q.hatBack=.1f; q.hatW=.9f; });
+        key(.50f,[](StuntKey& q){ q.roll=2; q.rise=90; q.drag=10; q.leftHigh=1.10f; q.dR=.23f; q.hatBack=-.2f; });
+        key(.75f,[](StuntKey& q){ q.roll=-2; q.rise=99; q.drag=-10; q.leftHigh=1.15f; q.dL=.225f; q.dR=.245f; q.hatBack=.25f; });
+        key(1,[](StuntKey& q){ q.roll=0; q.rise=92; q.drag=6; q.leftHigh=1.11f; q.dL=.235f; q.hatBack=0; });
+        break;
+    case kMvPoundLand:   // squashed flat by the landing, the sack thumps down beside him, then he springs up
+        duration=.36f;
+        key(0,[](StuntKey& q){ q.pitch=3; q.chest=6; q.hand=32; q.reach=.22f; q.high=1.12f; q.sack=20; q.rise=94; q.drag=8; q.stretch=1.2f; q.left=-42; q.leftReach=.28f; q.leftHigh=1.06f; q.air=0; q.aL=.08f; q.dL=.25f; q.aR=.05f; q.dR=.26f; q.hatBack=.1f; q.hatUp=1; q.hatW=.9f; });
+        key(.13f,[](StuntKey& q){ q.pitch=15; q.chest=14; q.head=-6; q.down=.165f; q.hand=66; q.reach=.46f; q.high=.62f; q.sack=62; q.rise=22; q.drag=40; q.stretch=1.28f; q.left=-78; q.leftReach=.46f; q.leftHigh=.60f; q.air=0; q.aL=.10f; q.aR=-.07f; q.sL=.11f; q.sR=.11f; });
+        key(.27f,[](StuntKey& q){ q.pitch=17; q.chest=16; q.down=.175f; q.high=.50f; q.rise=-10; q.drag=-6; q.stretch=1.08f; q.leftHigh=.52f; q.hatBack=.35f; q.hatUp=.35f; });
+        key(.45f,[](StuntKey& q){ q.pitch=12; q.chest=9; q.down=.15f; q.rise=-5; q.drag=4; q.hatBack=.5f; q.hatUp=-.8f; });
+        key(.72f,[](StuntKey& q){ q.pitch=-3; q.chest=-2; q.head=0; q.down=-.012f; q.high=.80f; q.reach=.40f; q.rise=24; q.drag=-16; q.leftReach=.38f; q.leftHigh=.76f; q.sL=.03f; q.sR=.03f; q.hold=.7f; q.hatUp=.3f; q.hatW=.5f; });
+        rest(1);
+        break;
+    case kMvKnock:   // the hit takes the body; arms, sack, boots and hat are left behind in front of him
+        duration=.35f;
+        key(0,[](StuntKey& q){ q.w=.6f; q.pitch=-6; q.air=.3f; q.hatW=.3f; q.grip=.6f; q.leftGrip=.6f; q.hold=.6f; q.sack=30; q.rise=60; });
+        key(.16f,[](StuntKey& q){ q.w=1; q.grip=q.leftGrip=q.hold=1; q.pitch=-27; q.chest=24; q.head=24; q.forth=-.05f; q.hand=30; q.reach=.50f; q.high=.80f; q.sack=14; q.rise=8; q.drag=18; q.stretch=1.24f; q.left=-24; q.leftReach=.52f; q.leftHigh=.84f; q.air=1; q.aL=.21f; q.dL=.19f; q.hL=-24; q.aR=.15f; q.dR=.21f; q.hR=-14; q.hatBack=-1; q.hatUp=.25f; q.hatW=.9f; });
+        key(.40f,[](StuntKey& q){ q.pitch=-33; q.chest=6; q.head=2; q.hand=62; q.high=.92f; q.sack=30; q.rise=26; q.drag=-14; q.left=-62; q.leftReach=.48f; q.leftHigh=.98f; q.aL=.17f; q.dL=.22f; q.aR=.07f; q.dR=.24f; q.hatBack=-.3f; q.hatUp=1; });
+        key(.68f,[](StuntKey& q){ q.pitch=-10; q.chest=-4; q.head=-6; q.forth=-.02f; q.down=.07f; q.hand=76; q.reach=.42f; q.high=.70f; q.rise=4; q.drag=14; q.stretch=1.05f; q.left=-80; q.leftReach=.42f; q.leftHigh=.72f; q.air=.1f; q.aL=.08f; q.hL=0; q.aR=-.07f; q.hR=12; q.hatBack=.8f; q.hatUp=.2f; });
+        rest(1);
+        break;
+    case kMvKick:   // off the wall behind him: both boots push, he stretches out and opens up for the way down
+        duration=.4f;
+        key(0,[](StuntKey& q){ q.pitch=12; q.chest=8; q.air=1; q.aL=-.15f; q.dL=.16f; q.hL=64; q.aR=-.12f; q.dR=.17f; q.hR=70; q.hand=80; q.reach=.3f; q.high=.8f; q.sack=-10; q.rise=165; q.left=-70; q.leftReach=.28f; q.leftHigh=.68f; q.hatBack=.6f; q.hatUp=-.4f; q.hatW=.6f; });
+        key(.20f,[](StuntKey& q){ q.pitch=25; q.chest=-6; q.head=-14; q.hand=118; q.reach=.40f; q.high=.78f; q.rise=182; q.drag=-12; q.stretch=1.2f; q.left=-16; q.leftReach=.46f; q.leftHigh=1.02f; q.aL=-.19f; q.dL=.27f; q.hL=74; q.aR=-.15f; q.dR=.28f; q.hR=78; q.hatBack=1; q.hatUp=-.15f; q.hatW=.9f; });
+        key(.48f,[](StuntKey& q){ q.pitch=10; q.chest=-3; q.head=-4; q.hand=92; q.high=.84f; q.rise=160; q.drag=10; q.stretch=1.08f; q.left=-46; q.leftReach=.48f; q.leftHigh=1.0f; q.aL=.13f; q.dL=.21f; q.hL=20; q.aR=-.10f; q.dR=.25f; q.hR=58; q.hatUp=.3f; });
+        key(1,[](StuntKey& q){ q.pitch=2; q.chest=0; q.head=4; q.hand=80; q.reach=.36f; q.high=.84f; q.sack=-20; q.rise=146; q.drag=-6; q.stretch=1; q.left=-74; q.leftReach=.46f; q.leftHigh=.92f; q.aL=.07f; q.dL=.27f; q.hL=2; q.aR=-.05f; q.dR=.28f; q.hR=14; q.hatBack=.5f; q.hatUp=.7f; q.hatW=.6f; });
+        break;
+    case kMvGuard:   // up behind the sack; then he breathes there (kStanceIn .. 1 goes round)
+        duration=1.95f;
+        key(0,[](StuntKey& q){ q.w=.4f; q.grip=q.leftGrip=q.hold=.3f; q.sack=40; q.rise=60; });
+        key(kStanceIn,[](StuntKey& q){ q.w=1; q.grip=q.leftGrip=q.hold=1; q.yaw=-8; q.pitch=7; q.chest=6; q.head=-4; q.down=.075f; q.forth=-.01f; q.hand=34; q.reach=.42f; q.high=.80f; q.sack=-62; q.rise=6; q.drag=-8; q.stretch=.96f; q.left=-34; q.leftReach=.42f; q.leftHigh=.64f; q.aL=.09f; q.aR=-.08f; q.hR=12; q.sL=.02f; q.sR=.02f; });
+        key(.55f,[](StuntKey& q){ q.pitch=8.5f; q.down=.086f; q.high=.785f; q.rise=2; q.drag=-3; q.leftHigh=.625f; q.roll=1; });
+        key(1,[](StuntKey& q){ q.pitch=7; q.down=.075f; q.high=.80f; q.rise=6; q.drag=-8; q.leftHigh=.64f; q.roll=0; });
+        break;
+    case kMvSlide:   // on his belly, the free hand ahead, the boots in the air behind him; the rest rocks while he slides
+        duration=.75f;
+        key(0,[](StuntKey& q){ q.w=.5f; q.pitch=40; q.air=.6f; q.aL=-.1f; q.dL=.17f; q.aR=-.14f; q.dR=.17f; q.grip=q.leftGrip=q.hold=.5f; q.hatW=.4f; });
+        key(kStanceIn,[](StuntKey& q){ q.w=1; q.grip=q.leftGrip=q.hold=1; q.pitch=80; q.chest=-14; q.head=-56; q.down=.60f; q.air=1; q.aL=-.27f; q.dL=.00f; q.hL=158; q.sL=.03f; q.aR=-.26f; q.dR=-.03f; q.hR=166; q.sR=.03f; q.hand=62; q.reach=.42f; q.high=.62f; q.sack=172; q.rise=26; q.drag=-14; q.stretch=1.12f; q.left=-14; q.leftReach=.60f; q.leftHigh=.62f; q.hatBack=1; q.hatUp=.25f; q.hatW=.85f; });
+        key(.32f,[](StuntKey& q){ q.roll=4; q.rise=20; q.drag=6; q.dL=-.05f; q.dR=.00f; q.leftHigh=.66f; q.hatUp=.5f; });
+        key(.55f,[](StuntKey& q){ q.roll=0; q.rise=28; q.drag=-10; q.dL=.00f; q.dR=-.05f; q.leftHigh=.62f; q.hatUp=.2f; });
+        key(.78f,[](StuntKey& q){ q.roll=-4; q.rise=21; q.drag=6; q.dL=-.04f; q.dR=-.01f; q.leftHigh=.65f; q.hatUp=.45f; });
+        key(1,[](StuntKey& q){ q.roll=0; q.rise=26; q.drag=-14; q.dL=.00f; q.dR=-.03f; q.leftHigh=.62f; q.hatUp=.25f; });
+        break;
+    case kMvReady:   // side on, the sack low and drawn back, the free hand out toward the creature
+        duration=1.95f;
+        key(0,[](StuntKey& q){ q.w=.4f; q.grip=q.leftGrip=q.hold=.3f; q.sack=80; q.rise=50; });
+        key(kStanceIn,[](StuntKey& q){ q.w=1; q.grip=q.leftGrip=q.hold=1; q.yaw=16; q.twist=10; q.pitch=6; q.chest=4; q.down=.06f; q.hand=98; q.reach=.44f; q.high=.62f; q.sack=140; q.rise=2; q.drag=-10; q.left=-18; q.leftReach=.44f; q.leftHigh=.74f; q.aL=.11f; q.aR=-.09f; q.hR=10; q.sL=.015f; q.sR=.02f; });
+        key(.55f,[](StuntKey& q){ q.down=.074f; q.twist=12; q.pitch=7; q.high=.60f; q.rise=-3; q.drag=-4; q.sack=143; q.leftHigh=.72f; q.left=-15; q.aL=.11f; });
+        key(1,[](StuntKey& q){ q.down=.06f; q.twist=10; q.pitch=6; q.high=.62f; q.rise=2; q.drag=-10; q.sack=140; q.leftHigh=.74f; q.left=-18; });
+        break;
+    default: {   // kMvSideHopL / R: off the far boot, the near one reaching for the floor, the sack swinging after him
+        duration=.35f;
+        const bool toRight=id==kMvSideHopR;
+        const float s=toRight?1.f:-1.f;
+        auto legs=[&](StuntKey& q,float nearOut,float nearDown,float farOut,float farDown,float farHeel) {   // near = the side he goes to
+            (toRight?q.sR:q.sL)=nearOut; (toRight?q.dR:q.dL)=nearDown; (toRight?q.sL:q.sR)=farOut; (toRight?q.dL:q.dR)=farDown; (toRight?q.hL:q.hR)=farHeel; };
+        key(0,[&](StuntKey& q){ q.w=.8f; q.roll=5*s; q.down=.05f; q.sack=toRight?170.f:120.f; q.rise=20; q.hatW=.3f; });
+        key(.18f,[&](StuntKey& q){ q.w=1; q.roll=17*s; q.pitch=6; q.down=.01f; q.air=.9f; legs(q,.14f,.24f,.13f,.30f,52); q.hand=toRight?105.f:80.f; q.reach=.42f; q.high=.82f; q.sack=toRight?205.f:92.f; q.rise=14; q.drag=-12; q.stretch=1.16f; q.left=toRight?-88.f:-64.f; q.leftReach=.48f; q.leftHigh=.90f; q.hatBack=.7f; q.hatUp=.1f; q.hatW=.7f; });
+        key(.48f,[&](StuntKey& q){ q.roll=12*s; q.pitch=4; q.down=0; q.air=1; legs(q,.11f,.23f,.02f,.21f,44); q.leftHigh=1.0f; q.rise=24; q.drag=8; q.hatUp=.6f; });
+        key(.76f,[&](StuntKey& q){ q.roll=-7*s; q.pitch=8; q.chest=5; q.down=.10f; q.air=0; legs(q,.07f,.27f,.04f,.27f,10); q.high=.66f; q.sack=toRight?150.f:125.f; q.rise=2; q.drag=14; q.stretch=1; q.leftReach=.42f; q.leftHigh=.68f; q.hatBack=.2f; q.hatUp=-.9f; q.hold=.8f; });
+        rest(1);
+        break;
+    }
+    }
+    return k;
+}
+}
+
+Clip MakeStunt(int id,const Clip& idle,const std::vector<Bone>& bones) {
+    auto named=[&](const char* n) { for(size_t i=0;i<bones.size();++i) if(bones[i].name==n) return i; throw std::runtime_error("move bones not found"); };
+    const size_t iRoot=named("Bip01"),iSpine=named("Bip01Spine"),iChest=named("Bip01Spine1"),iHead=named("Bip01Head");
+    const size_t leg[2][4]={{named("Bip01LThigh"),named("Bip01LCalf"),named("Bip01LFoot"),named("Bip01LToe0")},
+                            {named("Bip01RThigh"),named("Bip01RCalf"),named("Bip01RFoot"),named("Bip01RToe0")}};
+    const size_t arm[2][3]={{named("Bip01LUpperArm"),named("Bip01LForearm"),named("Bip01LHand")},{named("Bip01RUpperArm"),named("Bip01RForearm"),named("Bip01RHand")}};
+    const size_t sack[4]={named("Box25"),named("Box26"),named("Box27"),named("Box28")};
+    float duration=.35f;
+    const std::vector<StuntKey> keys=StuntKeys(id,duration);
+    Rig rest{bones,{},{},{},{}};
+    for(const Bone& b:bones) {
+        const Track *pt=Find(idle,b.hash,0),*rt=Find(idle,b.hash,1);
+        rest.lp.push_back(pt?Sample(idle,*pt,0.f):Vec4{0,0,0,1});
+        rest.lr.push_back(rt?Inverse(Unit(Sample(idle,*rt,0.f))):Vec4{0,0,0,1});
+    }
+    rest.Solve();
+    const uint32_t samples=65;
+    const Vec4 up{0,1,0,0}, tip=Cross(up,Way(0.f));
+    const bool ground=id==kMvJumpAtkLand||id==kMvPoundLand||id==kMvSideHopL||id==kMvSideHopR||id==kMvKnock;
+    const bool goesRound=id==kMvGuard||id==kMvReady||id==kMvSlide;   // from kStanceIn to the end, again and again
+    const size_t iEyes=named("KnochenAugen");
+    const float lookTurn=Heading(Sub(rest.p[iEyes],rest.p[iHead]));   // standing, he looks off to his right; in these moves ahead
+    std::vector<Rig> made(samples,rest);
+    for(uint32_t j=0;j<samples;++j) {
+        Rig& k=made[j];
+        const float u=float(j)/float(samples-1);
+        const StuntKey b=StuntAt(keys,u);
+        const Vec4 lean=Mul(YawTo(b.yaw*b.w),Mul(About(Way(0.f),-b.roll*b.w),About(tip,b.pitch*b.w)));
+        k.lr[iRoot]=Mul(lean,rest.r[iRoot]);
+        k.Solve();
+        const Vec4 body=Add(Add(Add(Sub(rest.p[iSpine],k.p[iSpine]),Way(0.f),b.forth),Way(90.f),b.side),up,-b.down*(1.f-.7f*std::clamp(b.air,0.f,1.f)));
+        for(int c=0;c<3;++c) k.lp[iRoot][c]+=body[c];
+        k.Solve();
+        k.SetWorld(iChest,Mul(Mul(Mul(YawTo(b.twist*b.w),About(tip,b.chest*b.w)),lean),rest.r[iChest]));
+        k.SetWorld(iHead,Mul(Mul(YawTo((.25f*(b.yaw+b.twist)-lookTurn)*b.w),Mul(About(Way(0.f),-.35f*b.roll*b.w),About(tip,(.35f*b.pitch+b.head)*b.w))),rest.r[iHead]));   // the eyes stay ahead
+        for(int s=0;s<2;++s) {
+            const size_t fo=leg[s][2],to=leg[s][3];
+            const float own=Heading(Sub(rest.p[to],rest.p[fo])), out=s?90.f:-90.f, a=s?b.aR:b.aL, d=s?b.dR:b.dL, wide=s?b.sR:b.sL, heel=(s?b.hR:b.hL)*b.w, air=std::clamp(b.air,0.f,1.f);
+            const float way=own*(1.f-.5f*b.w)+.4f*b.yaw*b.w;
+            Vec4 floor=Add(Add(rest.p[fo],Way(0.f),a*b.w),Way(out),wide*b.w);
+            if(heel>0.f) floor[1]+=.10f*std::sin(heel*pi/180.f);
+            Vec4 hang=Add(Add(k.p[leg[s][0]],Way(b.yaw),a),Way(out),wide); hang[1]-=d;
+            Vec4 ankle=Add(floor,Sub(hang,floor),air*b.w);
+            if(ground && heel>0.f) ankle[1]=std::max(ankle[1],rest.p[fo][1]+1.5f*Len(rest.lp[to])*std::sin(std::min(heel,90.f)*pi/180.f));   // the toes stay above the floor
+            PlantLeg(k,rest,leg[s],ankle,Add(Way(way),Vec4{0,.35f*air,0,0}),1.08f);
+            const Vec4 turn=YawTo(way-own), heelAxis=Cross(Way(0.f),up), foot=Mul(turn,About(heelAxis,-heel));
+            k.SetWorld(fo,Mul(foot,rest.r[fo]));
+            k.SetWorld(to,Mul(air>.5f||heel<0.f?foot:turn,rest.r[to]));
+        }
+        auto around=[&](float way,float reach,float high) { Vec4 v=Add(Vec4{k.p[iSpine][0],0,k.p[iSpine][2],0},Way(way),reach); v[1]=high-.6f*b.down; return v; };
+        PlaceArm(k,rest,arm[0],around(b.left,b.leftReach,b.leftHigh),Norm3(Add(Way(b.left-70.f),up,-.8f)),std::clamp(b.leftGrip,0.f,1.f));
+        const float g=std::clamp(b.grip,0.f,1.f), hold=std::clamp(b.hold,0.f,1.f);
+        PlaceArm(k,rest,arm[1],around(b.hand,b.reach,b.high),Norm3(Add(Way(b.twist+100.f),up,-.7f)),g);
+        // The sack leaves the hand along `rise` in the plane of `sack`, over his head if need be; its tip comes after by `drag`.
+        auto dir=[&](float lag) { const float e=(b.rise+b.drag*lag)*pi/180.f; const Vec4 f=Way(b.sack); return Vec4{f[0]*std::cos(e),std::sin(e),f[2]*std::cos(e),0}; };
+        const Vec4 across=Way(b.sack+90.f), restOut=Norm3(Sub(rest.p[sack[2]],rest.p[sack[0]])), restSide=Way(270.f), keep=k.lr[arm[1][2]];
+        k.SetWorld(arm[1][2],Mul(FrameTurn(restOut,restSide,dir(0.f),across),rest.r[arm[1][2]]));
+        k.lr[arm[1][2]]=Nlerp(keep,k.lr[arm[1][2]],hold,true);
+        k.Solve();
+        for(int i=0;i<4;++i) {
+            const size_t me=sack[i],par=size_t(bones[me].parent);
+            const Vec4 restDir=Norm3(i<3?Sub(rest.p[sack[i+1]],rest.p[me]):Sub(rest.p[me],rest.p[sack[2]]));
+            if(i) {
+                const Vec4 want=Add(k.p[par],dir(float(i-1)/3.f),Len(rest.lp[me])*b.stretch), set=Add(k.p[me],Sub(want,k.p[me]),hold);
+                k.lp[me]=Turn(Sub(set,k.p[par]),Inverse(k.r[par])); k.lp[me][3]=1.f;
+                k.Solve(me);
+            }
+            k.SetWorld(me,Nlerp(k.r[me],Mul(FrameTurn(restDir,restSide,dir(float(i)/3.f),across),rest.r[me]),hold*(i?1.f:.5f),true));
+        }
+        int depth=0;
+        for(size_t i=0;i+1<bones.size();++i) if(bones[i].name.find("Ponytail")!=std::string::npos) {   // each part of the hat a little later
+            float then=u-.035f*float(depth);
+            if(goesRound && u>=kStanceIn && then<kStanceIn) then+=1.f-kStanceIn;
+            const StuntKey h=StuntAt(keys,then);
+            size_t child=bones.size();
+            for(size_t q=0;q<bones.size();++q) if(bones[q].parent==int(i)) { child=q; break; }
+            const Vec4 now=child<bones.size()?Sub(k.p[child],k.p[i]):Turn(Sub(rest.p[i],rest.p[size_t(bones[i].parent)]),Mul(k.r[i],Inverse(rest.r[i])));
+            const Vec4 want=Norm3(Add(Vec4{0,h.hatUp,0,0},Way(180.f),h.hatBack));
+            k.SetWorld(i,Mul(Nlerp({0,0,0,1},FromTo(now,want),.8f*std::clamp(h.hatW,0.f,1.f),true),k.r[i]));
+            ++depth;
+        }
+    }
+    Clip c=Bake(idle,samples,duration,false,[&](const Track& t,float u,Vec4 p){
+        const size_t i=BoneAt(bones,t.bone);
+        if(i>=bones.size()) return p;
+        const Rig& k=made[std::min(samples-1,uint32_t(u*float(samples-1)+.5f))];
+        if(t.kind==0) { for(int q=0;q<3;++q) p[q]=k.lp[i][q]; return p; }
+        return Unit(Inverse(k.lr[i]));
+    });
+    c.loop=0;
+    return c;
+}
 }

@@ -777,14 +777,15 @@ void StepBirds(float dt, bool alive, V3 head) {
     };
     const auto emitTrail = [&](Bird& b, V3 at, int count, float size) {
         for (int k = 0; k < count; ++k) {
-            if (g_flakes[g_nextFlake].life > 0.f && g_time - g_flakes[g_nextFlake].born < g_flakes[g_nextFlake].life) {
-                g_nextFlake = (g_nextFlake + 1) % 64;
+            unsigned idx = g_nextFlake % 64;
+            if (g_flakes[idx].life > 0.f && g_time - g_flakes[idx].born < g_flakes[idx].life) {
+                idx = (idx + 1) % 64;
             }
             const float jitter = float(g_rng.Next()) - 0.5f;
             const float jitterZ = float(g_rng.Next()) - 0.5f;
-            g_flakes[g_nextFlake] = { at, { jitter * 1.4f, 0.35f + float(g_rng.Next()) * 0.7f, jitterZ * 1.4f },
-                                      g_time, 0.38f + 0.16f * float(g_rng.Next()), size, 1.4f, k == 0 ? 22 : 20, 0.25f };
-            g_nextFlake = (g_nextFlake + 1) % 64;
+            g_flakes[idx] = { at, { jitter * 1.4f, 0.35f + float(g_rng.Next()) * 0.7f, jitterZ * 1.4f },
+                              g_time, 0.38f + 0.16f * float(g_rng.Next()), size, 1.4f, k == 0 ? 22 : 20, 0.25f };
+            g_nextFlake = (idx + 1) % 64;
         }
         (void)b;
     };

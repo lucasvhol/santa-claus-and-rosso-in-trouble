@@ -405,7 +405,7 @@ bool PatchLevelSelect(std::string& cui) {
     if (levels != 15) return false;
     std::string add;
     for (int i = 0; i < 4; ++i)
-        add += Element(2, 0x01, 10, 1, 3, "LevelInfo" + std::to_string(i), 168, uint16_t(292 + 66 * i), kLevelInfoW, 26, kRandomNameId, 0, 0xFFFFFFFF, uint32_t(i));
+        add += Element(2, 0x01, 10, 1, 3, "LevelInfo" + std::to_string(i), 168, uint16_t(300 + 66 * i), kLevelInfoW, 26, kRandomNameId, 0, 0xFFFFFFFF, uint32_t(i));
     cui.insert(els.back().end, add);
     PutU32(cui, w, U32(cui, w) + 4);
     return true;

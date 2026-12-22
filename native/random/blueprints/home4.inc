@@ -175,6 +175,17 @@ hop stone d3 -4 27 6.2
 hop snowS -6.9 27 6.6
 c -6.9 27
 endside
+# v97: more fights on the wide places
+walk Wintertroll 78.5 72.7 37.2  78.5 74.7 37.2
+walk PolarBear_Quick -4 13 13  -4 14 13
+floor 26 27 1 3 14.4 d7
+walk Yeti_Little 25 27 14.4  25 29 14.4
+walk Wintertroll 40 40 24.2  40 42 24.2
+line Raven_Elevator 72.3 39.5 29.5  72.3 44.5 29.5
+line Raven_Elevator -2.5 17 6.1  2.5 17 6.1
+walk Wintertroll 4 13 13  4 14 13
+line Raven_Elevator 13.5 16 13.9  18.5 16 13.9
+walk Yeti_Little 28 26 20.4  30 26 20.4
 fill
 sign n 47.6 28.0 21.4
 sign n 15.7 14.0 12.6
@@ -347,6 +358,24 @@ hop stone d3 10 1 9.8
 hop snowS 7.1 1 10.2
 c 7.1 1
 endside
+# v97: more fights on the wide places
+walk Wintertroll -68.8 41.9 35.4  -66.8 41.9 35.4
+line Raven_Elevator -50.9 41.4 35.7  -50.9 46.4 35.7
+floor 25 2 1 2 16.6 d7
+walk Yeti_Little 24 2 16.6  24 3 16.6
+walk Wintertroll 1 16 22  1 18 22
+line Raven_Elevator -24.7 31 26.5  -19.7 31 26.5
+walk Yeti_Little 17 27 19.8  17 29 19.8
+walk Wintertroll -20.2 22.9 26  -20.2 24.9 26
+line Raven_Elevator -10.9 14.5 24.3  -10.9 19.5 24.3
+walk Yeti_Little -66.8 45.9 35.4  -64.8 45.9 35.4
+walk Wintertroll 15 17 18.6  17 17 18.6
+line Raven_Elevator 11 13.5 9.7  11 18.5 9.7
+walk Yeti_Little -19.2 15 24.2  -19.2 16 24.2
+walk Wintertroll -21.2 40.9 26.2  -20.2 40.9 26.2
+line Raven_Elevator 8 15.5 22.7  8 20.5 22.7
+walk Yeti_Little 1 13 7  1 15 7
+walk Wintertroll 13 30 19.8  15 30 19.8
 fill
 sign w 6.0 17.7 21.4
 sign s 13.3 27.0 19.8
@@ -518,6 +547,21 @@ hop stone d3 -1 19.4 27.6
 hop snowS -1 22.3 28
 c -1 22.3
 endside
+# v97: more fights on the wide places
+walk Wintertroll -11.9 11.5 51  -9.9 11.5 51
+walk PolarBear_Quick 17 13 29  19 13 29
+floor -9 15 1 2 10.4 d7
+walk Yeti_Little -8 15 10.4  -8 16 10.4
+line Raven_Elevator 14.5 -7 32.7  19.5 -7 32.7
+walk PolarBear_Quick 16 1 31.4  16 2 31.4
+line Raven_Elevator 11 12.5 29.7  11 17.5 29.7
+walk Wintertroll 19 -26.9 43.2  19 -24.9 43.2
+line Raven_Elevator 22.5 14 30.9  27.5 14 30.9
+floor -8.9 -18.9 1 3 45.2 d7
+walk Yeti_Little -9.9 -18.9 45.2  -9.9 -16.9 45.2
+walk Wintertroll 3 7 4.4  3 9 4.4
+walk PolarBear_Quick 9.1 -25.9 45  9.1 -23.9 45
+walk Yeti_Little -7.9 7.5 51  -7.9 9.5 51
 fill
 sign n -10.2 -20.9 45.2
 sign s 23.3 15.0 29.6
@@ -692,6 +736,25 @@ hop stone d3 21.2 8 10.8
 hop snowS 24.1 8 11.2
 c 24.1 8
 endside
+# v97: more fights on the wide places
+walk Wintertroll 5 39 28.4  5 41 28.4
+line Raven_Elevator 0.5 8 21.5  5.5 8 21.5
+walk Yeti_Little 23.5 96.7 45  25.5 96.7 45
+floor 10.5 62.9 2 1 36.4 d7
+walk Wintertroll 10.5 61.9 36.4  11.5 61.9 36.4
+line Raven_Elevator -2.5 9 6.3  2.5 9 6.3
+walk Yeti_Little -4.9 59.9 31.8  -4.9 61.9 31.8
+floor 16 -1 2 1 18.6 d7
+walk Wintertroll 16 0 18.6  17 0 18.6
+line Raven_Elevator 14.5 20 10.5  19.5 20 10.5
+walk Yeti_Little 1 38 28.4  1 40 28.4
+floor 4 46 1 2 28.4 d7
+walk Wintertroll 3 46 28.4  3 47 28.4
+line Raven_Elevator 23 71.4 44.1  28 71.4 44.1
+walk Yeti_Little 27.5 92.7 45  27.5 94.7 45
+walk Wintertroll 1 58.9 30  2 58.9 30
+line Raven_Elevator 8 20.5 8.9  8 25.5 8.9
+walk Yeti_Little 22.5 59.9 37.4  22.5 60.9 37.4
 fill
 sign n 3.7 1.0 19.6
 sign w 17.0 1.7 18.6

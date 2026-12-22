@@ -126,6 +126,9 @@ bool MakeShot(const Assets& a, const std::string& spec, Shot& s) {
     } else if (kind == "stand" || kind=="plusstand") {                  // stand:<StandClip>
         s.clip = MakeStand(a.idle, a.bones, atoi(rest.c_str()),kind=="plusstand");
         s.mps = 0.f;
+    } else if (kind == "stunt") {                  // stunt:<MoveClip>: v97's own version of it
+        s.clip = MakeStunt(std::atoi(rest.c_str()), a.idle, a.bones);
+        s.mps = 0.f;
     } else if (kind == "move") {                   // move:<MoveClip>
         const int mv = atoi(rest.c_str());
         s.clip = NeedsWalk(mv) ? MakeFromWalk(mv, a.walk, a.idle, a.bones) : MakeMove(mv, a.idle, a.bones);

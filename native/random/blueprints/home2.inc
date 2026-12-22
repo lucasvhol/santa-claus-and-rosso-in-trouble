@@ -136,6 +136,13 @@ hop ground 28 15.2 4
 hop snowS 28 18.1 4.4
 c 28 18.1
 endside
+# v97: more fights on the wide places
+walk Yeti_Little 128 25.4 33.4  128 27.4 33.4
+walk Penguin_Walk_Only 93.2 8 23.4  93.2 10 23.4
+line Raven_Elevator -1 2.5 4.3  -1 7.5 4.3
+walk Yeti_Little 124 27.4 33.4  124 29.4 33.4
+walk Penguin_Walk_Only 83.3 7 21.6  83.3 8 21.6
+walk PolarBear 11 10 3  12 10 3
 fill
 sign e 88.3 28.7 25.2
 sign s 45.3 21.0 15.2
@@ -276,6 +283,18 @@ hop ground 12 19 11.4
 hop snowS 9.1 19 11.8
 c 9.1 19
 endside
+# v97: more fights on the wide places
+walk Yeti_Little 59.4 85 37  59.4 87 37
+walk Penguin_Walk_Only 48.8 59 21.8  48.8 60 21.8
+line Raven_Elevator 32.5 28 15.7  37.5 28 15.7
+walk Yeti_Little 23 39 21.4  23 41 21.4
+walk Penguin_Walk_Only 14 18 11  14 20 11
+walk PolarBear 16.1 57.5 26.8  16.1 59.5 26.8
+walk Yeti_Little 27.1 20.1 -0.4  28.1 20.1 -0.4
+walk Penguin_Walk_Only 24 26 12  24 28 12
+line Raven_Elevator 31 57 26.3  31 62 26.3
+line Raven_Elevator 13 11.5 7.9  13 16.5 7.9
+walk Penguin_Walk_Only 63.4 83 37  63.4 85 37
 fill
 sign n 59.1 59.5 33.4
 sign e 28.0 59.8 25.0
@@ -412,6 +431,13 @@ hop ground -8.2 20 11
 hop snowS -11.1 20 11.4
 c -11.1 20
 endside
+# v97: more fights on the wide places
+walk Yeti_Little 14 15 24.2  14 17 24.2
+walk Penguin_Walk_Only 39.9 -18.5 48.8  39.9 -16.5 48.8
+line Raven_Elevator -0.1 -24.5 54.5  4.9 -24.5 54.5
+walk Yeti_Little -2 10 3  0 10 3
+walk Penguin_Walk_Only 8 1 -1  10 1 -1
+line Raven_Elevator -0.1 -21.5 54.5  4.9 -21.5 54.5
 fill
 sign s 38.3 15.0 29.8
 sign s 3.3 19.0 12.6
@@ -572,6 +598,17 @@ hop ground 14.2 19 12.8
 hop snowS 17.1 19 13.2
 c 17.1 19
 endside
+# v97: more fights on the wide places
+walk Yeti_Little 36.5 114 71.2  36.5 116 71.2
+walk Penguin_Walk_Only 38.5 92.6 66  38.5 94.6 66
+line Raven_Elevator 49.5 113.5 70.9  49.5 118.5 70.9
+walk Yeti_Little 1 22 19.4  3 22 19.4
+line Raven_Elevator -2.5 6 1.3  2.5 6 1.3
+walk PolarBear 29 47 34.6  31 47 34.6
+walk Yeti_Little 32.6 83.6 58.2  32.6 85.6 58.2
+walk Penguin_Walk_Only 26 38 26  26 40 26
+floor 37 38 3 1 30.4 d7
+walk PolarBear 37 39 30.4  39 39 30.4
 fill
 sign w 50.5 113.7 69.6
 sign e 42.5 95.9 66.0

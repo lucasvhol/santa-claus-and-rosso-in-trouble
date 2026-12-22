@@ -1505,6 +1505,7 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
         menu::ListDraw list;
         if (!overlay_open && menu::ListWidgets(list)) DrawList(list, W, H);
         menu::SantaView preview;
+        if(menu::IsOpen()) rendering::WarmPreview();   // v97: read while the player finds his way to it
         if(!overlay_open && menu::PreviewSanta(preview)){
             float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
             if(preview.left>=0.f){   // v91: beside the window, larger, as far as the screen has room
@@ -1520,6 +1521,11 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
                 UseTex(preview_tex_);
                 QuadRaw(x,y,x+h,y+h,0,0,1,1,0xffffffff,0xffffffff);
                 UseTex(atlas_);
+            } else {   // v97: still being read: a quiet winter sky in the frame, not the bare frame
+                RoundRect(x,y,h,h,3,0xff102449,0xff3a5f92);
+                const std::string wait="One moment...";
+                const float px=std::max(12.f,h*.07f), tw=GameMeasure(px,wait);
+                GameText(px,x+(h-tw)*.5f,y+h*.5f-GameH(px)*.5f,wait,0xffdeefff);
             }
         }
         if (overlay_open) DrawMenu(cfg, W, H);
@@ -1558,6 +1564,14 @@ void OverlayRenderer::DrawList(const menu::ListDraw& d, float W, float H) {
             if (l1 > mid + w * 0.5f + gap) Rect(mid + w * 0.5f + gap, cy - line * 0.5f, l1 - (mid + w * 0.5f + gap), line, 0x998f7a66);
             Circle(mid - w * 0.5f - gap * 0.55f, cy, 3.f * u, 0xffaf2130);
             Circle(mid + w * 0.5f + gap * 0.55f, cy, 3.f * u, 0xffaf2130);
+            continue;
+        }
+        if (s.shape == menu::ListDraw::Rail) {   // v97: the slider's whole name, made to fit
+            const float room = X(d.valueRight) - X(d.valueLeft) - 24.f * u;
+            float px = 25.f * u;
+            const float w0 = GameMeasure(px, s.text);
+            if (w0 > room && w0 > 0.f) px *= room / w0;
+            GameText(px, X((d.valueLeft + d.valueRight) * 0.5f) - GameMeasure(px, s.text) * 0.5f, cy - GameH(px) * 0.5f, s.text, s.focused ? kRed : kOliveDeep);
             continue;
         }
         if (s.shape == menu::ListDraw::Switch) {

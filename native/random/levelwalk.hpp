@@ -50,6 +50,9 @@ struct Elements {
 // elements.txt + physics.txt; readMesh (optional) reads assets/<name>.crf for the mesh bounds.
 Elements LoadElements(const std::string& elementsText, const std::string& physicsText, const ReadFn& readMesh = {});
 
+// The shapes plans are checked with: rolling drums, gears, pipes and ice mushrooms as Santa can stand on them.
+void PlanShapes(Elements& el);
+
 // World-space axis-aligned box.
 struct Rect { float x0, x1, z0, z1, y0, y1; };
 // The record's collision boxes (or its mesh bounds when visual and it has no collision) at position p.
@@ -85,6 +88,8 @@ public:
     // The shortest walk from `from` to `to` (node ids, both ends included); empty if there is none.
     std::vector<int> Route(int from, int to) const;
     const std::vector<Node>& Nodes() const { return nodes_; }
+    // v97: every node Santa can get to from `node` in one move.
+    void EachNext(int node, const std::function<void(int)>& f) const;
     int NodeOfRecord(int record) const;   // first node of a record, or -1
     // A move the jump rules cannot explain but the level is built around (swings, rotating trunks,
     // ice slides, enemy bounces): Santa gets from record a to record b.

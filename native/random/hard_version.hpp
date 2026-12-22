@@ -7,12 +7,12 @@
 #include <string>
 
 namespace scit::random {
-constexpr int kHardVersion = 4;   // Remix: bump whenever BuildHardChapter's output changes (v12). 3 (v77): one-way movers of a level played backwards; 4 (v93): checkpoints at the ends of a spliced-in stretch stay
+constexpr int kHardVersion = 6;   // Remix: bump whenever BuildHardChapter's output changes (v12). 3 (v77): one-way movers of a level played backwards; 4 (v93): checkpoints at the ends of a spliced-in stretch stay; 5: strict reachability for moved/stranded presents (floors + climbable houses only); 6 (v97): and a way back from there
 constexpr int kPlanBuilder = 5;   // New: bump when BuildBlueprints or its light changes; 4: movement commands + dressed Towers; 5 (v93): presents may lie by signs, clear, fences, roof ... bare, ring ... gap
 
 constexpr int kPlanBuilder2 = 3;  // the same for Hard 2: its look is made by blueprint_dress.inc
 
-constexpr int kPlanBuilderHome = 4;  // and for Homeward (v50): 4: lighting, movement commands, enriched dressing, finale overhaul
+constexpr int kPlanBuilderHome = 5;  // and for Homeward (v50): 5: final chapter order, gray storm finale sky, expanded combat/houses/towers/gears, grand Santa courtyard
 
 constexpr int kNewHard = 10, kHard2 = 20, kHome = 30, kNight = 40, kMachinations = 50, kHardIds = 56;   // ids are below kHardIds
 constexpr int HardChapterOf(int id) { return id % 10; }

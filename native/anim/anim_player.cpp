@@ -38,7 +38,8 @@ char g_status[96] = "not installed";
 bool g_safe = false, g_tried = false, g_loaded = false;
 santa_anim::Clip g_idle;
 std::vector<santa_anim::Bone> g_bones;
-santa_anim::RuntimeClip g_move[santa_anim::kMvCount];
+santa_anim::RuntimeClip g_move[santa_anim::kMvCount], g_stunt[santa_anim::kMvCount];   // g_stunt: v97, the same moves for Enhanced and Enhanced Plus
+bool g_stuntBuilt[santa_anim::kMvCount] = {};
 bool g_built[santa_anim::kMvCount] = {};
 uint32_t g_lastSerial = 0;
 int g_lastClip = -1;
@@ -145,6 +146,11 @@ bool EnsureClips(void* object) {
             }
             g_move[id].Bind("mod_move");
             g_built[id] = true;
+            if (!santa_anim::IsStunt(id)) continue;
+            g_stunt[id].clip = santa_anim::MakeStunt(id, g_idle, g_bones);
+            g_stuntBuilt[id] = santa_anim::Validate(g_stunt[id].clip, err);
+            if (g_stuntBuilt[id]) g_stunt[id].Bind("mod_move");
+            else Log(LogLevel::Warn, "clip %s (new) rejected (%s)", santa_anim::MoveClipName(id), err.c_str());
         }
         santa_anim::Clip walk;
         if (menu::PakReadFile(pak, "assets/santa_claus_walk_loop_01.caf", bytes) && santa_anim::Decode(bytes, walk, err)) {
@@ -423,7 +429,7 @@ extern "C" void __stdcall ScitAnimDispatch(void* object, int state, float dt) {
         g_ledgeBuilt = false;
     }
     if (req.clip >= 0 && req.clip < santa_anim::kMvCount && g_loaded && g_built[req.clip]) {
-        santa_anim::NativeClip* clip = &g_move[req.clip].native;
+        santa_anim::NativeClip* clip = &(req.fine && g_stuntBuilt[req.clip] ? g_stunt : g_move)[req.clip].native;
         const bool loops = santa_anim::MoveClipLoops(req.clip);
         const bool restart = object != g_lastObject || req.serial != g_lastSerial || req.clip != g_lastClip;
         const float speed = loops ? 1.f : clip->duration / std::max(0.05f, req.length);

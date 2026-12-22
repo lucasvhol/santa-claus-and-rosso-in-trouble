@@ -168,6 +168,11 @@ c -5.4 5.4
 b -2.6 5.4
 endside
 life 9.4 30
+# v97: more fights on the wide places
+floor 1 31 3 1 17.4 d7
+walk Wintertroll 1 30 17.4  3 30 17.4
+line Raven_Elevator 11.5 16 14.3  16.5 16 14.3
+line Raven_Elevator -2.5 27 18.7  2.5 27 18.7
 fill
 sign n 11.7 30.6 19.6
 sign e -12.0 21.6 13.6
@@ -255,6 +260,14 @@ hop iceS -0.8 17 3.4
 hop iceL -3.8 17 4
 c -3.8 17
 endside
+# v97: more fights on the wide places
+floor 5 -1 2 1 2 d7
+walk Wintertroll 5 0 2  6 0 2
+line Raven_Elevator 18.5 29 8.3  23.5 29 8.3
+floor 13 30 3 1 5.6 d7
+walk Wintertroll 13 29 5.6  15 29 5.6
+floor 2 8 1 3 0.6 d7
+walk Yeti_Little 3 8 0.6  3 10 0.6
 fill
 sign w 24.4 2.6 4.4
 sign e 21.0 10.3 3.4
@@ -350,6 +363,10 @@ hop pillar d8 19.6 14.6 12.6
 c 19.6 14.6
 endside
 life 8 24
+# v97: more fights on the wide places
+floor 14 8 1 3 11 d7
+walk Wintertroll 13 8 11  13 10 11
+line Raven_Elevator -8.5 18 18.9  -3.5 18 18.9
 fill
 sign e -11.0 -0.7 18.0
 sign s -3.7 18.6 17.0

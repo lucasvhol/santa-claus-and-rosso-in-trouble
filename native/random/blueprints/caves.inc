@@ -68,6 +68,10 @@ hop iceS 10.8 28.9 11.2
 c 10.8 28.9
 endside
 b 21.5 17.6  18.4 19.6  -1.2 13.4
+# v97: more fights on the wide places
+floor 18 4 2 1 2.6 d7
+walk Yeti_Little 18 3 2.6  19 3 2.6
+line Raven_Elevator 0 31.5 12.5  0 36.5 12.5
 fill
 sign w 2.0 33.7 11.2
 sign n 4.7 23.0 10.6
@@ -148,6 +152,9 @@ hop iceS -10.8 25 12
 c -10.8 25
 endside
 b 0 7.4  -2 10.6  -5.2 21.8  -1.8 22.8  4.2 15  0.8 14  6 33  3.4 34.4  0.8 33.6
+# v97: more fights on the wide places
+walk Yeti_Little 0.5 14.5 7.6  0.5 15.5 7.6
+line Raven_Elevator -4 31.5 24.7  -4 36.5 24.7
 fill
 sign s -2.7 34.0 23.4
 sign w 6.0 32.7 20.2
@@ -242,6 +249,13 @@ hop iceS -6.9 14 7.6
 c -6.9 14
 endside
 b 7 19  9.4 20.6  15 16  14.4 18.3
+# v97: more fights on the wide places
+walk Yeti_Little 22 32 8.4  22 33 8.4
+line Raven_Elevator 12 31.5 20.5  12 36.5 20.5
+floor 14 20 3 1 10.4 d7
+walk PolarBear 14 21 10.4  16 21 10.4
+line Raven_Elevator 5 31.5 20.5  5 36.5 20.5
+line Raven_Elevator 3 11.5 8.7  3 16.5 8.7
 fill
 sign w 14.0 32.7 18.6
 sign n 15.7 8.0 12.4
@@ -334,6 +348,11 @@ hop iceS -14.4 23 3.8
 c -14.4 23
 endside
 b 8.8 6  5.6 4.6  11.6 8.4  -11.6 13.1  -10 9.6  -3 14  -1 16.2
+# v97: more fights on the wide places
+line Raven_Elevator 17.5 14 19.1  22.5 14 19.1
+line Raven_Elevator 5 14.5 17.3  5 19.5 17.3
+line Raven_Elevator 10 14.5 17.3  10 19.5 17.3
+line Raven_Elevator -5.5 12 13.7  -0.5 12 13.7
 fill
 sign s 18.3 17.0 17.8
 sign e -1.0 16.5 15.2

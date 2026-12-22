@@ -85,6 +85,27 @@ std::string Machinations(int chapter) {
             at(); step(float(n - 1)); at(); out << '\n';
         };
         pad();
+        // v97: every second landing is a yard to fight in, 5 by 4 tiles, before the corner with the checkpoint; the last one
+        // guards the exit. On the other legs a raven crosses the walkway after the last machine.
+        const auto yard = [&](int number) {
+            static constexpr const char* kCrews[5][3] = { { "Wintertroll", "Hedgehog", "Yeti_Little" }, { "Wintertroll", "Penguin_Walk_Only", "Yeti_Little" },
+                { "Yeti_Little", "Hedgehog", "PolarBear" }, { "PolarBear", "Wintertroll", "Yeti_Little" }, { "PolarBear_Quick", "Wintertroll", "PolarBear" } };
+            const float x0 = std::min(x + dx * 1 - 2 * std::abs(dz), x + dx * 4 - 2 * std::abs(dz)), z0 = std::min(z + dz * 1 - 2 * std::abs(dx), z + dz * 4 - 2 * std::abs(dx));
+            out << "look " << looks[chapter - 1] << "\nbase stone\nfloor " << x0 << ' ' << z0 << (dx ? " 4 5 " : " 5 4 ") << y << " d8\n";
+            const auto beat = [&](int who, float a, float s, float a2, float s2) {
+                out << "walk " << kCrews[chapter - 1][(who + number) % 3]; at(a, s); out << ' ' << y << ' '; at(a2, s2); out << ' ' << y << '\n';
+            };
+            beat(0, 2, -1, 2, 1);
+            beat(1, 3, 1, 3, -1);
+            if (chapter > 1 || number > 1) beat(2, 1.5f, 2, 3.5f, 2);
+            if (chapter > 2) beat(0, 3.5f, -2, 1.5f, -2);
+        };
+        std::istringstream count(course.legs);
+        int yards = 0;
+        std::string ways;   // where each leg goes
+        for (std::string leg; count >> leg;) ways += char(std::tolower(leg[0]));
+        const int legs = int(ways.size());
+        bool fought = false;   // a yard before this corner: its checkpoint stands where the next way begins, so nobody cuts past it
         std::istringstream route(course.legs);
         for (std::string leg; route >> leg;) {
             dx = (leg[0] == 'E') - (leg[0] == 'W');
@@ -92,10 +113,12 @@ std::string Machinations(int chapter) {
             const char axis = dz ? 'n' : 'e', cross = dz ? 'e' : 'n';
             const char dir = char(std::tolower(leg[0]));
             if (turn) {
-                out << "save"; at(); out << ' ' << y << "\nsign " << dir; at(0, -1); out << ' ' << y << '\n';
+                out << "save"; at(fought ? 2.f : 0.f); out << ' ' << y << "\nsign " << dir; at(fought ? 1.f : 0.f, -1); out << ' ' << y << '\n';
             }
             sinceSave = 0;
             ++turn;
+            const bool fight = turn % 2 == 0 || turn == legs;
+            fought = fight;
             step(2);
             walk(2);
             const int grade = leg[1] == '-' ? -1 : 1;
@@ -172,14 +195,22 @@ std::string Machinations(int chapter) {
                 if (link) step(exit - 2.f);
                 else {
                     step(exit);
-                    float ahead = 2;   // tiles still to go in this leg, about
+                    float ahead = fight ? 6.f : 2.f;   // tiles still to go in this leg, about
                     for (size_t k = index + 1; k < leg.size(); ++k) ahead += Tiles(leg[k]);
-                    if (sinceSave >= kLegPart && ahead >= kLegPart && sinceSave + ahead >= kLongLeg) {   // the landing after a crossing: safe to wait on
+                    if (sinceSave >= kLegPart && ahead >= (fight ? 6.f : kLegPart) && sinceSave + ahead >= kLongLeg) {   // the landing after a crossing: safe to wait on
                         out << "save"; at(); out << ' ' << y << '\n';
                         sinceSave = 0;
                     }
                     walk(index + 1 == leg.size() ? 2 : 3);
                 }
+            }
+            if (fight) {
+                yard(++yards);
+                if (turn < legs) { out << "sign " << ways[size_t(turn)]; at(4, -1); out << ' ' << y << '\n'; }
+                step(4);
+            }
+            else if (chapter > 1 || turn > 1) {
+                out << "line Raven_Elevator"; at(-0.5f, -2.5f); out << ' ' << y + 1.3f << ' '; at(-0.5f, 2.5f); out << ' ' << y + 1.3f << '\n';
             }
             step(2);
             pad();

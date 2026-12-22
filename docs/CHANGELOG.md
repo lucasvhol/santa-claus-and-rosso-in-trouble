@@ -24,6 +24,36 @@
 - Developer: `scit_shooter_view <out.bmp> [weapon 0..7] [centre]` draws a weapon in six moments without the game;
   `SCIT_UI_PREVIEW=blizzard<0..7>|blizzardend d3d9_harness --ui-shot <file.bmp>` shows the HUD and the summary.
 
+### v97 Audit: menus, animations, chapters
+
+- **More to fight in the quiet chapters.** The Machinations had no creatures at all; Journeys 2, 3 and 5 and Homeward 2, 3
+  and 4 had long stretches without any.
+  - *Machinations*: a stone yard with a patrol of two to four before every second corner and before the exit, and
+    ravens across the walkways between. 13 to 25 creatures a level.
+  - *Journeys and Homeward*: more patrols on the wide places, some guards on ledges of their own, more ravens.
+- **Remixes: a present moved to another place always has a way back to the route.** In 1-4 one lay on a roof you could
+  only drop off.
+- **Eleven more of Santa's moves in the style of the swings and the dive** (*Animations: Enhanced* and *Enhanced
+  Plus*): the jump attack and its landing, the ground pound and its landing, the hit that throws him, the wall jump,
+  both side hops, the guard, the ready stance and the belly slide, which was a slide on his seat. The sack has
+  weight, the hat follows, the boots stay planted or trail, and he breathes in the stances. The long jump is the
+  air dash's dive. Looks only: speeds, reach and timing are the same. *Original* and *Enhanced v20* keep the older ones.
+- **Menus**
+  - B on the controller goes back in the game's own windows too: the chapters, their levels, Leaderboards, Help and
+    Credits. Only their *Cancel* did.
+  - In the level window the levels' names no longer touch the buttons above them.
+  - Sliders in the lists show their whole name (*Camera deadzone*, not *Cam zone*).
+  - *World look* is in one place, *Visuals & World*. *A hit costs* shows no value where it does nothing.
+  - *Play Blizzard* names the chapter chosen and says when it is not ready yet.
+  - Help for the settings that had none (*Suit finish*, *Weapon sound*, the sound samples), and plain words for
+    *Bullet holes*, *Walls & items* and *MIDI loudness*. The weapon sounds are now *Crisp* and *Soft*.
+  - The weapon preview shows the whole weapon; it was cut off at the muzzle. The Santa preview is read as soon as the
+    menu opens and shows a panel until it is ready.
+- Developer: `scit_level_tool audit <game> <NNN | .dat ...> [-v]` checks built levels: every present, life and
+  checkpoint can be reached with the originals' jumps and has a way on to the exit, none is in a wall, and how
+  many creatures, hazards and jumps there are. `scit_anim_view ... stunt:<MoveClip>` shows the new moves. The menu
+  tour also visits Play Platform, Play Blizzard, My styles and the chapters of every set.
+
 ### v95 Fix: brown rings in place of the trunks under the levels
 
 - **The trunks continued under the levels (v94) could show as flat brown logs.** The game draws a trunk piece in
@@ -195,7 +225,7 @@
 
 - **Machinations** adds 20 hard stages across Chimney Row, Clock Faces, Candy Works, Bell Towers and Final Drive.
   Choose it under *Play Platform > Levels* or *Play Blizzard*. Each stage has 100 presents and checkpoints at the turns.
-  There are no placed creatures. The challenge comes from timing the pushers, jumping between gears and swinging decks,
+  There are no placed creatures (v97 added some). The challenge comes from timing the pushers, jumping between gears and swinging decks,
   balancing on striped rollers and crossing the spinning blades. Later stages chain several machines in one crossing.
 - Look for a small round patch of snow on a house or tower. It marks a stable landing on the slippery roof.
   Background buildings keep their usual behaviour.

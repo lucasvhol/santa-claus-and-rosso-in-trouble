@@ -26,7 +26,7 @@ bool WeaponTracks(ViewTracks& tracks);
 // scroll bar (the game's pointer is a Windows cursor, above all of it). Places are in the window's template units
 // (1024 x 700); on the screen, as a fraction of its width / height: o + units * s.
 struct ListDraw {
-    enum Shape { None, Header, Switch, Pills };
+    enum Shape { None, Header, Switch, Pills, Rail };   // Rail: a slider's name and value
     struct Slot { Shape shape = None; int chosen = -1; bool focused = false; std::vector<std::string> names; std::string text; };   // UTF-8
     float ox = 0, oy = 0, sx = 0, sy = 0;
     float rowTop = 0, pitch = 0, valueLeft = 0, valueRight = 0, frameLeft = 0, frameRight = 0, barX = 0, barTop = 0, barBottom = 0;

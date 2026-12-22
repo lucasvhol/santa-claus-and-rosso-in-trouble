@@ -3,6 +3,7 @@
 //   scit_level_tool sections  <game dir>                  every section on its own: entry -> exit walkable?
 //   scit_level_tool genmany   <game dir> <count>          many chapters: route / overlap / lightmap-id checks
 //   scit_level_tool gen       <game dir> <seed> <outDir>  one chapter's files
+//   scit_level_tool audit     <game dir> <NNN|.dat ...>  v97: finished files: all in reach, and how they are filled
 //   scit_level_tool hazards   <game dir>                  v12: how the originals place hazards / movers, trailers
 //   scit_level_tool bakegate  <game dir> <NNN|all> [dist rays step falloff turnsense]
 //                                                         bake each original level's occlusion from its own
@@ -950,6 +951,149 @@ int BackdropReport(const Level& lv, const levelwalk::Elements& el, bool all) {
     return 0;
 }
 
+// v97: an audit of finished level files, apart from the checks a plan is built with: can every present, life, checkpoint and
+// the exit be reached with the jumps the original levels ask for, does every place he can get to lead on to the exit, is any
+// present inside a wall, and how is the level filled (creatures, machines, jumps, the longest stretch without any of them).
+int Audit(const Level& lv, const levelwalk::Elements& el, bool plan, const char* name, bool all) {
+    using namespace levelwalk;
+    Graph g, easy;
+    Limits lim = DefaultLimits(), soft = lim;
+    if (plan) { lim.jumperUp = 6.5f; lim.jumperGap = 8.f; }   // as the plans are checked
+    soft = lim;
+    soft.up = 3.f; soft.gap = 5.8f;
+    // A block with another one on it is no place to stand (walls are stacks of blocks): only the top ones count.
+    std::vector<char> covered(lv.records.size());
+    if (plan) {
+        std::vector<std::vector<Rect>> boxes(lv.records.size());
+        for (size_t i = 0; i < boxes.size(); ++i)
+            if (const auto& e = el.Get(lv.records[i].element); lv.records[i].kind == 1 && e.name.find("Wall") != std::string::npos && e.Phys() && !e.Moves() && e.cls != "SelfRotating" && e.cls != "Dynamic" && e.kind != kEnemy) BoxesAt(e, lv.records[i], lv.records[i].a, false, boxes[i]);
+        for (size_t i = 0; i < boxes.size(); ++i) {
+            if (const std::string& n = el.Get(lv.records[i].element).name; n == "DECO_Lantern" || n == "DECO_Fence" || n == "Sign") covered[i] = 1;   // too thin to use as a step
+            if (boxes[i].empty()) continue;
+            int under = 0;
+            for (const Rect& a : boxes[i])
+                for (int k = 0; k < 9; ++k) {
+                    const float x = a.x0 + (a.x1 - a.x0) * (0.15f + 0.35f * float(k % 3)), z = a.z0 + (a.z1 - a.z0) * (0.15f + 0.35f * float(k / 3));
+                    bool on = false;
+                    for (size_t j = 0; j < boxes.size() && !on; ++j)
+                        if (j != i) for (const Rect& b : boxes[j]) on = on || (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && b.y0 < a.y1 + 1.f && b.y1 > a.y1 + 0.5f);
+                    under += on;
+                }
+            covered[i] = under == 9 * int(boxes[i].size());
+        }
+    }
+    g.Build(lv.records, el, lim, &covered);
+    easy.Build(lv.records, el, soft, &covered);
+    int unresolved = 0;
+    const auto links = plan ? std::vector<std::pair<int, int>>{} : LearnLinks(lv, el, lim, unresolved);   // a plan has to do without
+    for (const auto& [a, b] : links) { g.AddLink(a, b); easy.AddLink(a, b); }
+    const int start = StartNode(g, lv);
+    if (start < 0) { printf("%s: no floor under the start\n", name); return 1; }
+    const auto dist = g.Distances(start), distE = easy.Distances(start);
+    const auto& nodes = g.Nodes();
+    int exitNode = -1, saves = 0, badSaves = 0, enemies = 0, hazards = 0, movers = 0, presents = 0;
+    std::vector<std::string> bad;
+    const auto where = [](Vec3 p) { char b[64]; snprintf(b, sizeof b, "%.1f %.1f %.1f (tile %.1f %.1f)", double(p.x), double(p.y), double(p.z), double(p.x / 3), double(p.z / 3)); return std::string(b); };
+    struct Event { Vec3 a, b; float reach; };
+    std::vector<Event> events;
+    std::vector<std::pair<Rect, int>> solid;
+    std::vector<Rect> tmp;
+    for (size_t i = 0; i < lv.records.size(); ++i) {
+        const Record& r = lv.records[i];
+        const auto& e = el.Get(r.element);
+        const std::string& n = e.name;
+        const bool prick = n.find("Prick") != std::string::npos, fire = n.find("Fire") != std::string::npos;
+        if (e.kind == kEnemy && !prick && !fire) { ++enemies; events.push_back({ r.a, r.path >= 0 ? r.a : r.b, 9.f }); }
+        else if (e.kind == kEnemy || n.rfind("Hammer", 0) == 0 || n.rfind("Pusher", 0) == 0 || n == "Buffer" || n.rfind("Trap_", 0) == 0 || n.rfind("Propeller", 0) == 0) { ++hazards; events.push_back({ r.a, r.a, 6.f }); }
+        else if (e.Moves() || e.cls == "Jumper" || (e.cls == "SelfRotating" && e.Phys())) { ++movers; events.push_back({ r.a, r.a, 7.f }); }
+        if (e.kind == kExit) exitNode = TargetNode(g, lv, el, int(i));
+        if (e.kind == kSave) { ++saves; const int q = TargetNode(g, lv, el, int(i)); if (q < 0 || dist[size_t(q)] < 0) { ++badSaves; bad.push_back("checkpoint out of reach at " + where(r.a)); } }
+        if (r.kind == 1 && e.Phys() && !e.Moves() && e.cls != "SelfRotating" && e.cls != "Dynamic" && e.kind != kEnemy && !e.meshCollision && e.name.rfind("Capsule_", 0) != 0) {
+            tmp.clear();
+            BoxesAt(e, r, r.a, false, tmp);
+            for (const Rect& b : tmp) solid.push_back({ b, int(i) });
+        }
+    }
+    if (exitNode < 0 || dist[size_t(exitNode)] < 0) bad.push_back("the exit is out of reach");
+    // Every place that leads on to the exit (the graph backwards, by growing the set until nothing joins).
+    std::vector<char> leads(nodes.size());
+    if (exitNode >= 0) {
+        std::vector<std::vector<int>> back(nodes.size());
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (dist[i] < 0) continue;
+            g.EachNext(int(i), [&](int to) { back[size_t(to)].push_back(int(i)); });
+        }
+        std::vector<int> todo{ exitNode };
+        leads[size_t(exitNode)] = 1;
+        while (!todo.empty()) { const int q = todo.back(); todo.pop_back(); for (int b : back[size_t(q)]) if (!leads[size_t(b)]) { leads[size_t(b)] = 1; todo.push_back(b); } }
+    }
+    const auto taken = [&](const Graph& gr, const std::vector<float>& d, Vec3 p, bool on) {
+        for (size_t n = 0; n < gr.Nodes().size(); ++n) {
+            if (d[n] < 0 || (on && !leads[n])) continue;
+            const Rect& b = gr.Nodes()[n].r;
+            const float away = GapXZ(b, Rect{ p.x, p.x, p.z, p.z, 0, 0 }), up = p.y - b.y1;
+            if ((gr.Nodes()[n].jumper && away < 4.f && up > 0.f && up < 10.f) || (away < 1.f && up > -0.5f && up < 3.8f) || (away < 2.6f && up > -2.f && up < 3.f)) return true;
+        }
+        return false;
+    };
+    int hard = 0;
+    for (const Record& r : lv.records) {
+        const auto& e = el.Get(r.element);
+        const bool present = e.kind >= kPresentA && e.kind <= kPresentC;
+        if (!present && e.kind != kLife) continue;
+        presents += present;
+        const char* what = e.kind == kLife ? "life" : e.kind == kPresentA ? "present a" : e.kind == kPresentB ? "present b" : "present c";
+        if (!taken(g, dist, r.a, false)) { bad.push_back(std::string(what) + " out of reach at " + where(r.a)); continue; }
+        if (!taken(g, dist, r.a, true)) bad.push_back(std::string(what) + " with no way on from it at " + where(r.a));
+        if (!taken(easy, distE, r.a, false)) { ++hard; if (all) printf("   long jump for %s at %s\n", what, where(r.a).c_str()); }
+        for (const auto& [b, i] : solid)
+            if (r.a.x > b.x0 + 0.25f && r.a.x < b.x1 - 0.25f && r.a.z > b.z0 + 0.25f && r.a.z < b.z1 - 0.25f && r.a.y > b.y0 + 0.2f && r.a.y < b.y1 - 0.25f) {
+                bad.push_back(std::string(what) + " inside " + el.Get(lv.records[size_t(i)].element).name + " at " + where(r.a));
+                break;
+            }
+    }
+    // Along the way: jumps, and the longest stretch with no jump, creature or machine.
+    int jumps = 0;
+    float quiet = 0, longest = 0, length = 0, high = 0, low = 0;
+    Vec3 quietAt{};
+    if (exitNode >= 0 && dist[size_t(exitNode)] >= 0) {
+        const auto way = g.Route(start, exitNode);
+        length = dist[size_t(exitNode)];
+        for (size_t i = 0; i < way.size(); ++i) {
+            const Rect& b = nodes[size_t(way[i])].r;
+            const Vec3 c{ (b.x0 + b.x1) / 2, b.y1, (b.z0 + b.z1) / 2 };
+            high = std::max(high, b.y1); low = std::min(low, b.y1);
+            bool busy = false;
+            if (i) {
+                const Rect& a = nodes[size_t(way[i - 1])].r;
+                if (GapXZ(a, b) > 1.2f || b.y1 - a.y1 > 1.5f) { ++jumps; busy = true; }
+                quiet += std::hypot((a.x0 + a.x1) / 2 - c.x, (a.z0 + a.z1) / 2 - c.z);
+            }
+            for (const Event& e : events) {
+                const float dx = e.b.x - e.a.x, dz = e.b.z - e.a.z, t = std::clamp(((c.x - e.a.x) * dx + (c.z - e.a.z) * dz) / std::max(0.01f, dx * dx + dz * dz), 0.f, 1.f);
+                busy = busy || (std::hypot(e.a.x + dx * t - c.x, e.a.z + dz * t - c.z) < e.reach && std::fabs(e.a.y - c.y) < 9.f);
+            }
+            if (all) printf("   way %s %s\n", el.Get(lv.records[size_t(nodes[size_t(way[i])].record)].element).name.c_str(), where(c).c_str());
+            if (busy) quiet = 0;
+            else if (quiet > longest) { longest = quiet; quietAt = c; }
+        }
+    }
+    int stuck = 0;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        if (dist[i] < 0 || leads[i]) continue;
+        const Rect& b = nodes[i].r;
+        const auto& e = el.Get(lv.records[size_t(nodes[i].record)].element);
+        if (e.kind != kFloor || b.x1 - b.x0 < 1.5f || b.z1 - b.z0 < 1.5f) continue;
+        ++stuck;
+        if (all && stuck <= 6) printf("   no way on from %s at %s\n", e.name.c_str(), where({ (b.x0 + b.x1) / 2, b.y1, (b.z0 + b.z1) / 2 }).c_str());
+    }
+    printf("%-14s %3d presents, %2d saves, %4.0f m, %+3.0f..%+3.0f m, creatures %2d (%4.1f/100 m), hazards %2d, movers %2d, jumps %2d, quiet %3.0f m at %s, long jumps %d, floor without a way on %d, links %zu, PROBLEMS %zu\n",
+           name, presents, saves, double(length), double(low), double(high), enemies, double(length > 0 ? 100.f * float(enemies) / length : 0.f), hazards, movers, jumps, double(longest),
+           where(quietAt).c_str(), hard, stuck, links.size(), bad.size());
+    for (const auto& b : bad) printf("   ! %s\n", b.c_str());
+    return bad.empty() ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -996,6 +1140,30 @@ int main(int argc, char** argv) {
         Level lv;
         if (!Unpack(file, raw, &lv, err)) { fprintf(stderr, "unreadable: %s\n", err.c_str()); return 1; }
         return BackdropReport(lv, el, argc > 4 && !strcmp(argv[4], "-v"));
+    }
+    if (cmd == "audit" && argc > 3) {   // v97: <NNN> or .dat files ... [-v]
+        GameData g;
+        std::string et, pt;
+        if (!OpenGame(dir, g)) return 1;
+        g.Read("settings/elements.txt", et);
+        g.Read("settings/physics.txt", pt);
+        const auto plain = levelwalk::LoadElements(et, pt, Reader(g));
+        auto plans = plain;
+        levelwalk::PlanShapes(plans);
+        int bad = 0;
+        const bool all = !strcmp(argv[argc - 1], "-v");
+        for (int i = 3; i < argc - (all ? 1 : 0); ++i) {
+            std::string file, raw, err;
+            if (strchr(argv[i], '.')) { std::ifstream f(argv[i], std::ios::binary); file.assign(std::istreambuf_iterator<char>(f), {}); }
+            else g.Read(std::string("levels/") + argv[i] + ".dat", file);
+            Level lv;
+            if (!Unpack(file, raw, &lv, err)) { fprintf(stderr, "%s unreadable: %s\n", argv[i], err.c_str()); ++bad; continue; }
+            const std::string full = argv[i];
+            const size_t cut = full.find("hard/");
+            const bool plan = cut != std::string::npos && atoi(full.c_str() + cut + 5) > 10;   // (the Remixes are cut from the originals)
+            bad += Audit(lv, plan ? plans : plain, plan, (cut == std::string::npos ? full : full.substr(cut + 5)).c_str(), all);
+        }
+        return bad ? 1 : 0;
     }
     if (cmd == "dump" && argc > 3) {   // <NNN> or a .dat file: every record as a line
         GameData g;

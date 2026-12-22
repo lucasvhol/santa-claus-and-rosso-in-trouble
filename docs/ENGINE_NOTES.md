@@ -38,6 +38,10 @@ Everything is only used when version detection reports this exact build, and gam
 - `GetAsyncKeyState` can say "up" before the game's DirectInput state does. Hiding a key must follow the game's own reads
   (`input/key_hold.hpp`).
 
+### The pad in the menus (v97)
+- 0x49C7B0 turns the pad into a mouse: A = left button, B = right, X = middle (bits of +0xE4). So B never closed a window of the
+  game; the mod's `PadBack` (native_menu.cpp) sends Cancel's command 0x12 when a press of B changed nothing.
+
 ### FMOD timing (v36, measured with `music_probe --switch`)
 - On the calling thread: opening an mp3 8 to 16 ms, a seek about 50 to 65 ms, closing 15 to 30 ms. Opened with FMOD_NONBLOCKING the open and
   the seek return at once (getOpenState 1, then 7, until done).

@@ -116,7 +116,7 @@ bool HardOk(int c) {
 const std::vector<int>& HardIds() {
     static const std::vector<int> ids = [] {
         std::vector<int> v;
-        for (int base : { scit::random::kNight, 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kHome, scit::random::kMachinations })
+        for (int base : { scit::random::kNight, 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kMachinations, scit::random::kHome })
             for (int c = 1; c <= 5; ++c) if (scit::random::HardExists(base + c)) v.push_back(base + c);
         return v;
     }();

@@ -35,7 +35,8 @@ bool OnJumpPress();
 struct AnimRequest { int clip = -1; uint32_t serial = 0; float phase = 0.f; float length = 0.3f; int stock_state = -1;
                      int ledge = -1;            // v19.1: a santa_anim::LedgeClip (clip is the older one, should it be missing)
                      float ledge_phase = 0.f;
-                     bool side = false; float ground = 0.f, angle = 0.f; };   // v18.1: the sidestep, `ground` m/s at `angle` from the facing (+ right)
+                     bool side = false; float ground = 0.f, angle = 0.f;
+                     bool fine = false; };      // v97: the newer clip of this move, if it has one; side: v18.1: the sidestep, `ground` m/s at `angle` from the facing (+ right)
 AnimRequest GetAnimRequest();
 // v19: how Santa really moves now (the mod's own moves included), for the Enhanced animations.
 struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; };   // sprint: x the run speed

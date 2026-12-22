@@ -9,11 +9,18 @@ lamps 0.15
 look street
 base stone
 floor -1 -1 3 3 8 d7
+prop House_05 -4.8 -2.4 7.2 1
+prop House_01 4.4 1.6 7.4 3
+prop DECO_Lantern -0.5 1.5 9.0
+prop DECO_Lantern 1.5 1.5 9.0
 road 8 0 2 0 5 4 5 d7
 walk Wintertroll 1 5 8  4 5 8
+foe Snowman_Standing 4 5 8 w
 hop pillar d8 6 6 9.2
 plat 9.6 8 7 4 e
 roof house 9.25 7 9.6 1 bare
+prop House_05 11.4 3.4 8.6 2
+prop Cogwheel_Little_Vertical_Left 9.8 11.4 11.0 0
 # the lake
 look cave
 base snow
@@ -49,6 +56,10 @@ row a 14.5 30 14  17.5 30 14 4
 base stone
 floor 20 28 4 4 14.4 d15
 walk Wintertroll 22 31 14.4  23 31 14.4
+foe Wintertroll_Auto_Big 23 30 14.4 w
+foe PolarBear_Auto 23 28 14.4 n
+prop House_05 25.4 31.4 13.0 0
+prop Cogwheel_Vertical_Left 24.8 26.2 16.5 1
 save 20 29
 base iron
 look bare
@@ -63,6 +74,10 @@ hop tree 20 40 17.6
 look clearing
 floor 13 39 5 4 18 d11
 walk Hedgehog 14 42 18  16 42 18
+foe Snowman_Standing 16 40 18 s
+foe Yeti_Short 17 41.5 18 w
+prop House_02 12.2 35.8 17.2 0
+prop House_05 15.4 36.2 16.8 2
 save 14 40
 look forest
 road 18.6 12 40 8 40 8 44 d10
@@ -86,6 +101,10 @@ hop stone d2 28 47 28.4
 hop stone d2 28 49 29.6
 row a 23 46 24.8  27 46 27.2 5
 floor 24 47 4 4 30.8 d14.4
+foe Wintertroll_Auto_Big 24.5 49.5 30.8 s
+walk PolarBear_Quick 24.5 47.5 30.8  24.5 50.0 30.8
+prop House_05 22.8 52.6 29.6 1
+prop House_03 26.4 53.6 29.8 2
 save 27 48
 look roofs
 hop pillar d8 29.1 48.4 32
@@ -100,7 +119,11 @@ look clearing
 floor 43.5 46 5 5 34.8 d8
 save 44.5 49
 walk Yeti_Little 47.5 50 34.8  47.5 47 34.8
+foe Wintertroll_Auto_Big 46.5 48 34.8 w
+foe Snowman_Standing 44.5 46.5 34.8 e
 foe Campfire 47.5 46 34.8 s
+prop House_05 43.0 52.8 33.4 3
+prop Cogwheel_Vertical_Right 49.6 44.2 36.2 0
 look cave
 cap A 46.1 51.9 36
 cap B 46.9 54.6 37.2
@@ -120,6 +143,10 @@ save 46.5 61.4 37.8
 save 47.5 76.3
 save 62.0 78.3 44.0
 walk Penguin_Walk_Only 44.5 79.3 39.4  47.5 79.3 39.4
+foe Wintertroll_Auto_Big 45.5 79.3 39.4 n
+foe Yeti_Short 46.0 79.8 39.4 s
+prop House_05 42.2 79.8 38.0 1
+prop Cogwheel_Vertical_Left 42.6 73.6 41.2 1
 look ridge
 base snow
 road 39.4 49.5 78.3 52.5 78.3 d6
@@ -134,6 +161,11 @@ row a 62 78.3 44.0  66 78.3 44.0 5
 prop Torch 62.4 77.6 44.2
 prop DECO_Lantern 66.6 82.9 45.0
 floor 70 80.3 5 5 44.0 d8
+prop House_05 76.6 85.4 42.8 3
+prop House_05 76.6 79.2 42.8 2
+prop House_01 72.4 87.2 43.0 2
+prop House_02 72.4 77.2 43.0 0
+prop Cogwheel_Vertical_Right 78.2 82.3 46.0 0
 prop DECO_Lantern 74.3 84.6 45.0
 prop DECO_Lantern 74.3 80.6 45.0
 prop Torch 70.4 84.5 44.2
@@ -206,6 +238,10 @@ spike dark 0 4.4 4 s
 floor -2 9 5 5 14.2 d18
 ring -2 9 5 5 stone 21 7 2 5.4 1.35 d4
 walk PolarBear -1 10 14.2  1 10 14.2
+foe Wintertroll_Auto_Big 1 12 14.2 s
+foe Snowman_Standing 2 10 14.2 w
+prop House_05 4.8 13.8 12.8 1
+prop Cogwheel_Vertical_Left 4.8 11.2 16.0 0
 save 2 13
 look works
 base iron
@@ -228,6 +264,9 @@ save 25 14
 ring 19 8 6 6 stone 16 4 2 25.1 1.35 d4
 walk Wintertroll 20 11 29.8  23 11 29.8
 foe Wintertroll_Auto_Big 24 13 29.8 s
+foe PolarBear_Auto 20 13 29.8 e
+prop House_05 23.0 5.6 28.4 3
+prop Cogwheel_Vertical_Right 26.2 6.4 31.4 0
 save 22 9
 lift S 21 15.5 30  21 19.6 35
 line Raven_Elevator 18.5 17.5 34  23.5 17.5 34
@@ -263,6 +302,10 @@ look clearing
 floor -20.5 23 5 5 46.6 d8
 walk PolarBear -20.5 23 46.6  -20.5 26 46.6
 foe Wintertroll_Auto_Big -20.5 23 46.6 s
+foe Yeti_Short -17.5 24 46.6 w
+line Raven_Elevator -18.5 22.0 49.0  -18.5 27.5 49.0
+prop House_05 -22.8 25.0 45.2 1
+prop House_02 -23.0 21.0 45.6 0
 look ridge
 road 46.6 -19.5 28 -19.5 31 d6
 walk Yeti_Little -19.5 29 46.6  -19.5 31 46.6
@@ -280,6 +323,10 @@ row a -16.5 33 50.2  -16.5 39 53.8 7
 row a -16.5 39 53.8  -22.5 39 57.4 7
 floor -22.5 33 6 6 58.6 d18
 foe Wintertroll_Auto -17.5 33 58.6 s
+foe PolarBear_Auto -21.5 34 58.6 e
+walk Yeti_Little -21.5 34 58.6  -18.5 34 58.6
+prop House_05 -14.6 38.6 57.2 1
+prop Cogwheel_Vertical_Left -24.6 31.8 60.4 0
 save -17.5 27.0 46.6
 save -19.5 38
 base snow
@@ -317,6 +364,10 @@ look clearing
 floor -59 62.2 5 5 80.2 d8
 walk PolarBear -59 62.2 80.2  -59 65.2 80.2
 walk Wintertroll -58 65.2 80.2  -58 62.2 80.2
+foe Wintertroll_Auto_Big -56.0 64.2 80.2 w
+foe Snowman_Standing -57.0 62.5 80.2 n
+prop House_05 -61.8 64.2 78.8 1
+prop Cogwheel_Vertical_Right -61.6 60.2 82.0 0
 prop Torch -58.5 66.8 80.4
 look ridge
 road 80.2 -58 67.2 -58 70.2 d6
@@ -336,6 +387,11 @@ hop stone d2 -60 88.4 90.4
 row a -55 83.4 84.4  -55 87.4 86.8 5
 floor -60 83.4 5 5 91.6 d16.8
 exit -58 85.4 91.6
+prop House_05 -62.2 87.6 90.4 1
+prop House_05 -53.8 87.6 90.4 3
+prop House_03 -58.0 79.4 90.6 0
+prop Cogwheel_Vertical_Left -62.4 83.4 93.4 1
+prop Cogwheel_Vertical_Right -53.6 83.4 93.4 1
 prop DECO_Lantern -56.3 87.1 92.6
 prop DECO_Lantern -59.8 83.7 92.6
 prop DECO_Lantern -59.8 87.1 92.6
@@ -428,7 +484,11 @@ spin L 17.9 26.2 20.8
 look home
 floor 20 26 5 5 19.6 d10
 walk Penguin_Walk_Only 21 29 19.6  23 29 19.6
+foe Wintertroll_Auto_Big 23 27 19.6 w
+foe Snowman_Standing 21 27 19.6 s
 foe Campfire 20 30 19.6 s
+prop House_01 21.0 22.8 18.8 2
+prop House_05 26.8 25.0 18.4 2
 save 11.0 16.0 26.4
 save 24 26
 road 18.6 25 28 28 28 d8
@@ -442,6 +502,10 @@ road 9.6 36 47 36 50 d6
 # the gate of the village
 base stone
 floor 34 51 5 5 8.6 d7
+foe PolarBear_Auto 35 53 8.6 e
+walk Wintertroll 36 52 8.6  36 55 8.6
+prop House_05 32.0 54.6 7.4 1
+prop Cogwheel_Vertical_Left 32.2 50.6 10.6 0
 save 29.0 43.0 11.6
 save 38 51
 road 7.6 36 56 36 59 d6
@@ -463,7 +527,12 @@ base grass
 floor 62 58 5 5 2.6 d8
 save 63 61
 walk Penguin_Walk_Only 66 62 2.6  66 59 2.6
+foe Wintertroll_Auto_Big 63 59 2.6 s
+foe Yeti_Short 65 62 2.6 w
 foe Campfire 66 58 2.6 s
+prop House_02 62.6 55.0 1.8 0
+prop House_05 68.6 61.6 1.4 3
+prop Cogwheel_Vertical_Right 68.4 57.6 4.4 0
 look forest
 base snow
 log 2.8 65 64 65 68
@@ -489,6 +558,11 @@ lift S 77.2 92.2 0.4  82.2 92.2 -2.8
 road -2.4 84.5 92.2 88.5 92.2 d6
 prop DECO_Lantern 85.5 91.7 -1.4
 floor 89.5 90.2 5 5 -2.4 d8
+walk Wintertroll 90.5 91.2 -2.4  93.5 91.2 -2.4
+foe PolarBear_Auto 92.5 93.2 -2.4 n
+prop House_05 96.4 93.2 -3.6 3
+prop House_01 96.2 89.2 -3.4 2
+prop Cogwheel_Vertical_Left 87.2 92.2 -0.4 1
 save 75.0 92.2 0.2
 save 90.5 93.2
 road -2.4 92.5 95.2 92.5 98.2 d6
@@ -505,6 +579,12 @@ prop DECO_Lantern 95.8 115.5 -3.4
 exit 92.5 113.2 -4.4
 prop House_01 89.5 118.8 -5.2 1
 prop House_02 95.7 119 -5.2 3
+prop House_05 86.4 116.2 -5.4 1
+prop House_05 98.8 116.2 -5.4 3
+prop Cogwheel_Vertical_Left 86.6 112.2 -2.2 1
+prop Cogwheel_Vertical_Right 98.6 112.2 -2.2 1
+prop Torch 90.2 111.8 -4.2
+prop Torch 94.8 111.8 -4.2
 look home
 base stone
 look clearing
@@ -573,6 +653,12 @@ row a 0 4 1  0 7 1 4
 floor -3 9 7 6 1 d4
 foe Campfire 0 12 1 s
 walk Penguin_Walk_Only -2 14 1  2 14 1
+walk Wintertroll -2 12 1  0 12 1
+foe Snowman_Standing -2 10 1 e
+prop House_05 -5.8 12.2 -0.2 1
+prop House_05 0.0 17.6 -0.2 2
+prop Cogwheel_Vertical_Left -5.4 9.0 3.0 1
+prop Cogwheel_Vertical_Right 5.4 9.0 3.0 1
 save 3 9
 road 2 4 12 8 12 d4
 road 3 9 12 12 12 12 14 d5
@@ -593,6 +679,14 @@ row b 27 31 5.6  27 34 5.6 4
 road 4.6 30 39 30 41 27 41 27 45 d5
 row a 30 39 4.6  30 41 4.6 3
 floor 24 46 7 6 3.6 d5
+walk PolarBear_Quick 24.5 50.5 3.6  29.5 50.5 3.6
+foe Wintertroll_Auto_Big 29.5 48.0 3.6 w
+foe Yeti_Short 24.5 48.5 3.6 e
+line Raven_Elevator 24.5 48.0 6.2  29.5 48.0 6.2
+prop House_05 21.4 49.0 2.4 1
+prop House_05 32.8 49.0 2.4 3
+prop Cogwheel_Vertical_Left 21.6 46.2 5.4 0
+prop Cogwheel_Vertical_Right 32.6 46.2 5.4 0
 row a 25 47 3.6  25 50 3.6 4
 row a 29 47 3.6  29 50 3.6 4
 # ---- the second act (v51)
@@ -613,6 +707,10 @@ save 27.0 47.0 3.6
 save 26.6 59.1 4.8
 save 28 70.3
 walk Wintertroll 25 73.3 8.2  28 73.3 8.2
+foe Wintertroll_Auto_Big 26 72.3 8.2 s
+foe Snowman_Standing 25.5 72.3 8.2 e
+prop House_02 22.8 72.0 7.4 1
+prop House_05 23.0 68.0 7.0 0
 look cave
 base snow
 cap A 30.9 71.9 9.4
@@ -636,7 +734,11 @@ spike dark 47.7 94.1 14.8 s
 look clearing
 floor 45.7 95.7 5 5 14.8 d8
 walk Yeti_Little 45.7 99.7 14.8  48.7 99.7 14.8
+foe Wintertroll_Auto_Big 46.7 97.7 14.8 s
+foe PolarBear_Auto 46.2 98.7 14.8 e
 foe Campfire 49.7 99.7 14.8 s
+prop House_05 43.2 98.7 13.6 1
+prop Cogwheel_Vertical_Left 43.4 94.6 16.8 0
 look works
 base iron
 look bare
@@ -654,6 +756,11 @@ floor 67.6 96.7 5 5 16.2 d8
 save 48.7 95.7 14.8
 save 68.6 99.7
 walk PolarBear_Quick 71.6 100.7 16.2  71.6 97.7 16.2
+foe Wintertroll_Auto_Big 70.6 98.7 16.2 w
+foe Snowman_Standing 68.6 97.2 16.2 e
+line Raven_Elevator 67.5 99.0 19.0  72.5 99.0 19.0
+prop House_05 74.6 99.6 15.0 3
+prop Cogwheel_Vertical_Right 74.4 95.4 18.2 1
 look home
 look clearing
 base snow
@@ -679,6 +786,10 @@ fan 74.8 107.6 17.6
 cog e S L 78.6 107.6 15.2
 floor 81.2 105.6 5 5 18.6 d10
 walk PolarBear_Quick 83.7 109.6 18.6  85.2 109.6 18.6
+foe Wintertroll_Auto_Big 84.2 107.6 18.6 w
+foe Yeti_Short 82.2 106.6 18.6 s
+prop House_05 88.2 108.0 17.4 3
+prop Cogwheel_Vertical_Right 87.8 104.2 20.6 0
 prop Torch 81.6 106.0 18.8
 prop Danger_A 85.6 110.2 18.8
 look ridge
@@ -694,6 +805,10 @@ floor 73.2 122.6 5 5 19.8 d12
 save 81.2 109.6 18.6
 save 83.2 118.4 19.6
 save 75.2 124.6
+walk Wintertroll 73.6 126.6 19.8  76.2 126.6 19.8
+foe PolarBear_Auto 73.6 122.8 19.8 e
+prop House_05 70.6 121.6 18.6 1
+prop Cogwheel_Vertical_Left 70.8 125.6 21.8 1
 prop Danger_A 73.0 126.2 20.0
 look bare
 road 20.0 72.2 125.6 67.2 125.6 67.2 131.6
@@ -709,6 +824,12 @@ push e 71.2 141.0 21.0 clear
 look works
 floor 73.2 139.0 5 5 21.6 d12
 walk Wintertroll 74.2 143.0 21.6  77.2 143.0 21.6
+foe Wintertroll_Auto_Big 76.2 140.5 21.6 w
+foe Snowman_Standing 74.2 140.0 21.6 e
+line Raven_Elevator 73.5 141.5 24.4  78.5 141.5 24.4
+prop House_01 79.8 138.0 20.8 3
+prop House_05 80.2 143.8 20.4 3
+prop Cogwheel_Vertical_Right 79.6 141.0 23.6 0
 prop Torch 73.6 139.4 21.8
 look cave
 base snow
@@ -716,6 +837,11 @@ cap A 79.2 141.0 22.8
 cap B 81.8 142.8 24.0
 tube 24.6 81.8 145.6 81.8 149.6
 floor 79.8 151.6 5 5 25.0 d14
+walk PolarBear_Quick 80.5 155.6 25.0  83.8 155.6 25.0
+foe Wintertroll_Auto_Big 83.8 154.6 25.0 w
+foe Yeti_Short 80.5 154.6 25.0 e
+prop House_05 86.8 154.0 23.8 3
+prop Cogwheel_Vertical_Right 86.6 150.2 27.0 1
 save 71.2 141.0 21.0
 save 81.8 152.6
 save 74.6 157.6 26.8
@@ -727,21 +853,35 @@ road 26.8 74.6 157.6 70.6 157.6 70.6 160.6 d8
 row a 74.6 157.6 26.8  70.6 157.6 26.8 5
 prop DECO_Lantern 71.2 158.0 27.8
 prop DECO_Lantern 70.0 160.4 27.8
-floor 67.6 161.6 7 6 27.6 d10
+# Grand Santa Finale Courtyard: wide stone plaza, raised dais, full-height Santa monument, twin towers, manor & backdrop gears
+floor 66.6 161.6 9 6 27.6 d12
+floor 69.6 167.6 3 2 28.8 d4
 exit 70.6 164.6 27.6
-row a 68.6 162.6 27.6  68.6 165.6 27.6 4
-row a 72.6 162.6 27.6  72.6 165.6 27.6 4
-prop House_03 70.6 169.6 27
-prop Smoke 70.6 177.2 35
-prop House_01 65.6 164.1 26.6 1
-prop House_02 75.8 164.1 26.6 3
-prop DECO_Fir_Tree_Big 66.8 166.8 27.4
-prop DECO_Fir_Tree_Big 74.4 166.8 27.4
-prop DECO_Lantern 69 166.9 28.6
-prop DECO_Lantern 72.2 166.9 28.6
-prop Torch 68.4 162.2 27.8
-prop Torch 72.8 162.2 27.8
-prop DECO_Santa_Claus 70.6 166.6 27.6 2
+row b 68.6 162.4 27.6  68.6 165.4 27.6 4
+row b 72.6 162.4 27.6  72.6 165.4 27.6 4
+row a 67.4 163.6 27.6  67.4 165.6 27.6 3
+row a 73.8 163.6 27.6  73.8 165.6 27.6 3
+prop House_03 70.6 173.4 27.0 2
+prop Smoke 70.6 181.0 35.0
+prop House_05 64.6 170.0 26.8 1
+prop House_05 76.6 170.0 26.8 3
+prop House_01 63.6 163.8 26.6 1
+prop House_02 77.6 163.8 26.6 3
+prop Cogwheel_Vertical_Left 66.6 173.6 34.5 0
+prop Cogwheel_Vertical_Right 74.6 173.6 34.5 0
+prop DECO_Fir_Tree_Big 66.2 166.4 27.4
+prop DECO_Fir_Tree_Big 75.0 166.4 27.4
+prop DECO_Fir_Tree_Giant 65.0 175.0 27.4
+prop DECO_Fir_Tree_Giant 76.2 175.0 27.4
+prop DECO_Lantern 69.4 167.4 29.8
+prop DECO_Lantern 71.8 167.4 29.8
+prop DECO_Lantern 69.4 168.8 29.8
+prop DECO_Lantern 71.8 168.8 29.8
+prop Torch 68.0 162.2 27.8
+prop Torch 73.2 162.2 27.8
+prop Torch 68.4 165.6 27.8
+prop Torch 72.8 165.6 27.8
+prop DECO_Santa_Claus 70.6 168.3 30.8 2
 look home
 base stone
 # the old oak

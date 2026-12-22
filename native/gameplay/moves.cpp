@@ -2129,12 +2129,35 @@ AnimRequest GetAnimRequest() {
         r.serial = uint32_t(since * 1000.0) ^ uint32_t(clip << 24);
         r.phase = std::min(ph, 0.999f);
         r.length = length;
+        r.fine = Cfg().santa_anims == 1 || Cfg().santa_anims == 3;
+        return r;
+    };
+    const bool fine = Cfg().santa_anims == 1 || Cfg().santa_anims == 3;   // v97: these moves have clips of their own there
+    // The stances: up in a moment, then he breathes. (The older clips are a pose that holds.)
+    auto stance = [&](int clip, uint32_t serial) {
+        static double since = -1.0, seen = -1.0;
+        static int was = -1;
+        if (was != clip || now - seen > 0.15) since = now;
+        was = clip;
+        seen = now;
+        AnimRequest r;
+        r.clip = clip;
+        r.serial = serial;
+        r.fine = fine;
+        r.length = 0.15f;
+        r.phase = 0.999f;
+        if (fine) {
+            const float t = float(now - since), in = 0.15f;
+            const float turn = (t - in) / santa_anim::kStanceTurn;
+            r.phase = t < in ? santa_anim::kStanceIn * t / in : santa_anim::kStanceIn + (1.f - santa_anim::kStanceIn) * (turn - std::floor(turn));
+            r.length = santa_anim::kStanceTurn;
+        }
         return r;
     };
     // v17.2 Adventure
     if (g_knockAt >= 0.0 && now - g_knockAt < 0.35) return make(santa_anim::kMvKnock, g_knockAt, 0.35f, false);
     if (g_dodge) return make(g_dodge == 3 ? santa_anim::kMvBack : g_dodge == 2 ? santa_anim::kMvSideHopR : santa_anim::kMvSideHopL, g_dodgeAt, g_dodgeLen, true);
-    if (g_atk == 5) return g_diveLanded ? make(santa_anim::kMvJumpAtkLand, g_diveLandAt, kDiveLand, true) : make(santa_anim::kMvJumpAtk, g_atkAt, 0.2f, true);
+    if (g_atk == 5) return g_diveLanded ? make(santa_anim::kMvJumpAtkLand, g_diveLandAt, kDiveLand, true) : make(santa_anim::kMvJumpAtk, g_atkAt, fine ? 0.6f : 0.2f, true);
     // v23: the dash on the ground. A long one holds the glide; a hop that the game didn't take glides too.
     if (g_dash == DashState::Ground && g_dashClip >= 0 && (Cfg().santa_anims == 1 || Cfg().santa_anims == 3) && (!g_dashHop || g_dashTime > 0.08f)) {
         AnimRequest r = make(g_dashClip, g_dashAt, 0.28f, true);
@@ -2153,24 +2176,14 @@ AnimRequest GetAnimRequest() {
             return r;
         }
     }
-    if (g_guard) {
-        AnimRequest r;
-        r.clip = santa_anim::kMvGuard;
-        r.serial = 1;
-        r.phase = 0.999f;
-        r.length = 0.15f;
-        return r;
-    }
+    if (g_guard) return stance(santa_anim::kMvGuard, 1);
     if (g_atk == 0 && lock::Held() && AirTime() <= 0.f && g_dash == DashState::None && g_exp == Exp::None) {
         AnimRequest r;
         if (g_sideSpeed > 0.4f) { r.side = true; r.ground = g_sideSpeed; r.angle = g_sideAngle; return r; }
         float sx = 0.f, sz = 0.f;
         analog::StickWorld(sx, sz);
         if (lock::HasTarget() && sx * sx + sz * sz < 0.04f) {   // standing: ready to fight
-            r.clip = santa_anim::kMvReady;
-            r.serial = 2;
-            r.phase = 0.999f;
-            r.length = 0.15f;
+            return stance(santa_anim::kMvReady, 2);
         }
         return r;
     }
@@ -2210,8 +2223,10 @@ AnimRequest GetAnimRequest() {
         return r;
     }
     case Exp::PoundHover: return make(santa_anim::kMvPoundSpin, g_stateAt, kPoundHover, true);
-    case Exp::PoundSlam: return make(santa_anim::kMvPoundDrop, g_stateAt, 0.1f, true);
-    case Exp::Slide: return make(santa_anim::kMvSlide, g_stateAt, 0.15f, true);
+    case Exp::PoundSlam: return make(santa_anim::kMvPoundDrop, g_stateAt, fine ? 0.5f : 0.1f, true);
+    case Exp::Slide:
+        if (fine) return stance(santa_anim::kMvSlide, uint32_t(g_stateAt * 1000.0));
+        return make(santa_anim::kMvSlide, g_stateAt, 0.15f, true);
     case Exp::WallRun: { AnimRequest r; r.stock_state = 1; return r; }   // the game's own run, in the air
     default: break;
     }
@@ -2223,6 +2238,11 @@ AnimRequest GetAnimRequest() {
     }
     if (g_kickAnimAt >= 0.0 && now - g_kickAnimAt < 0.4) return make(santa_anim::kMvKick, g_kickAnimAt, 0.4f, false);
     if (g_poundLandAt >= 0.0 && now - g_poundLandAt < 0.3) return make(santa_anim::kMvPoundLand, g_poundLandAt, 0.3f, false);
+    if (g_longJump && fine) {   // v97: the long jump is the air dash's dive, held while he flies
+        AnimRequest r = make(santa_anim::kMvDive, g_longAt, 0.5f / santa_anim::kDiveHold, true);
+        r.phase = std::min(r.phase, santa_anim::kDiveHold);
+        return r;
+    }
     if (g_longJump) return make(santa_anim::kMvLong, g_longAt, 0.2f, true);
     return {};
 }

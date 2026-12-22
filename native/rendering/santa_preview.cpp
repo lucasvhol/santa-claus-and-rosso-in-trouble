@@ -55,9 +55,17 @@ std::unique_ptr<Studio> OpenStudio(){
     s->finishedMask = anim::skin::BuildSuitMask(s->finished, fw, fh);
     return s;
 }
+std::future<std::unique_ptr<Studio>>& Loading(){
+    static auto loading=std::async(std::launch::async,[]{
+        SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+        return OpenStudio();
+    });
+    return loading;
 }
+}
+void WarmPreview(){ Loading(); }
 bool PreviewFrame(IDirect3DDevice9* device,IDirect3DTexture9*& texture,const menu::SantaView& v,const core::ModConfig& cfg){
-    static auto loading=std::async(std::launch::async,OpenStudio);
+    auto& loading=Loading();
     static std::unique_ptr<Studio> studio;
     if(loading.valid()){
         if(loading.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return false;
