@@ -38,6 +38,17 @@ constexpr int kCmdRow         = 0x50;
 constexpr int kCmdHub         = 0x70;
 constexpr int kCmdPage        = 0x80;   // v36: the arrows beside a page's title: previous, +1 next
 constexpr int kCmdButton      = 0x88;   // v41: + button
+// The Definitive edition's Play and Levels screens (definitive_play.inc): buttons without a text, in template units; the overlay
+// draws the cards over them. Play's two settings stand at rows 6 and 7, below the cards.
+constexpr int kCards = 3, kChapterRows = 6, kLevelCards = 4, kPlayRow = 6;
+// Characters (v98): the five heroes on cards of their own, its three settings at rows 5 to 7 below them.
+constexpr int kCast = 5, kCastRow = 5, kCastRows = 3;
+constexpr int kCmdCard = 0xA0, kCmdChapterRow = 0xA8, kCmdLevel = 0xB0, kCmdCast = 0xB4;
+struct UnitBox { float x, y, w, h; };
+constexpr UnitBox CardBox(int i) { return { 84.f + 290.f * float(i), 138.f, 276.f, 252.f }; }
+constexpr UnitBox CastBox(int i) { return { 84.f + 173.f * float(i), 138.f, 164.f, 206.f }; }
+constexpr UnitBox ChapterBox(int i) { return { 84.f, 140.f + 60.f * float(i), 266.f, 52.f }; }
+constexpr UnitBox LevelBox(int i) { return { 366.f + 293.f * float(i % 2), 140.f + 182.f * float(i / 2), 281.f, 172.f }; }
 // Text boxes (the tests check that every text fits them).
 constexpr uint16_t kLabelW = 378, kValueW = 430, kHelpW = 816, kHelpY = 512, kNoteW = 290, kListW = 640;
 constexpr uint16_t kLevelInfoW = 302;   // v31: the small line under a level button

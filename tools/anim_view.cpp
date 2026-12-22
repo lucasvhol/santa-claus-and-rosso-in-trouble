@@ -184,6 +184,42 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < a.bones.size(); ++i) printf("%2d <%2d %-22s %+.3f %+.3f %+.3f\n", int(i), a.bones[i].parent, a.bones[i].name.c_str(), double(p[i][0]), double(p[i][1]), double(p[i][2]));
         return 0;
     }
+    if (cmd == "shake") {   // shake <anything> <clips>: how jerkily the joints move against the chest, 60 pictures a second
+        size_t chest = 0;
+        for (size_t i = 0; i < a.bones.size(); ++i) if (a.bones[i].name == "Bip01Spine1") chest = i;
+        for (const Shot& s : shots) {
+            const int n = std::max(8, int(s.clip.duration * 60.f));
+            std::vector<std::vector<Vec4>> at;
+            for (int f = 0; f <= n; ++f) {
+                std::vector<Vec4> p, r;
+                JointPose(s.clip, a.bones, std::min(0.9999f, float(f) / float(n)), p, r);
+                const Vec4 q = r[chest];   // v' = q* v q
+                for (auto& v : p) {
+                    const float d[3] = { v[0] - p[chest][0], v[1] - p[chest][1], v[2] - p[chest][2] };
+                    if (&v == &p[chest]) continue;
+                    const float x = -q[0], y = -q[1], z = -q[2], w = q[3];
+                    const float t[3] = { 2 * (y * d[2] - z * d[1]), 2 * (z * d[0] - x * d[2]), 2 * (x * d[1] - y * d[0]) };
+                    v = { d[0] + w * t[0] + y * t[2] - z * t[1], d[1] + w * t[1] + z * t[0] - x * t[2], d[2] + w * t[2] + x * t[1] - y * t[0], 0 };
+                }
+                p[chest] = {};
+                at.push_back(std::move(p));
+            }
+            double worst = 0, sum = 0; int turns = 0; size_t who = 0;
+            for (size_t i = 0; i < a.bones.size(); ++i)
+                for (int f = 1; f < n; ++f) {
+                    double acc = 0, dot = 0, l0 = 0, l1 = 0;
+                    for (int c = 0; c < 3; ++c) {
+                        const double v0 = at[f][i][c] - at[f - 1][i][c], v1 = at[f + 1][i][c] - at[f][i][c];
+                        acc += (v1 - v0) * (v1 - v0); dot += v0 * v1; l0 += v0 * v0; l1 += v1 * v1;
+                    }
+                    acc = std::sqrt(acc); sum += acc;
+                    if (acc > worst) { worst = acc; who = i; }
+                    if (dot < 0 && l0 > 4e-6 && l1 > 4e-6) ++turns;   // it went back on itself, by more than 2 mm a picture
+                }
+            printf("shake: mean %.2f mm, worst %.1f mm (%s), %d reversals\n", 1000 * sum / double(a.bones.size()) / (n - 1), 1000 * worst, a.bones[who].name.c_str(), turns);
+        }
+        return 0;
+    }
     if (cmd == "feet") { for (const Shot& s : shots) Feet(a, s); return 0; }
     const int cw = getenv("CELL") ? atoi(getenv("CELL")) : 250, ch = cw * 116 / 100;
     auto blank = [](int w, int h) { Image im; im.w = w; im.h = h; im.rgb.assign(size_t(w) * h * 3, 0); im.z.assign(size_t(w) * h, 1e9f); return im; };

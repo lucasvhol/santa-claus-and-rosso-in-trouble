@@ -247,6 +247,33 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
 
 bool Changed(const ModConfig& c) { return !Differences(c, Base(c)).empty(); }
 
+void Definitive(ModConfig& c) {
+    const ModConfig was = c;
+    Apply(c, 0);
+    CopyShared(c, was);
+    c.edition = 1;
+    c.fpsShell = c.combinedMenu = false;
+    c.world_enabled = was.world_enabled ? 2 : 0;   // on or off: there is no first-person mode here
+    c.santa_anims = was.santa_anims; c.feet_ground = was.feet_ground; c.suit_colour = was.suit_colour;
+    c.plusSuit = c.santa_look == 2;
+    c.santa_speed = was.santa_speed;
+    // The moves and the finder: extras to switch on, off until then. The levels and their creatures stay as they are.
+    c.free_move = was.free_move; c.key_strafe = was.key_strafe && !was.free_move;
+    c.santa_dash = was.santa_dash; c.santa_dash_style = was.santa_dash_style; c.santa_sack = was.santa_sack; c.stomp_kills = was.stomp_kills;
+    c.gift_finder = was.gift_finder; c.gift_finder_mode = was.gift_finder_mode;
+    const int m = was.music_source;
+    c.music_source = m == 1 || m == 5 || m == 9 || m == 10 ? m : 0;
+    c.fov_degrees = was.fov_degrees; c.camera_distance = was.camera_distance; c.camera_height = was.camera_height; c.camera_smoothing = was.camera_smoothing;
+    c.chapter_tone = c.ranks = c.practice_mode = c.present_tracker = c.quick_restart_enabled = c.present_combo = false;
+    // Co-op: who may join, the style and its rules.
+    c.coop_open = was.coop_open; c.coop_local = was.coop_local; c.coop_loopback = was.coop_loopback;
+    c.coop_style = was.coop_style; c.coop_bubble = was.coop_bubble; c.coop_bubble_limit = was.coop_bubble_limit;
+    c.coop_bounce = was.coop_bounce; c.coop_twins = was.coop_twins; c.coop_exit = was.coop_exit; c.coop_combo = was.coop_combo; c.coop_rank = was.coop_rank;
+    if (c.window_mode == WindowMode::Vanilla) c.window_mode = WindowMode::Borderless;   // nothing chosen yet: the game's own fullscreen gave trouble
+    if (c.chapter_levels != 6 && c.chapter_levels != 7) c.chapter_levels = 0;
+    NormalizeMasters(c);
+}
+
 void NormalizeMasters(ModConfig& c) {
     c.gameplay_enabled = c.jump_buffering || c.coyote_time_override || std::fabs(c.air_control_scale - 1.f) > 0.01f ||
                          std::fabs(c.santa_speed - 1.f) > 0.01f || c.present_tracker || c.quick_restart_enabled ||

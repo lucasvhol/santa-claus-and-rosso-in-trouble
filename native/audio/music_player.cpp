@@ -5,6 +5,7 @@
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/heroes.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "hooks/hook_manager.hpp"
 #include "random/hard_version.hpp"
@@ -210,7 +211,7 @@ std::vector<Track> Scan(const wchar_t* sub) {
 }
 
 struct Library {
-    std::vector<Track> classic, midi, custom;
+    std::vector<Track> classic, midi, custom, rosso;
     double scanned = -100.0;
 };
 Library& Lib() {
@@ -222,9 +223,23 @@ Library& Lib() {
         lib.midi = Scan(L"midi");
         if (lib.midi.empty()) lib.midi = Scan(L"carols");   // v35: the mod's own, for players without MIDI files
         lib.custom = Scan(L"custom");
+        if (core::kDefinitive) lib.rosso = Scan(L"rosso");
         lib.scanned = Now();
     }
     return lib;
+}
+
+// The soundtrack that plays: the setting. In the Definitive edition kGame goes by the level's own game.
+int SourceNow() {
+    const int s = core::PluginMain::Instance().GetConfig().music_source;
+    if (!core::kDefinitive) return std::clamp(s, 0, kSourceCount - 1);
+    if (s == kHdGame) return kGame;
+    if (s != kGame || !game::LevelShown()) return std::clamp(s, 0, int(kRosso));
+    if (gameplay::heroes::RossoLevel()) return Lib().rosso.empty() ? kGame : kRosso;
+    uint32_t old = 0;
+    const uint8_t* session = game::Session();
+    const bool of2002 = session && game::ReadU32(session + game::kSessClassic, old) && (old & 0xFF) == 1;
+    return of2002 && !Lib().classic.empty() ? kClassic : kGame;
 }
 
 // The tracks for a source in the front end (menus) or in a level. Classic "Menu" tracks play only in menus;
@@ -272,6 +287,7 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
         if (inLevel || out.empty()) { addGame(); for (const auto& t : lib.midi) out.push_back(t); }
         break;
     case kCustom: out = lib.custom; break;
+    case kRosso: out = lib.rosso; break;
     case kCarols:
     case kWinter:
     case kFireside: {   // one piece: it goes round until Santa is somewhere else
@@ -290,7 +306,7 @@ std::vector<Track> TracksFor(int source, bool inLevel) {
 
 const char* SourceName(int s) {
     static const char* n[] = { "Original OST", "Classic 2002 OST", "Classic + Original", "Christmas MIDI", "Everything", "Custom folder", "Starlight Carols", "Nocturne Carols", "Fireside Carols" };
-    return s >= 0 && s < kSourceCount ? n[s] : "?";
+    return s >= 0 && s < kSourceCount ? n[s] : s == kRosso ? "Rosso Rabbit" : "?";
 }
 
 std::string Narrow(const std::wstring& w) {
@@ -573,12 +589,12 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
     if (g_logPlays < 6) {
         ++g_logPlays;
         diagnostics::Logger::Instance().Log(LogLevel::Info, "music", "the game plays its music (%s, %s)",
-            SourceName(std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1)),
+            SourceName(SourceNow()),
             InLevel() ? "level" : "menus");
     }
     if (sound != g_ourSound) g_gameSound = sound;
     g_gameStopped = false;
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     const bool inLevel = InLevel();
     // v36: ours plays already and belongs here: the game gets that channel, and nothing is opened again.
     if (source != kGame && sameGroup && channel && g_ourSound && Playing() && TrackFits(source, inLevel)) {
@@ -626,7 +642,7 @@ void Tick() {
     g_lastTick = now;
     void* group = g_group;
     if (!group || !g_system || g_gameStopped || !g_gameSound) return;
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     const bool inLevel = InLevel();
     if (g_loopFix && g_channel && g_setMode) { g_setMode(g_channel, kLoopOff); g_loopFix = false; }
     if (g_restartNow) {
@@ -780,7 +796,7 @@ std::wstring TrackContext() {
         if (PreviewIndex(at, total)) return L"Preview " + std::to_wstring(at + 1) + L"/" + std::to_wstring(total);
         return L"Preview";
     }
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     if (!IsCuratedCarol(source)) return InLevel() ? L"In level" : L"Menu";
     const CarolPlace p = PlaceNow(InLevel());
     if (!p.inLevel) return L"Menu";
@@ -792,7 +808,7 @@ std::wstring TrackContext() {
 }
 
 bool PreviewIndex(int& at, int& total) {
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     if (source == kGame) return false;
     const auto list = BrowseList(source);
     if (list.empty()) return false;
@@ -806,7 +822,7 @@ bool PreviewIndex(int& at, int& total) {
 }
 
 void Browse(int direction) {
-    const int source = std::clamp(core::PluginMain::Instance().GetConfig().music_source, 0, kSourceCount - 1);
+    const int source = SourceNow();
     const auto was = previewPath.empty() ? g_current : previewPath;
     EndPreview();
     if (source == kGame) return;

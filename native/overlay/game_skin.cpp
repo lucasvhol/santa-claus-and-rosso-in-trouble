@@ -2,6 +2,7 @@
 #include "overlay/game_font.hpp"
 #include "overlay/hud_art.hpp"
 
+#include "core/config.hpp"
 #include "diagnostics/logger.hpp"
 #include "menu/menu_files.hpp"
 
@@ -10,6 +11,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <thread>
 
 namespace scit::overlay::skin {
@@ -29,9 +32,11 @@ const Rect16 kSprites[] = {
     {1116, 588, 1582, 926}, {0, 1538, 1392, 2048},  {438, 1188, 864, 888},  {1728, 1091, 1856, 1195},
     {1529, 1112, 1722, 1183}, {189, 714, 307, 854}, {864, 1188, 438, 888},  {864, 888, 438, 1188},
     {1400, 18, 1682, 38},
+    {1380, 1420, 1554, 1600}, {1580, 1420, 1770, 1558}, {1796, 1420, 2010, 1588},
 };
 constexpr int kNumSprites = int(sizeof kSprites / sizeof kSprites[0]);
 
+std::atomic<bool> g_vegetables{ false };
 std::atomic<int> g_state{ 0 };   // 0 idle, 1 loading, 2 loaded, 3 failed
 Image g_image;
 
@@ -40,6 +45,20 @@ void Rgb565(uint16_t c, uint8_t o[4]) {
     o[1] = uint8_t(((c >> 5) & 63) * 255 / 63);
     o[2] = uint8_t((c & 31) * 255 / 31);
     o[3] = 255;
+}
+
+// The importer's copy of the atlas has them where the presents are; they move to where this one is empty.
+void AddVegetables(const std::wstring& dir, std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
+    std::ifstream f(dir + L"\\bin_win32\\textures\\ui\\rr_ui_main_2.dds", std::ios::binary);
+    const std::string dds{ std::istreambuf_iterator<char>(f), {} };
+    std::vector<uint8_t> from;
+    uint32_t fw = 0, fh = 0;
+    if (w != 2048 || h != 2048 || !DecodeDds(dds, from, fw, fh) || fw != w || fh != h) return;
+    for (int i = 0; i < 3; ++i) {
+        const Rect16 &a = kSprites[kPresentPurple + i], &b = kSprites[kCarrot + i];
+        for (int y = 0; y < a.y1 - a.y0; ++y) memcpy(&rgba[(size_t(b.y0 + y) * w + b.x0) * 4], &from[(size_t(a.y0 + y) * w + a.x0) * 4], size_t(a.x1 - a.x0) * 4);
+    }
+    g_vegetables = true;
 }
 
 void LoadThread(std::wstring gameDir) {
@@ -69,6 +88,7 @@ void LoadThread(std::wstring gameDir) {
         return;
     }
     if (!hudart::Build(rgba, w, h)) log.Log(diagnostics::LogLevel::Warn, "skin", "no art for the counters; the plain ones stay");
+    if (core::kDefinitive) AddVegetables(pak.substr(0, pak.find_last_of(L"\\/")), rgba, w, h);
     g_image = BuildMips(rgba, w, h);
     log.Log(diagnostics::LogLevel::Info, "skin", "game menu atlas decoded (%ux%u, %zu levels, %.0f ms)", w, h,
             g_image.levels.size(), double(GetTickCount64()) - t0);
@@ -76,6 +96,8 @@ void LoadThread(std::wstring gameDir) {
 }
 
 } // namespace
+
+bool HaveVegetables() { return g_vegetables; }
 
 bool SpriteUv(int id, UvRect& out) {
     if (id <= 0 || id >= kNumSprites) return false;

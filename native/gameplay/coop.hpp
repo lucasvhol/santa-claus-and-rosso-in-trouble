@@ -24,6 +24,8 @@
 namespace scit::core { struct ModConfig; }
 
 namespace scit::gameplay::coop {
+// The Definitive edition: a level of 2002 travels as chapter 1-3, level 1-4 and 200 + its number in the place of the extra chapter.
+constexpr int kOldMark = 200;
 
 void Frame(const core::ModConfig& c, double now);
 

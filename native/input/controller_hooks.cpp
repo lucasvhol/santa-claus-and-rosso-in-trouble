@@ -74,18 +74,18 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         if (dwUserIndex != 0 || !pState || !menu::TestPad(test)) return ERROR_DEVICE_NOT_CONNECTED;
         static DWORD packet = 0;
         static WORD was = 0;
-        if (test != was) { was = test; ++packet; }
+        if (test != was || menu::TestAhead()) { was = test; ++packet; }
         *pState = {};
         pState->dwPacketNumber = packet;
-        pState->Gamepad.wButtons = test;
+        pState->Gamepad.wButtons = test; if (menu::TestAhead()) pState->Gamepad.sThumbLY = 32767;
         res = ERROR_SUCCESS;
     } else {
         res = ReadPad(orig, real, pState);
         if (dwUserIndex == 0 && pState && menu::TestPad(test)) {   // v17: the menu tour's controller check
             const DWORD packet = pState->dwPacketNumber;
             *pState = {};
-            pState->dwPacketNumber = packet + 1 + test;
-            pState->Gamepad.wButtons = test;
+            pState->dwPacketNumber = packet + 1 + test + (menu::TestAhead() ? GetTickCount() : 0);
+            pState->Gamepad.wButtons = test; if (menu::TestAhead()) pState->Gamepad.sThumbLY = 32767;
             res = ERROR_SUCCESS;
         }
     }
@@ -94,7 +94,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         auto& im = InputManager::Instance();
         im.FeedGamepad(dwUserIndex, pState->Gamepad.wButtons);
         if (dwUserIndex == 0) menu::FeedPad(pState->Gamepad.wButtons);
-        if (dwUserIndex == 0) menu::FeedStick(pState->Gamepad.sThumbLY);
+        if (dwUserIndex == 0) menu::FeedStick(pState->Gamepad.sThumbLY, pState->Gamepad.sThumbLX);
         if (dwUserIndex == 0) gameplay::travel::FeedPad(pState->Gamepad.wButtons);
         if (dwUserIndex == 0) gameplay::moves::OnPad(pState->Gamepad);
         const bool blocked = im.ShouldBlockGamepad();

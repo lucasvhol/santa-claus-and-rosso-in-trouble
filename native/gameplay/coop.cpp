@@ -6,6 +6,7 @@
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
 #include "performance/hitches.hpp"
+#include "gameplay/heroes.hpp"
 #include "gameplay/modes.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/moves.hpp"
@@ -95,6 +96,7 @@ ScWhere Here(bool& inLevel) {
         w.episode = int16_t(e);
         w.level = int16_t(l);
         w.hard = uint8_t(e == random_chapter::kEpisode ? random_chapter::CurrentHard() : 0);
+        if (const int old = menu::OldPlaying()) w = { int16_t(1 + (old - 1) / 4), int16_t(1 + (old - 1) % 4), uint8_t(kOldMark + old) };
     }
     return w;
 }
@@ -187,6 +189,11 @@ void Execute(const ScCmd& c) {
         break;
     case kScStartLevel: {
         const ScWhere& at = c.at;
+        if (core::kDefinitive) {
+            const bool ok = menu::StartShared(at.episode, at.level, at.hard);
+            Log("starting your partner's level %d-%d (%d): %s", at.episode, at.level, at.hard, ok ? "started" : "not possible here");
+            break;
+        }
         if (at.episode == random_chapter::kEpisode && !random_chapter::StartHard(at.hard)) {
             Log("Hard chapter %d not ready here yet", at.hard);
             break;
@@ -221,13 +228,15 @@ void Execute(const ScCmd& c) {
 }
 
 // v14: the partner's pose for the renderer (the two received poses blended; decoded once each).
-struct PoseCache { std::string blob; std::vector<anim::skin::Bone34> bones; bool ok = false; };
+struct PoseCache { std::string blob; std::vector<anim::skin::Bone34> bones; bool ok = false; int hero = -1; };
 PoseCache g_poseA, g_poseB;
 const PoseCache& Decoded(PoseCache& c, const uint8_t* data, uint32_t len) {
     const std::string blob(reinterpret_cast<const char*>(data), len);
     if (blob != c.blob) {
         c.blob = blob;
-        c.ok = !blob.empty() && anim::skin::DecodePose(blob, c.bones);
+        // The Definitive edition: the last byte says which hero this is.
+        c.hero = core::kDefinitive && !blob.empty() ? int(uint8_t(blob.back())) : -1;
+        c.ok = !blob.empty() && c.hero < heroes::kHeroes && anim::skin::DecodePose(core::kDefinitive ? blob.substr(0, blob.size() - 1) : blob, c.bones);
     }
     return c;
 }
@@ -237,12 +246,13 @@ void UpdatePartnerModel() {
     const PoseCache& a = Decoded(g_poseA, p.pose_a, p.pose_a_len);
     const PoseCache& b = Decoded(g_poseB, p.pose_b, p.pose_b_len);
     static std::vector<anim::skin::Bone34> mixed;
-    if (a.ok && b.ok && anim::skin::BlendPoses(a.bones, b.bones, p.f, mixed)) {}
-    else if (a.ok) mixed = a.bones;
+    int hero = b.ok ? b.hero : a.hero;
+    if (a.ok && b.ok && a.hero == b.hero && anim::skin::BlendPoses(a.bones, b.bones, p.f, mixed)) {}
     else if (b.ok) mixed = b.bones;
+    else if (a.ok) mixed = a.bones;
     else return;
     const float pos[3] = { p.pos.x, p.pos.y, p.pos.z };
-    rendering::partner_santa::SetPartner(true, pos, p.yaw, mixed);
+    rendering::partner_santa::SetPartner(true, pos, p.yaw, mixed, hero);
 }
 
 void Drain() {
@@ -352,9 +362,10 @@ void Frame(const core::ModConfig& c, double now) {
         if (havePos && modes::AtExitNow(f, ex)) { in.at_exit = 1; in.exit_pos = { ex[0], ex[1], ex[2] }; }
     }
     in.game_stamp = core::kKnownTimestamp_20230706;
-    in.hard_version = scit::random::HardFingerprint();
+    in.hard_version = scit::random::HardFingerprint() ^ (core::kDefinitive ? 0x5A17A055u : 0u);   // the two mods don't play together
     in.loopback = uint8_t(g_loopback);
-    const std::string& pose = rendering::partner_santa::MyPose();
+    std::string pose = rendering::partner_santa::MyPose();
+    if (core::kDefinitive && !pose.empty()) pose += char(heroes::Playing());
     in.pose = pose.empty() ? nullptr : reinterpret_cast<const uint8_t*>(pose.data());
     in.pose_len = uint32_t(pose.size());
     scit_coop_frame(g_core, &in, g_flags.data(), uint32_t(g_flags.size()));

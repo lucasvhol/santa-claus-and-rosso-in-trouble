@@ -27,13 +27,15 @@ void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count);
 void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT numVertices, UINT startIndex, UINT primCount);
 // Once per frame, before Present.
 void OnFrameEnd(const core::ModConfig& cfg);
+void OnDeviceGone();
 
 // My Santa's pose in the frame just drawn (santa_skin EncodePose; empty when he wasn't drawn).
 const std::string& MyPose();
 
 // What co-op wants drawn next frame: the partner's feet, facing (degrees) and pose relative to the feet.
 // show = false hides it.
-void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim::skin::Bone34>& local);
+// hero: which (gameplay/heroes; the Definitive edition), -1 = the same as mine.
+void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim::skin::Bone34>& local, int hero = -1);
 // The partner model was drawn in the last frame (the overlay then leaves out the arrow).
 bool DrewPartner();
 

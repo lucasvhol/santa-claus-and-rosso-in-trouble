@@ -298,10 +298,8 @@ impl Core {
     pub fn set_level(&mut self, at: Where, start: [f32; 3], elems: &[(u32, ElemKind, [f32; 3], bool)]) {
         let l = Level::new(at, start, elems);
         self.log(format!(
-            "level {}-{}{}: {} shared elements tracked",
-            at.episode,
-            at.level,
-            if at.hard != 0 { " (Hard)" } else { "" },
+            "{}: {} shared elements tracked",
+            at.label(),
             l.items.len()
         ));
         self.team.new_level(start, Some(&l));
@@ -722,7 +720,7 @@ impl Core {
         if self.inp.in_level {
             if self.inp.at != lead && now - self.last_elsewhere > 20.0 {
                 self.last_elsewhere = now;
-                self.notify(format!("{} is in level {}-{} - quit to the menu to join", self.name, lead.episode, lead.level), 6.0);
+                self.notify(format!("{} is in {} - quit to the menu to join", self.name, lead.label()), 6.0);
             }
             return;
         }
@@ -737,7 +735,7 @@ impl Core {
         if !(1..=SPECIAL_EPISODE).contains(&lead.episode) || !(1..=9).contains(&lead.level) {
             return;
         }
-        self.log(format!("following {} into level {}-{}", self.name, lead.episode, lead.level));
+        self.log(format!("following {} into {}", self.name, lead.label()));
         self.out.push_back(Cmd::StartLevel { at: lead });
     }
 

@@ -301,7 +301,8 @@ JumpGroundContactReleaseTime +0x58, JumpMoveForce +0x80, AirMovementForce +0x94,
 part 1 (the body) = 8426 / 14796. Per part: the 32-byte vertices as in static meshes, the lightmap UV stream
 (`00 00 08 00 08 00 00 00` + 8 bytes per vertex, zeros here), then the skin stream `0c 00 00 00 08 00 00 00`
 + 8 bytes per vertex: u8 weight[4] (sum 255) and u8 bone[4], then bounds and material. Chunks: 1b4f7cc7
-(meshes), bd9d53a3 (bone palette per part: identity, 48 and 47 entries), b8fa7643 (skeleton: version 1,
+(meshes), bd9d53a3 (bone palette per part: identity, 47 entries each; 322 vertices of the left toe use index 47, one
+past it, which the game never uploads: c152), b8fa7643 (skeleton: version 1,
 48 records of 64 bytes = a row-major 4x4 matrix with the parent index in [0][3], then the bone names).
 Textures: `textures/santa_claus_01_c.dds` (colour, 2048 x 2048), `textures/santa_claus_01_x.dds`,
 `textures/santa_claus_02_c.dds` (not used by the levels).

@@ -9,6 +9,7 @@
 // u32 nameLen, name, u8, u8, u16 x,y,w,h, u32 textId, table, cmd, a, user, -1, 4 x u32 alt texts,
 // u32 childCount, children. The u32 before the "<default>" window is the number of windows.
 #include "menu/menu_files.hpp"
+#include "core/config.hpp"
 #include "diagnostics/logger.hpp"
 
 #include <windows.h>
@@ -146,7 +147,7 @@ bool PatchStrings(const std::string& in, std::string& out, uint32_t& newId, uint
         data.append(reinterpret_cast<const char*>(mode.data()), mode.size() * 2);
         if(fps){
             unsigned id=maxId;
-            for(const std::u16string text:{u"Restart level",u"Controls",edition==5?u"Play Platform":u"Play",edition==5?u"Platform setup":u"Game Modes"}){
+            for(const std::u16string text:{u"Restart level",u"Controls",edition==5?u"Play Platform":u"Play",core::kDefinitive?u"Characters":edition==5?u"Platform setup":u"Game Modes"}){
                 if(edition==3 && id==maxId+2)break;
                 data+=Le32(++id)+Le32(uint32_t(text.size()));
                 data.append(reinterpret_cast<const char*>(text.data()),text.size()*2);
@@ -302,6 +303,17 @@ std::string ModOptionsWindow(uint32_t tmpl, uint32_t textId) {
             const int i = kButtonFirst[s] + k;
             add(Element(2, 0x10, 9, 3, 3, "Btn" + std::to_string(i), 192, uint16_t(176 + 44 * (kButtonAfter[s] + k)), 640, 44, textId, uint32_t(kCmdButton + i), 1, uint32_t(i)));
         }
+    if (core::kDefinitive) {
+        const auto box = [&](const char* name, int i, const UnitBox& b, int cmd) {
+            add(Element(2, 0x10, 9, 3, 3, name + std::to_string(i), uint16_t(b.x), uint16_t(b.y), uint16_t(b.w), uint16_t(b.h), textId, uint32_t(cmd + i), 1, uint32_t(i)));
+        };
+        for (int i = 0; i < kCards; ++i) box("Card", i, CardBox(i), kCmdCard);
+        for (int i = 0; i < kChapterRows; ++i) box("Chap", i, ChapterBox(i), kCmdChapterRow);
+        for (int i = 0; i < kLevelCards; ++i) box("Lvl", i, LevelBox(i), kCmdLevel);
+        for (int i = 0; i < kCast; ++i) box("Cast", i, CastBox(i), kCmdCast);
+        add(FrameElement("FrameCast", 84, uint16_t(136 + 44 * kCastRow), 856, uint16_t(16 + 44 * kCastRows)));
+        add(FrameElement("FramePlay", 84, uint16_t(136 + 44 * kPlayRow), 856, uint16_t(16 + 44 * 2)));
+    }
     // The Help screen's text, centred between the tallest frame (ends at 504) and OK.
     add(Element(2, 0x01, 10, 1, 3, "Help", 104, kHelpY, kHelpW, 52, textId, 0, 0xFFFFFFFF, 0));
     // Button hints in the row labels' font, small, left of OK.

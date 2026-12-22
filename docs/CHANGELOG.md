@@ -1,5 +1,15 @@
 # Changelog
 
+## Santa & Rosso Definitive 0.1.0-beta.1
+
+The first version of this edition. It has grown out of SCIT HD Enhanced, whose changelog follows below.
+
+- The levels of *Rosso Rabbit in Trouble* and of *Santa Claus in Trouble* (2002) next to those of the HD game, converted on your PC.
+- Santa (2002, HD, Enhanced) and Rosso (2004, Enhanced) in any level; three games to pick from, with pictures of their levels.
+- Looks, time of day, running speed, soundtrack; dash, attack, 3D movement and a finder as options, off at first.
+- **Co-op (beta)**: two Steam friends, any level of the three games, each with their own hero.
+- **An installer** that makes a separate copy of the game or uses the game's own folder, converts the old games, updates and uninstalls.
+
 ## 1.0.0-beta.6 (v54): Blizzard, a first-person mode
 
 - **Blizzard** (v54 to v57, working name): a mode of its own, in the style of the arena shooters of the 1990s, started with its own button in

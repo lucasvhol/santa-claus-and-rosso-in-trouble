@@ -50,7 +50,7 @@ struct FontData {
 
 struct UiRow; // defined in the .cpp
 }
-namespace scit::menu { struct ListDraw; }
+namespace scit::menu { struct ListDraw; struct PlayDraw; }
 namespace scit::overlay {
 
 class OverlayRenderer {
@@ -151,6 +151,8 @@ private:
     float S(float units) const;
     void DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open);
     void DrawList(const menu::ListDraw& list, float W, float H);   // v91: switches, pills, headers, scroll bar, pointer
+    void DrawPlay(IDirect3DDevice9* device, const menu::PlayDraw& d, const core::ModConfig& cfg);   // the Definitive edition's Play and Levels
+    float play_w_ = 0.f, play_h_ = 0.f;
     void DrawMenu(core::ModConfig& cfg, float W, float H);
     void BuildRows(core::ModConfig& cfg, std::vector<UiRow>& rows);
     void SetStatus(std::string text, bool good);

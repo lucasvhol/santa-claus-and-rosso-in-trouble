@@ -210,7 +210,7 @@ std::string FileProductVersion(const fs::path& file) {
 Look Inspect(const fs::path& dir) {
     Look l;
     l.game = Exists(dir / kExe);
-    for (int id = 0; id < random::kHardIds; ++id) if (random::HardExists(id)) { ++l.chapters; l.chaptersReady += ChapterReady(dir, id); }
+    for (int id = 0; id < random::kHardIds; ++id) if (random::HardExists(id) && !random::IsRosso(id)) { ++l.chapters; l.chaptersReady += ChapterReady(dir, id); }
     if (!l.game) return l;
     l.knownVersion = core::ComputeFileSha256((dir / kExe).wstring()) == g_exe;
     if (Exists(dir / kProxy)) l.proxy = IsOurProxy(dir / kProxy) ? Proxy::Ours : Proxy::Other;
