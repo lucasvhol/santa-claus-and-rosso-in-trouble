@@ -46,3 +46,4 @@ music/
 *.bak
 *.zip
 !assets/carols/*.mid
+!assets/branding/*.png
