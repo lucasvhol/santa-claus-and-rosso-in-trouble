@@ -110,17 +110,19 @@ int wmain(int argc, wchar_t** argv) {
     levelgen::Chapter ch;
     uint32_t seed = seed0;
     bool built = false;
-    const bool drawn = hard && scit::random::IsNewHard(hardChapter);
-    if (drawn) {   // v27: levels of their own, from the plans
+    const bool cut = hard && scit::random::IsCut(hardChapter);
+    if (cut) {   // v112: the originals with changes on top
+        std::vector<scit::random::CutReport> cr;
+        built = scit::random::BuildCuts(read, scit::random::BlueprintOf(hardChapter), ch, cr, err);
+        if (!built) Log("blizzard chapter failed: %s", err);
+        for (auto& r : cr) for (auto& p : r.problems) Log("%s", std::to_string(r.number) + ": " + p);
+        seed = 0x42000000u + uint32_t(hardChapter) + 1;
+    } else if (hard) {   // levels of their own, from the plans
         std::vector<scit::random::BlueprintReport> br;
         built = scit::random::BuildBlueprints(read, scit::random::BlueprintOf(hardChapter), ch, br, err);
-        if (!built) Log("new hard chapter failed: %s", err);
+        if (!built) Log("chapter failed: %s", err);
         for (auto& r : br) for (auto& p : r.problems) Log("%s", std::to_string(r.number) + ": " + p);
         seed = 0x27000000u + uint32_t(hardChapter) + 1;
-    } else if (hard) {
-        built = levelgen::BuildHardChapter(lib, hardChapter, ch, err);
-        if (!built) Log("hard chapter failed: %s", err);
-        seed = ch.seed + 1;
     }
     for (int tries = 0; !hard && tries < 8 && !built; ++tries, ++seed) {
         built = levelgen::BuildChapter(lib, seed, ch, err, &avoid);
@@ -133,7 +135,7 @@ int wmain(int argc, wchar_t** argv) {
     Log("%s", buf);
 
     scit::random::Relighter relight;
-    relight.fresh = drawn;
+    relight.fresh = hard && !cut;
     // A few threads only: the game keeps its cores; a chapter takes about half a minute this way.
     relight.threads = int(std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u));
     std::vector<scit::random::RelightReport> rr;
@@ -146,6 +148,19 @@ int wmain(int argc, wchar_t** argv) {
         std::replace(w.begin(), w.end(), L'/', L'\\');
         return w;
     };
+    for (const auto& l : ch.levels) {   // the first-person mode's own version of a thin level
+        if (l.crowd.empty()) continue;
+        char name[32];
+        std::string raw;
+        level::Level lv;
+        snprintf(name, sizeof name, "levels/%03d.dat", l.number);
+        if (!level::Unpack(ch.files[name], raw, &lv, err)) { Log("extra creatures: %s", err); return 1; }
+        for (const auto& [r, p] : l.crowd) { lv.records.push_back(r); if (r.path >= 0) lv.paths.push_back(p); }
+        snprintf(name, sizeof name, "levels/fps%03d.dat", l.number);
+        ch.files[name] = level::Pack(lv);
+        snprintf(buf, sizeof buf, "%d: %zu more creatures for the first-person mode", l.number, l.crowd.size());
+        Log("%s", buf);
+    }
     for (auto& [path, data] : ch.files)
         if (!WriteFileAtomic(pathOf(path), data)) { Log("could not write %s", path); return 1; }
     for (auto& [path, data] : ch.pages)
@@ -158,6 +173,7 @@ int wmain(int argc, wchar_t** argv) {
     if (hard) {
         snprintf(buf, sizeof buf, "hard %d\nversion %d\n", hardChapter, scit::random::HardVersionOf(hardChapter));
         txt += buf;
+        if (!cut) txt += "crowd " + std::to_string(scit::random::kCrowdBuilder) + "\n";
     }
     std::string sections;
     for (auto& l : ch.levels)
@@ -172,7 +188,7 @@ int wmain(int argc, wchar_t** argv) {
             snprintf(buf, sizeof buf, "exit %d %.2f %.2f %.2f\n", l.number, double(stand[0]), double(stand[1]), double(stand[2]));
             txt += buf;
         }
-        if (drawn) {   // v28: the way as it is walked, for the Time Attack target
+        if (hard && !cut) {   // v28: the way as it is walked, for the Time Attack target
             snprintf(buf, sizeof buf, "route %d %.0f\n", l.number, double(l.length));
             txt += buf;
         }

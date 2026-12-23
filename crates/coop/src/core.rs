@@ -107,6 +107,8 @@ pub struct PartnerPresence {
     pub down: bool,
     pub dying: bool,
     pub used: u8,
+    /// The last byte of the pose they sent (the Definitive edition: who they play as), 255: none.
+    pub tag: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -405,7 +407,7 @@ impl Core {
                 down: self.team.down(),
                 dying: inp.in_level && inp.dying,
                 used: self.team.used,
-                pose: if inp.in_level { inp.pose.clone() } else { Vec::new() },
+                pose: inp.pose.clone(),
             };
             self.send(body);
         }
@@ -586,7 +588,7 @@ impl Core {
                         self.send(Body::LifeCount { count: self.lives_seen as i16 });
                     }
                 }
-                self.partner_last = Some(PartnerPresence { at, in_level: their_in, pos, yaw, airborne, down, dying, used });
+                self.partner_last = Some(PartnerPresence { at, in_level: their_in, pos, yaw, airborne, down, dying, used, tag: pose.last().copied().unwrap_or(255) });
                 if their_in {
                     self.trail.add_sample(Sample { t: now, pos, yaw, pose });
                 }

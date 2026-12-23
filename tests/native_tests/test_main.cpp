@@ -1,19 +1,35 @@
 #include "rendering/backdrop_math.hpp"
+#include "rendering/home_party.hpp"
 #include "rendering/backdrop_plan.hpp"
 #include "performance/watchdog.hpp"
+#include "gameplay/free_camera.hpp"
+#include "gameplay/collectibles.hpp"
+#include "gameplay/looks.hpp"
+#include "importer/model.hpp"
 #include "gameplay/hazard_models.hpp"
 #include "gameplay/hazards.hpp"
 #include "gameplay/snow_fx.hpp"
+#include "anim/first_hands.hpp"
 #include "core/weapon_view.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "gameplay/safe_start.hpp"
 #include "random/hard_themes.hpp"
 #include "night/night_math.hpp"
-#include "shooter/sfx_synth.hpp"
+#include "shooter/original_art.hpp"
+#include "shooter/attack_art.hpp"
+#include "shooter/attack_fx.hpp"
+#include "shooter/surface.hpp"
+#include "shooter/sfx.hpp"
+#include "shooter/sfx_ceiling.hpp"
 #include "shooter/enemy_brain.hpp"
+#include "shooter/fights.hpp"
+#include "fight_sim.hpp"
+#include "shooter/creature_pose.hpp"
+#include "shooter/guard.hpp"
 #include "shooter/shooter_math.hpp"
 #include "shooter/view_mesh.hpp"
 #include "menu/menu_files.hpp"
+#include "rendering/banners.hpp"
 #include "core/play_styles.hpp"
 #include "menu/focus_grid.hpp"
 #include "input/key_hold.hpp"
@@ -27,12 +43,14 @@
 #include <functional>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <map>
 #include "menu/native_menu.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
 #include "gameplay/exp_math.hpp"
 #include "anim/foot_fit_math.hpp"
+#include "anim/life.hpp"
 #include "anim/loco_state.hpp"
 #include "anim/anim_data.hpp"
 #include "core/presets.hpp"
@@ -45,19 +63,26 @@
 #include "random/levelgen.hpp"
 #include "random/blueprint.hpp"
 #include "random/hard_version.hpp"
+#include "random/own_pieces.hpp"
+#include "importer/own_models.hpp"
 #include "gameplay/ghost.hpp"
 #include "gameplay/ride_math.hpp"
+#include "gameplay/pit_rescue.hpp"
 #include "gameplay/strafe.hpp"
 #include "rendering/shader_ahead.hpp"
 #include "rendering/camera_math.hpp"
+#include "gameplay/free_camera.hpp"
 #include "net/scit_coop.h"
 #include "audio/audio_config.hpp"
+#include "audio/hall.hpp"
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "core/version_text.hpp"
 #include "core/score_guard.hpp"
 #include "installer/setup_core.hpp"
 #include "installer/definitive_core.hpp"
+#include "menu/level_stories.hpp"
+#include "menu/title_case.hpp"
 #include "net/local_link.hpp"
 #include "anim/santa_skin.hpp"
 #include "game/game_api.hpp"
@@ -69,6 +94,9 @@
 #include "core/aob_scanner.hpp"
 #include "core/config.hpp"
 #include "core/leaderboard_guard.hpp"
+#include "core/choices.hpp"
+#include "gameplay/bells.hpp"
+#include "menu/front.hpp"
 #include "core/version_detect.hpp"
 #include "hooks/hook_manager.hpp"
 #include "hooks/x86_disasm_min.hpp"
@@ -78,6 +106,10 @@
 #include "rendering/render_manager.hpp"
 
 #include <algorithm>
+#include "menu/native_menu.hpp"
+#include "menu/definitive_flow.hpp"
+#include "importer/importer.hpp"
+#include "overlay/garden_frame.hpp"
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -87,11 +119,13 @@
 namespace {
 
 int g_test_count = 0;
+int g_failed = 0;     // v107: also those inside a helper, which only leave the helper
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
         ++g_test_count;                                                          \
         if (!(cond)) {                                                           \
+            ++g_failed;                                                          \
             std::fprintf(stderr, "FAIL at %s:%d: %s\n", __FILE__, __LINE__, #cond); \
             return 1;                                                            \
         }                                                                        \
@@ -167,11 +201,33 @@ int TestConfigAndLeaderboard() {
         c2.camera_distance = 1.2f;
         c2.camera_height = 0.8f;
         c2.camera_smoothing = 0.33f;
+        c2.first_person = true;
         const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c2));
         CHECK(std::fabs(back.config.santa_speed - 1.3f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_distance - 1.2f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_height - 0.8f) < 1e-4f);
         CHECK(std::fabs(back.config.camera_smoothing - 0.33f) < 1e-4f);
+        CHECK(back.config.first_person && !scit::core::ModConfig{}.first_person);
+        for (int i = 0; i < scit::core::presets::Count(); ++i) { auto c3 = c2; scit::core::presets::Apply(c3, i); CHECK(!c3.first_person); }   // a preset sets everything
+        {   // the first-person hands: a clip with nothing in it leaves the arm at its place; the right hand is the left one in a mirror
+            namespace fh = scit::anim::hands;
+            fh::Rig r;
+            const char* names[] = { "Bip01Spine1", "Bip01LUpperArm", "Bip01LForearm", "Bip01LHand", "Bip01RUpperArm" };
+            const int parents[] = { -1, 0, 1, 2, 0 };
+            for (int i = 0; i < 5; ++i) { r.bones.push_back({ uint32_t(i + 1), parents[i], names[i] }); r.inverse.push_back({ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }); }
+            CHECK(fh::Prepare(r) && r.upper == 1 && !r.arm[0] && r.arm[1] && r.arm[3] && !r.arm[4]);
+            const fh::Place at;
+            const auto left = fh::Pose(r, {}, at, false), right = fh::Pose(r, {}, at, true);
+            CHECK(left.size() == 5 && std::fabs(left[3].r[0][3] - at.x) < 1e-4f && std::fabs(left[3].r[1][3] - at.y) < 1e-4f && std::fabs(left[3].r[2][3] - at.z) < 1e-4f);
+            for (size_t b = 0; b < 5; ++b)
+                for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) CHECK(std::fabs(right[b].r[i][j] - (i ? 1.f : -1.f) * left[b].r[i][j]) < 1e-4f);
+            CHECK(std::fabs(left[0].r[0][0] - left[1].r[0][0]) < 1e-6f);   // what is no arm goes with the upper arm
+            scit::anim::skin::SkinPart p;
+            p.bone = { { 1, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 0, 0, 0 }, { 0, 1, 0, 0 } };
+            p.weight = { { 255, 0, 0, 0 }, { 255, 0, 0, 0 }, { 255, 0, 0, 0 }, { 200, 55, 0, 0 } };
+            p.index = { 0, 1, 2, 1, 2, 3 };
+            CHECK(fh::Triangles(r, p) == (std::vector<uint16_t>{ 0, 1, 2 }));
+        }
         {   // v80: the cane's tricks: it leaves his fist and is back in it exactly, after whole turns; never below his fist
             namespace vm = scit::shooter::vm;
             for (int trick = 1; trick <= 4; ++trick) {
@@ -256,10 +312,14 @@ int TestConfigAndLeaderboard() {
             k.blizzard_keys.v[bk::kSwap] = 'C';
             k.blizzard_keys.v[bk::kNext] = 0x05;
             k.blizzard_keys.v[bk::kJump] = 0xA2;
+            CHECK(k.blizzard_gloves == 0);
             k.blizzard_finder = 2;
+            CHECK(k.blizzard_slide_legs);
+            k.blizzard_gloves = 4;
+            k.blizzard_slide_legs = false;
             const auto kept = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k));
             for (int i = 0; i < bk::kCount; ++i) CHECK(kept.config.blizzard_keys.v[i] == k.blizzard_keys.v[i]);
-            CHECK(kept.config.blizzard_finder == 2);
+            CHECK(kept.config.blizzard_finder == 2 && kept.config.blizzard_gloves == 4 && !kept.config.blizzard_slide_legs);
             const auto old = scit::core::ParseConfigToml("[Gameplay]\nblizzard_parry_key = 1\n");   // Q was the parry: E now
             CHECK(old.config.blizzard_keys.v[bk::kParry] == 'E');
             CHECK(old.config.blizzard_keys.v[bk::kSwap] == 'Q');
@@ -522,9 +582,10 @@ int TestMenuFiles() {
         return ok;
     };
     const auto many = [](std::vector<std::string> to, const std::string& n, int from, int count) { for (int i = 0; i < count; ++i) to.push_back(n + std::to_string(from + i)); return to; };
-    CHECK(view("Blizzard campaigns", { "FrameCampaign" }, many({}, "Set", 0, 6), { "TitleSets", "Help", "Note", "Back" }));
+    CHECK(view("Blizzard campaigns", { "FrameCampaign" }, many({}, "Set", 0, 7), { "TitleSets", "Help", "Note", "Back" }));
+    CHECK(view("Rosso's chapters", { "FrameSix" }, many({}, "Set", 0, 6), { "TitleSets", "Help", "Note", "Back" }));
     CHECK(view("Blizzard chapters", { "FrameChapters" }, many({}, "Set", 0, 5), { "TitleSets", "Help", "Note", "Back" }));
-    CHECK(view("levels", { "FrameSets" }, many({}, "Set", 0, scit::menu::kSetRows), { "TitleSets", "Help", "Note", "Back" }));
+    CHECK(view("levels", { "FrameSets" }, many({}, "Set", 0, scit::menu::kLevelSets), { "TitleSets", "Help", "Note", "Back" }));
     for (int n = 1; n <= 8; ++n) {
         CHECK(view("list", { "FrameHub" + std::to_string(n) }, many({}, "Hub", 0, n), { "Title", "Help", "Note", "Back" }));
         CHECK(view("page", { "FramePage" + std::to_string(n) }, many(many({}, "Label", 0, n), "Value", 0, n), { "Pages", "Help", "Note", "Back" }));
@@ -577,12 +638,63 @@ int TestMenuFiles() {
         for(int edition:{4,5}){
             CHECK(scit::menu::BuildMenuFiles(ctx,cui,c3,u3,edition).ok);
             auto platform=windows(u3);
-            CHECK(platform["MainMenu"].size()==8);
+            const bool coop=scit::core::kDefinitive && edition==4;   // it has a Co-op button of its own
+            CHECK(platform["MainMenu"].size()==(coop?15u:8u));
+            if(coop){   // its two pages in the same place: nothing over anything else, in the order they are walked through
+                std::map<std::string,El> by;
+                for(auto& e:platform["MainMenu"]){CHECK(!by.count(e.name));by[e.name]=e;}
+                for(const auto& page:std::vector<std::vector<const char*>>{{"GoOn","GoOnInfo","NewGame","Coop","ModOptions","Options","Extras","QuitGame"},{"ExtrasHead","Leaderboards","Help","Credits","AddGames","ExtrasBack"}}){
+                    int low=0;
+                    for(const char* n:page){CHECK(by.count(n));CHECK(by[n].y>=low+2 && by[n].y+by[n].h<=606);low=by[n].y+by[n].h;}
+                }
+                CHECK(by["GoOn"].cmd==0x47 && by["Extras"].cmd==0x48 && by["ExtrasBack"].cmd==0x49 && by["AddGames"].cmd==0x4A);
+                for(const std::string word:{std::string("C\0o\0n\0t\0i\0n\0u\0e\0",16),std::string("A\0d\0d\0 \0Y\0o\0u\0r\0",16)})CHECK(c3.find(word)!=std::string::npos);
+            }
             for(auto& e:platform["MainMenu"]){
                 if(e.name=="Options")CHECK(e.cmd==scit::menu::kCmdModOptionsMain);
                 if(e.name=="ModOptions")CHECK(edition==4 && e.cmd==0x45);
+                if(e.name=="Coop")CHECK(coop && e.cmd==uint32_t(scit::menu::kCmdCoopMain));
                 if(e.name=="Blizzard")CHECK(edition==5 && e.cmd==scit::menu::kCmdBlizzard);
             }
+        }
+        {   // The platform mod alone, the new way: six buttons in the plan's order and four of Extras in the same place, none over another, and the last level's name under Continue.
+            CHECK(scit::menu::BuildMenuFiles(ctx,cui,c3,u3,6).ok);
+            auto front=windows(u3);
+            auto& all=front["MainMenu"];
+            std::vector<El> rows;
+            for(const auto& e:all) if(e.name!="TitleLogo" && e.name!="GoOnInfo") rows.push_back(e);
+            std::sort(rows.begin(),rows.end(),[](const El& a,const El& b){return a.y<b.y;});
+            const std::vector<std::string> more={"Leaderboards","Help","Credits","ExtrasBack"};
+            std::vector<El> extras;
+            for(const auto& e:rows) if(std::find(more.begin(),more.end(),e.name)!=more.end()) extras.push_back(e);
+            std::erase_if(rows,[&](const El& e){return std::find(more.begin(),more.end(),e.name)!=more.end();});
+            CHECK(extras.size()==more.size());
+            for(size_t k=0;k<extras.size();++k){
+                CHECK(extras[k].name==more[k] && extras[k].x==rows[0].x);
+                if(k) CHECK(extras[k].y>=extras[k-1].y+extras[k-1].h+4);
+            }
+            CHECK(extras.back().cmd==uint32_t(scit::menu::kCmdExtrasBack));
+            const std::vector<std::string> order={"GoOn","NewGame","Coop","Options","Extras","QuitGame"};
+            CHECK(rows.size()==order.size());
+            for(size_t k=0;k<rows.size();++k){
+                CHECK(rows[k].name==order[k] && rows[k].x==rows[0].x);
+                if(k) CHECK(rows[k].y>=rows[k-1].y+rows[k-1].h+(k==1?26:4));
+            }
+            CHECK(rows.back().y+rows.back().h<=604);
+            CHECK(rows[0].cmd==uint32_t(scit::menu::kCmdGoOn) && rows[1].cmd==0 && rows[2].cmd==uint32_t(scit::menu::kCmdCoopMain) && rows[3].cmd==uint32_t(scit::menu::kCmdModOptionsMain) && rows[4].cmd==uint32_t(scit::menu::kCmdExtras));
+            const std::string word("C\0o\0n\0t\0i\0n\0u\0e\0", 16);
+            CHECK(c3.find(word)!=std::string::npos);
+            CHECK(front["IngameMenu"].size()==windows(u3)["IngameMenu"].size() && !front["IngameMenu"].empty());
+            // Blizzard alone: the same without Co-op, the others closed up.
+            std::string c7,u7;
+            CHECK(scit::menu::BuildMenuFiles(ctx,cui,c7,u7,7).ok);
+            std::vector<El> own;
+            for(const auto& e:windows(u7)["MainMenu"]) if(e.name!="TitleLogo" && e.name!="GoOnInfo" && std::find(more.begin(),more.end(),e.name)==more.end()) own.push_back(e);
+            std::sort(own.begin(),own.end(),[](const El& a,const El& b){return a.y<b.y;});
+            const std::vector<std::string> alone={"GoOn","NewGame","Options","Extras","QuitGame"};
+            CHECK(own.size()==alone.size());
+            for(size_t k=0;k<own.size() && k<alone.size();++k) CHECK(own[k].name==alone[k] && (!k || own[k].y==rows[k].y) && own[k].x==rows[0].x);
+            CHECK(windows(u7)["MainMenu"].size()+1==all.size() && windows(u7)["IngameMenu"].size()==front["IngameMenu"].size() && c7==c3);
         }
         CHECK(fps["MainMenu"].size()==6);
         for(const auto& e:fps["MainMenu"]){
@@ -595,6 +707,295 @@ int TestMenuFiles() {
 }
 
 } // namespace
+
+// The four choices before a level, the pages that lead there, and the bells.
+// The Settings screen: rows stay inside the list, every row can be reached with the arrows and with the pointer, and the list follows.
+int TestFreeCamera() {
+    namespace fc = scit::gameplay::freecam;
+    int bad = 0;
+    const auto want = [&](bool ok, const char* what) { if (!ok) { ++bad; std::printf("Free camera: %s\n", what); } };
+    // Wherever the two settings put it, the camera stays above his feet, does not go over the top, and level is always possible.
+    for (float d = 0.5f; d <= 2.f; d += 0.1f) for (float h = 0.5f; h <= 2.f; h += 0.1f) {
+        const auto r = fc::ReachOf(d, h);
+        const float stands = std::atan2(3.f * h, 7.f * d) * 57.29578f;
+        want(r.up < r.sink && r.sink <= 0.f && r.down >= 0.f, "it can look level, up and down");
+        want(stands + r.sink > 1.f && stands + r.down < 81.f, "it stays between the ground and overhead");
+        for (float look = r.up; look <= r.down; look += 1.f) {
+            const auto p = fc::Split(look, r);
+            want(std::fabs(p.round + p.tilt - look) < 1e-3f && p.tilt <= 0.f && p.round >= r.sink && (p.tilt == 0.f || p.round == r.sink), "it sinks first and tilts only then");
+        }
+    }
+    for (float a : { -540.f, -181.f, -180.f, 0.f, 90.f, 180.f, 181.f, 359.f, 725.f }) { const float w = fc::Wrap(a); want(w >= -180.f && w <= 180.f && std::fabs(std::remainder(w - a, 360.f)) < 1e-3f, "wrapped"); }
+    // Turned by hand: at once, all the way round, and it stays there while he stands. It comes back when he runs, and never goes past.
+    fc::Orbit o;
+    for (int i = 0; i < 100; ++i) o.Step(2.f, false, 0.f, 0.f, 1.f / 60.f);
+    want(std::fabs(o.off + 160.f) < 0.01f, "200 degrees to the right is 160 to the left");
+    for (int i = 0; i < 600; ++i) o.Step(0.f, false, 0.f, 2.f, 1.f / 60.f);
+    want(std::fabs(o.off + 160.f) < 0.01f, "it stays while he stands");
+    for (float follow : { 0.f, 0.5f, 1.f, 2.f }) for (float fps : { 30.f, 60.f, 144.f }) for (float from : { 170.f, -90.f, 3.f }) {
+        fc::Orbit k;
+        k.Step(from, false, 1.f, follow, 1.f / fps);
+        k.Step(0.f, false, 1.f, follow, 1.f / fps);
+        want(k.off == from, "it waits a moment after the hand");
+        float was = k.off;
+        for (int i = 0; i < int(fps * 5.f); ++i) { k.Step(0.f, false, 1.f, follow, 1.f / fps); want(k.off * from >= 0.f && std::fabs(k.off) <= std::fabs(was), "back without going past"); was = k.off; }
+        want(k.off == 0.f, "behind him within five seconds");
+        k.Step(from, false, 0.f, follow, 1.f / fps);
+        for (int i = 0; i < int(fps * 0.25f) + 1; ++i) k.Step(0.f, true, 0.f, follow, 1.f / fps);
+        want(k.off == 0.f, "the button puts it behind him at once");
+    }
+    const float eye[3] = { 0.f, 1.f, -7.f }, at[3] = { 0.f, 1.5f, 0.f };
+    float to[3];
+    fc::TiltUp(eye, at, -30.f, to);
+    want(std::fabs(std::atan2(to[1] - eye[1], to[2] - eye[2]) * 57.29578f - (std::atan2(0.5f, 7.f) * 57.29578f + 30.f)) < 0.01f && to[0] == 0.f, "30 degrees further up, straight ahead");
+    // On from the start, off in Classic, kept in the file.
+    using scit::core::ModConfig;
+    ModConfig c;
+    scit::core::choices::SetDefaults(c);
+    want(c.camera_free && scit::core::ParseConfigToml("[Camera]\ncamera_free = true\n").config.camera_free && scit::core::ParseConfigToml("[Camera]\ncamera_free = false\n").camera_free_seen && !scit::core::ParseConfigToml("[Camera]\n").camera_free_seen, "kept in the file");
+    scit::core::choices::SetAllOriginal(c);
+    want(c.camera_free && scit::core::choices::AllOriginal(c), "All original leaves the camera");
+    scit::core::presets::NormalizeMasters(c);
+    want(scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible, "a camera is no advantage for the boards");
+    c.camera_free = true;
+    want(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.camera_free, "kept in the file");
+    scit::core::presets::Apply(c, 0);
+    want(!c.camera_free, "Classic has the original camera");
+    CHECK(bad == 0);
+    return 0;
+}
+int TestSettingsScreen() {
+    namespace fr = scit::menu::front;
+    using R = fr::View::Row;
+    int bad = 0;
+    const auto want = [&](bool ok, const char* what) { if (!ok) { ++bad; std::printf("Settings screen: %s\n", what); } };
+    for (int cards = 0; cards < 2; ++cards) for (int count = 1; count <= (cards ? 7 : 40); ++count) for (int hero = 0; hero < (cards ? 1 : 3); ++hero) {
+        fr::View v;
+        v.screen = fr::kSettings;
+        v.heroBeside = hero == 1;
+        v.beside = hero == 2 ? fr::kWeaponBeside : fr::kNothing;   // Blizzard: the weapon beside a narrower list
+        v.cats.assign(9, "x");
+        v.cat = 3;
+        for (int i = 0; i < count; ++i) {
+            R r;
+            r.kind = i % 7 == 0 ? R::Head : i % 7 == 1 ? R::Switch : i % 7 == 2 ? R::Pills : i % 7 == 3 ? R::Step : i % 7 == 4 ? R::Rail : i % 7 == 5 ? R::Press : R::Info;
+            if (cards) r.kind = i == 0 ? R::Cards : i == 1 ? R::Head : R::Pills;   // Graphics: two pictures, then their rows
+            if (r.kind == R::Pills) r.names.assign(size_t(2 + i % 3), "o");
+            if (r.kind == R::Cards) r.names.assign(2, "o");
+            v.rows.push_back(r);
+        }
+        const int first = fr::FirstRow(v);
+        int f = fr::Step(v, fr::kCat0 + 3, 1, 0);
+        want(count == 1 && !cards ? f == fr::kCat0 + 3 && first < 0 : f == fr::kRow0 + first, "right goes from a category to its first row");
+        if (count == 1) continue;
+        // Down through all of them, then up again: each one shows whole, inside the list, and the pointer finds it there.
+        for (int dy : { 1, -1 }) for (int n = 0; n < 60; ++n) {
+            const int i = f - fr::kRow0;
+            fr::Reveal(v, i);
+            const fr::Box b = fr::RowBox(v, i), k = fr::ValueBox(v, i), all = fr::In(350, fr::kListTop, 1018, fr::ListH(v));
+            want(b.w > 0.f && b.y >= all.y && b.y + b.h <= all.y + all.h, "the row with the focus shows whole");
+            const bool card = v.rows[size_t(i)].kind == R::Cards;
+            want((card || k.x > b.x + 100.f) && k.x + k.w <= b.x + b.w && k.y >= b.y && k.y + k.h <= b.y + b.h, "its value stands inside it");
+            want(!hero || b.x + b.w < (hero == 2 ? fr::kShow.x : fr::kSetHero.x), "the rows end before Santa");
+            want(b.y + b.h <= fr::StoryBox(v).y, "the rows end above the words");
+            if (card) for (int n = 0; n < 2; ++n) { const fr::Box q = fr::CardBox(v, i, n); int at = -1; want(q.x >= b.x && q.x + q.w <= b.x + b.w + 0.1f && fr::At(v, q.x + q.w * 0.5f, q.y + q.h * 0.5f, at) == f && at == n, "the pointer finds each picture"); }
+            want(v.top >= 0 && v.top <= fr::LastTop(v), "the list does not go past its end");
+            int part = -1;
+            want(fr::At(v, k.x + k.w - 1.f, b.y + b.h * 0.5f, part) == f, "the pointer finds the row");
+            const auto kind = v.rows[size_t(i)].kind;
+            if (kind == R::Pills) want(fr::At(v, k.x + 8.f, k.y + k.h * 0.5f, part) == f && part == 0 && fr::At(v, k.x + k.w - 8.f, k.y + k.h * 0.5f, part) == f && part == int(v.rows[size_t(i)].names.size()) - 1, "the pointer finds the options");
+            if (kind == R::Step) want(fr::At(v, k.x + 8.f, k.y + 8.f, part) == f && part == 0 && fr::At(v, k.x + k.w - 8.f, k.y + 8.f, part) == f && part == 1, "back and on");
+            if (kind == R::Rail) want(fr::At(v, fr::RailBox(v, i).x + 4.f, k.y + 8.f, part) == f && part == 0 && fr::At(v, b.x + 8.f, k.y + 8.f, part) == f && part == -1, "a slider is taken by its line");
+            want(fr::Step(v, f, 1, 0) == f && fr::Step(v, f, -1, 0) == f, "left and right change a row and do not leave it");
+            const int to = fr::Step(v, f, 0, dy);
+            if (to == f) break;
+            want(to >= fr::kRow0 + (cards ? 0 : 1) && v.rows[size_t(to - fr::kRow0)].kind != R::Head, "a section's name never has the focus");
+            f = to;
+        }
+        want(f == fr::kRow0 + first, "down and up again ends where it began");
+        fr::Reveal(v, first);
+        want(v.top == 0, "the first section's name shows again at the top");
+        if (cards && count <= 6) want(fr::LastTop(v) == 0, "Graphics shows whole, without scrolling");
+        for (int c = 0; c < 9; ++c) { int part; const fr::Box b = fr::CatBox(c); want(fr::At(v, b.x + 5.f, b.y + 5.f, part) == fr::kCat0 + c && b.y + b.h < fr::kHints.y, "the categories stand above the foot"); }
+    }
+    want(fr::kSetStory.y >= fr::In(0, fr::kListTop + fr::kListH, 1, 1).y && fr::kSetStory.y + fr::kSetStory.h < fr::kFootBackBox.y, "the words stand between the list and the foot");
+    want(fr::kCardStory.y + fr::kCardStory.h < fr::kFootBackBox.y && fr::kFootBoard.x + fr::kFootBoard.w <= fr::kFootBackBox.x && fr::kHints.x + fr::kHints.w <= fr::kFootBoard.x, "the foot has its places");
+    return bad;
+}
+int TestChoices() {
+    if (scit::core::kDefinitive) return 0;   // it has settings of its own and none of these
+    namespace ch = scit::core::choices;
+    namespace fr = scit::menu::front;
+    using scit::core::ModConfig;
+    const auto clean = [](const ModConfig& c) { return scit::core::EvaluateLeaderboardCompatibility(c).leaderboard_compatible; };
+    // Every set of options reads back as itself, from a fresh file and from one full of other settings, and through the file.
+    for (int from = 0; from < 2; ++from)
+        for (int a = 0; a < ch::At(0).options; ++a) for (int b = 0; b < ch::At(1).options; ++b)
+            for (int c = 0; c < ch::At(2).options; ++c) for (int d = 0; d < ch::At(3).options; ++d) {
+                ModConfig k;
+                if (from) { k.game_mode = 1; k.creature_fight = 2; k.santa_ledge = 1; k.exp_wall_run = true; k.free_move = true; k.jump_buffer_ms = 77; k.creature_attackers = 3; }
+                ch::SetAll(k, a, b, c, d);
+                CHECK(ch::Get(k, 0) == a && ch::Get(k, 1) == b && ch::Get(k, 2) == c && ch::Get(k, 3) == d);
+                CHECK(k.game_mode == 0);
+                scit::core::presets::NormalizeMasters(k);
+                CHECK(clean(k) == (a + b + c + d == 0));
+                const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k)).config;
+                for (int i = 0; i < ch::kCount; ++i) CHECK(ch::Get(back, i) == ch::Get(k, i));
+            }
+    // A choice changes nothing of another.
+    for (int i = 0; i < ch::kCount; ++i) for (int o = 0; o < ch::At(i).options; ++o) {
+        ModConfig k;
+        ch::SetAll(k, 1, 2, 1, 2);
+        ch::Set(k, i, o);
+        for (int j = 0; j < ch::kCount; ++j) CHECK(ch::Get(k, j) == (j == i ? o : j == 1 || j == 3 ? 2 : 1));
+    }
+    {   // A detail of its own; the first start; and "All original" is what the leaderboards take.
+        ModConfig k;
+        ch::SetAll(k, 1, 1, 1, 1);
+        k.jump_buffer_ms = 33;
+        CHECK(ch::Get(k, ch::kControls) == ch::kOwn && ch::Get(k, ch::kMoves) == 1 && ch::Get(k, ch::kCreatures) == 1);
+        ModConfig first;
+        ch::SetDefaults(first);
+        scit::core::presets::NormalizeMasters(first);
+        for (int i = 0; i < ch::kCount; ++i) CHECK(ch::Get(first, i) == 1);
+        CHECK(first.choices_made && !ch::AllOriginal(first) && !clean(first));
+        for (ModConfig* c : { &k, &first }) {
+            ch::SetAllOriginal(*c);
+            CHECK(ch::AllOriginal(*c) && clean(*c));
+        }
+    }
+    {   // Graphics: one choice for the scenery, his model and his movements, and no part of what the leaderboards look at.
+        ModConfig k;
+        ch::SetAllOriginal(k);
+        for (int o : { 1, 0, 1 }) {
+            ch::SetGraphics(k, o);
+            CHECK(ch::GetGraphics(k) == o && ch::AllOriginal(k) && ch::NotOriginal(k).empty());
+            const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k)).config;
+            CHECK(ch::GetGraphics(back) == o && clean(back));
+        }
+        k.plusSuit = false;
+        CHECK(ch::GetGraphics(k) == ch::kOwn);
+        k.fps_limit = 0; k.world_sky = false; k.world_dark_mist = true;
+        ch::KeepFixes(k);
+        CHECK(k.fps_limit == 144 && k.world_sky && !k.world_dark_mist);
+        k.fps_limit = 60;
+        ch::KeepFixes(k);
+        CHECK(k.fps_limit == 60);
+        ch::Set(k, ch::kMoves, 1);
+        k.gift_finder = true;
+        CHECK(ch::NotOriginal(k) == "Moves, Assists");
+        CHECK(!ModConfig{}.classic_row);
+        k.extra_levels = false; k.santa_sky = 1; k.classic_row = true; k.last_set = 7; k.last_chapter = 2; k.last_level = 1;
+        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k)).config;
+        CHECK(back.classic_row && back.last_set == 7 && back.last_chapter == 2 && back.last_level == 1);
+        CHECK(!back.extra_levels && back.santa_sky == 1 && ModConfig{}.extra_levels);
+    }
+    {   // Blizzard's four: each sets its own and nothing else, and stays in the file.
+        namespace bz = ch::fps;
+        ModConfig k;
+        for (int i = 0; i < bz::kCount; ++i) for (int o = 0; o < bz::At(i).options; ++o) {
+            int was[bz::kCount];
+            for (int j = 0; j < bz::kCount; ++j) was[j] = bz::Get(k, j);
+            bz::Set(k, i, o);
+            const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(k)).config;
+            for (int j = 0; j < bz::kCount; ++j) CHECK(bz::Get(k, j) == (j == i ? o : was[j]) && bz::Get(back, j) == bz::Get(k, j));
+            CHECK(bz::At(i).option[o].name[0] && bz::At(i).option[o].line[0] && bz::At(i).option[o].about[0]);
+        }
+        k.blizzard_slide = !k.blizzard_slide;
+        CHECK(bz::Get(k, bz::kQuick) == ch::kOwn);
+        bz::SetStandard(k);
+        const ModConfig as_it_comes;
+        for (int i = 0; i < bz::kCount; ++i) CHECK(bz::Get(k, i) == bz::Get(as_it_comes, i));
+        for (int o = 0; o < 3; ++o) { bz::SetWeapons(k, o); CHECK(bz::GetWeapons(k) == o); }
+        k.world_enabled = 2; bz::SetGraphics(k, 1); CHECK(k.world_enabled == 2 && bz::GetGraphics(k) == 1);
+        bz::SetGraphics(k, 0); CHECK(bz::GetGraphics(k) == 0);
+        bz::SetGraphics(k, 1); CHECK(k.world_enabled == 1);
+    }
+    {   // What was set before the choices were there.
+        ModConfig k;
+        k.game_mode = 0;
+        ch::Translate(k);
+        CHECK(k.choices_made && ch::Get(k, 1) == 0 && ch::Get(k, 2) == 0 && ch::Get(k, 3) == 0);
+        ModConfig j;
+        j.game_mode = 4; j.santa_dash = 1; j.free_move = true;
+        ch::Translate(j);
+        CHECK(ch::Get(j, 0) == 1 && ch::Get(j, 1) == 1 && ch::Get(j, 3) == 1 && j.game_mode == 0);
+    }
+    for (int i = 0; i < ch::kCount; ++i) for (int o = 0; o < ch::At(i).options; ++o) CHECK(ch::At(i).option[o].name[0] && ch::At(i).option[o].line[0] && ch::At(i).option[o].about[0]);
+
+    // The pages: the arrows reach everything there is and never lead to nothing; the pointer finds each item in its middle; nothing overlaps.
+    const std::vector<std::vector<int>> installed = { { 2 }, { 2, 0, 1 }, { 2, 5 }, { 2, 5, 1 } };   // Steam only, with Rosso, with ours, with both
+    for (int screen : { fr::kSets, fr::kLevels, fr::kGo, fr::kPause }) for (int chapters : { 3, 5, 6 }) for (int levels : { 2, 3, 4 }) for (size_t inst = 0; inst < installed.size(); ++inst) {
+        fr::View v;
+        v.screen = screen; v.chapters = chapters; v.levels = levels; v.chosen = 1;
+        v.order = chapters == 3 ? 0 : -1;   // Classic Mode: three chapters, and the choice below them
+        for (size_t g = 0; g < installed[inst].size(); ++g) for (int i = 0; i < installed[inst][g]; ++i) v.set[v.sets++].group = int(g);
+        const auto places = fr::PlaceSets(v);
+        for (int i = 0; i < fr::kChoiceRows; ++i) v.choice[i].name.assign(i ? 3 : 2, "x");
+        std::vector<std::pair<int, fr::Box>> items;
+        if (screen == fr::kSets) for (int i = 0; i < v.sets; ++i) { items.push_back({ fr::kSet0 + i, places.box[i] }); CHECK(places.box[i].y + places.box[i].h <= fr::kFootBackBox.y && places.box[i].h >= 100.f); }
+        else if (screen == fr::kLevels) {
+            for (int i = 0; i < chapters; ++i) items.push_back({ fr::kChapter0 + i, fr::ChapterBox(chapters, i) });
+            for (int i = 0; i < levels; ++i) items.push_back({ fr::kLevel0 + i, fr::LevelBox(i) });
+            if (v.order >= 0) { items.push_back({ fr::kOrder, fr::kOrderBox }); CHECK(fr::kOrderBox.y + fr::kOrderBox.h < fr::kLegend.y && fr::ChapterBox(3, 2).y + 72.f < fr::kOrderHead.y); }
+        } else if (screen == fr::kPause) {
+            for (int i = 0; i < fr::kPauseButtons; ++i) items.push_back({ fr::kPause0 + i, fr::PauseBox(i) });
+            items.push_back({ fr::kHow, fr::kHowBox });
+        } else {
+            for (int i = 0; i < fr::kChoiceRows; ++i) items.push_back({ fr::kChoice0 + i, fr::ChoiceBox(i) });
+            items.push_back({ fr::kGraphics, fr::kGraphicsBox }); items.push_back({ fr::kCam, fr::kCamBox }); items.push_back({ fr::kBack, fr::kBackBox });
+            items.push_back({ fr::kOriginal, fr::kOriginalBox }); items.push_back({ fr::kStart, fr::kStartBox });
+        }
+        const auto known = [&](int id) { for (const auto& i : items) if (i.first == id) return true; return false; };
+        for (size_t i = 0; i < items.size(); ++i) {
+            const fr::Box& b = items[i].second;
+            int part = -1;
+            CHECK(fr::At(v, b.x + b.w * 0.5f, b.y + b.h * 0.5f, part) == items[i].first);
+            const fr::Box& page = fr::PanelOf(screen);
+            CHECK(b.x >= page.x + fr::kBorder && b.x + b.w <= page.x + page.w - fr::kBorder && b.y + b.h <= page.y + page.h - fr::kBorder);
+            for (size_t j = i + 1; j < items.size(); ++j) {
+                const fr::Box& o = items[j].second;
+                CHECK(b.x + b.w <= o.x || o.x + o.w <= b.x || b.y + b.h <= o.y || o.y + o.h <= b.y);
+            }
+        }
+        std::vector<int> seen{ items.front().first };
+        for (size_t i = 0; i < seen.size(); ++i) for (int d = 0; d < 4; ++d) {
+            const int to = fr::Step(v, seen[i], d == 0 ? -1 : d == 1 ? 1 : 0, d == 2 ? -1 : d == 3 ? 1 : 0);
+            CHECK(known(to));
+            if (std::find(seen.begin(), seen.end(), to) == seen.end()) seen.push_back(to);
+        }
+        CHECK(seen.size() == items.size());
+        CHECK(known(fr::Step(v, fr::kNobody, 0, 1)));
+    }
+    {   // a button that can't be used is passed over
+        fr::View v;
+        v.screen = fr::kPause;
+        v.off[fr::kCheckpoint] = v.off[fr::kRestart] = true;
+        CHECK(fr::Step(v, fr::kPause0, 0, 1) == int(fr::kPause0) + int(fr::kPauseSettings) && fr::Step(v, int(fr::kPause0) + int(fr::kPauseSettings), 0, -1) == fr::kPause0);
+    }
+    int part = -1;
+    fr::View go;
+    go.screen = fr::kGo;
+    for (auto& c : go.choice) c.name.assign(3, "x");
+    for (int side = 0; side < 2; ++side) for (int n : { 2, 3 }) {   // the two rows under Santa have as many options as they are given
+        go.side[side].name.assign(size_t(n), "x");
+        for (int o = 0; o < n; ++o) {
+            const auto b = fr::Part(side ? fr::kCamBox : fr::kGraphicsBox, n, o);
+            CHECK(fr::At(go, b.x + b.w * 0.5f, b.y + b.h * 0.5f, part) == (side ? int(fr::kCam) : int(fr::kGraphics)) && part == o);
+        }
+    }
+    CHECK(fr::WeaponPlace(go).y >= fr::kHero.y && fr::WeaponPlace(go).y + fr::WeaponPlace(go).h <= fr::kHero.y + fr::kHero.h - fr::kFoot);
+    for (int o = 0; o < 3; ++o) {
+        const auto b = fr::Part(fr::ChoiceBox(2), 3, o);
+        CHECK(fr::At(go, b.x + b.w * 0.5f, b.y + b.h * 0.5f, part) == fr::kChoice0 + 2 && part == o);
+    }
+    for (int n = 0; n < 60; ++n) {   // the bells: up to three, each a present there is, no two in one
+        const auto v = scit::gameplay::bells::Pick(n);
+        CHECK(int(v.size()) == std::min(n, scit::gameplay::bells::kHidden));
+        for (size_t i = 0; i < v.size(); ++i) CHECK(v[i] >= 0 && v[i] < n && (i == 0 || v[i] > v[i - 1]));
+    }
+    return 0;
+}
 
 // Game menu skin (DDS decode, mips) and the new v4/v5 config keys.
 int TestSkinAndConfigV5() {
@@ -792,10 +1193,11 @@ int TestMenuV17() {
         GetModuleFileNameW(nullptr, me, MAX_PATH);
         std::wstring at = me;
         at = at.substr(0, at.find_last_of(L"\\/")) + (scit::core::kDefinitive ? L"\\santa-rosso-records.ini" : L"\\scit-records.ini");
-        std::ofstream(at) << "hard_21_2_0 = 1 61.5\nhard_1_2_0 = 4 99\nlevel_2_2_4 = 0 50\n";
+        std::ofstream(at) << "hard_21_2_0 = 1 61.5\nhard_1_2_0 = 4 99\nlevel_2_2_4 = 0 50\nhard_31_2_0 = 0 134\nway_31_3_0 = 2 300\n";
         namespace gm = scit::gameplay::modes;
         CHECK(gm::BestRank(21, 0, 2, 0) == 1 && gm::BestRank(1, 0, 2, 0) == 4 && gm::BestRank(0, 2, 2, 4) == 0);
         CHECK(gm::BestRank(21, 0, 2, 4) == -1 && gm::BestRank(11, 0, 2, 0) == -1 && gm::BestRank(0, 1, 2, 4) == -1);
+        CHECK(gm::BestRank(31, 0, 2, 0) == -1 && gm::BestRank(31, 0, 3, 0) == 2);   // a time of Homeward does not count for The Long Way Home
         DeleteFileW(at.c_str());
     }
 
@@ -1077,7 +1479,7 @@ int TestExperimental() {
           back.exp_low_gravity == 1 && back.exp_slide && back.exp_wall_run);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = true\n").config.feet_ground && !scit::core::ParseConfigToml("[Gameplay]\ngame_mode = 0\n").config.feet_ground &&
           !scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = 1\nfeet_ground = false\n").config.feet_ground);
-    CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = true\n").config.santa_anims == 1 && scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = 2\n").config.santa_anims == 2);
+    CHECK(scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = true\n").config.santa_anims == 1 && scit::core::ParseConfigToml("[Gameplay]\nsanta_anims = 2\n").config.santa_anims == 1);
     CHECK(scit::core::ParseConfigToml("[Gameplay]\nexp_bunny_hop = 9\nexp_low_gravity = -3\n").config.exp_bunny_hop == 2);
     return 0;
 }
@@ -1227,6 +1629,72 @@ int TestMoveClips() {
                         double(along(headJ) * 1.5f), double(along(tip) * 1.5f), double(along(toe[0]) * 1.5f), double(along(toe[1]) * 1.5f), double(step * 1500.f), double(in * 1500.f), double(out * 1500.f));
             CHECK(along(headJ) > 0.1f && along(tip) < -0.1f && along(toe[0]) < 0.f && along(toe[1]) < 0.f);
             CHECK(in < 0.02f && out < 0.05f && step < 0.3f);
+        }
+    }
+    // Deluxe: the dash on the ground (over his boots, the sack behind him, no boot through the floor), a pad's throw and a long
+    // fall (loops that close and never stand still), and landings and stops that begin where the fall and the run left him.
+    {
+        auto joint = [&](const char* n) { for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == n) return i; return size_t(0); };
+        const size_t tip = joint("Box28"), headJ = joint("Bip01Head"), hips = joint("Bip01"), hand = joint("Bip01LHand"), toe[2] = { joint("Bip01LToe0"), joint("Bip01RToe0") }, foot[2] = { joint("Bip01LFoot"), joint("Bip01RFoot") };
+        const auto rest = santa_anim::JointPositions(idle, bones, 0.f);
+        const santa_anim::Clip jump = santa_anim::MakeJump(walk, idle, bones, true);
+        auto apart = [&](const santa_anim::Clip& a, float ua, const santa_anim::Clip& b, float ub) {
+            const auto p = santa_anim::JointPositions(a, bones, ua), q = santa_anim::JointPositions(b, bones, ub);
+            float far1 = 0.f;
+            for (size_t i = 0; i < p.size(); ++i) far1 = std::max(far1, std::hypot(p[i][0] - q[i][0], p[i][1] - q[i][1], p[i][2] - q[i][2]));
+            return far1;
+        };
+        auto steps = [&](const santa_anim::Clip& c, float& least) {   // the largest and the smallest way of any joint in 1/48 of the clip
+            float most = 0.f;
+            least = 9.f;
+            for (int k = 0; k < 48; ++k) { const float s = apart(c, float(k) / 48.f, c, float(k + 1) / 48.f * 0.9999f); most = std::max(most, s); least = std::min(least, s); }
+            return most;
+        };
+        float least = 0.f;
+        for (int id = santa_anim::kMvGlide; id <= santa_anim::kMvDiveB; ++id) {
+            const santa_anim::Clip c = santa_anim::MakeDive(id, walk, idle, bones, true);
+            CHECK(santa_anim::Validate(c, err) && c.loop == 0 && c.tracks.size() == idle.tracks.size());
+            CHECK(steps(c, least) < 0.3f);
+            if (id > santa_anim::kMvGlideB) continue;
+            float low = 9.f;
+            for (int k = 0; k <= 48; ++k) { const auto p = santa_anim::JointPositions(c, bones, float(k) / 48.f * 0.9999f); for (int s = 0; s < 2; ++s) low = std::min({ low, p[toe[s]][1] - rest[toe[s]][1], p[foot[s]][1] - rest[foot[s]][1] }); }
+            const auto p = santa_anim::JointPositions(c, bones, 0.55f);
+            std::printf("  anim: Deluxe %s, sack %.2f m behind, lowest boot %.0f mm\n", santa_anim::MoveClipName(id), double(std::hypot(p[tip][0] - p[hips][0], p[tip][2] - p[hips][2]) * 1.5f), double(low * 1500.f));
+            CHECK(low > -0.02f);
+            if (id == santa_anim::kMvGlide) CHECK(p[headJ][2] < p[hips][2] - 0.1f && p[tip][2] > p[hips][2] + 0.2f);   // ahead is -z
+        }
+        for (bool falling : { false, true }) {
+            const santa_anim::Clip c = santa_anim::MakeAir(walk, idle, bones, falling);
+            const float most = steps(c, least), seam = apart(c, 0.f, c, 0.9999f), join = apart(c, 0.f, jump, falling ? 0.97f : 0.22f);
+            std::printf("  anim: Deluxe %s, steps %.0f to %.0f mm, seam %.1f, from the jump %.0f mm\n", falling ? "long fall" : "thrown up", double(least * 1500.f), double(most * 1500.f), double(seam * 1500.f), double(join * 1500.f));
+            CHECK(santa_anim::Validate(c, err) && c.loop == 1 && seam < 0.004f && least > 0.004f && most < 0.12f);
+            const auto bad = santa_anim::PoseProblems(c, idle, bones, 1.f, 0.f);
+            for (const auto& b : bad) std::printf("  %s\n", b.c_str());
+            CHECK(bad.empty());
+            for (int k = 0; k < 24 && !falling; ++k) { const auto p = santa_anim::JointPositions(c, bones, float(k) / 24.f); CHECK(p[hand][1] > p[headJ][1]); }   // waving over his head
+        }
+        for (int hard = 0; hard < 2; ++hard) {   // the arm is still up as the boots touch
+            const santa_anim::Clip c = santa_anim::MakeStand(idle, bones, hard ? santa_anim::kStLandHard : santa_anim::kStLand, true, &walk);
+            const float up = santa_anim::JointPositions(c, bones, 0.f)[hand][1], end = santa_anim::JointPositions(jump, bones, 0.9999f)[hand][1];
+            CHECK(santa_anim::Validate(c, err) && std::fabs(up - end) < 0.05f && steps(c, least) < 0.12f && apart(c, 0.9999f, idle, 0.f) < 0.02f);
+        }
+        for (bool left : { false, true }) { const santa_anim::Clip c = santa_anim::MakeStop(idle, bones, left, &walk); CHECK(santa_anim::Validate(c, err) && steps(c, least) < 0.06f && apart(c, 0.9999f, idle, 0.f) < 0.02f); }
+        CHECK(santa_anim::Validate(santa_anim::MakeSomersault(walk, idle, bones, true), err));
+        for (int id = 0; id < santa_anim::kExCount; ++id) {   // on the spot: from the standing pose and back to it, no boot through the floor, nothing jumps
+            const santa_anim::Clip c = santa_anim::MakeExtra(walk, idle, bones, id);
+            const float most = steps(c, least), in = apart(c, 0.f, id == santa_anim::kExWobble ? jump : idle, id == santa_anim::kExWobble ? 0.9999f : 0.f), out = apart(c, 0.9999f, idle, 0.f);
+            float low = 9.f, high = -9.f, fist = -9.f;
+            for (int k = 0; k <= 96; ++k) {
+                const auto p = santa_anim::JointPositions(c, bones, float(k) / 96.f * 0.9999f);
+                for (int s = 0; s < 2; ++s) { low = std::min(low, p[toe[s]][1] - rest[toe[s]][1]); high = std::max(high, p[toe[s]][1] - rest[toe[s]][1]); }
+                fist = std::max(fist, p[hand][1] - p[headJ][1]);
+            }
+            std::printf("  anim: Deluxe extra %d, largest step %.0f mm, out %.0f mm, boots %.0f to %.0f mm\n", id, double(most * 1500.f), double(out * 1500.f), double(low * 1500.f), double(high * 1500.f));
+            CHECK(santa_anim::Validate(c, err) && c.loop == 0 && std::fabs(c.duration - santa_anim::kExtraTime[id]) < 1e-4f && c.duration == scit::anim::loco::kExtraLength[id]);
+            CHECK(most < (id == santa_anim::kExCheer ? 0.28f : 0.16f) && out < 0.03f && low > -0.02f);
+            if (id != santa_anim::kExWobble) CHECK(in < 0.03f);
+            if (id == santa_anim::kExCheer) CHECK(fist > 0.08f && high > 0.1f);
+            if (id == santa_anim::kExStamp) CHECK(high > 0.05f);
         }
     }
     // v18.1: the sidesteps. A planted boot stays on its spot of the floor, the legs reach it, the two sides are alike,
@@ -1382,6 +1850,61 @@ int TestMoveClips() {
                 return m;
             };
             const santa_anim::Clip stand = santa_anim::MakeStand(idle, bones, santa_anim::kStBreathe);
+            {   // the rabbit's bouncier steps: exactly as fast, exactly as many; and Santa's eyes are the file's until something is near, then his gaze moves
+                for (int i = 0; i < 4; ++i) {
+                    const santa_anim::SideGait plain = santa_anim::StepRun(), hop = santa_anim::HopGait(plain, i);
+                    CHECK(hop.speed == plain.speed && hop.cycle == plain.cycle && hop.bob > plain.bob && hop.duty < plain.duty && hop.duty > 0.1f);
+                }
+                std::vector<uint8_t> eye(128 * 128 * 4, 255), open, aside;
+                for (int y = 50; y < 78; ++y) for (int x = 50; x < 78; ++x) eye[size_t(y * 128 + x) * 4] = 0;
+                scit::anim::life::State st;
+                scit::anim::life::EyePicture(eye, 128, 128, st, open);
+                st.shut = 1.f;
+                CHECK(open == eye);
+                st.eyeYaw = 20.f;
+                scit::anim::life::EyePicture(eye, 128, 128, st, aside);
+                CHECK(aside.size() == eye.size() && aside != eye && std::count(aside.begin(), aside.end(), uint8_t(0)) == std::count(eye.begin(), eye.end(), uint8_t(0)));
+            }
+            {   // what hangs on him: comes to rest where the clip has it, bends only so far, the same at every picture rate; he blinks
+                namespace li = scit::anim::life;
+                std::vector<std::string> names;
+                std::vector<int> parents;
+                for (const auto& b : bones) { names.push_back(b.name); parents.push_back(b.parent); }
+                const li::Body body = li::Know(names, parents, inverse);
+                CHECK(bool(body) && !body.rabbit && body.links.size() == 10);
+                const auto pose = skin(stand, 0.f);
+                const auto far1 = [&](const std::vector<sk2::Bone34>& a, const std::vector<sk2::Bone34>& b, size_t bone) { return ff::Len(ff::At(a[bone], bind[bone] + ff::V{ 0.f, 0.f, 0.05f }) - ff::At(b[bone], bind[bone] + ff::V{ 0.f, 0.f, 0.05f })); };
+                const auto run = [&](float rate, float until, float& most, int& blinks) {
+                    li::State st;
+                    auto m = pose;
+                    most = 0.f; blinks = 0;
+                    bool shut = false;
+                    for (int k = 0; k <= int(until * rate); ++k) {   // stands, dashes 6 m aside, jumps, stands again
+                        const float t = float(k) / rate, d = std::clamp(t - 1.f, 0.f, 0.6f), j = std::clamp(t - 2.f, 0.f, 0.7f);
+                        li::Motion mo;
+                        mo.dt = k ? 1.f / rate : 0.f; mo.turn = 180.f;
+                        mo.feet = { 10.f * d, 6.f * j - 6.f / 0.7f * j * j, 3.f };
+                        mo.ground = !(j > 0.f && j < 0.7f);
+                        li::Step(body, st, pose, mo);
+                        m = pose;
+                        li::Apply(body, st, m);
+                        most = std::max({ most, far1(m, pose, 31), far1(m, pose, 15) });
+                        for (const auto& b : m) for (const auto& row : b.r) for (float f : row) if (!std::isfinite(f)) most = 1e9f;
+                        if ((st.shut > 0.6f) != shut) { shut = !shut; blinks += shut; }
+                    }
+                    return m;
+                };
+                float most = 0.f, most2 = 0.f, off = 0.f;
+                int blinks = 0, blinks2 = 0;
+                const auto rest = run(60.f, 12.f, most, blinks);
+                for (size_t bone : { size_t(31), size_t(15) }) off = std::max(off, far1(rest, pose, bone));
+                CHECK(most > 0.03f && most < 0.45f);
+                CHECK(blinks >= 2 && blinks <= 9);
+                const auto a60 = run(60.f, 1.4f, most, blinks), a240 = run(240.f, 1.4f, most2, blinks2);
+                printf("  life: hat and sack swing up to %.3f, rest %.4f off, 60 and 240 pictures a second %.4f and %.4f apart\n", double(most2), double(off), double(far1(a60, a240, 31)), double(far1(a60, a240, 15)));
+                CHECK(far1(a60, a240, 31) < 0.03f && far1(a60, a240, 15) < 0.03f);
+                CHECK(off < 0.02f);
+            }
             std::vector<santa_anim::Clip> clips{ stand, santa_anim::MakeTurnSteps(idle, bones, true) };
             for (const santa_anim::SideGait& g : { santa_anim::StepWalk(), santa_anim::StepJog(), santa_anim::StepRun(), santa_anim::StepSprint() }) clips.push_back(santa_anim::MakeSideGait(walk, idle, bones, 0.f, g));
             float offFlat = 0.f, missed = 0.f, longer = 0.f, jump = 0.f, tiltOff = 0.f;
@@ -1395,6 +1918,16 @@ int TestMoveClips() {
                         CHECK(ff::IsSkeleton(was, bind));
                         if(!ci && !scene && !k){
                             auto body=was;body.resize(ff::kBones);
+                            {   // the game gives 47 bones; the 48th carries a part of the right boot, and has to follow the toe
+                                auto whole=body;
+                                CHECK(ff::ToeTip(whole) && whole.size()==ff::kBones+1 && !ff::ToeTip(whole));
+                                for(const auto& c:clips) for(int f=0;f<12;++f) {
+                                    const float u=float(f)/12.f;
+                                    std::vector<santa_anim::Vec4> pos,rot; santa_anim::JointPose(c,bones,u,pos,rot);
+                                    auto given=skin(c,u); CHECK(given.size()==ff::kBones && ff::ToeTip(given));
+                                    CHECK(ff::Len(ff::At(given[47],bind[47])-ff::V{pos[47][0],pos[47][1],pos[47][2]})<.004f);
+                                }
+                            }
                             ff::Tailor(body,bind);
                             CHECK(ff::ScaleOf(body[26])>ff::ScaleOf(was[26]));
                             for(int j:{5,6,7,12,18,19,20,26,40,45})
@@ -1420,7 +1953,7 @@ int TestMoveClips() {
                             const ff::Leg a = ff::LegOf(was, bind, s), b = ff::LegOf(m, bind, s);
                             CHECK(b.hip[1] < a.hip[1] + 0.06f);
                             longer = std::max({ longer, std::fabs(ff::Len(b.knee - b.hip) - ff::Len(a.knee - a.hip)), std::fabs(ff::Len(b.ankle - b.knee) - ff::Len(a.ankle - a.knee)) });
-                            const bool down = std::min(a.ankle[1] - ff::kAnkleHigh, a.ball[1] - ff::kBallHigh) < 0.004f;
+                            const bool down = std::min(a.ankle[1] - ff::kSantaBones.ankleHigh, a.ball[1] - ff::kSantaBones.ballHigh) < 0.004f;
                             if (down) {   // the ball of a planted boot lies on its floor
                                 ++n2;
                                 const float floor = g[s].up - (g[s].n[0] * (b.ball[0] - a.ankle[0]) + g[s].n[2] * (b.ball[2] - a.ankle[2])) / g[s].n[1];
@@ -1585,6 +2118,61 @@ int TestMoveClips() {
             for(int j=0;j<fps/6;++j)landing.Step(move);
             CHECK(landing.Step(move).pose==lo::Pose::Ahead);
         }
+        {   // Deluxe: a jump pad throws him faster than he jumps, a long fall is faster too: clips of their own, and back without a flicker
+            lo::Chooser pad;
+            lo::Input p;
+            p.plus = true; p.state = 4; p.grounded = false; p.vy = 15.f;
+            int changes = 0;
+            lo::Pose was = lo::Pose::Stock;
+            for (; p.vy > -14.f; p.vy -= 9.2f / 60.f) {
+                const auto o = pad.Step(p);
+                if (o.pose != was) ++changes;
+                was = o.pose;
+                if (p.vy > 9.f && p.vy < 14.5f) CHECK(o.pose == lo::Pose::Soar);
+                if (std::fabs(p.vy) < 6.f) CHECK(o.pose == lo::Pose::Jump);
+                if (p.vy < -10.6f) CHECK(o.pose == lo::Pose::Fall);
+            }
+            CHECK(changes == 3);
+            p.grounded = true; p.state = 0; p.vy = 0.f;
+            CHECK(pad.Step(p).pose == lo::Pose::LandHard);
+            p.plus = false; p.grounded = false; p.state = 4; p.vy = 15.f;      // the other animations stay as they are
+            for (int i = 0; i < 20; ++i) CHECK(pad.Step(p).pose == lo::Pose::Jump);
+        }
+        {   // Deluxe: the wobble on a moving platform (known a step after the landing), the cheer once, the waiting moves in turn; nothing holds him
+            lo::Chooser n;
+            lo::Input w;
+            auto go = [&](int frames) { lo::Output o; for (int i = 0; i < frames; ++i) o = n.Step(w); return o; };
+            auto drop = [&](bool moving) { w.grounded = false; w.state = 5; w.vy = -6.f; w.riding = false; go(30); w.grounded = true; w.state = 0; w.vy = 0.f; go(1); w.riding = moving; return go(1).pose; };
+            w.plus = true;
+            CHECK(drop(false) == lo::Pose::Land);
+            go(60);
+            CHECK(drop(true) == lo::Pose::Wobble && go(50).pose == lo::Pose::Wobble && go(10).pose == lo::Pose::Idle);
+            CHECK(go(120).pose == lo::Pose::Idle);              // riding on: no second wobble
+            CHECK(drop(true) == lo::Pose::Wobble);
+            w.state = 1; w.ground = 6.f;
+            CHECK(go(8).pose == lo::Pose::Ahead);               // he runs on at once
+            w.state = 0; w.ground = 0.f; w.riding = false; go(60);
+            w.cheer = true;
+            CHECK(go(1).pose == lo::Pose::Cheer && go(80).pose == lo::Pose::Cheer && go(20).pose == lo::Pose::Idle && go(60).pose == lo::Pose::Idle);
+            w.cheer = false; go(2); w.cheer = true;
+            CHECK(go(5).pose == lo::Pose::Cheer);
+            w.state = 4; w.grounded = false; w.vy = 8.f; w.pressed = true;
+            CHECK(go(1).pose == lo::Pose::Jump);                // a jump always wins
+            w.state = 0; w.grounded = true; w.vy = 0.f; w.pressed = false; w.cheer = false; go(60);
+            lo::Pose seen[3]{};
+            int count = 0;
+            lo::Pose last = lo::Pose::Idle;
+            for (int i = 0; i < 60 * 45 && count < 3; ++i) { const auto o = n.Step(w); if (o.pose != last && o.pose != lo::Pose::Idle) seen[count++] = o.pose; last = o.pose; }
+            CHECK(count == 3 && seen[0] == lo::Pose::Shiver && seen[1] == lo::Pose::Stamp && seen[2] == lo::Pose::Shiver);
+            w.state = 1; w.ground = 6.f;
+            CHECK(go(1).pose == lo::Pose::Ahead);
+            w.state = 0; w.ground = 0.f; w.cold = false;        // in the meadow nobody shivers
+            for (int i = 0; i < 60 * 40; ++i) CHECK(n.Step(w).pose != lo::Pose::Shiver);
+            w.state = 1; go(2); w.state = 0; w.rests = false;   // the game is in the middle of an idle move of its own
+            for (int i = 0; i < 60 * 20; ++i) CHECK(n.Step(w).pose != lo::Pose::Stamp);
+            w.plus = false; w.rests = w.cold = w.cheer = w.riding = true;   // the other animations stay as they are
+            for (int i = 0; i < 60 * 20; ++i) { const auto p = n.Step(w).pose; CHECK(p != lo::Pose::Shiver && p != lo::Pose::Stamp && p != lo::Pose::Cheer); }
+        }
         lo::Chooser ch;
         lo::Input in;
         auto run = [&](int frames) { lo::Output o; for (int i = 0; i < frames; ++i) o = ch.Step(in); return o; };
@@ -1702,7 +2290,7 @@ int TestStylesV7() {
         // Start from another style: a preset must reset everything it covers.
         ps::Apply(c, (i + 3) % ps::Count());
         c.free_move = !c.free_move;
-        c.santa_anims = (c.santa_anims+1)%4;
+        c.santa_anims = c.santa_anims ? 0 : 3;
         c.santa_dash = (c.santa_dash + 1) % 3;
         c.creature_speed = 1.5f;
         c.music_source = 2;
@@ -1762,7 +2350,7 @@ int TestStylesV7() {
             c.creature_knock = 2; c.creature_quick = 1; c.creature_rush = 1; c.creature_damage = 2; c.ranks = !c.ranks;
             c.creature_sight = 2; c.creature_reach = 1; c.suit_colour = 3; c.present_combo = true; c.music_source = 2; c.coop_style = 1; c.jump_buffering = true;
             c.jump_buffer_ms = 80; c.coyote_time_override = true; c.coyote_time_ms = 300; c.air_control_scale = 0.75f; c.infinite_lives = true; c.fov_degrees = 90.f;
-            c.camera_distance = 1.2f; c.camera_height = 1.3f; c.camera_smoothing = 0.66f; c.santa_anims = 2; c.feet_ground = false; c.santa_ledge = 1; c.santa_sack = 1;
+            c.camera_distance = 1.2f; c.camera_height = 1.3f; c.camera_smoothing = 0.66f; c.santa_anims = 1; c.feet_ground = false; c.santa_ledge = 1; c.santa_sack = 1;
             c.exp_bunny_hop = 1; c.exp_wall_jump = c.exp_super_bounce = c.exp_glide = c.exp_slide = c.exp_wall_run = true; c.exp_low_gravity = 2; c.exp_ground_pound = !c.exp_ground_pound;
             c.stomp_kills = !c.stomp_kills; c.gift_finder = true; c.gift_finder_mode = 1; c.checkpoint_travel = !c.checkpoint_travel; c.pit_rescue = !c.pit_rescue;
             c.free_move = !c.free_move; c.key_strafe = true; c.santa_speed = 1.5f; c.chapter_tone = i % 2 == 0;
@@ -1781,9 +2369,10 @@ int TestStylesV7() {
                 CHECK((c.suit_colour == 3) == (st::At(to).preset > ps::kClassicPlus));
                 CHECK(st::Now(scit::core::ParseConfigToml(text(c)).config) == to);
                 auto h = c;                              // the first page's two rows don't make a mix of it, but for the two Originals
-                h.santa_anims = h.santa_anims == 2 ? 1 : 2;
+                h.santa_anims = h.santa_anims == 1 ? 3 : 1;
                 CHECK((st::Now(h) == to) == (to > 1));
                 if (c.game_mode != 5) for (int d : { 1, 2, 3 }) { h = c; ps::SetDifficulty(h, d); CHECK((st::Now(h) == to) == (to > 1)); }
+                h = c; h.first_person = true; CHECK((st::Now(h) == to) == (to > 1));
                 h = c; h.santa_speed = 1.5f; CHECK(st::Now(h) == -1);
                 h = c; h.game_mode = 1; CHECK(st::Now(h) == -1);
             }
@@ -1873,17 +2462,17 @@ int TestStylesV7() {
             CHECK(ParseConfigToml("[Gameplay]\npreset = \"Classic + looks\"\n").config.world_enabled == 1);
             // Written under [World], and read back the same.
             ModConfig w;
-            w.world_enabled = 0; w.world_mist = 2; w.world_dark_mist = true; w.world_hide_far = true; w.world_valley = false; w.world_dark_corners = 0;
+            w.world_enabled = 0; w.world_mist = 2; w.world_dark_mist = true; w.world_hide_far = true; w.world_valley = false; w.world_feet = false; w.world_dark_corners = 0;
             const std::string text = scit::core::SerializeConfigToml(w);
             CHECK(text.find("[World]") != std::string::npos && text.find("blizzard_mist") == std::string::npos);
             r = ParseConfigToml(text);
             CHECK(r.world_seen && r.controls_seen && r.config.world_enabled == 0 && r.config.world_mist == 2 && r.config.world_dark_mist && r.config.world_hide_far &&
-                  !r.config.world_valley && r.config.world_dark_corners == 0);
+                  !r.config.world_valley && !r.config.world_feet && r.config.world_dark_corners == 0);
             // The shared file of before v90 (no [World], no [Controls]) leaves the mods' own values alone.
             ModConfig mine;
-            mine.world_mist = 2; mine.world_enabled = 2; mine.mouse_sensitivity = 2.5f; mine.invert_camera_x = true;
+            mine.world_mist = 2; mine.world_enabled = 2; mine.world_feet = false; mine.mouse_sensitivity = 2.5f; mine.invert_camera_x = true;
             scit::core::CopySharedFile(mine, ParseConfigToml("[General]\ncombined_menu = true\n[Audio]\nmusic_volume = 0.5\n"));
-            CHECK(mine.world_mist == 2 && mine.world_enabled == 2 && std::fabs(mine.mouse_sensitivity - 2.5f) < 1e-4f && mine.invert_camera_x && mine.combinedMenu);
+            CHECK(mine.world_mist == 2 && mine.world_enabled == 2 && !mine.world_feet && std::fabs(mine.mouse_sensitivity - 2.5f) < 1e-4f && mine.invert_camera_x && mine.combinedMenu);
             // A shared file with them wins.
             scit::core::CopySharedFile(mine, ParseConfigToml("[Controls]\nmouse_sensitivity = 0.5\n[World]\nworld_enabled = 1\nworld_mist = 0\n"));
             CHECK(mine.world_mist == 0 && mine.world_enabled == 1 && std::fabs(mine.mouse_sensitivity - 0.5f) < 1e-4f && !mine.invert_camera_x);
@@ -1966,30 +2555,6 @@ int TestStylesV7() {
     return 0;
 }
 
-// v20: a creature in a made-up level, moved the way the game does it (0x42F910 and the waypoint picker at 0x433C3D).
-struct SimFoe {
-    scit::gameplay::brain::Body b;
-    scit::gameplay::brain::V pos, prev, target, way[2];
-    float speed = 0.f, walk = 1.9f;
-    int warns = 0, lunges = 0, signs = 0, charges = 0, walls = 0;
-    float warnedAt = -1.f, signAt = -1.f, own = 0.f;
-    scit::gameplay::brain::St last = scit::gameplay::brain::St::Patrol;
-    void GameStep(float dt) {
-        namespace br = scit::gameplay::brain;
-        const float dx = target.x - prev.x, dy = target.y - prev.y, dz = target.z - prev.z, l = std::sqrt(dx * dx + dy * dy + dz * dz);
-        const float ex = target.x - pos.x, ey = target.y - pos.y, ez = target.z - pos.z, left = std::sqrt(ex * ex + ey * ey + ez * ez);
-        if (l > 0.f) {
-            if (speed * dt > left) pos = target;
-            else pos = { pos.x + dx / l * speed * dt, pos.y + dy / l * speed * dt, pos.z + dz / l * speed * dt };
-        }
-        if (pos.x == target.x && pos.y == target.y && pos.z == target.z) {   // found by its exact place, as in the game
-            const int at = pos.x == way[0].x && pos.z == way[0].z ? 0 : pos.x == way[1].x && pos.z == way[1].z ? 1 : -1;
-            prev = pos;
-            target = way[(at + 1) % 2];
-            speed = walk;
-        }
-    }
-};
 int TestCreatures() {
     namespace br = scit::gameplay::brain;
     // Simulate a committed blow with the player in front, then behind.
@@ -2026,6 +2591,19 @@ int TestCreatures() {
     }
     CHECK(br::Hits(1, true, 0) == 2 && br::Hits(2, true, 0) == 3 && br::Hits(14, true, 0) == 4 && br::Hits(367, true, 0) == 6);
     CHECK(br::Hits(367, false, 0) == 1 && br::Hits(367, false, 2) == 3 && br::Hits(5, true, 1) == 3);
+    {   // Rosso's creatures: each has a kind of the game's, with its job, and only what goes on foot leaves its path
+        namespace en = scit::shooter::enemy;
+        for (uint32_t id : { 501u, 502u, 503u, 506u, 507u, 508u, 509u, 510u, 511u, 512u, 513u, 514u, 515u, 516u, 762u, 763u, 764u, 765u, 766u, 862u }) CHECK(br::KindOf(id) != id && br::KindOf(id) < 401);
+        for (uint32_t id = 0; id < 401; ++id) CHECK(br::KindOf(id) == id);
+        for (uint32_t id : { 717u, 723u, 743u, 1068u, 500u }) CHECK(br::KindOf(id) == id && !br::Walker(id));   // his traps are no creatures
+        for (uint32_t id : { 506u, 507u, 508u, 509u, 510u, 514u, 516u, 762u, 764u, 766u }) CHECK(br::Walker(br::KindOf(id)));
+        for (uint32_t id : { 501u, 511u, 512u, 513u, 515u, 763u, 862u }) CHECK(!br::Walker(br::KindOf(id)));
+        CHECK(en::RoleOf(br::KindOf(508), false) == en::Role::Leaper && en::RoleOf(br::KindOf(506), false) == en::Role::Rusher && en::RoleOf(br::KindOf(514), false) == en::Role::Roller &&
+              en::RoleOf(br::KindOf(764), false) == en::Role::Brute && en::RoleOf(br::KindOf(513), false) == en::Role::Flyer && en::RoleOf(br::KindOf(502), true) == en::Role::Thrower);
+        for (uint32_t id : { 2u, 16u, 508u, 764u, 862u }) CHECK(br::KindOf(id + 2048) == br::KindOf(id) && br::KindOf(id + 4096) == br::KindOf(id) && br::KindOf(id + 6144) == br::KindOf(id));
+        CHECK(br::Hits(br::KindOf(765), true, 0) == 6 && br::Hits(br::KindOf(508), true, 0) == 2 && br::ComboOf(br::KindOf(764)) == 3);
+        CHECK(std::string(br::VoiceOf(506)) == "RR_Egg" && std::string(br::VoiceOf(510)) == "RR_Carrot" && std::string(br::VoiceOf(2)) == "Goblin_Idle");
+    }
     CHECK(br::Walker(2) && br::Walker(400) && !br::Walker(9) && !br::Walker(12) && !br::Walker(5) && !br::Walker(397));
     CHECK(br::ChaseSpeed(1.2f) == 2.5f && std::fabs(br::ChaseSpeed(1.9f) - 2.66f) < 0.01f && br::ChaseSpeed(9.f) == 9.f && br::LungeSpeed(12.f) == 8.f);
     CHECK(std::fabs(br::Yaw({ 0.f, 0.f, 1.f }) - 180.f) < 0.01f && std::fabs(br::Yaw({ 1.f, 0.f, 0.f }) - 90.f) < 0.01f);
@@ -2435,6 +3013,30 @@ int TestCreatures() {
             });
             CHECK(validModels && models > 0);
         }
+        {   // Blizzard's pictures of the same attacks: as large as what hurts, from the warning to the end, and each is drawn.
+            namespace afx = scit::shooter::afx;
+            struct Case { int kind; float radius, warn, life, grow; afx::Is first, then; };
+            for (const Case& c : { Case{ 0, 2.3f, 1.4f, 1.4f + hazards::kLanded, 0.f, afx::Is::Icicles, afx::Is::Shatter }, Case{ 4, 1.4f, 1.3f, 1.3f + hazards::kLanded, 0.f, afx::Is::Icicles, afx::Is::Shatter },
+                                   Case{ 1, 1.8f, 1.2f, 5.2f, 0.f, afx::Is::Heat, afx::Is::Fire }, Case{ 2, 10.f, .42f, 3.f, 6.f, afx::Is::Wave, afx::Is::Wave }, Case{ 3, .75f, 0.f, 5.f, 0.f, afx::Is::Patch, afx::Is::Patch } }) {
+                bool cued = false;
+                int seen = 0;
+                for (float age = 0.01f; age < c.life - .01f; age += .05f) {
+                    afx::Shot s;
+                    const bool warns = age < c.warn, falls = c.kind == 0 || c.kind == 4;
+                    if (!hazards::PictureOf({ { 1.f, 0.f, 8.f }, c.kind, c.radius, age, c.warn, c.life, c.grow, falls && !warns, 1.f }, s)) { CHECK(c.kind == 2 && (warns || c.grow * (age - c.warn) > c.radius - .4f || c.grow * (age - c.warn) < .06f)); continue; }
+                    ++seen;
+                    cued = cued || s.cued;
+                    CHECK(s.is == (warns ? c.first : c.then) && std::fabs(s.size - (c.kind == 2 ? c.grow * (age - c.warn) : c.radius)) < 1e-3f);
+                    scit::shooter::vm::Drawn solid;
+                    afx::Soft soft;
+                    afx::Build(s, afx::ViewFrom({ 0.f, 3.f, 0.f }, 0.f, -12.f), 1.f, solid, soft);
+                    scit::shooter::vm::Finish(solid);
+                    soft.Finish();
+                    CHECK(!solid.ix.empty() || !soft.ix.empty());
+                }
+                CHECK(seen > 20 && cued == (c.kind == 0 || c.kind == 4 || c.kind == 2));
+            }
+        }
         namespace snow = scit::gameplay::snow;
         snow::Pool pool;
         pool.Emit({}, snow::Event::Pound, 1000);
@@ -2757,7 +3359,7 @@ int TestCreatures() {
         namespace sm = scit::shooter::math;
         const sm::GunDef& pistol = sm::Def(sm::Gun::Pistol), &smg = sm::Def(sm::Gun::Smg), &ice = sm::Def(sm::Gun::Icicle), &shot = sm::Def(sm::Gun::Shotgun);
         CHECK(sm::AtRange(pistol, 5.f) == pistol.damage && sm::AtRange(pistol, 14.f) == pistol.damage);
-        CHECK(sm::AtRange(pistol, 60.f) == pistol.damage * 3 / 5 && sm::AtRange(pistol, 37.f) < pistol.damage && sm::AtRange(pistol, 37.f) > pistol.damage / 2);
+        CHECK(sm::AtRange(pistol, 60.f) == pistol.damage * 11 / 20 && sm::AtRange(pistol, 37.f) < pistol.damage && sm::AtRange(pistol, 37.f) > pistol.damage / 2);
         CHECK(sm::AtRange(smg, 9.f) == smg.damage && sm::AtRange(smg, 24.f) == 8 && sm::AtRange(shot, 14.f) == 8);
         // v78: the icicle gains on its way (350 near, 450 from 30 m on): the far distance is its own; the candy cane
         // rifle is whole to 20 m and half at the end of its range.
@@ -2774,14 +3376,24 @@ int TestCreatures() {
         c.blizzard_cross_outline = false; c.blizzard_cross_colour = 4; c.blizzard_cross_alpha = 60.f;
         CHECK(!c.blizzard_bullet_holes);
         c.blizzard_hit_effects = 3; c.blizzard_traces = 0; c.blizzard_bullet_holes = true;
+        c.blizzard_creature_fx = 1; c.blizzard_marks = 2; c.blizzard_parry_star = 1;
         const scit::core::ModConfig r = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
         CHECK(r.blizzard_cross_style == 3 && !r.blizzard_cross_dynamic && r.blizzard_cross_size == 12.f && r.blizzard_cross_thick == 2.5f && r.blizzard_cross_gap == 0.f);
         CHECK(!r.blizzard_cross_outline && r.blizzard_cross_colour == 4 && r.blizzard_cross_alpha == 60.f);
         CHECK(r.blizzard_hit_effects == 3 && r.blizzard_traces == 0 && r.blizzard_bullet_holes);
+        CHECK(r.blizzard_creature_fx == 1 && r.blizzard_marks == 2 && r.blizzard_parry_star == 1);
+        {   // v103: a file from before has them as its Effects, which had a say over them till then
+            namespace sc = scit::core;
+            CHECK(sc::ParseConfigToml("[Gameplay]\nblizzard_effects = 2\n").config.blizzard_creature_fx == 2);
+            CHECK(sc::ParseConfigToml("[Gameplay]\nblizzard_effects = 2\nblizzard_creature_fx = 0\n").config.blizzard_creature_fx == 0);
+            CHECK(sc::ParseConfigToml("[Gameplay]\nblizzard_creature_fx = 9\n").config.blizzard_creature_fx == 2);
+            CHECK(sc::ParseConfigToml("").config.blizzard_creature_fx == 0);
+        }
         scit::core::ModConfig to;
         scit::core::CopyBlizzard(to, c);
         CHECK(to.blizzard_cross_style == 3 && to.blizzard_cross_colour == 4 && to.blizzard_cross_alpha == 60.f);
         CHECK(to.blizzard_hit_effects == 3 && to.blizzard_traces == 0 && to.blizzard_bullet_holes);
+        CHECK(to.blizzard_creature_fx == 1 && to.blizzard_marks == 2 && to.blizzard_parry_star == 1);
     }
     {   // v67: a warp: it stays where it is for most of the warning, then is at the other place, staggered, with its way back
         namespace br = scit::gameplay::brain;
@@ -2814,11 +3426,6 @@ int TestCreatures() {
         namespace sfx = scit::shooter::sfx;
         for (int i = 0; i < int(sfx::Id::Count); ++i) {
             const std::vector<int16_t> pcm = sfx::Make(sfx::Id(i));
-            if(i<=16){
-                const auto soft=sfx::Refined(sfx::Id(i));
-                CHECK(soft.size()==pcm.size() && soft!=pcm);
-                CHECK(std::all_of(soft.begin(),soft.end(),[](int v){return std::abs(v)<=32500;}));
-            }
             int peak = 0; double sum = 0;
             for (int16_t v : pcm) { peak = std::max(peak, std::abs(int(v))); sum += double(v) * v; }
             CHECK(pcm.size() > size_t(sfx::kRate / 25) && pcm.size() < size_t(sfx::kRate * 7 / 4));
@@ -2828,8 +3435,6 @@ int TestCreatures() {
             for (size_t k = 0; k < pcm.size(); ++k) x[k] = float(pcm[k]) / 32768.f;
             const float loud = sfx::Loudest(x) * 32768.f;
             CHECK(loud > 600.f && loud < 5600.f);
-            if (sfx::Id(i) == sfx::Id::Hit || sfx::Id(i) == sfx::Id::Head || sfx::Id(i) == sfx::Id::Kill) CHECK(loud > 2200.f);
-            if (sfx::Id(i) == sfx::Id::ShotIcicle) CHECK(pcm.size() < size_t(sfx::kRate));
             CHECK(std::abs(int(pcm.back())) < 200);
             if (i == 0) {   // v77 Extra creatures: none when off; more with "Many", the chapter, the difficulty and his progress
                 namespace en2 = scit::shooter::enemy;
@@ -2841,23 +3446,8 @@ int TestCreatures() {
                 CHECK(en2::ExtraPick(1, 1.f, 1.f) == 0 && en2::ExtraPick(6, 0.f, 0.5f) == 0 && en2::ExtraPick(6, 1.f, 0.5f) == 5 && en2::ExtraPick(6, 0.5f, 0.f) < en2::ExtraPick(6, 0.5f, 1.f));
                 CHECK(en2::kExtraNear >= 15.f);
             }
-            // Crisp hit confirmation cues cut through gunfire (~2800 loudness) while keeping their fundamental warm and distinct.
-            const sfx::Id id = sfx::Id(i);
-            if (id == sfx::Id::Hit || id == sfx::Id::Head || id == sfx::Id::Kill || id == sfx::Id::Parry) {
-                CHECK(loud > 2200.f && loud < 3500.f);
-                const size_t to = std::min(x.size(), size_t(sfx::kRate / 5));
-                int cross = 0;
-                for (size_t k = 1; k < to; ++k) cross += (x[k - 1] < 0.f) != (x[k] < 0.f);
-                const float note = float(cross) * 0.5f / (float(to) / float(sfx::kRate));
-                double all = 0, high = 0;
-                float lp = 0.f, lp2 = 0.f;
-                const float a = 1.f - std::exp(-6.2831853f * 2000.f / float(sfx::kRate));
-                for (float v : x) { lp += a * (v - lp); const float h1 = v - lp; lp2 += a * (h1 - lp2); const float h2 = h1 - lp2; all += double(v) * v; high += double(h2) * h2; }
-                std::printf("  sound %d: note about %.0f Hz, %.1f %% above 2 kHz, loud %.0f\n", i, double(note), 100.0 * high / all, double(loud));
-                CHECK(note > 250.f && note < (id == sfx::Id::Head ? 1100.f : 800.f) && high < 0.15 * all);
-            }
         }
-        CHECK(sfx::GroupOf(sfx::Id::ShotRifle) == sfx::Group::Weapons && sfx::GroupOf(sfx::Id::Kill) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
+        CHECK(sfx::GroupOf(sfx::Id::Parry) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Blast) == sfx::Group::Hits && sfx::GroupOf(sfx::Id::Ammo) == sfx::Group::Pickups);
     }
     if (scit::core::kDefinitive) {   // the Definitive edition's menu: Play and seven lists: looks, speed, camera, screen, sound, and the moves (off at first)
         std::vector<std::wstring> named;
@@ -2867,26 +3457,38 @@ int TestCreatures() {
             std::printf("  %ls: %d rows\n", m.page.c_str(), int(m.rows.size()));
             CHECK(m.scrolls || (m.page == L"Co-op" ? m.shown : int(m.rows.size())) <= 8);   // Co-op: friends, or the session, never both
             if (m.scrolls) CHECK(m.buttons == 0 && !m.headers.empty() && m.headers.front());
-            else if (m.page == L"Play") CHECK(m.buttons == 0 && m.rows.size() == 2);   // below the games' cards
+            else if (m.page == L"Play") CHECK(m.buttons == 0 && int(m.rows.size()) == scit::menu::kPlayRows);   // below the five heroes
             else if (m.page == L"Characters") CHECK(m.buttons == 0 && int(m.rows.size()) == scit::menu::kCastRows);   // below the heroes' cards
+            else if (m.page == L"Co-op") CHECK(m.buttons == 0 && m.shown >= 1 && m.shown <= scit::menu::kPlayRows);   // the lobby: below the two players
             else if (m.group == L"Co-op") CHECK(m.buttons == 0);
-            else CHECK(m.buttons > 0 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);
+            else {   // one of the places the menu has for its buttons
+                bool fits = false;
+                for (int b = 0; b < scit::menu::kButtonSets; ++b) fits |= int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[b] && m.buttons <= scit::menu::kButtonMost[b];
+                CHECK(m.buttons > 0 && fits);
+            }
             for (size_t i = 0; i < m.rows.size(); ++i) {
                 if (m.headers[i] || m.rows[i].empty()) continue;   // (a friend's row has his name)
-                const std::wstring key = m.group + L"/" + m.rows[i];
+                if (m.rows[i] != scit::menu::TitleCase(m.rows[i])) std::fprintf(stderr, "Written another way: %ls\n", m.rows[i].c_str());
+                CHECK(m.rows[i] == scit::menu::TitleCase(m.rows[i]));
+                const std::wstring key = (m.page == L"Co-op" ? std::wstring(L"Lobby") : m.group) + L"/" + m.rows[i];   // the lobby repeats what is chosen before a game
                 std::printf("    %ls\n", key.c_str());
                 CHECK(std::find(named.begin(), named.end(), key) == named.end());
                 named.push_back(key);
             }
         }
         CHECK(pages == 11);
-        for (const wchar_t* k : { L"Play/Play as", L"Play/Running speed", L"General/Graphics", L"Characters/Suit colour", L"Characters/Animations", L"Characters/Natural footing",
-                                  L"World/Enhanced scenery", L"World/Full sky", L"World/Valley mist", L"World/Snowy valley", L"World/Santa's levels", L"World/Rosso's levels", L"Camera & Controls/Field of view", L"Display/Screen mode",
-                                  L"Sound/Music", L"Sound/Soundtrack", L"Moves/Movement", L"Moves/Dash (RB/Shift)", L"Moves/Dash style", L"Moves/Attack (X/F)",
-                                  L"Moves/Bounce on creatures", L"Moves/Finder (LB/Tab)", L"Co-op/Status", L"Co-op/Co-op style", L"Co-op/Levels" }) {
+        for (const wchar_t* k : { L"Play/Speed", L"Play/Camera", L"Play/Graphics", L"Play/Collectibles", L"General/Play As", L"General/Graphics", L"Characters/Suit Colour", L"Characters/Animations", L"Characters/Natural Footing",
+                                  L"World/Scenery", L"World/Full Sky", L"World/Valley Mist", L"World/Snowy Valley", L"World/Santa's Levels", L"World/Rosso's Levels", L"Camera & Controls/Field of View", L"Display/Screen Mode",
+                                  L"Camera & Controls/Camera", L"Camera & Controls/Smooth", L"Camera & Controls/Distance", L"Camera & Controls/Return",
+                                  L"Sound/Music", L"Sound/Soundtrack", L"Moves/Movement", L"Moves/Dash (RB/Shift)", L"Moves/Dash Style", L"Moves/Attack (X/F)",
+                                  L"Moves/Bounce on Creatures", L"Moves/Finder (LB/Tab)", L"Lobby/Play As", L"Lobby/Co-op Style", L"Lobby/Friends Can Join", L"Lobby/Stop Playing Together", L"Co-op/Co-op Style", L"Co-op/Levels" }) {
             if (std::find(named.begin(), named.end(), k) == named.end()) std::fprintf(stderr, "Missing menu entry: %ls\n", k);
             CHECK(std::find(named.begin(), named.end(), k) != named.end());
         }
+        for (const auto& [from, to] : std::initializer_list<std::pair<const wchar_t*, const wchar_t*>>{
+                 { L"back to main menu", L"Back to Main Menu" }, { L"144 fps", L"144 fps" }, { L"1280 x 720", L"1280 x 720" }, { L"Dash (RB/Shift)", L"Dash (RB/Shift)" }, { L"co-op style", L"Co-op Style" },
+                 { L"Esc: back", L"Esc: Back" }, { L"the way up", L"The Way Up" }, { L"Play as", L"Play As" }, { L"3 per level", L"3 per Level" }, { L"", L"" }, { L"Rosso's levels", L"Rosso's Levels" } })
+            CHECK(scit::menu::TitleCase(std::wstring(from)) == to);
         // Whatever an older settings file asks for: the games' own rules, with the looks and the speed kept.
         scit::core::ModConfig c;
         scit::core::presets::Apply(c, scit::core::presets::Count() - 1);
@@ -2899,17 +3501,34 @@ int TestCreatures() {
             scit::core::presets::Definitive(fresh);
             CHECK(!fresh.AnyMove() && !fresh.free_move && !fresh.key_strafe && !fresh.stomp_kills && !fresh.gift_finder && fresh.music_source == 0 && valid(fresh));
             CHECK(c.santa_ledge == 0 && !c.AnyExtraMove());
-            for (int i = 0; i < 6; ++i) {
+            CHECK(!fresh.practice_mode && !fresh.present_tracker);   // the level timer and what is left to find: off, and kept when switched on
+            for (int i = 0; i < 2; ++i) {
                 auto x = fresh;
-                (i == 0 ? x.free_move : i == 1 ? x.key_strafe : i == 2 ? x.stomp_kills : i == 3 ? x.gift_finder : x.ranks) = true;
+                (i ? x.practice_mode : x.present_tracker) = true;
+                x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
+                scit::core::presets::Definitive(x);
+                CHECK(x.practice_mode == (i == 1) && x.present_tracker == (i == 0) && x.gameplay_enabled && valid(x) == (i == 0));
+            }
+            for (int i = 0; i < 7; ++i) {
+                auto x = fresh;
+                (i == 0 ? x.free_move : i == 1 ? x.key_strafe : i == 2 ? x.stomp_kills : i == 3 ? x.gift_finder : i == 6 ? x.checkpoint_travel : x.ranks) = true;
                 if (i == 3) x.gift_finder_mode = 1;
                 if (i == 4) { x.santa_dash = 2; x.santa_dash_style = 1; }
                 if (i == 5) x.santa_sack = 2;
                 x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
                 scit::core::presets::Definitive(x);
                 CHECK(x.free_move == (i == 0) && x.key_strafe == (i == 1) && x.stomp_kills == (i == 2) && x.gift_finder == (i == 3) && x.gift_finder_mode == (i == 3 ? 1 : 0));
+                CHECK(x.checkpoint_travel == (i == 6));
                 CHECK(x.santa_dash == (i == 4 ? 2 : 0) && x.santa_dash_style == (i == 4 ? 1 : 0) && x.santa_sack == (i == 5 ? 2 : 0));
                 CHECK(x.gameplay_enabled && !valid(x) && x.creature_fight == fresh.creature_fight && x.creature_tough == 0 && x.game_mode == 0);
+            }
+            {   // the camera: kept as set, through the file too, and no camera takes anything from the score; an older file's looking up and down is the free one
+                auto x = fresh;
+                CHECK(!fresh.camera_look && !fresh.camera_free && !fresh.camera_enabled && scit::core::presets::CameraDistance(fresh) == 1 && fresh.camera_smoothing == 0.f);
+                x.camera_look = true; x.camera_follow = 0.5f; x.camera_smoothing = 0.33f; x.camera_distance = 1.4f; x.camera_height = 1.f;
+                x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
+                scit::core::presets::Definitive(x);
+                CHECK(x.camera_free && !x.camera_look && !x.free_move && scit::core::presets::CameraDistance(x) == 2 && x.camera_follow == 0.5f && std::fabs(x.camera_smoothing - 0.33f) < 0.01f && std::fabs(x.camera_distance - 1.3f) < 0.01f && x.camera_enabled && valid(x));
             }
             {   // co-op: what was chosen stays, and alone it takes nothing from the score
                 auto x = fresh;
@@ -2919,15 +3538,102 @@ int TestCreatures() {
                 scit::core::presets::Definitive(x);
                 CHECK(x.coop_open == was.coop_open && x.coop_style == 1 && x.coop_bubble == 2 && !x.coop_twins && !x.coop_rank && x.coop_bounce == fresh.coop_bounce && valid(x));
             }
+            for (int m = -1; m <= 5; ++m) {   // whose sound effects, and what lies about: kept, and never out of range
+                auto x = fresh;
+                x.sound_source = m; x.collectibles = 4 - m;
+                x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
+                scit::core::presets::Definitive(x);
+                CHECK(x.sound_source == std::clamp(m, 0, 3) && x.collectibles == std::clamp(4 - m, 0, 3));
+            }
+            {   // three kinds of each family, every number belongs to one of them
+                namespace co = scit::gameplay::collectibles;
+                for (int f = 0; f < co::kFamilies; ++f) for (int v = 0; v < 3; ++v) CHECK(co::FamilyOf(co::IdOf(f, v)) == f);
+                for (uint32_t look : { 2048u, 4096u, 6144u }) CHECK(co::FamilyOf(343 + look) == co::kPresents && co::FamilyOf(731 + look) == co::kEggs && co::FamilyOf(16 + look) == -1);   // in another look of the level
+                CHECK(co::FamilyOf(342) == -1 && co::FamilyOf(734) == -1 && co::FamilyOf(0) == -1);
+            }
             for (int m = 0; m <= 12; ++m) {   // the soundtracks: the ones this edition has stay, the big mod's others are each game's own
                 auto x = fresh;
                 x.music_source = m;
                 x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
                 scit::core::presets::Definitive(x);
-                CHECK(x.music_source == (m == 1 || m == 5 || m == 9 ? m : m >= 10 ? 10 : 0));
+                CHECK(x.music_source == (m == 1 || m >= 5 ? std::min(m, 10) : 0));
             }
         }
         using WM = scit::core::WindowMode;
+        for (int limit : { 0, 30, 60, 144 }) {   // never without a limit on the pictures a second; a chosen one stays
+            scit::core::ModConfig x;
+            x.fps_limit = limit;
+            if (!limit) x.frame_pacing = scit::core::FramePacingMode::None;
+            x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
+            scit::core::presets::Definitive(x);
+            CHECK(x.fps_limit == (limit ? limit : 144) && x.frame_pacing != scit::core::FramePacingMode::None);
+        }
+        for (int g = 0; g <= 2; ++g) {   // Graphics: Original, HD (nothing of the mod's), Remake: kept through the file, and from each to each
+            namespace pr = scit::core::presets;
+            scit::core::ModConfig x;
+            x.suit_colour = 2; x.santa_sky = true; x.world_mist = 2;
+            pr::SetGraphics(x, 2 - g);
+            pr::SetGraphics(x, g);
+            x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
+            pr::Definitive(x);
+            CHECK(pr::GraphicsNow(x) == g && x.hd_levels == (g > 0) && x.santa_look == g && x.plusSuit == (g == 2) && x.rosso_look == (g > 0 ? 1 : 0));
+            CHECK((x.world_enabled != 0) == (g == 2) && (x.santa_anims != 0) == (g == 2) && x.feet_ground == (g == 2) && (g == 2 || x.suit_colour == 0));
+            CHECK(x.santa_sky && x.world_mist == 2 && scit::core::EvaluateLeaderboardCompatibility(x).leaderboard_compatible);
+        }
+        for (bool hd : { false, true }) {   // Graphics: kept, and nothing of it changes how the games play
+            scit::core::ModConfig x;
+            x.hd_levels = hd;
+            x = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(x)).config;
+            scit::core::presets::Definitive(x);
+            CHECK(x.hd_levels == hd && scit::core::EvaluateLeaderboardCompatibility(x).leaderboard_compatible);
+        }
+        {   // a model moved up or down: only heights change in its search tree (a slip there ended the game while it started)
+            namespace im = scit::importer;
+            im::Model m;
+            im::ModelPart p;
+            p.texture = "plain";
+            for (int i = 0; i < 700; ++i) {
+                const float a = float(i) * 0.37f;
+                for (int k = 0; k < 3; ++k) {
+                    im::ModelVertex v;
+                    v.p = { std::cos(a) + 0.1f * float(k == 1), float(i) * 0.01f + 0.1f * float(k == 2), std::sin(a) };
+                    v.n = { 0, 1, 0 };
+                    p.index.push_back(uint32_t(p.v.size()));
+                    p.v.push_back(v);
+                }
+            }
+            m.parts.push_back(p);
+            im::WriteOptions w;
+            w.colour = [](const std::string& t) { return t + "_c"; };
+            w.shine = [](const std::string& t) { return t + "_s"; };
+            const std::string was = im::WriteCrf(m, w);
+            std::string now = was;
+            im::Lift(now, 0.127f);
+            CHECK(im::TreeOk(was) && im::TreeOk(now) && now.size() == was.size() && now != was);
+            const auto u = [](const std::string& f, size_t at) { uint32_t v = 0; memcpy(&v, &f[at], 4); return v; };
+            size_t o = 0;
+            for (uint32_t i = 0; i < u(was, 16); ++i) if (u(was, u(was, 8) + i * 32) == 0x4D4A37B0u) o = u(was, u(was, 8) + i * 32 + 8);
+            const uint32_t n = o ? u(was, o + 5) : 0;
+            CHECK(n > 60);
+            for (uint32_t i = 0; i < n; ++i) {
+                const size_t at = o + 9 + i * im::kTreeNode;
+                float a = 0, b = 0;
+                memcpy(&a, &was[at + 40], 4); memcpy(&b, &now[at + 40], 4);
+                CHECK(std::fabs(b - a - 0.127f) < 1e-4f && !was.compare(at, 40, now, at, 40) && !was.compare(at + 44, 28, now, at + 44, 28));
+            }
+            const uint32_t wrong = 0x4DF2F000;
+            memcpy(&now[o + 9 + 28 * im::kTreeNode + 52], &wrong, 4);
+            CHECK(!im::TreeOk(now));
+            std::printf("  a model moved: %u nodes of its search tree right\n", n);
+        }
+        {   // the level files that are swapped for the other look
+            int n = 0;
+            std::wstring above, end;
+            namespace lo = scit::gameplay::looks;
+            CHECK(lo::LevelFile(L"C:\\G\\bin_win32\\levels\\201.dat", n, above, end) && n == 201 && above == L"C:\\G\\bin_win32\\" && end == L".dat");
+            CHECK(lo::LevelFile(L"bin_win32/levels/003.LMD", n, above, end) && n == 3 && above == L"bin_win32/" && lo::LevelFile(L"levels/601.txt", n, above, end) && above.empty());
+            for (const wchar_t* no : { L"levels/main_menu.dat", L"levels/20.dat", L"mylevels/201.dat", L"levels/201.bak", L"textures/201.dat", L"savegame0000.bin", L"" }) CHECK(!lo::LevelFile(no, n, above, end));
+        }
         CHECK(c.window_mode == WM::Borderless);   // nothing chosen: borderless
         for (WM m : { WM::Borderless, WM::Windowed, WM::Exclusive }) {   // a choice stays, also through the file
             auto x = c;
@@ -2978,8 +3684,55 @@ int TestCreatures() {
             }
             for (int i = 0; i < scit::menu::kCards; ++i) {
                 const auto b = scit::menu::CardBox(i);
-                CHECK(b.x >= 84.f && b.x + b.w <= 940.f && b.y + b.h <= 400.f);
+                CHECK(b.x >= 84.f && b.x + b.w <= 940.f && b.y >= 132.f && b.y + b.h <= 512.f);
                 if (i) CHECK(apart(b, scit::menu::CardBox(i - 1)));
+            }
+        }
+        {   // Play: the heroes, the settings below them, and Start clear of Back (400-624)
+            namespace m = scit::menu;
+            std::vector<m::UnitBox> all{ m::kStoryBox };
+            for (int i = 0; i < m::kPicks; ++i) all.push_back(m::PickBox(i));
+            for (int i = 0; i < m::kPlayRows; ++i) all.push_back(m::OptBox(i));
+            CHECK(m::kPlayRow + m::kPlayRows <= m::kNativeRows && m::kCmdPick + 2 * m::kPicks <= m::kCmdGo && m::kOptValue > m::OptBox(0).x + 200.f);
+            for (size_t i = 0; i < all.size(); ++i) {
+                CHECK(all[i].x >= 84.f && all[i].x + all[i].w <= 940.f && all[i].y >= 132.f && all[i].y + all[i].h <= 512.f);
+                for (size_t j = 0; j < i; ++j) CHECK(all[i].x + all[i].w + 7.f <= all[j].x || all[j].x + all[j].w + 7.f <= all[i].x || all[i].y + all[i].h + 7.f <= all[j].y || all[j].y + all[j].h + 7.f <= all[i].y);
+            }
+        }
+        {   // every level of every game has a name and a story, each its own; the same place has the same name in both of Santa's games
+            namespace st = scit::menu::stories;
+            std::vector<std::wstring> names, told;
+            const auto add = [&](const std::wstring& name, const std::wstring& story) {
+                CHECK(!name.empty() && name.rfind(L"Level", 0) != 0 && story.size() > 40 && story.size() < 130 && (story.back() == L'.' || story.back() == L'!'));
+                CHECK(std::find(names.begin(), names.end(), name) == names.end() && std::find(told.begin(), told.end(), story) == told.end());
+                names.push_back(name); told.push_back(story);
+            };
+            for (const auto& t : st::kHd) add(t.name, t.story);
+            add(st::kOld[0].name, st::kOld[0].story);
+            add(st::kOld[5].name, st::kOld[5].story);
+            for (int i = 0; i < 4; ++i) CHECK(st::kOld[1 + i].name == std::wstring(st::kHd[i].name) && st::kOld[6 + i].name == std::wstring(st::kHd[12 + i].name));
+            for (int id = 71; id <= 76; ++id) for (int l = 1; l <= 4; ++l) {
+                if (l < scit::random::FirstLevelOf(id)) CHECK(!st::kRosso[id - 71][l - 1][0]);
+                else add(scit::gameplay::random_chapter::HardStageName(id, l), st::kRosso[id - 71][l - 1]);
+            }
+            CHECK(names.size() == 20 + 2 + 21);
+        }
+        {
+            namespace m = scit::menu;
+            CHECK(m::kGoBox.x > 624.f && m::kGoBox.x + m::kGoBox.w <= 940.f);
+        }
+        {   // the banners: every country by day and by night, round corners, the words' side darker, and no two levels of a chapter alike
+            namespace b = scit::rendering::banners;
+            std::vector<uint32_t> one, two, bare;
+            for (int s = 0; s < b::kScenes; ++s) for (int day = 0; day < 2; ++day) {
+                b::Paint(s, 1, day != 0, 400, 57, 12.f, one);
+                b::Paint(s, 2, day != 0, 400, 57, 12.f, two);
+                b::Paint(s, -1, day != 0, 400, 57, 0.f, bare);
+                CHECK(one.size() == 400 * 57 && one != two);
+                CHECK(one[0] >> 24 == 0 && one[200] >> 24 == 255 && bare[0] >> 24 == 255);
+                double a = 0, c = 0;
+                for (size_t y = 0; y < 57; ++y) for (size_t x = 20; x < 80; ++x) { a += double(one[y * 400 + x] >> 8 & 255); c += double(bare[y * 400 + x] >> 8 & 255); }
+                CHECK(a < c * 0.75);
             }
         }
         CHECK(scit::random::FirstLevelOf(71) == 1 && scit::random::FirstLevelOf(75) == 3 && scit::random::FirstLevelOf(76) == 2);
@@ -2992,7 +3745,7 @@ int TestCreatures() {
             scrolling += m.scrolls ? 1 : 0;
             if (m.scrolls) CHECK(m.buttons == 0 && m.shown > 8 && !m.headers.empty() && m.headers.front());   // a list starts with a header
             if (m.page == L"Mod Options") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0] && m.shown == 6);   // v91: + Co-op
-            else if (m.page == L"Play") CHECK(m.buttons == 4 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v74: what New Game opens
+            else if (m.page == L"Play") CHECK(m.buttons == 3 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[1]);   // v74: what New Game opens
             else if (m.page == L"Play Blizzard") CHECK(m.buttons == 1 && int(m.rows.size()) - m.buttons == scit::menu::kButtonAfter[0]);   // v68: Start
             else CHECK(m.buttons == 0);
             if (m.page != L"Co-op" && !m.scrolls) CHECK(m.rows.size() <= 8);
@@ -3011,15 +3764,15 @@ int TestCreatures() {
         }
         for (const wchar_t* k : { L"Enemies & Assists/Mode", L"Game/Difficulty", L"Game/Style", L"Game/My styles", L"Game/Co-op", L"Santa/Suit finish", L"Enemies & Assists/Race your best run", L"Game/Levels",
                                   L"Game/Original options", L"Enemies & Assists/Balance", L"Enemies & Assists/Creatures return", L"Santa/Bunny hop", L"Santa/Dodge dash",
-                                  L"Visuals & World/Effects", L"Visuals & World/Hit effects",
+                                  L"Visuals & World/Effects", L"Visuals & World/Hit effects", L"Visuals & World/Creature effects", L"Visuals & World/Warning marks", L"Visuals & World/Parry star",
                                   L"Visuals & World/Shot trails", L"Visuals & World/Bullet holes", L"Visuals & World/Walls & items", L"Visuals & World/World look",
                                   L"Visuals & World/Mist below", L"Visuals & World/Floating props", L"Visuals & World/Far props", L"Visuals & World/Dark corners",
                                   L"Weapons/Weapon style", L"Weapons/Animation", L"Weapons/Preview weapon", L"HUD & Display/Colour", L"Santa/Animations", L"Santa/Dash style", L"Enemies & Assists/Bounce kills",
                                   L"Enemies & Assists/Where", L"Enemies & Assists/Rush", L"Enemies & Assists/Toughness", L"Enemies & Assists/Own attacks", L"Enemies & Assists/Pit rescue",
                                   L"Camera & Controls/Vibration", L"Camera & Controls/Field of view", L"Camera & Controls/All keys",
                                   L"HUD & Display/Window", L"HUD & Display/Ranks", L"HUD & Display/HUD size", L"HUD & Display/Hit markers", L"HUD & Display/Startup menu",
-                                  L"HUD & Display/Chapter colours", L"HUD & Display/Lock-on cues", L"Audio/Soundtrack", L"Audio/Weapon sound", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
-                                  L"Play/Customise", L"Play/My styles" })
+                                  L"HUD & Display/Chapter colours", L"HUD & Display/Lock-on cues", L"Audio/Soundtrack", L"Play/Style", L"Play/Levels", L"Play/Difficulty", L"Play/Start",
+                                  L"Play/Customise", L"Play/View", L"Game/My styles", L"Camera & Controls/View" })
         {
             if(std::find(named.begin(),named.end(),k)==named.end())std::fprintf(stderr,"Missing menu entry: %ls\n",k);
             CHECK(std::find(named.begin(), named.end(), k) != named.end());
@@ -3045,13 +3798,13 @@ int TestCreatures() {
                 }
             }
         }
-        const int first[] = { 0, 0, scit::random::kNewHard, scit::random::kHard2, scit::random::kMachinations, scit::random::kHome };
-        CHECK(scit::menu::LevelSet(6) == 6); // Long Night stays separate
-        for (int row = 0; row < (scit::core::kDefinitive ? 0 : 6); ++row) {
+        const int first[] = { 0, scit::random::kAdvent, scit::random::kHome, scit::random::kRosso }, chapters[] = { 5, 7, 5, 6 };
+        CHECK(scit::menu::LevelSet(scit::core::kDefinitive ? 6 : 3) == 6);
+        for (int row = 0; row < (scit::core::kDefinitive ? 0 : 4); ++row) {
             scit::menu::UseLevels(scit::menu::LevelSet(row));
             CHECK((c.chapter_levels == 0) == (row == 0));
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == c.chapter_levels);   // remembered
-            if (row) for (int ch = 1; ch <= 5; ++ch) {
+            if (row) for (int ch = 1; ch <= chapters[row]; ++ch) {
                 CHECK(scit::gameplay::random_chapter::HardId(ch) == first[row] + ch);
                 CHECK(scit::random::HardExists(first[row] + ch));
             }
@@ -3198,86 +3951,146 @@ static int TestPlans(std::initializer_list<int> chapters) {
         std::vector<sr::BlueprintReport> reports;
         std::string e;
         CHECK(sr::BuildBlueprints([&g](const std::string& p, std::string& o) { return g.Read(p, o); }, plan, built, reports, e));
-        CHECK(reports.size() == 4);
-        if (sr::IsMachinations(ch)) {
-            std::string et, pt;
-            CHECK(g.Read("settings/elements.txt", et) && g.Read("settings/physics.txt", pt));
-            const auto elements = levelwalk::LoadElements(et, pt);
-            for (const auto& report : reports) {
-                level::Level lv;
-                std::string raw;
-                CHECK(level::Unpack(built.files.at("levels/" + std::to_string(report.number) + ".dat"), raw, &lv, e));
-                int caps = 0, wheels = 0, blades = 0, candy = 0, pushes = 0, swings = 0;
-                for (const auto& rec : lv.records) {
-                    const auto& name = elements.Get(rec.element).name;
-                    wheels += name.rfind("Cogwheel_", 0) == 0;
-                    blades += name == "Propeller_3_Horz";
-                    pushes += name == "Pusher_A" || name == "Pusher_B";
-                    swings += name.rfind("Swing_", 0) == 0;
-                    candy += name.rfind("Capsule_", 0) == 0 && name.find("Rotating") != std::string::npos;
-                    if (name != "Snow_Platform_Small") continue;
-                    CHECK(elements.Get(rec.element).Standable());
-                    bool supported = false;
-                    for (const auto& b : lv.records) {
-                        const auto& model = elements.Get(b.element);
-                        if ((model.name != "House_02" && model.name != "House_05") || b.a.x != rec.a.x || b.a.z != rec.a.z) continue;
-                        float top = -1e9f;
-                        for (const auto& box : model.boxes) top = std::max(top, b.a.y + box.y1);
-                        supported = top <= rec.a.y && top > rec.a.y - 0.5f;
-                    }
-                    CHECK(supported);
-                    ++caps;
-                }
-                CHECK(report.length > 300 && report.saves >= 6 && caps >= 2);
-                CHECK(wheels && blades && candy && pushes && swings);
-            }
-        }
+        CHECK(int(reports.size()) == 5 - sr::FirstLevelOf(ch));
         for (auto& r : reports) {
             for (auto& why : r.problems) std::printf("  plan %d: %s\n", r.number, why.c_str());
-            CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > 180.f);
-            CHECK(!sr::IsHome(ch) || (r.narrow >= 30 && r.wide >= 20 && r.nearby >= 50 && r.length > 540.f && r.saves >= 6));   // v50: narrow ways and wide places both
-            CHECK(!sr::IsHard2(ch) || (r.narrow >= 60 && r.nearby >= 50));   // v30: as narrow and as full as the originals
+            CHECK(r.problems.empty() && r.presents[0] == 60 && r.presents[1] == 30 && r.presents[2] == 10 && r.length > (sr::IsChristmasDay(ch) ? 150.f : 180.f));
+            CHECK(!sr::IsAdvent(ch) || (sr::IsChristmasDay(ch) ? r.creatures == 0 && r.saves >= 3 : r.creatures >= 5 && r.saves >= 5));
+            {   // The first-person mode's own version: more creatures where there are few, never on Christmas Day; the walkers first, each on a path of its own.
+                bool stands = false;
+                int paths = 0, snowmen = 0;
+                for (const auto& [q, p] : r.crowd) {
+                    CHECK(q.index == -1 && (q.path >= 0 ? !stands && p.points.size() == 2 && (!paths || q.path > paths) : p.points.empty() && ++snowmen <= 3));
+                    if (q.path >= 0) paths = q.path; else stands = true;
+                }
+                CHECK(int(r.crowd.size()) <= 8 && (!sr::IsChristmasDay(ch) || r.crowd.empty()));
+            }
+            CHECK(!sr::IsHome(ch) || (r.nearby >= 50 && r.length > 470.f && r.saves >= 8 && r.creatures >= 12));   // as long as the original levels (their median is 472 m)
         }
     }
     return 0;
 }
-int TestPlans1() { return TestPlans({ 11, 12, 13 }); }
-int TestPlans2() { return TestPlans({ 14, 15 }); }
-int TestPlans3() { return TestPlans({ 21, 22, 23 }); }
-int TestPlans4() { return TestPlans({ 24, 25 }); }
-int TestPlans5() { return TestPlans({ 31, 32, 33 }); }   // v50: Homeward
-int TestPlans6() { return TestPlans({ 34, 35 }); }
-int TestMachinations() { return TestPlans({ 51, 52, 53, 54, 55 }); }
-
-int TestRemix() {   // apart from TestRandomV9, for the time it takes
-    wchar_t exe[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring dir(exe);
-    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
-    scit::random::GameData g;
-    std::string err;
-    if (!g.Open(dir, err)) { std::printf("  (remix: game paks not found, skipped)\n"); return 0; }
-    // v10 Hard chapters: the same files every time, every level walkable, longer than its original,
-    // fewer checkpoints, one origin per record.
-    {
-        const levelgen::ReadFn read = [&g](const std::string& path, std::string& out) { return g.Read(path, out); };
-        levelgen::Library lib;
-        CHECK(lib.Load(read, err));
-        levelgen::Chapter a, b;
-        CHECK(levelgen::BuildHardChapter(lib, 1, a, err) && levelgen::BuildHardChapter(lib, 1, b, err));
-        CHECK(a.files == b.files && a.levels.size() == 4);
-        int detours = 0, thinned = 0, backwards = 0;
-        for (const auto& l : a.levels) {
-            CHECK(l.routeOk && l.overlaps == 0);
-            CHECK(int(l.origin.size()) == l.records && l.slotOf.size() == l.origin.size());
-            detours += !l.detour.empty();
-            thinned += l.hard.find("checkpoints taken out") != std::string::npos;
-            // v77: a level played backwards has its one-way movers turned (1-3 has two; the one at the start stood 30 m away)
-            if (l.detour.find("reversed") != std::string::npos) { ++backwards; CHECK(l.detour.find(" 0 one-way movers turned") == std::string::npos && l.detour.find("one-way movers turned") != std::string::npos); }
+// The Long Way Home, a chapter each
+int TestHome1() { return TestPlans({ 31 }); }
+int TestHome2() { return TestPlans({ 32 }); }
+int TestHome3() { return TestPlans({ 33 }); }
+int TestHome4() { return TestPlans({ 34 }); }
+int TestHome5() { return TestPlans({ 35 }); }
+// The Advent calendar: its levels (no design problem: the exit, every checkpoint and all presents with the original moves), its doors,
+// and the pieces of our own they are made of.
+int TestAdvent1() { return TestPlans({ 61 }); }
+int TestAdvent2() { return TestPlans({ 62 }); }
+int TestAdvent3() { return TestPlans({ 63 }); }
+int TestAdvent4() { return TestPlans({ 64 }); }
+int TestAdvent5() { return TestPlans({ 65 }); }
+int TestAdvent6() { return TestPlans({ 66, 67 }); }
+int TestAdvent() {
+    namespace sr = scit::random;
+    namespace own = scit::random::own;
+    CHECK(!sr::HardExists(60) && !sr::HardExists(68) && !sr::IsAdvent(68) && !sr::IsAdvent(71) && sr::IsNewHard(61) && sr::IsChristmasDay(67) && sr::KeepsNight(67) && sr::KeepsNight(33) && !sr::KeepsNight(66) && !sr::KeepsNight(1));
+    CHECK(sr::FirstLevelOf(61) == 1 && sr::FirstLevelOf(66) == 1 && sr::FirstLevelOf(67) == 4 && sr::HardChapterTitle(61) == "Village Eve" && sr::HardChapterTitle(67) == "Christmas Day" && sr::HardLevelNames(67) == "-, -, -, Christmas Day");
+    std::set<std::string> doors;
+    for (int id = 61; id <= 67; ++id) {
+        CHECK(sr::HardExists(id) && sr::IsAdvent(id));
+        std::istringstream names(sr::HardLevelNames(id));
+        int l = 0;
+        for (std::string n; std::getline(names >> std::ws, n, ',');) { ++l; if (l >= sr::FirstLevelOf(id)) CHECK(n.size() > 5 && n.size() < 22 && doors.insert(n).second); }
+        CHECK(l == 4);
+    }
+    CHECK(doors.size() == 25 && doors.count("Candy Cane Thicket") && doors.count("The Great Fir"));
+    {   // Continue and the chapter list keep the set
+        scit::core::ModConfig c;
+        c.last_set = 8; c.last_chapter = 0; c.last_level = 2; c.chapter_levels = 8;
+        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config;
+        CHECK(back.chapter_levels == 8 && (scit::core::kDefinitive || (back.last_set == 8 && back.last_chapter == 0 && back.last_level == 2)));
+    }
+    CHECK(sr::AdventDoor(61, 1) == 1 && sr::AdventDoor(62, 2) == 6 && sr::AdventDoor(66, 4) == 24 && sr::AdventDoor(67, 4) == 25);
+    for (const wchar_t* story : scit::menu::stories::kAdvent) CHECK(std::wcslen(story) > 40 && std::wcslen(story) < 130);
+    for (const wchar_t* story : scit::menu::stories::kHome) CHECK(std::wcslen(story) > 40 && std::wcslen(story) < 130);
+    for (const wchar_t* story : scit::menu::stories::kHomeChapters) CHECK(std::wcslen(story) > 40 && std::wcslen(story) < 130);
+    for (int old : { 1, 3, 5 }) {   // a set that is no more: the calendar
+        scit::core::ModConfig c;
+        c.chapter_levels = old;
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == (scit::core::kDefinitive ? old : 8));
+    }
+    {   // the Remixes: The Long Way Home
+        scit::core::ModConfig c;
+        c.chapter_levels = 2;
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == (scit::core::kDefinitive ? 2 : 4));
+    }
+    // The lists: our block goes in once, comes out whole, and everybody else's lines stay as they are.
+    for (const std::string& list : { std::string("Element (1, \"A\", Decoration)\n{\n}\n"), std::string("Element (1, \"A\", Decoration)\r\n{\r\n}\r\n// Rosso Rabbit in Trouble\r\nElement (500, \"RR_A\", Decoration)\r\n{\r\n}\r\n"), std::string("one line") }) {
+        const std::string with = own::With(list, own::kElements);
+        CHECK(with.size() > list.size() && with.find(list.substr(0, list.find_last_not_of("\r\n") + 1)) == 0 && own::With(with, own::kElements) == with);
+        const std::string back = own::Without(with);
+        CHECK(back.substr(0, back.find_last_not_of("\r\n") + 1) == list.substr(0, list.find_last_not_of("\r\n") + 1) && own::Without(list) == list);
+    }
+    // Numbers of our own (430-498 and 2000-2099), nobody else's; every model there, readable, with every file a list names.
+    const auto files = scit::importer::OwnPieceFiles();
+    const auto pieces = levelwalk::LoadElements(own::kElements, own::kPhysics);
+    int count = 0;
+    for (size_t at = 0; (at = std::string(own::kElements).find("Element (", at)) != std::string::npos; at += 9) {
+        const int id = std::atoi(own::kElements + at + 9);
+        CHECK(((id >= 430 && id <= 498) || (id >= 2000 && id < 2100)) && !pieces.Get(uint32_t(id)).name.empty());
+        ++count;
+    }
+    CHECK(count == 105);
+    const std::string text = own::kElements;
+    for (size_t at = 0; (at = text.find("Resource \"", at)) != std::string::npos;) {
+        at += 10;
+        const std::string name = text.substr(at, text.find('"', at) - at);
+        static const std::set<std::string> game = { "deco_fir_tree.crf", "wintertroll_01.crf", "yeti_01.crf", "snowman_01.crf", "penguin_01.crf", "hedgehog_01.crf", "raven_01.crf" };
+        CHECK(game.count(name) || files.count("assets/" + name));   // (the big tree's firs and the creatures are the game's)
+    }
+    for (const auto& [name, data] : files) CHECK(data.size() > 1000 && (name.rfind("assets/sc_", 0) == 0 || name.rfind("textures/sc_", 0) == 0));
+    {   // Into a game folder and out again: only the game's own archive is left; with Rosso's lines in the lists those stay.
+        namespace fs = std::filesystem;
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const fs::path game = fs::path(exe).parent_path().parent_path().parent_path().parent_path(), dir = fs::path(exe).parent_path() / L"own-pieces-test", bin = dir / L"bin_win32";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        if (fs::exists(game / L"data_win32.pak") && (CreateHardLinkW((dir / L"data_win32.pak").c_str(), (game / L"data_win32.pak").c_str(), nullptr) || fs::copy_file(game / L"data_win32.pak", dir / L"data_win32.pak", ec))) {
+            const auto slurp = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); std::stringstream s; s << in.rdbuf(); return s.str(); };
+            std::string note;
+            CHECK(scit::importer::EnsureOwnPieces(dir.wstring(), note) && note.find("models made") != std::string::npos);
+            const std::string et = slurp(bin / L"settings" / L"elements.txt"), pt = slurp(bin / L"settings" / L"physics.txt");
+            const auto elements = levelwalk::LoadElements(et, pt);
+            CHECK(elements.Get(445).name == "Rising_Trunk" && elements.Get(445).Moves() && elements.Get(445).Standable() && !elements.Get(1).name.empty());
+            for (const auto& f : files) CHECK(fs::exists(bin / f.first));
+            CHECK(scit::importer::EnsureOwnPieces(dir.wstring(), note = "") && note == "up to date");
+            std::ofstream(bin / L"settings" / L"elements.txt", std::ios::binary) << own::Without(et) << "\n\n// Rosso Rabbit in Trouble\nElement (500, \"RR_A\", Decoration)\n{\n}\n";   // his importer ran in between
+            CHECK(scit::importer::EnsureOwnPieces(dir.wstring(), note = "") && slurp(bin / L"settings" / L"elements.txt").find("RR_A") != std::string::npos && slurp(bin / L"settings" / L"elements.txt").find("Rising_Trunk") != std::string::npos);
+            fs::remove(bin / L"assets" / L"sc_trunk.crf");   // one is missing: made again
+            CHECK(scit::importer::EnsureOwnPieces(dir.wstring(), note = "") && fs::exists(bin / L"assets" / L"sc_trunk.crf"));
+            scit::importer::RemoveOwnPieces(dir.wstring());
+            CHECK(slurp(bin / L"settings" / L"elements.txt").find("RR_A") != std::string::npos && slurp(bin / L"settings" / L"elements.txt").find("Rising_Trunk") == std::string::npos && !fs::exists(bin / L"settings" / L"physics.txt"));
+            for (const auto& f : files) CHECK(!fs::exists(bin / f.first));
+            fs::remove(bin / L"settings" / L"elements.txt");
+            CHECK(scit::importer::EnsureOwnPieces(dir.wstring(), note = ""));
+            scit::importer::RemoveOwnPieces(dir.wstring());
+            int left = 0;
+            for (const auto& f : fs::recursive_directory_iterator(dir)) left += f.is_regular_file();
+            CHECK(left == 1);   // the archive
         }
-        CHECK(backwards == 1);
-        CHECK(detours >= 2 && thinned >= 3);
-        std::printf("  hard: chapter 1 the same twice, %d of 4 levels with a detour, %d with fewer checkpoints\n", detours, thinned);
+        fs::remove_all(dir, ec);
+    }
+    {   // Door 25: the lights wait until he is near, all are on after a few seconds, and the rockets keep coming.
+        namespace pl = scit::rendering::backdrop::plan;
+        CHECK(pl::LitAt(-1.0, 0.f) == 0.f && pl::LitAt(0.0, 20.f) == 0.f && pl::LitAt(0.4, 0.f) == 1.f && pl::LitAt(pl::kPartyLights + 0.36, 40.f) == 1.f && pl::LitAt(1.2, 5.f) > pl::LitAt(1.2, 20.f));
+        CHECK(pl::RocketsUntil(0.5) == 0 && pl::RocketsUntil(10.0) >= 10 && pl::RocketsUntil(60.0) > pl::RocketsUntil(30.0));
+        std::vector<pl::Glow> sky;
+        pl::Fireworks(1.0, {}, sky);
+        CHECK(sky.empty());
+        for (double t = 2.0; t < 40.0; t += 0.05) {
+            sky.clear();
+            pl::Fireworks(t, { 100.f, 20.f, -50.f }, sky);
+            CHECK(sky.size() < 1700);
+            for (const auto& g : sky) CHECK(g.y > 21.f && g.y < 80.f && std::fabs(g.x - 100.f) < 40.f && g.z > -50.f - 8.f && g.size > 0.f && g.colour >> 24);
+        }
+        for (uint32_t id : { 470u, 471u, 497u, 2000u, 2008u }) CHECK(own::IsThing(id));
+        CHECK(own::IsGuest(2003) && !own::IsGuest(470) && !own::IsThing(472) && scit::gameplay::brain::KindOf(472) == 367);
     }
     return 0;
 }
@@ -3354,26 +4167,21 @@ int TestRandomV9() {
     scit::core::ModConfig c;
     c.random_replay = true;
     CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.random_replay);
-    // v27: the new Hard levels next to the Remix ones.
-    CHECK(c.hard_new && scit::core::ParseConfigToml("").config.hard_new);
-    c.hard_new = false;
-    CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.hard_new);
     {
         namespace sr = scit::random;
-        CHECK(sr::HardExists(1) && sr::HardExists(5) && sr::HardExists(11) && !sr::HardExists(0) && !sr::HardExists(6) && !sr::HardExists(10) && !sr::HardExists(16));
-        CHECK(sr::HardVersionOf(1) == sr::kHardVersion && sr::HardVersionOf(11) > 0 && sr::HardVersionOf(11) != sr::HardVersionOf(1));
-        CHECK(sr::HardChapterOf(3) == 3 && sr::HardChapterOf(13) == 3 && sr::IsNewHard(11) && !sr::IsNewHard(5));
-        CHECK(sr::HardLevelNames(1).empty() && sr::HardLevelNames(11) == "Twin Towers, The High Wall, The Great Tower, The Castle");
-        CHECK(sr::HardExists(21) && sr::HardExists(22) && sr::HardExists(23) && !sr::HardExists(26) && !sr::HardExists(20) && !sr::HardExists(17) && !sr::HardExists(7));
-        CHECK(!sr::HardExists(30) && !sr::HardExists(36) && sr::IsHome(31) && !sr::IsHard2(31) && sr::IsNewHard(35) && sr::HardChapterOf(34) == 4 && sr::HardChapterTitle(35) == "First Light");
-        CHECK(sr::HardChapterOf(22) == 2 && sr::IsHard2(21) && !sr::IsHard2(15) && sr::HardChapterTitle(21) == "Whispering Woods" && sr::HardChapterTitle(23) == "Glimmer Caves");
-        for (int id : { 11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35, 51, 52, 53, 54, 55 }) {   // v28: all five are there, with a name and four level names each; v30: Hard 2
+        for (int id : { 0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26, 51, 52, 53, 54, 55, 56 }) CHECK(!sr::HardExists(id) && !sr::HardVersionOf(id) && sr::HardChapterTitle(id).empty() && sr::HardLevelNames(id).empty());   // the Remixes, Towers, Journeys and Machinations are no more
+        for (int id : { 1, 5, 11, 25, 51 }) CHECK(sr::Retired(id));
+        CHECK(std::string(sr::RecordName(31)) == "way" && std::string(sr::RecordName(61)) == "hard" && std::string(sr::RecordName(41)) == "hard" && std::string(sr::RecordName(71)) == "hard");   // Homeward's times are not the new levels'
+        CHECK(!sr::Retired(0) && !sr::Retired(31) && !sr::Retired(41) && !sr::Retired(61) && !sr::Retired(71));
+        CHECK(sr::HardVersionOf(31) > 0 && sr::HardVersionOf(31) != sr::HardVersionOf(32));
+        CHECK(sr::HardChapterOf(33) == 3 && sr::IsNewHard(31) && !sr::IsNewHard(5));
+        CHECK(!sr::HardExists(30) && !sr::HardExists(36) && sr::IsHome(31) && sr::HardChapterOf(34) == 4 && sr::HardChapterTitle(35) == "Christmas Morning" && sr::HardChapterTitle(2).empty());
+        for (int id : { 31, 32, 33, 34, 35, 61, 62, 63, 64, 65, 66, 67 }) {   // all there, with a name and four level names each
             const std::string names = sr::HardLevelNames(id);
             CHECK(sr::HardExists(id) && !sr::HardChapterTitle(id).empty() && std::count(names.begin(), names.end(), ',') == 3);
         }
-        CHECK(sr::HardChapterTitle(12) == "Frostbite Wilds" && sr::HardChapterTitle(2).empty());
         CHECK(scit::core::ParseConfigToml("").config.chapter_levels == 0);
-        for (int which : { 2, 3, 4 }) {
+        for (int which : { 4, 8 }) {
             c.chapter_levels = which;
             CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.chapter_levels == which);
         }
@@ -3468,20 +4276,33 @@ int TestRandomV9() {
         }
         CHECK(sk::DetectLayout(nullptr, 144) == sk::Layout::None);
 
-        // The suit: a big red area turns green, a small red spot (a cheek) and skin stay.
-        const uint32_t W = 200, H = 200;
-        std::vector<uint8_t> img(size_t(W) * H * 4, 0);
-        auto px = [&](uint32_t x, uint32_t y) { return img.data() + (size_t(y) * W + x) * 4; };
-        for (uint32_t y = 0; y < H; ++y)
-            for (uint32_t x = 0; x < W; ++x) {
-                uint8_t* pq = px(x, y);
-                const bool suit = x < 120, cheek = x >= 150 && x < 156 && y >= 20 && y < 26;
-                pq[0] = suit || cheek ? 170 : 230; pq[1] = suit || cheek ? 30 : 170; pq[2] = suit || cheek ? 25 : 140; pq[3] = 255;
-            }
-        CHECK(sk::RecolourSuit(img, W, H, 120.f) > 0);
-        CHECK(px(50, 50)[1] > px(50, 50)[0]);                       // green now
-        CHECK(px(152, 22)[0] == 170 && px(152, 22)[1] == 30);       // the cheek kept its red
-        CHECK(px(180, 150)[0] == 230 && px(180, 150)[1] == 170);    // skin untouched
+        // The suit: the clothes take the colour, with their light and shade; cheeks, face, buckle and belt keep theirs. Laid out as his texture is.
+        const uint32_t W = 512, H = 512;
+        std::vector<uint8_t> img(size_t(W) * H * 4, 0), dyed;
+        const auto put = [&](float u0, float v0, float u1, float v1, int r, int g, int b) {
+            for (uint32_t y = uint32_t(v0 * H); y < uint32_t(v1 * H); ++y) for (uint32_t x = uint32_t(u0 * W); x < uint32_t(u1 * W); ++x) { uint8_t* q = img.data() + (size_t(y) * W + x) * 4; q[0] = uint8_t(r); q[1] = uint8_t(g); q[2] = uint8_t(b); q[3] = 255; }
+        };
+        const auto of = [&](const std::vector<uint8_t>& t, float u, float v) { return t.data() + (size_t(v * H) * W + size_t(u * W)) * 4; };
+        put(0, 0, 1, 1, 184, 184, 184);
+        put(.26f, .03f, .87f, .70f, 140, 34, 12);            // coat and trousers
+        put(.45f, .10f, .50f, .20f, 60, 14, 5);              // a fold
+        put(.08f, .80f, .53f, .99f, 140, 34, 12);            // hat
+        put(.02f, .88f, .05f, .98f, 90, 20, 8);              // inside a sleeve
+        put(.05f, .28f, .33f, .60f, 196, 140, 110);          // his face
+        put(.10f, .43f, .17f, .50f, 196, 70, 58);            // a cheek there
+        put(.23f, .61f, .384f, .78f, 190, 60, 62);           // his nose and cheeks
+        put(.59f, .44f, .63f, .50f, 210, 160, 30);           // the buckle
+        const auto cloth = sk::FindCloth(img, W, H);
+        CHECK(cloth.pixels > size_t(W) * H / 4 && cloth.middle > 100.f && cloth.middle < 150.f);
+        for (int colour = 1; colour < sk::kSuitColours; ++colour) {
+            uint8_t rgb[3];
+            sk::DyeColour(colour == sk::kRainbow ? sk::kRainbowDye + 7 : colour, rgb);
+            sk::DyeCloth(img, cloth, rgb, dyed);
+            for (const auto& [u, v] : { std::pair{ .7f, .3f }, { .3f, .9f } }) for (int k = 0; k < 3; ++k) CHECK(std::abs(int(of(dyed, u, v)[k]) - int(rgb[k])) < 14);
+            for (int k = 0; k < 3; ++k) CHECK(of(dyed, .47f, .15f)[k] <= of(dyed, .7f, .3f)[k]);                                 // the fold is still darker
+            CHECK(memcmp(of(dyed, .035f, .93f), of(img, .035f, .93f), 3) != 0);
+            for (const auto& [u, v] : { std::pair{ .2f, .35f }, { .13f, .46f }, { .3f, .7f }, { .38f, .7f }, { .38f, .77f }, { .61f, .47f }, { .95f, .5f }, { .3f, .73f } }) CHECK(memcmp(of(dyed, u, v), of(img, u, v), 4) == 0);
+        }
         std::printf("  partner santa: mesh %u + %u vertices, 48 bones, pose %zu bytes (pworst %.4f)\n", parts[0].vertices, parts[1].vertices,
                     blob.size(), double(pworst));
     }
@@ -3607,20 +4428,20 @@ int TestHardThemesV12() {
         if (scaled) in >> s;
         return (0.2126f * r + 0.7152f * g + 0.0722f * b) * s;
     };
-    const auto lumOk = [&](const scit::random::HardTheme& h) {
+    const auto lumOk = [&](const scit::random::HardTheme& h, bool morning = false) {   // (Christmas morning is a day: bright all round)
         float tot = 0.f, fog = 0.f;
         for (const auto& [k, v] : h.lines) {
             if (k.rfind("AmbientLightColor", 0) == 0 || k == "DirectionalLightColor") tot += themeLum(v, true);
             if (k == "FogColor") fog = themeLum(v, false);
         }
-        return tot <= 1.35f && fog <= 0.25f;
+        return morning ? tot <= 1.45f && fog <= 0.75f : tot <= 1.35f && fog <= 0.25f;
     };
     for (int c = 1; c <= 5; ++c) { CHECK(!scit::random::Theme(c).name.empty() && !scit::random::Theme(c).lines.empty()); CHECK(lumOk(scit::random::Theme(c))); }
-    for (int c = 31; c <= 35; ++c)   // v50: Homeward, every level's own sky: the same keys, readable numbers
+    for (int c = 31; c <= 35; ++c)   // The Long Way Home, every level's own sky: the same keys, readable numbers
         for (int l = 1; l <= 4; ++l) {
             const auto h = scit::random::Theme(c, L"", l);
             CHECK(!h.name.empty() && h.lines.size() >= 8);
-            CHECK(lumOk(h));
+            CHECK(lumOk(h, c == 35));
             for (const auto& [key, value] : h.lines) { std::istringstream in(value); float f = 0; int n = 0; while (in >> f) ++n; CHECK(in.eof() && n == (key.rfind("Sky", 0) == 0 ? 6 : key.find("Ranges") != std::string::npos || key.find("Angles") != std::string::npos ? 2 : key[0] == 'F' || key[0] == 'S' ? 3 : 4)); }
         }
     CHECK(scit::random::Theme(35, L"", 4).lines != scit::random::Theme(35, L"", 3).lines);
@@ -3715,7 +4536,9 @@ static int TestScoreGuard() {
 // v35: the soundtrack on a stand-in for FMOD: sounds with a length, channels that move on with the clock.
 namespace fake {
 struct Sound { std::string name; double len; bool soft = false; double busy = 0; bool seeking = false; };   // soft: opened in the background; busy: until then
-struct Channel { Sound* s = nullptr; double at = 0; bool paused = true, loop = false, on = false; float vol = 1.f; };
+struct Dsp { int type = 0; struct Channel* channel = nullptr; bool on = true; };
+struct Channel { Sound* s = nullptr; double at = 0; bool paused = true, loop = false, on = false; float vol = 1.f; std::vector<Dsp*> chain; };   // chain: the last effect first, as FMOD counts
+static std::vector<std::unique_ptr<Dsp>> g_dsps;
 static double g_now = 100;
 static bool g_level = false;
 static std::map<std::string, double> g_len;
@@ -3735,7 +4558,7 @@ static int __stdcall Play(void*, void* s, void*, int paused, void** ch) {
     g_waits += static_cast<Sound*>(s)->soft && static_cast<Sound*>(s)->busy > g_now;
     for (auto& c : g_channels) if (c->s == s) c->on = false;   // a stream plays once at a time
     g_channels.push_back(std::make_unique<Channel>());
-    *g_channels.back() = { static_cast<Sound*>(s), 0, paused != 0, false, true, 1.f };
+    *g_channels.back() = { static_cast<Sound*>(s), 0, paused != 0, false, true, 1.f, {} };
     *ch = g_channels.back().get();
     return 0;
 }
@@ -3751,6 +4574,11 @@ static int __stdcall GetPosition(void* c, unsigned* v, unsigned) { if (auto* p =
 static int __stdcall SetPosition(void* c, unsigned v, unsigned) { ++g_seeks; if (auto* p = Live(c)) { p->at = v / 1000.0; g_waits += !p->s->soft; p->s->busy = g_now + 0.12; p->s->seeking = true; return 0; } return 30; }
 static int __stdcall OpenState(void* s, int* st, unsigned*, bool*, bool*) { *st = static_cast<Sound*>(s)->busy > g_now ? (static_cast<Sound*>(s)->seeking ? 7 : 1) : 0; return 0; }
 static int __stdcall GetLength(void* s, unsigned* v, unsigned) { *v = unsigned(static_cast<Sound*>(s)->len * 1000); return 0; }
+static int __stdcall MakeDsp(void*, int type, void** d) { g_dsps.push_back(std::make_unique<Dsp>(Dsp{ type })); *d = g_dsps.back().get(); return 0; }
+static int __stdcall SetDsp(void*, int, float) { return 0; }
+static int __stdcall AddDsp(void* c, int at, void* d) { auto* p = Live(c); if (!p) return 30; static_cast<Dsp*>(d)->channel = p; p->chain.insert(p->chain.begin() + at, static_cast<Dsp*>(d)); return 0; }
+static int __stdcall RemoveDsp(void* c, void* d) { auto* p = static_cast<Channel*>(c); std::erase(p->chain, static_cast<Dsp*>(d)); return p->on ? 0 : 30; }
+static int __stdcall ReleaseDsp(void* d) { static_cast<Dsp*>(d)->on = false; return 0; }
 static void Run(double seconds) {   // 50 frames a second
     for (int i = 0; i < int(seconds * 50 + 0.5); ++i) {
         g_now += 0.02;
@@ -3770,7 +4598,8 @@ static int TestMusic() {
     namespace mu = scit::audio::music;
     auto p = [](auto* f) { return reinterpret_cast<uintptr_t>(f); };
     static mu::TestHooks h{ p(fake::Create), p(fake::Play), p(fake::Stop), p(fake::IsPlaying), p(fake::SetMode), p(fake::Release), p(fake::SetPaused), p(fake::GetVolume), p(fake::SetVolume),
-                            p(fake::GetPosition), p(fake::SetPosition), p(fake::GetLength), p(fake::OpenState), [] { return fake::g_now; }, [] { return fake::g_level; }, {}, {} };
+                            p(fake::GetPosition), p(fake::SetPosition), p(fake::GetLength), p(fake::OpenState), [] { return fake::g_now; }, [] { return fake::g_level; }, {}, {}, false, nullptr,
+                            p(fake::MakeDsp), p(fake::SetDsp), p(fake::AddDsp), p(fake::RemoveDsp), p(fake::ReleaseDsp) };
     h.classic = { { L"C:\\m\\01. M02b.mp3", false }, { L"C:\\m\\02. Main.mp3", false }, { L"C:\\m\\03. Menu.mp3", true } };
     h.midi = { { L"C:\\m\\a.mid", false }, { L"C:\\m\\b.mid", false }, { L"C:\\m\\c.mid", false } };
     fake::g_len = { { "playlist01.mp3", 600 }, { "01. M02b.mp3", 293 }, { "02. Main.mp3", 444 }, { "03. Menu.mp3", 31 }, { "a.mid", 60 }, { "b.mid", 60 }, { "c.mid", 60 } };
@@ -3906,138 +4735,118 @@ static int TestMusic() {
     fake::Run(1);
     CHECK(fake::Heard() && fake::g_released >= 6);
 
-    // v52 Carols: a piece for every place. The right one plays, another level brings another, the end of a level its own,
-    // and the menus theirs; in one place the piece goes round and round.
+    // The mod's own soundtracks: a piece for every place. The right one plays, another level brings another, the end of a level its own,
+    // and the menus theirs; in one place the piece goes round and round, in its hall.
     {
         namespace st = scit::setup;
-        std::set<std::wstring> shipped, used;
-        for (const wchar_t* n : st::kCarols) shipped.insert(std::wstring(n).substr(std::wstring(n).find_last_of(L'\\') + 1));
-        auto name = [](const wchar_t* w) { const std::wstring s = w; return std::string(s.begin(), s.end()); };
-        for (int home = 0; home < 2; ++home)
-            for (int c = 1; c <= 5; ++c)
-                for (int l = 1; l <= 4; ++l) {
-                    const mu::CarolPlace at{ true, false, home != 0, c, l };
-                    CHECK(shipped.count(mu::CarolFile(at)) && used.insert(mu::CarolFile(at)).second);   // each level its own, and in the installer
-                    mu::CarolPlace done = at;
-                    done.complete = true;
-                    CHECK(shipped.count(mu::CarolFile(done)) && (std::wstring(mu::CarolFile(done)) == mu::kCarolTheEnd) == (home && c == 5 && l == 4));
+        using mu::LevelSet;
+        auto name = [](const std::wstring& w) { return std::string(w.begin(), w.end()); };
+        std::vector<std::wstring> shipped;
+        for (const std::wstring& n : st::Music()) shipped.push_back(n.substr(n.find_last_of(L'\\') + 1));
+        const std::set<std::wstring> all(shipped.begin(), shipped.end());
+        CHECK(shipped.size() == size_t(3 * mu::kPieces) && all.size() == shipped.size());
+        for (int style = 0; style < 3; ++style) {
+            std::set<std::wstring> used;
+            const auto at = [&](LevelSet set, int n, bool done = false) { return mu::CarolFile({ true, done, set, n }, style); };
+            const int count[4] = { 20, 20, 25, 21 };
+            for (int set = 0; set < 4; ++set) {
+                for (int n = 1; n <= count[set]; ++n) {
+                    const std::wstring f = at(LevelSet(set), n), end = at(LevelSet(set), n, true);
+                    CHECK(all.count(f) && used.insert(f).second && f.rfind(std::wstring(mu::kStyleNames[style]) + L" ", 0) == 0);   // each level its own, and in the installer
+                    CHECK(all.count(end) && (end.find(L" Ending - ") != std::wstring::npos) == (n == count[set] || (set == 2 && n == 24)));
                 }
-        CHECK(used.size() == 40 && shipped.count(mu::kCarolMenu) && shipped.count(mu::kCarolComplete) && !used.count(mu::kCarolMenu) && !used.count(mu::kCarolComplete));
-        CHECK(std::wstring(mu::CarolFile({ true, false, false, 9, 9 })) == mu::kCarolLevels[0] && std::wstring(mu::CarolFile({})) == mu::kCarolMenu);
-        CHECK(std::wstring(mu::CarolFile({ true, false, true, 5, 4 })) == L"Homeward 20 - Silent Night.mid");
-        for (const std::wstring& n : shipped) fake::g_len[std::string(n.begin(), n.end())] = 20;
-
-        {   // Nocturne Carols (source 7): 40 unique level tracks (20 main + 20 dedicated Homeward), menu, results, finale — all shipped.
-            std::set<std::wstring> w;
-            for (int home = 0; home < 2; ++home)
-                for (int c = 1; c <= 5; ++c)
-                    for (int l = 1; l <= 4; ++l) {
-                        const mu::CarolPlace at{ true, false, home != 0, c, l };
-                        const std::wstring fn = mu::CarolFile(at, true);
-                        CHECK(shipped.count(fn) && fn.rfind(L"Winter ", 0) == 0 && w.insert(fn).second);
-                    }
-            CHECK(w.size() == 40 && !w.count(mu::kWinterMenu) && !w.count(mu::kWinterComplete) && !w.count(mu::kWinterTheEnd));
-            CHECK(shipped.count(mu::kWinterMenu) && shipped.count(mu::kWinterComplete) && shipped.count(mu::kWinterTheEnd));
-            CHECK(std::wstring(mu::CarolFile({}, true)) == mu::kWinterMenu && std::wstring(mu::CarolFile({ true, true, true, 5, 4 }, true)) == mu::kWinterTheEnd);
-            CHECK(mu::CleanTrackName(L"Winter Home 04 - Deck the Halls.mid") == L"Deck the Halls");
-        }
-        {   // Fireside Carols (source 8): 40 unique level tracks (20 main + 20 Homeward), menu, results, finale — all shipped.
-            std::set<std::wstring> f;
-            for (int home = 0; home < 2; ++home)
-                for (int c = 1; c <= 5; ++c)
-                    for (int l = 1; l <= 4; ++l) {
-                        const mu::CarolPlace at{ true, false, home != 0, c, l };
-                        const std::wstring fn = mu::CarolFileByStyle(at, mu::kStyleFireside);
-                        CHECK(shipped.count(fn) && fn.rfind(L"Fireside ", 0) == 0 && f.insert(fn).second);
-                    }
-            CHECK(f.size() == 40 && !f.count(mu::kFiresideMenu) && !f.count(mu::kFiresideComplete) && !f.count(mu::kFiresideTheEnd));
-            CHECK(shipped.count(mu::kFiresideMenu) && shipped.count(mu::kFiresideComplete) && shipped.count(mu::kFiresideTheEnd));
-            CHECK(std::wstring(mu::CarolFileByStyle({}, mu::kStyleFireside)) == mu::kFiresideMenu);
-            CHECK(std::wstring(mu::CarolFileByStyle({ true, true, false, 2, 1 }, mu::kStyleFireside)) == mu::kFiresideComplete);
-            CHECK(std::wstring(mu::CarolFileByStyle({ true, true, true, 5, 4 }, mu::kStyleFireside)) == mu::kFiresideTheEnd);
-            CHECK(mu::CleanTrackName(L"Winter 06 - God Rest Ye Merry Gentlemen.mid") == L"God Rest Ye Merry Gentlemen");
-            CHECK(mu::CleanTrackName(L"Fireside Home 01 - Twelve Days of Christmas.mid") == L"Twelve Days of Christmas");
-            CHECK(mu::CleanTrackName(L"Homeward 03 - Good King Wenceslas.mid") == L"Good King Wenceslas");
-        }
-        {   // v92 Machinations (chapters 51-55): in every soundtrack 20 tunes of their own, none shared with the main levels or
-            // Homeward, all shipped; the end of 5-4 plays the wind-up finale, the end of any other stage the results.
-            const wchar_t* const prefix[3] = { L"Machinations ", L"Winter Machinations ", L"Fireside Machinations " };
-            const wchar_t* const finale[3] = { mu::kCarolMachinesEnd, mu::kWinterMachinesEnd, mu::kFiresideMachinesEnd };
-            const wchar_t* const results[3] = { mu::kCarolComplete, mu::kWinterComplete, mu::kFiresideComplete };
-            for (int style = 0; style < 3; ++style) {
-                std::set<std::wstring> m, others;
-                for (int home = 0; home < 2; ++home)
-                    for (int c = 1; c <= 5; ++c)
-                        for (int l = 1; l <= 4; ++l) others.insert(mu::CarolFileByStyle({ true, false, home != 0, c, l }, style));
-                for (int c = 1; c <= 5; ++c)
-                    for (int l = 1; l <= 4; ++l) {
-                        mu::CarolPlace at{ true, false, false, c, l };
-                        at.machinations = true;
-                        const std::wstring fn = mu::CarolFileByStyle(at, style);
-                        CHECK(shipped.count(fn) && fn.rfind(prefix[style], 0) == 0 && m.insert(fn).second && !others.count(fn));
-                        at.complete = true;
-                        CHECK(std::wstring(mu::CarolFileByStyle(at, style)) == (c == 5 && l == 4 ? finale[style] : results[style]));
-                    }
-                CHECK(m.size() == 20 && shipped.count(finale[style]) && !m.count(finale[style]));
-                const auto catalog = mu::CarolCatalog(style);
-                const std::set<std::wstring> listed(catalog.begin(), catalog.end());
-                CHECK(listed.count(finale[style]) && std::all_of(m.begin(), m.end(), [&](const std::wstring& f) { return listed.count(f) == 1; }));
-                CHECK(catalog.size() == (style == 0 ? 63u : 64u) && listed.size() == catalog.size());
+                used.insert(at(LevelSet(set), count[set], true));
+                CHECK(at(LevelSet(set), 0) == at(LevelSet(set), 1) && at(LevelSet(set), 99) == at(LevelSet(set), 1) && at(LevelSet(set), 99, true) == at(LevelSet(set), 1, true));   // nobody knows it: the first
             }
-            mu::CarolPlace plain{ true, false, false, 2, 1 }, mach = plain;
-            mach.machinations = true;
-            CHECK(!(plain == mach) && std::wstring(mu::CarolFile(mach)) == L"Machinations 05 - Patapan.mid");
-            CHECK(std::wstring(mu::CarolFile(mach, true)) == L"Winter Machinations 05 - Patapan.mid");
-            CHECK(mu::CleanTrackName(L"Machinations Finale - Wind-Up Soldiers.mid") == L"Wind-Up Soldiers");
-            CHECK(mu::CleanTrackName(L"Fireside Machinations 20 - O Holy Night.mid") == L"O Holy Night");
-            CHECK(shipped.size() == 191 && std::size(st::kCarols) == 191);   // 128 + 3 x (20 + a finale)
+            used.insert(mu::CarolFile({}, style));
+            used.insert(at(LevelSet::Night, 2));
+            used.insert(at(LevelSet::Santa, 3, true));
+            CHECK(used.size() == size_t(mu::kPieces) && std::includes(all.begin(), all.end(), used.begin(), used.end()));
+            const auto list = mu::CarolCatalog(style);
+            CHECK(std::set<std::wstring>(list.begin(), list.end()) == used && list.size() == used.size());
         }
+        {   // The pieces, their names and the levels' own names belong together.
+            const auto same = [](const std::string& list, const wchar_t* const* names, int from) {
+                std::istringstream in(list);
+                int n = from;
+                for (std::string one; std::getline(in, one, ','); ++n) {
+                    one.erase(0, one.find_first_not_of(' '));
+                    if (one != "-" && std::wstring(one.begin(), one.end()) != names[n]) { std::printf("  music: %s has the piece %ls\n", one.c_str(), names[n]); return false; }
+                }
+                return n > from;
+            };
+            for (int c = 1; c <= 5; ++c) CHECK(same(scit::random::HardLevelNames(scit::random::kHome + c), mu::kHomePieces, (c - 1) * 4));
+            for (int c = 1; c <= 7; ++c) CHECK(same(scit::random::HardLevelNames(scit::random::kAdvent + c), mu::kDoorPieces, c == 7 ? 21 : (c - 1) * 4));   // door 25 is alone, on the last place of its chapter
+            for (int c = 1; c <= 6; ++c) CHECK(same(scit::random::HardLevelNames(scit::random::kRosso + c), mu::kRossoPieces, (c - 1) * 4 - (c == 5 ? 2 : c == 6 ? 3 : 0)));
+        }
+        {   // From the chapters' numbers to the places.
+            using mu::PlaceInChapter;
+            CHECK((PlaceInChapter(31, 1) == mu::CarolPlace{ true, false, LevelSet::Home, 1 }) && (PlaceInChapter(35, 4) == mu::CarolPlace{ true, false, LevelSet::Home, 20 }));
+            CHECK((PlaceInChapter(61, 2) == mu::CarolPlace{ true, false, LevelSet::Advent, 2 }) && (PlaceInChapter(66, 4) == mu::CarolPlace{ true, false, LevelSet::Advent, 24 }) && PlaceInChapter(67, 4).number == 25);
+            CHECK(PlaceInChapter(41, 1).set == LevelSet::Night && (PlaceInChapter(0, 3) == mu::CarolPlace{ true, false, LevelSet::Santa, 0 }));
+            int n = 0;
+            for (int id = 71; id <= 76; ++id)
+                for (int l = scit::random::FirstLevelOf(id); l <= 4; ++l) CHECK((PlaceInChapter(id, l) == mu::CarolPlace{ true, false, LevelSet::Rosso, ++n }));
+            CHECK(n == 21);
+        }
+        {   // The installer's list of files is in the order of Music(), and every one is there.
+            std::ifstream rc(std::string(SCIT_SOURCE_DIR) + "/native/installer/setup.rc.in");
+            size_t n = 0;
+            for (std::string line; std::getline(rc, line);) {
+                const size_t k = line.find("/assets/carols/");
+                if (k == std::string::npos) continue;
+                CHECK(n < shipped.size() && line == std::to_string(110 + n) + " RCDATA \"@CMAKE_CURRENT_SOURCE_DIR@/assets/carols/" + name(shipped[n]) + "\"");
+                std::ifstream f(std::string(SCIT_SOURCE_DIR) + line.substr(k, line.size() - k - 1), std::ios::binary);
+                char head[4] = {};
+                f.read(head, 4);
+                CHECK(f && std::string(head, 4) == "MThd");
+                ++n;
+            }
+            CHECK(n == shipped.size());
+        }
+        CHECK(mu::CleanTrackName(L"C:\\x\\scit-music\\carols\\Nocturne Door 09 - Icicle Cave.mid") == L"Icicle Cave" && mu::CleanTrackName(L"Starlight Menu - First Star.mid") == L"First Star");
+        CHECK(mu::CleanTrackName(L"01 - A song of mine.mp3") == L"01 - A song of mine");
+        CHECK(mu::OwnPiece(L"C:\\x\\scit-music\\carols\\Fireside 03 - The Mountain Road.mid") && !mu::OwnPiece(L"C:\\x\\scit-music\\midi\\Fireside 03.mid") && !mu::OwnPiece(L"C:\\x\\scit-music\\carols\\Winter 03.mid") && !mu::OwnPiece(L""));
+
+        for (const std::wstring& n : shipped) fake::g_len[name(n)] = 20;
         static mu::CarolPlace where;
         h.place = [] { return where; };
+        const auto now = [&] { return name(mu::CarolFile(where, mu::kStyleStarlight)); };
+        const auto go = [&](mu::CarolPlace p) { where = p; fake::Run(3); };
         cfg.music_source = mu::kCarols;
         fake::g_level = false;
         fake::g_waits = 0;
-        fake::Run(3);
-        CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 3));
+        go({});
+        CHECK(fake::Hears("Starlight Menu - First Star.mid", 0, 3));
         fake::g_level = true;
-        where = { true, false, false, 2, 4 };
-        fake::Run(3);
-        CHECK(fake::Hears("Greensleeves.mid", 0, 3));
-        CHECK(std::fabs(fake::Heard()->vol - 0.5f * 4.0f) < 1e-3f);   // v53: MIDI plays louder than the game's volume says
+        go({ true, false, LevelSet::Santa, 8 });
+        CHECK(fake::Hears("Starlight 08 - The Giant Trees.mid", 0, 3));
+        CHECK(std::fabs(fake::Heard()->vol - 0.5f * 5.6f) < 1e-3f);   // MIDI plays louder than the game's volume says
         const int before2 = fake::g_plays;
         fake::Run(50);   // 20 s long: it goes round, nothing else is started
-        CHECK(fake::Hears("Greensleeves.mid", 0, 20) && fake::g_plays == before2);
-        where.complete = true;
-        fake::Run(3);
-        CHECK(fake::Hears(name(mu::kCarolComplete).c_str(), 0, 3));
-        where = { true, false, false, 3, 1 };
-        fake::Run(3);
-        CHECK(fake::Hears("We Three Kings.mid", 0, 3));
-        where = { true, false, true, 5, 4 };
-        fake::Run(3);
-        CHECK(fake::Hears("Homeward 20 - Silent Night.mid", 0, 3));
-        where.complete = true;
-        fake::Run(3);
-        CHECK(fake::Hears(name(mu::kCarolTheEnd).c_str(), 0, 3));
-        where = { true, false, false, 5, 4 };   // v92: Machinations 55-4, then its end
-        where.machinations = true;
-        fake::Run(3);
-        CHECK(fake::Hears("Machinations 20 - O Holy Night.mid", 0, 3));
-        where.complete = true;
-        fake::Run(3);
-        CHECK(fake::Hears(name(mu::kCarolMachinesEnd).c_str(), 0, 3));
+        CHECK(fake::Hears("Starlight 08 - The Giant Trees.mid", 0, 20) && fake::g_plays == before2);
+        for (const mu::CarolPlace& p : { mu::CarolPlace{ true, true, LevelSet::Santa, 8 }, mu::CarolPlace{ true, false, LevelSet::Santa, 9 }, mu::CarolPlace{ true, false, LevelSet::Home, 20 }, mu::CarolPlace{ true, true, LevelSet::Home, 20 },
+                                         mu::CarolPlace{ true, false, LevelSet::Advent, 24 }, mu::CarolPlace{ true, true, LevelSet::Advent, 24 }, mu::CarolPlace{ true, false, LevelSet::Rosso, 21 }, mu::CarolPlace{ true, false, LevelSet::Night, 1 } }) {
+            go(p);
+            CHECK(fake::Hears(now().c_str(), 0, 3));
+            // Its hall: an echo with a limiter behind it, on this channel; the ones of channels that are gone are gone too.
+            const auto* c2 = fake::Heard();
+            int here = 0, lost = 0;
+            for (const auto& d : fake::g_dsps) { here += d->on && d->channel == c2; lost += d->on && !d->channel->on; }
+            CHECK(here == 2 && lost == 0 && c2->chain.size() == 2 && c2->chain[0]->type == scit::audio::hall::kLimiterType && c2->chain[1]->type == scit::audio::hall::kDspType);
+        }
         fake::g_level = false;
+        go({});
+        CHECK(fake::Hears("Starlight Menu - First Star.mid", 0, 6) && fake::g_waits == 0);
+        cfg.music_source = mu::kMidi;   // another soundtrack and back: the player's own files have no hall
         fake::Run(3);
-        CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 3) && fake::g_waits == 0);
-        cfg.music_source = mu::kMidi;   // another soundtrack and back
+        CHECK(fake::Heard() && fake::Heard()->s->name.rfind("long", 0) == 0 && fake::Heard()->chain.empty() && std::fabs(fake::Heard()->vol - 0.5f * 3.0f) < 1e-3f);
+        cfg.music_source = mu::kWinter;
         fake::Run(3);
-        CHECK(fake::Heard() && fake::Heard()->s->name.rfind("long", 0) == 0);
-        cfg.music_source = mu::kCarols;
-        fake::Run(3);
-        CHECK(fake::Hears(name(mu::kCarolMenu).c_str(), 0, 6));
+        CHECK(fake::Hears("Nocturne Menu - First Star.mid", 0, 6));
         cfg.music_source = mu::kClassic;   // and an mp3 after it is back at the game's volume
         fake::Run(3);
-        CHECK(fake::Heard() && std::fabs(fake::Heard()->vol - 0.5f) < 1e-3f);
+        CHECK(fake::Heard() && std::fabs(fake::Heard()->vol - 0.5f) < 1e-3f && fake::Heard()->chain.empty());
         h.place = nullptr;
     }
     cfg = before;
@@ -4055,20 +4864,25 @@ static int DefinitiveInstaller(const std::filesystem::path& root) {
     Put(game / L"savegame0000.bin", "save");
     Put(game / L"bin_win32" / L"own.txt", "the player's");
     const auto vanilla = FolderNow(game);
-    const std::wstring product = L"Santa & Rosso Definitive";
+    const std::wstring product = L"Double Trouble Deluxe";
     const std::string one = "MZ one " + std::string(reinterpret_cast<const char*>(product.data()), product.size() * 2), two = one + " two";
     std::atomic<bool> stop{ false };
     std::wstring err;
     double last = 0;
     bool rising = true;
+    // The soundtracks for its levels: 45 pieces of each, none of the other mods' levels, and every one is in the source.
+    const auto songs = df::Music();
+    CHECK(songs.size() == 135);
+    for (const auto& [n, name] : songs) CHECK(n >= 0 && n < 279 && scit::setup::Music()[size_t(n)] == name && name.find(L" Home ") == name.npos && name.find(L" Door ") == name.npos && name.find(L"Night") == name.npos);
     const auto run = [&](const fs::path& to, const std::string& dll, const fs::path& old = {}) {
         df::Job j; j.game = game; j.copy = to; j.old = old; j.dll = dll.data(); j.dllSize = dll.size();
+        for (const auto& [n, name] : songs) j.music.push_back({ name, "a song", 6 });
         last = 0; err.clear();
         return df::Install(j, stop, [&](double f, const std::wstring&) { rising &= f >= last && f <= 1.0; last = f; }, err);
     };
     // In the game's folder, and out again without a trace; the settings only when asked.
     CHECK(run({}, one) == df::Result::Done && err.empty() && last == 1.0);
-    CHECK(df::Inspect(game).installed && !df::Inspect(game).copy && !df::Inspect(game).otherMod);
+    CHECK(df::Inspect(game).installed && !df::Inspect(game).copy && !df::Inspect(game).otherMod && fs::exists(game / songs.front().second) && fs::exists(game / songs.back().second));
     for (const wchar_t* made : { L"santa-rosso.log", L"santa-rosso.old1.log", L"scit-shaders.bin", L"savegame0000.bin.check" }) Put(game / made, "x");
     Put(game / L"santa-rosso-pictures" / L"1.dds", "x");
     Put(game / L"bin_win32" / L"levels" / L"601.lvl", "x");
@@ -4150,7 +4964,7 @@ static int TestInstaller() {
         CHECK(cfg.loaded_from_file && !cfg.had_parse_errors && cfg.config.preset == preset && scit::core::presets::Detect(cfg.config) == scit::core::presets::Find(preset));
         CHECK(cfg.config.gameplay_enabled == (std::string(preset) == "Recommended") && cfg.config.camera_enabled == cfg.config.gameplay_enabled);   // in force from the first start
         const st::Look l = st::Inspect(dir);
-        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 26 && l.chaptersReady == 0);
+        CHECK(l.game && l.knownVersion && l.proxy == st::Proxy::Ours && l.settings && !l.running && l.writable && l.chapters == 12 && l.chaptersReady == 0);
         CHECK(FolderNow(dir).size() == vanilla.size() + 4);   // two programs, the settings, the list
         CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == vanilla);
     }
@@ -4243,11 +5057,19 @@ static int TestInstaller() {
     Put(dir / L"scit-enhanced.toml", "[Gameplay]\npreset = \"Classic\"\n");
     CHECK(st::Install(dir, files(dll), {}, err) && FolderNow(dir)["scit-enhanced.toml"] == "[Gameplay]\npreset = \"Classic\"\n");
 
-    // v35: the carols come and go with the mod; a player's music is added, never replaced, and stays.
-    const std::string song = "MThd a carol";
+    // The mod's own music comes and goes with it, and what came with older versions goes when it arrives (not while Blizzard is in the same folder);
+    // a player's music is added, never replaced, and stays.
+    const std::string song = "MThd a carol", piece = "scit-music/carols/Starlight Menu - First Star.mid";
     auto withCarols = files(dll);
-    for (const wchar_t* n : st::kCarols) withCarols.push_back({ n, song.data(), song.size() });
-    CHECK(st::Install(dir, withCarols, {}, err) && FolderNow(dir)["scit-music/carols/Silent Night.mid"] == song);
+    for (const std::wstring& n : st::Music()) withCarols.push_back({ n, song.data(), song.size() });
+    CHECK(st::OldMusic().size() == 191);
+    for (const std::wstring& n : st::OldMusic()) Put(dir / n, "an old one");
+    CHECK(st::Install(dir, files(dll), {}, err) && FolderNow(dir).count("scit-music/carols/Silent Night.mid"));   // nothing new to put there: they stay
+    Put(dir / L"scit-blizzard-manifest.txt", "SCIT Blizzard");
+    CHECK(st::Install(dir, withCarols, {}, err) && FolderNow(dir)["scit-music/carols/Silent Night.mid"] == "an old one" && FolderNow(dir)[piece] == song);
+    fs::remove(dir / L"scit-blizzard-manifest.txt");
+    CHECK(st::Install(dir, withCarols, {}, err) && FolderNow(dir)[piece] == song);
+    for (const std::wstring& n : st::OldMusic()) CHECK(!fs::exists(dir / n));
     const fs::path from = root / L"my music";
     for (const wchar_t* n : { L"01. M02b.mp3", L"02. Main.MP3", L"03. Menu.mp3", L"cover.jpg", L"inside/not this.mp3" }) Put(from / n, "new");
     Put(dir / L"scit-music" / L"classic" / L"02. Main.mp3", "was here");
@@ -4259,10 +5081,10 @@ static int TestInstaller() {
     Put(dir / L"scit-music" / L"carols" / L"mine.mid", "mine");
     CHECK(st::Uninstall(dir, true, err));
     left = FolderNow(dir);
-    CHECK(left.count("scit-music/classic/01. M02b.mp3") && left.count("scit-music/carols/mine.mid") && !left.count("scit-music/carols/Silent Night.mid"));
+    CHECK(left.count("scit-music/classic/01. M02b.mp3") && left.count("scit-music/carols/mine.mid") && !left.count(piece));
     fs::remove_all(dir / L"scit-music" / L"classic");
     fs::remove(dir / L"scit-music" / L"carols" / L"mine.mid");
-    CHECK(st::Install(dir, withCarols, {}, err) && st::Uninstall(dir, true, err) && !FolderNow(dir).count("scit-music/carols/Silent Night.mid") && !fs::exists(dir / L"scit-music" / L"carols"));
+    CHECK(st::Install(dir, withCarols, {}, err) && st::Uninstall(dir, true, err) && !FolderNow(dir).count(piece) && !fs::exists(dir / L"scit-music" / L"carols"));
     // A folder that can't be made: nothing stays behind.
     fs::remove_all(dir / L"scit-music");
     Put(dir / L"scit-music", "a file in the way");
@@ -4304,14 +5126,91 @@ static int TestInstaller() {
     CHECK(st::Uninstall(dir, true, err) && FolderNow(dir) == other);
 
     // Chapters: an old design or a half-written one isn't ready.
-    const int id = 21, v = scit::random::HardVersionOf(id);
-    const fs::path hard = dir / L"bin_win32" / L"hard" / L"21";
-    Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v) + "\n");
+    const int id = 61, v = scit::random::HardVersionOf(id);
+    const fs::path hard = dir / L"bin_win32" / L"hard" / L"61";
+    Put(hard / L"chapter.txt", "seed 1\nhard 61\nversion " + std::to_string(v) + "\n");
     CHECK(!st::ChapterReady(dir, id));
     Put(hard / L"levels" / L"601.dat", "level");
-    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 24);
-    Put(hard / L"chapter.txt", "seed 1\nhard 21\nversion " + std::to_string(v + 1) + "\n");
-    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 25);
+    CHECK(st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 11);
+    Put(hard / L"chapter.txt", "seed 1\nhard 61\nversion " + std::to_string(v + 1) + "\n");
+    CHECK(!st::ChapterReady(dir, id) && st::MissingChapters(dir).size() == 12);
+    fs::remove_all(dir / L"bin_win32" / L"hard");
+    fs::remove(dir / L"d3d9.dll");
+
+    if (!scit::core::kDefinitive) {   // Which levels: the game's own, or Rewrapped's as well; changed later, with everything else as it was.
+        namespace ch = scit::core::choices;
+        const auto load = [&] { return scit::core::LoadConfigFile((dir / L"scit-enhanced.toml").wstring()).config; };
+        for (int start = 0; start < 3; ++start) {
+            st::InstallOptions o;
+            o.start = start; o.extraLevels = 0;
+            CHECK(st::Install(dir, files(dll), o, err));
+            const auto k = load();
+            CHECK(k.choices_made && ch::AllOriginal(k) == (start < 2) && ch::GetGraphics(k) == (start ? 1 : 0) && !k.extra_levels && !st::Inspect(dir).extraLevels);
+            CHECK(scit::core::EvaluateLeaderboardCompatibility(k).leaderboard_compatible == (start < 2));
+            CHECK(st::Uninstall(dir, true, err));
+        }
+        st::InstallOptions o;
+        o.start = 2; o.extraLevels = 1;
+        CHECK(st::Install(dir, files(dll), o, err) && load().extra_levels);
+        auto k = load();
+        ch::Set(k, ch::kMoves, 2);
+        k.camera_smoothing = 0.2f;
+        CHECK(scit::core::SaveConfigFileAtomic((dir / L"scit-enhanced.toml").wstring(), k));
+        const auto chapter = [&](int n) {
+            Put(dir / L"bin_win32" / L"hard" / std::to_wstring(n) / L"chapter.txt", "seed 1\nhard " + std::to_string(n) + "\nversion " + std::to_string(scit::random::HardVersionOf(n)) + "\n");
+            Put(dir / L"bin_win32" / L"hard" / std::to_wstring(n) / L"levels" / L"601.dat", "level");
+        };
+        const auto rosso = [&] {
+            for (int n : { 71, 76 }) chapter(n);
+            Put(dir / L"bin_win32" / L"settings" / L"elements.txt", "his");
+            Put(dir / L"bin_win32" / L"settings" / L"elements.txt.before-rosso", "somebody's");
+            Put(dir / L"bin_win32" / L"assets" / L"carrot.crf", "his");
+            Put(dir / L"scit-music" / L"rosso" / L"one.ogg", "his");
+            Put(dir / L"bin_win32" / L"scit-rosso.txt", "assets/carrot.crf\nsettings/elements.txt\n../scit-music/rosso/one.ogg\n../../outside.txt\nhard/71/chapter.txt\n");
+        };
+        Put(root / L"outside.txt", "safe");
+        for (int n : { 1, 31, 35, 61 }) chapter(n);   // (1: a Remix of before, no chapter any more)
+        rosso();
+        Put(dir / L"scit-records.ini", "records");
+        Put(dir / L"bin_win32" / L"levels" / L"601.dat", "a copy");
+        st::Look l = st::Inspect(dir);
+        CHECK(l.extraLevels && l.rosso && l.chaptersReady == 3);
+        // Ours out: his stay.
+        o.extraLevels = 0;
+        CHECK(st::Install(dir, files(dll2), o, err) && st::RemoveLevels(dir, err));
+        l = st::Inspect(dir);
+        CHECK(!l.extraLevels && l.rosso && l.chaptersReady == 0 && !FolderNow(dir).count("bin_win32/hard/1/levels/601.dat") && FolderNow(dir).count("bin_win32/hard/76/levels/601.dat") && !FolderNow(dir).count("bin_win32/levels/601.dat"));
+        CHECK(ch::Get(load(), ch::kMoves) == 2 && std::fabs(load().camera_smoothing - 0.2f) < 1e-4f && FolderNow(dir)["scit-records.ini"] == "records" && FolderNow(dir)["savegame0000.bin"] == "save");
+        // An update that says nothing about them leaves it so.
+        CHECK(st::Install(dir, files(dll), {}, err) && !st::Inspect(dir).extraLevels);
+        // His out, by the list he came with, and what was there before him comes back. Nothing outside is touched.
+        CHECK(st::RemoveRosso(dir, err) && !st::Inspect(dir).rosso);
+        const auto now = FolderNow(dir);
+        CHECK(now.count("bin_win32/settings/elements.txt") && now.at("bin_win32/settings/elements.txt") == "somebody's" && !now.count("bin_win32/assets/carrot.crf") && !now.count("scit-music/rosso/one.ogg") && !now.count("bin_win32/scit-rosso.txt") && !fs::exists(dir / L"bin_win32" / L"hard"));
+        CHECK(fs::exists(root / L"outside.txt"));
+        CHECK(st::RemoveRosso(dir, err) && st::RemoveLevels(dir, err) && FolderNow(dir) == now);   // nothing there: nothing happens
+        fs::remove_all(dir / L"bin_win32" / L"settings");
+        // His in, ours back.
+        o.extraLevels = 1;
+        rosso();
+        chapter(31);
+        CHECK(st::Install(dir, files(dll), o, err) && st::Inspect(dir).extraLevels && st::Inspect(dir).rosso);
+        // Beside Blizzard the level files stay: it plays them too.
+        st::InstallOptions b;
+        b.part = st::Part::Blizzard;
+        CHECK(st::Install(dir, files(dll), b, err) && st::RemoveLevels(dir, err) && st::Inspect(dir).chaptersReady == 1);
+        // Blizzard has them only if asked for, wants its own files with them, and leaves them while the other mod is there.
+        CHECK(!st::Inspect(dir, st::Part::Blizzard).blizzardLevels && st::Inspect(dir).extraLevels && !st::ChapterReady(dir, 31, st::Part::Blizzard) && st::ChapterReady(dir, 31));
+        b.extraLevels = 1;
+        CHECK(st::Install(dir, files(dll), b, err) && st::Inspect(dir, st::Part::Blizzard).blizzardLevels && st::Inspect(dir).extraLevels && st::RemoveLevels(dir, err, st::Part::Blizzard) && st::ChapterReady(dir, 31));
+        std::ofstream(dir / L"bin_win32" / L"hard" / L"31" / L"chapter.txt", std::ios::app) << "crowd " << scit::random::kCrowdBuilder << "\n";
+        CHECK(st::ChapterReady(dir, 31, st::Part::Blizzard) && st::ChapterReady(dir, 31) && st::Inspect(dir, st::Part::Blizzard).chaptersReady == 1);
+        // His game isn't in the folder: said in words, nothing changed.
+        const auto was = FolderNow(dir);
+        std::atomic<bool> go{ false };
+        CHECK(!st::HasRosso(root / L"my music") && st::AddRosso(dir, root / L"my music", go, err) == st::Build::Failed && err.find(L"bb.xpk") != std::wstring::npos && FolderNow(dir) == was);
+        CHECK(st::Uninstall(dir, true, err, st::Part::Blizzard) && st::Uninstall(dir, true, err) && !fs::exists(dir / L"bin_win32" / L"hard"));
+    }
     if (DefinitiveInstaller(root)) return 1;
     fs::remove_all(root);
     std::printf("  installer: install, update, roll back, set aside, uninstall\n");
@@ -4437,6 +5336,23 @@ static int TestNight() {
 
 // v54 Blizzard: the shooter mode's rules.
 static int TestShooter() {
+    {   // Blizzard's medals: from the best times there are, and the two that are written beside them.
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring ini = exe;
+        ini = ini.substr(0, ini.find_last_of(L"\\/") + 1) + L"scit-blizzard.ini";
+        DeleteFileW(ini.c_str());
+        const auto put = [&](const wchar_t* section, const wchar_t* key, const wchar_t* v) { WritePrivateProfileStringW(section, key, v, ini.c_str()); };
+        put(L"best_ms", L"1-2-1", L"83500"); put(L"best_ms", L"1-2-3", L"101000"); put(L"experimental_ms", L"2-1-0", L"90000"); put(L"best_ms", L"161-3-2", L"61000");
+        put(L"won", L"1-2", L"3"); put(L"won", L"161-3", L"2");
+        using scit::shooter::BestsOf;
+        const auto a = BestsOf(1, 2), b = BestsOf(2, 1), c = BestsOf(161, 3), none = BestsOf(1, 1);
+        CHECK(a.finished && a.hard && a.presents && a.creatures && a.best > 83.4f && a.best < 83.6f);   // Normal is set
+        CHECK(b.finished && !b.hard && !b.presents && b.best == 0.f);
+        CHECK(c.finished && c.hard && !c.presents && c.creatures && c.best == 0.f);
+        CHECK(!none.finished && !none.hard && !none.presents && !none.creatures && none.best == 0.f);
+        DeleteFileW(ini.c_str());
+    }
     namespace sm = scit::shooter::math;
     namespace vm = scit::shooter::vm;
     const sm::Tune t;
@@ -4557,17 +5473,17 @@ static int TestShooter() {
         if (d.ammo != sm::Ammo::None) CHECK(d.perShot >= 1 && sm::kAmmoMost[int(d.ammo)] >= d.perShot * 5);
         CHECK(d.flies == (d.blast > 0.f));
     }
-    // Health: armour takes two thirds while it lasts, and neither goes below nothing.
+    // Health: armour takes half while it lasts (v114), and neither goes below nothing.
     {
         int h = 100, a = 0;
         sm::Hurt(h, a, 20);
         CHECK(h == 80 && a == 0);
         a = 50;
         sm::Hurt(h, a, 30);
-        CHECK(h == 70 && a == 30);
+        CHECK(h == 65 && a == 35);
         a = 5;
         sm::Hurt(h, a, 30);
-        CHECK(h == 45 && a == 0);
+        CHECK(h == 40 && a == 0);
         sm::Hurt(h, a, 500);
         CHECK(h == 0);
     }
@@ -5018,24 +5934,6 @@ static int TestShooter() {
                 a.inspect = 0.5f;
                 m = vm::LeftHand(sm::Gun(g), a);
                 CHECK(m.r[1][3] < -0.25f);
-                a = {}; a.reload = 0.43f;
-                CHECK(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3] < -0.12f && vm::LeftHand(sm::Gun(g), a).r[1][3] < -0.12f);
-                for (float t : { 0.f, 0.2f, 0.7f, 0.95f }) { a.reload = t; CHECK(std::fabs(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3]) < 1e-6f); }
-                // v79: a weapon's own clip stays in his left hand from when it leaves until it is home: the two keep
-                // their distance to a tenth of a millimetre all the way down and back.
-                if (g == int(sm::Gun::Smg) || g == int(sm::Gun::Rifle) || g == int(sm::Gun::Icicle)) {
-                    float gap[3] = {};
-                    for (float t = 0.25f; t < 0.67f; t += 0.01f) {
-                        a = {}; a.reload = t;
-                        const vm::M34 hand = vm::LeftHand(sm::Gun(g), a), clip = vm::PartMove(sm::Gun(g), vm::kClip, a);
-                        for (int k = 0; k < 3; ++k) {
-                            if (t == 0.25f) gap[k] = hand.r[k][3] - clip.r[k][3];
-                            CHECK(std::fabs(hand.r[k][3] - clip.r[k][3] - gap[k]) < 1e-4f);
-                        }
-                    }
-                    a = {}; a.reload = 0.43f;
-                    CHECK(vm::PartMove(sm::Gun(g), vm::kClip, a).r[1][3] < -0.4f);   // and it goes out of the picture with it
-                }
                 a = {}; a.raise = 0.2f;
                 CHECK(vm::LeftHand(sm::Gun(g), a).r[1][3] < -0.1f);   // it arrives after the weapon
                 CHECK(vm::InspectTime(sm::Gun(g)) > 2.f && vm::InspectTime(sm::Gun(g)) < 5.f);
@@ -5231,25 +6129,682 @@ static int TestShooter() {
         for (const auto& v:trail.v)
             CHECK(std::isfinite(v.p[0]) && std::isfinite(v.p[1]) && std::isfinite(v.p[2]));
     }
-    // Icicle Sniper left hand tracks the bolt knob during the cycle; candy cane spin clears the closed fingers.
+    // v107: the Icicle Rifle's bolt, in every style: his left hand leaves the wood, holds the knob all the way up, back, home and
+    // down, and is back where it was; never a jump, never two left hands, and a shot out of the scope is done with it in time.
+    for (int look : { 1, 2, 3, 4 }) {
+        vm::SetLook(look);
+        const auto gun = sm::Gun::Icicle;
+        const auto& mo = vm::Weapon(gun);
+        CHECK(mo.hasGloves && mo.slideBack > .04f && mo.knob[0] < -.02f);
+        int spare = 0;
+        size_t weapon = 0, extra = 0;
+        for (const auto& p : mo.parts) { if (p.id >= vm::kFeed) { ++spare; CHECK(p.arm && p.hand == 1); extra = std::max(extra, p.v.size()); } else weapon += p.v.size(); }
+        CHECK(spare == 6 && extra > 500);
+        const auto dist = [](const float a[3], const float b[3]) { return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); };
+        const auto put = [](const vm::M34& m, const float p[3], float o[3]) { for (int k = 0; k < 3; ++k) o[k] = m.r[k][0] * p[0] + m.r[k][1] * p[1] + m.r[k][2] * p[2] + m.r[k][3]; };
+        vm::Anim rest; rest.shot = 5.f;
+        const vm::M34 idle = vm::LeftHand(gun, rest);
+        for (int j = 0; j < 3; ++j) for (int k = 0; k < 4; ++k) CHECK(std::fabs(idle.r[j][k] - (j == k ? 1.f : 0.f)) < .05f);
+        vm::Drawn still, now;
+        vm::Build(gun, rest, {}, still);
+        struct Way { int kind; float from, to, hold0, hold1; } ways[] = { { 0, 0.f, 1.25f, .34f, .85f }, { 1, 0.f, .70f, .12f, .43f }, { 2, 0.f, .9999f, .670f, .842f }, { 3, 0.f, .9999f, .10f, .69f } };
+        for (const Way& way : ways) {
+            const auto at = [&](float t) { vm::Anim a; a.shot = 5.f; a.shots = 3; if (way.kind == 2) a.reload = t; else if (way.kind == 3) a.raise = t; else { a.shot = t; a.quick = way.kind == 1; } return a; };
+            float before[3] = {}, most = 0.f, apart0 = -1.f, apart1 = -1.f, back = 0.f;
+            for (int n = 0; n <= 500; ++n) {
+                const float t = way.from + (way.to - way.from) * float(n) / 500.f;
+                const vm::Anim a = at(t);
+                float palm[3], knob[3], in[3];
+                vm::Palm(gun, a, {}, palm);
+                const vm::M34 bolt = vm::PartMove(gun, vm::kSlide, a);
+                float own[3] = { mo.knob[0], mo.knob[1], mo.knob[2] };
+                put(bolt, own, in);
+                put(vm::Rig(gun, a, {}), in, knob);
+                back = std::max(back, mo.knob[2] - in[2]);
+                if (n && way.kind != 3) most = std::max(most, dist(palm, before));   // (coming up he brings the whole rifle)
+                std::copy_n(palm, 3, before);
+                if (t >= way.hold0 && t <= way.hold1) {      // held: as far from the ball at every moment (his wrist gives a little)
+                    const float d = dist(palm, knob);
+                    apart0 = apart0 < 0.f ? d : std::min(apart0, d); apart1 = std::max(apart1, d);
+                }
+                if (n % 20 == 0) {
+                    vm::Build(gun, a, {}, now);
+                    bool fine = !now.v.empty();
+                    for (const auto& v : now.v) fine = fine && std::isfinite(v.p[0] + v.p[1] + v.p[2] + v.n[0] + v.n[1] + v.n[2]);
+                    CHECK(fine && now.v.size() < weapon + extra + 6000);
+                }
+            }
+            std::printf("  bolt look %d way %d: step %.4f, palm to knob %.4f..%.4f, back %.4f\n", look, way.kind, double(most), double(apart0), double(apart1), double(back));
+            CHECK(most < .030f && apart1 < .075f && apart1 - apart0 < .012f && back > mo.slideBack * .95f * .9f);
+        }
+        vm::Anim end; end.shot = 1.09f;                // done: both the bolt and his hand
+        const vm::M34 h = vm::LeftHand(gun, end), b = vm::PartMove(gun, vm::kSlide, end);
+        for (int j = 0; j < 3; ++j) CHECK(std::fabs(h.r[j][3] - idle.r[j][3]) < 1e-3f && std::fabs(b.r[j][3]) < 1e-4f && std::fabs(b.r[j][j] - 1.f) < 1e-4f);
+        end.quick = true; end.shot = sm::kScopeBack - .05f;
+        const vm::M34 q = vm::PartMove(gun, vm::kSlide, end);
+        for (int j = 0; j < 3; ++j) CHECK(std::fabs(q.r[j][3]) < 1e-4f);
+        CHECK(sm::Def(gun).interval > 1.09f);
+        vm::Build(gun, rest, {}, now);
+        CHECK(now.v.size() == still.v.size());
+    }
+    {   // v107: every weapon has its own voices: warm, about as loud as each other to an ear, and there whenever a move is heard; so has a hit (v108).
+        namespace voice = scit::shooter::voice;
+        namespace sfx = scit::shooter::sfx;
+        std::vector<std::vector<int16_t>> made; made.resize(voice::kCount);
+        for (int g = 0; g < voice::kSets; ++g)
+            for (int s = 0; s < voice::kSlots; ++s) made[size_t(voice::Number(g, s))] = voice::Make(g, s);
+        size_t bytes = 0;
+        for (int g = 0; g < voice::kSets; ++g) {
+            for (int s = 0; s < voice::kSlots; ++s) {
+                const auto& pcm = made[size_t(voice::Number(g, s))];
+                if (s < voice::Dry) CHECK(!pcm.empty());
+                if (g > 0 && s == voice::Dry) CHECK(!pcm.empty());
+                if (g == voice::kMarks) CHECK(pcm.empty() == (s > voice::Dry));
+                CHECK(voice::Lead(g, s) >= 0.f && voice::Lead(g, s) < .15f && (voice::Lead(g, s) == 0.f || !pcm.empty()));
+                if (pcm.empty()) continue;
+                bytes += pcm.size() * 2;
+                CHECK(pcm.size() % 2 == 0 && pcm.size() / 2 > size_t(voice::kStored / 20) && pcm.size() / 2 < size_t(voice::kStored * 3));
+                int peak = 0;
+                std::vector<float> x(pcm.size() / 2);
+                double all = 0, high = 0;
+                float lp = 0.f, lp2 = 0.f;
+                const float k = 1.f - std::exp(-6.2831853f * 4000.f / float(voice::kStored));
+                for (size_t i = 0; i < x.size(); ++i) {
+                    peak = std::max({ peak, std::abs(int(pcm[i * 2])), std::abs(int(pcm[i * 2 + 1])) });
+                    const float v = (float(pcm[i * 2]) + float(pcm[i * 2 + 1])) / 65536.f;
+                    x[i] = v;
+                    lp += k * (v - lp); const float h1 = v - lp; lp2 += k * (h1 - lp2); const float h2 = h1 - lp2;
+                    all += double(v) * v; high += double(h2) * h2;
+                }
+                CHECK(peak > 600 && peak <= 32000 && all > 0 && high < .06 * all);
+                CHECK(std::abs(int(pcm[pcm.size() - 1])) < 200 && std::abs(int(pcm[pcm.size() - 2])) < 200);
+                {   // as an ear finds it: the shots together, the hits just as loud, the small things well below
+                    std::vector<float> two(pcm.size() * 2);   // (the measure is made for twice the rate)
+                    for (size_t i = 0; i < pcm.size() / 2; ++i) for (int c = 0; c < 2; ++c) {
+                        const float a = float(pcm[i * 2 + size_t(c)]) / 32768.f, b = i + 1 < pcm.size() / 2 ? float(pcm[i * 2 + 2 + size_t(c)]) / 32768.f : 0.f;
+                        two[i * 4 + size_t(c)] = a; two[i * 4 + 2 + size_t(c)] = (a + b) * .5f;
+                    }
+                    const float loud = voice::Loud(two, 2);
+                    const bool shot = s < voice::kShots || s == voice::Blast || g == voice::kMarks;
+                    if (!(loud > (shot && g ? -18.6f : -24.f) && loud < (shot && g ? -13.f : -19.f))) std::printf("  voice %d %d: %.1f dB\n", g, s, double(loud));
+                    CHECK(shot && g ? loud > -18.6f && loud < -13.f : loud > -24.f && loud < -19.f);
+                }
+            }
+            for (int s = 1; s < voice::kShots; ++s) CHECK(made[size_t(voice::Number(g, s))] != made[size_t(voice::Number(g, 0))]);
+        }
+        std::printf("  voices: %.1f MB\n", double(bytes) / 1048576.0);
+        CHECK(bytes < 5u * 1048576u);
+        for (int look : { 1, 2, 3, 4 }) {
+            vm::SetLook(look);
+            for (int g = 0; g < voice::kGuns; ++g) {
+                const auto gun = sm::Gun(g);
+                const auto check = [&](std::span<const vm::LoadSound> list, float most) {
+                    for (size_t i = 0; i < list.size(); ++i) CHECK(list[i].t > 0.f && list[i].t <= most && (i == 0 || list[i].t > list[i - 1].t) && list[i].what > voice::Dry && list[i].what < voice::Stab && !made[size_t(voice::Number(g, list[i].what))].empty());
+                };
+                check(vm::LoadCues(gun), .9999f);
+                check(vm::DrawCues(gun), 1.f);
+                check(vm::WorkCues(gun, false), sm::Def(gun).interval);
+                if (gun == sm::Gun::Icicle) check(vm::WorkCues(gun, true), sm::kScopeBack);   // (nothing else has a scope)
+                CHECK(g == 0 || vm::LoadCues(gun).size() >= 2);
+                CHECK((vm::WorkCues(gun, false).size() > 0) == (gun == sm::Gun::Shotgun || gun == sm::Gun::Icicle));
+                const auto all = scit::shooter::Rehearsal(gun);   // the menu's sample: the whole of it, in order
+                CHECK(all.size() >= 3 && all.back().t < 12.0);
+                for (size_t i = 0; i < all.size(); ++i)
+                    CHECK(all[i].t >= 0.0 && (i == 0 || all[i].t >= all[i - 1].t) && all[i].volume > 0.f && !made[size_t(voice::Number(g, all[i].slot))].empty());
+            }
+        }
+        for (int s : { 0, 1, 2, 3, 9 }) {             // v110: Festive (0) and nonsense are Detailed (2) now; the others stay as they were chosen
+            const auto r = scit::core::ParseConfigToml("[Gameplay]\nblizzard_style = " + std::to_string(s) + "\nblizzard_rim = false\n");
+            CHECK(!r.had_parse_errors && r.warnings.empty() && r.config.blizzard_style == (s == 1 || s == 3 ? s : 2));
+            CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(r.config)).config.blizzard_style == r.config.blizzard_style);
+            CHECK(scit::core::SerializeConfigToml(r.config).find("blizzard_rim") == std::string::npos);
+        }
+        CHECK(scit::core::ModConfig{}.blizzard_style == 2);
+        const auto old = scit::core::ParseConfigToml("[Gameplay]\nblizzard_tone = 1\n");   // a file from before: nothing to warn of
+        CHECK(!old.had_parse_errors && old.warnings.empty() && scit::core::SerializeConfigToml(old.config).find("blizzard_tone") == std::string::npos);
+        CHECK(!sfx::Voice(-1, 0) && !sfx::Voice(1, voice::kSlots) && !sfx::Voice(voice::kSets, 0));
+    }
+    {   // v108: the ceiling: what fits goes through untouched (2 ms later), what does not is never above it, and nothing jumps.
+        namespace sfx = scit::shooter::sfx;
+        for (int ways : { 1, 2, 8 }) {
+            const int rate = 48000, n = rate;
+            std::vector<float> in(size_t(n * ways)), out(in.size());
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int i = 0; i < n; ++i) for (int c = 0; c < ways; ++c)
+                    in[size_t(i * ways + c)] = (pass ? .5f + 1.9f * std::pow(std::max(0.f, std::sin(float(i) * .0013f)), 4.f) : .95f) * std::sin(float(i) * .031f + float(c));
+                sfx::Ceiling top;
+                top.Reset(ways, rate);
+                for (int at = 0; at < n; at += 480) top.Run(&in[size_t(at * ways)], &out[size_t(at * ways)], 480);
+                float most = 0.f, off = 0.f, step = 0.f;
+                for (int i = 0; i < n; ++i) for (int c = 0; c < ways; ++c) {
+                    const float v = out[size_t(i * ways + c)];
+                    most = std::max(most, std::fabs(v));
+                    if (i >= top.Late()) off = std::max(off, std::fabs(v - in[size_t((i - top.Late()) * ways + c)]));
+                    if (i > top.Late()) step = std::max(step, std::fabs(v - out[size_t((i - 1) * ways + c)]));   // (it begins in the middle of a wave)
+                }
+                std::printf("  ceiling %d ways, pass %d: most %.3f, step %.3f, off %.6f\n", ways, pass, double(most), double(step), double(off));
+                CHECK(pass ? most <= sfx::Ceiling::kMost + 1e-4f && most > .9f && step < .08f : off < 1e-6f);
+            }
+            sfx::Ceiling top;                          // in place, silence, and nonsense in it
+            top.Reset(ways, rate);
+            std::fill(in.begin(), in.end(), 3.f); in[0] = std::numeric_limits<float>::quiet_NaN();
+            top.Run(in.data(), in.data(), 4800);
+            CHECK(std::all_of(in.begin(), in.begin() + 4800 * ways, [](float v) { return std::isfinite(v) && std::fabs(v) <= sfx::Ceiling::kMost + 1e-4f; }));
+            top.Run(nullptr, in.data(), 4800);
+            CHECK(std::all_of(in.begin() + 4000 * ways, in.begin() + 4800 * ways, [](float v) { return v == 0.f; }));
+        }
+    }
+    // The candy cane's spin clears the closed fingers.
     {
         vm::SetLook(2);
-        vm::Anim idle, mid, done;
-        idle.shot = 2.f;
-        mid.shot = 0.60f;
-        done.shot = 0.95f;
-        const auto hIdle = vm::LeftHand(sm::Gun::Icicle, idle);
-        const auto hMid = vm::LeftHand(sm::Gun::Icicle, mid);
-        const auto hDone = vm::LeftHand(sm::Gun::Icicle, done);
-        CHECK(std::fabs(hIdle.r[2][3]) < 1e-4f);
-        CHECK(hMid.r[2][3] < -0.15f && hMid.r[1][3] > 0.005f);
-        CHECK(std::fabs(hDone.r[2][3]) < 1e-4f);
         vm::Anim spin;
         spin.flourish = 0.45f; spin.trick = 2;
         const auto cane = vm::PartMove(sm::Gun::Sack, vm::kClip, spin);
         CHECK(std::fabs(cane.r[0][3]) > 0.02f);
     }
-    for(int look:{1,2}){
+    {   // v100: the Original style: its own models with the Festive measures, few triangles, only its own surfaces
+        namespace art = scit::shooter::art;
+        CHECK(art::Count() > 20 && art::Count() <= scit::shooter::paint::kArtCount);
+        std::vector<uint32_t> px;
+        uint32_t w = 0, h = 0;
+        for (int mat : { art::kFelt, art::kFur, art::kRedCloth }) CHECK(art::Pixels(mat, px, w, h) && w == 256 && h == 256 && px.size() == 65536);
+        CHECK(!art::Pixels(scit::shooter::paint::kFrostMark, px, w, h) && !art::Pixels(scit::shooter::paint::kArt + art::Count(), px, w, h));
+        CHECK(!art::Is(scit::shooter::paint::kCloth) && !art::Is(scit::shooter::paint::kFrostMark) && art::Is(art::kFelt));
+        static constexpr int kMoves[8][3] = { { vm::kClip, vm::kDetail, -1 }, { vm::kSlide, vm::kClip, vm::kDetail }, { vm::kClip, vm::kTrim, vm::kSlide }, { vm::kSlide, vm::kClip, vm::kDetail },
+                                              { vm::kSlide, -1, -1 }, { vm::kSlide, vm::kClip, -1 }, { vm::kTrim, vm::kDetail, -1 }, { vm::kTrim, vm::kDetail, -1 } };
+        size_t rich[8] = {};
+        for (int look : { 3, 4 }) for (int i = 0; i < int(sm::Gun::Count); ++i) {   // v110: 4 is the look without the decoration
+            vm::SetLook(2);
+            const vm::RigData festive = vm::Weapon(sm::Gun(i));
+            vm::SetLook(3);
+            const vm::Model* const full = &vm::Weapon(sm::Gun(i));
+            vm::SetLook(look);
+            const vm::Model& mo = vm::Weapon(sm::Gun(i));
+            CHECK(mo.plain && mo.ink);
+            for (int k = 0; k < 3; ++k) CHECK(mo.muzzle[k] == festive.muzzle[k] && mo.clip[k] == festive.clip[k] && mo.wrist[0][k] == festive.wrist[0][k]);
+            size_t tris = 0;
+            float front = -1.f;
+            for (const auto& p : mo.parts) {
+                if (p.glow) continue;
+                CHECK(art::Is(p.mat) && p.mat < scit::shooter::paint::kArt + art::Count());
+                for (auto ix : p.ix) CHECK(ix < p.v.size());
+                if (p.arm) { CHECK(p.mat == art::kFelt); continue; }
+                tris += p.ix.size() / 3;
+                for (const auto& v : p.v) front = std::max(front, v.p[2]);
+            }
+            CHECK(tris > 500 && tris < (look == 4 ? 3500 : i == int(sm::Gun::Bauble) ? 4600 : i == int(sm::Gun::Smg) ? 4400 : i == int(sm::Gun::Icicle) ? 6000 : 3500));   // (v109: the launcher has its garland, v110: the SMG its tinsel, v111: the Icicle Rifle its snowflakes)
+            const bool both = i == int(sm::Gun::Sack) || i == int(sm::Gun::Shotgun);   // the same one in both looks
+            if (look == 3) rich[i] = tris; else CHECK((&mo == full) == both && (both ? tris == rich[i] : tris < rich[i]));
+            if (i) CHECK(std::fabs(front - mo.muzzle[2]) < 0.006f);
+            for (int id : kMoves[i]) if (id >= 0 && !(look == 4 && i >= int(sm::Gun::Bauble) && id == vm::kDetail)) CHECK(std::any_of(mo.parts.begin(), mo.parts.end(), [&](const vm::Part& p) { return p.id == id && !p.ix.empty(); }));
+        }
+        // The SMG's wheel and key stay on their axles; everything is home again after a reload.
+        for (float t : { 0.f, 0.03f, 0.2f }) {
+            vm::Anim a;
+            a.shot = t; a.shots = 4;
+            const auto wheel = vm::PartMove(sm::Gun::Smg, vm::kClip, a), key = vm::PartMove(sm::Gun::Smg, vm::kTrim, a);
+            CHECK(std::fabs(wheel.r[1][1] * -.040f + wheel.r[1][2] * .108f + wheel.r[1][3] + .040f) < 1e-5f && std::fabs(wheel.r[2][1] * -.040f + wheel.r[2][2] * .108f + wheel.r[2][3] - .108f) < 1e-5f);
+            CHECK(std::fabs(key.r[1][1] * .035f + key.r[1][2] * .030f + key.r[1][3] - .035f) < 1e-5f && std::fabs(key.r[0][3]) < 1e-6f);
+            // v109: the launcher's small baubles hang on their hook, the cannon's planets keep going round their sun, at one height.
+            a.time = 3.7f + t;
+            const auto hung = vm::PartMove(sm::Gun::Bauble, vm::kDetail, a), sun = vm::PartMove(sm::Gun::Star, vm::kDetail, a);
+            const float hook[3] = { -.0500f, .0480f, .0665f };
+            for (int r = 0; r < 3; ++r) CHECK(std::fabs(hung.r[r][0] * hook[0] + hung.r[r][1] * hook[1] + hung.r[r][2] * hook[2] + hung.r[r][3] - hook[r]) < 1e-5f);
+            CHECK(std::fabs(sun.r[1][1] - 1.f) < 1e-6f && std::fabs(sun.r[1][3]) < 1e-6f && std::fabs(sun.r[0][2] * .0530f + sun.r[0][3]) < 1e-5f && std::fabs(sun.r[2][2] * .0530f + sun.r[2][3] - .0530f) < 1e-5f);
+            CHECK(std::fabs(sun.r[0][2]) > 0.02f);
+        }
+        // The garland is the game's own fir, with what is see-through in its picture (when the game's files are there).
+        const int fir = art::Find("fir");
+        CHECK(fir >= scit::shooter::paint::kArt);
+        if (art::Pixels(fir, px, w, h)) {
+            const auto clear = std::count_if(px.begin(), px.end(), [](uint32_t c) { return (c >> 24) < 100; });
+            CHECK(clear > std::ptrdiff_t(px.size() / 5) && clear < std::ptrdiff_t(px.size() * 4 / 5));
+        }
+    }
+    {   // v101: the five weapons made anew: in the file, in the mod's own materials, their mouths where the shots leave,
+        // and the pieces that move are there; no two faces lie in one place on the Minimal SMG's handguard any more
+        struct Anew { int look; sm::Gun gun; std::vector<int> moves; };
+        const Anew all[] = { { 2, sm::Gun::Smg, { vm::kSlide, vm::kClip, vm::kTrim, vm::kDetail } }, { 2, sm::Gun::Rifle, { vm::kSlide, vm::kClip, vm::kTrim, vm::kDetail } },
+                             { 2, sm::Gun::Shotgun, { vm::kSlide, vm::kDetail } }, { 1, sm::Gun::Bauble, { vm::kHammer } }, { 1, sm::Gun::Star, { vm::kHammer } } };
+        for (const Anew& w : all) {
+            vm::SetLook(w.look);
+            const vm::Model& mo = vm::Weapon(w.gun);
+            CHECK(mo.made && !mo.plain && mo.ink == (w.look == 2));
+            size_t tris = 0;
+            float front = -1.f;
+            bool glove = false, flash = false;
+            for (const auto& p : mo.parts) {
+                for (auto ix : p.ix) CHECK(ix < p.v.size());
+                if (p.id == vm::kFlash) { flash = true; continue; }
+                if (p.arm) { glove = true; continue; }
+                tris += p.ix.size() / 3;
+                for (const auto& v : p.v) {
+                    if (p.id == vm::kFixed) front = std::max(front, v.p[2]);
+                    CHECK(std::fabs(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2] - 1.f) < 1e-2f);
+                }
+            }
+            CHECK(glove && flash && tris > 3000 && tris < 20000);
+            CHECK(std::fabs(front - mo.muzzle[2]) < 0.012f);
+            for (int id : w.moves) CHECK(std::any_of(mo.parts.begin(), mo.parts.end(), [&](const vm::Part& p) { return p.id == id && !p.ix.empty(); }));
+        }
+        vm::SetLook(1);
+        for (sm::Gun g : { sm::Gun::Smg, sm::Gun::Rifle, sm::Gun::Shotgun, sm::Gun::Icicle }) {   // their stocks: back to where the shoulder is
+            float back = 0.f;
+            for (const auto& p : vm::Weapon(g).parts) if (!p.arm && p.id == vm::kFixed) for (const auto& v : p.v) back = std::min(back, v.p[2]);
+            CHECK(back < -0.30f);
+        }
+        // His mittens: one felt, no stripe and no flake: every corner has the same red, only lighter or darker.
+        for (const auto& p : vm::Weapon(sm::Gun::Smg).parts)
+            if (p.arm) for (const auto& v : p.v) { const float r = float((v.c >> 16) & 255), g = float((v.c >> 8) & 255); CHECK(r > 100.f && g < r * 0.30f); }
+    }
+    {   // v102: the creatures' attacks: their models, and every one of them in every state gives something that can be drawn
+        namespace afx = scit::shooter::afx;
+        namespace cam = scit::rendering::cammath;
+        const auto unit = [](const vm::Vtx& v) { return std::fabs(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2] - 1.f) < 2e-2f; };
+        for (int piece = 21; piece < scit::shooter::art::kModels; ++piece) {
+            vm::Drawn d;
+            vm::BuildPiece(piece, {}, 1.f, 1.f, 1.f, d);
+            vm::Finish(d);
+            CHECK(d.ix.size() >= 120 && d.ix.size() % 3 == 0);
+            CHECK(d.v.size() >= 30 && d.v.size() < 4000);
+            for (const auto& v : d.v) CHECK(unit(v));
+        }
+        CHECK(scit::shooter::art::Find("psnow") >= scit::shooter::paint::kArt && scit::shooter::art::Find("no such thing") == -1);
+        // The game's camera as view space: the same places on the picture as the game's own count.
+        float place[12], m[3][4];
+        const float eye[3] = { 3.f, 2.f, -7.f }, at[3] = { 8.f, .5f, 4.f }, aspect = 16.f / 9.f, tanHalf = .55f;
+        CHECK(cam::LookAt(eye, at, place));
+        const cam::Mat proj = cam::Projection(2.4f, 1.6f), vp = cam::Mul(cam::View(place), proj);
+        CHECK(cam::ViewSpace(vp, proj, aspect, tanHalf, m));
+        for (int i = 0; i < 60; ++i) {
+            const float p[3] = { float(i % 7) * 2.f - 1.f, float(i % 5) - 1.f, float(i % 11) };
+            float sx, sy, v[3];
+            for (int k = 0; k < 3; ++k) v[k] = m[k][0] * p[0] + m[k][1] * p[1] + m[k][2] * p[2] + m[k][3];
+            if (!cam::ToScreen(vp, p, 1600.f, 900.f, sx, sy, nullptr)) { CHECK(v[2] < .06f); continue; }
+            CHECK(std::fabs((.5f + .5f * v[0] / (v[2] * tanHalf * aspect)) * 1600.f - sx) < .05f * std::max(1.f, std::fabs(sx) / 500.f));
+            CHECK(std::fabs((.5f - .5f * v[1] / (v[2] * tanHalf)) * 900.f - sy) < .05f * std::max(1.f, std::fabs(sy) / 500.f));
+        }
+        const auto view = afx::ViewFrom({ 0.f, 1.7f, 0.f }, 20.f, -8.f);
+        const auto ahead = [](float f, float r, float y) { return sm::V3{ f * std::sin(20.f * sm::kDeg) + r * std::cos(20.f * sm::kDeg), y, f * std::cos(20.f * sm::kDeg) - r * std::sin(20.f * sm::kDeg) }; };
+        float ground[24], here[24], cut[24], gone[24];
+        for (int i = 0; i < 24; ++i) { ground[i] = .02f * float(i % 3); here[i] = 1.f; cut[i] = i < 12 ? 0.f : 99.f; gone[i] = i < 12 ? 1.f : 0.f; }
+        std::vector<sm::V3> path;
+        for (int i = 0; i < 10; ++i) path.push_back(ahead(9.f - .4f * float(i), .5f, 0.f));
+        const auto make = [&](afx::Is is, float t, int kind) {
+            afx::Shot s;
+            s.is = is; s.at = ahead(5.f, .3f, is == afx::Is::Roll ? .9f : is == afx::Is::Wave || is == afx::Is::Portal || is == afx::Is::Fire ? 0.f : 1.2f);
+            s.dir = { -3.f, -1.f, -6.f };
+            s.size = is == afx::Is::Wave ? std::max(.02f, 9.f * t) : is == afx::Is::Roll ? .9f : is == afx::Is::Icicles || is == afx::Is::Fire ? 2.3f : .5f;
+            s.age = (is == afx::Is::Splat ? 1.f : 3.f) * t; s.k = t; s.fall = kind & 2 ? 7.f : 0.f; s.floor = kind & 1; s.cued = kind & 1; s.red = kind & 2; s.minor = kind & 2; s.back = kind == 3; s.seed = kind;
+            s.ground = ground; s.here = here; s.path = path.data(); s.paths = int(path.size());
+            return s;
+        };
+        const auto s_cued = [](int kind) { return (kind & 1) != 0; };
+        for (int is = 0; is <= int(afx::Is::Splat); ++is)
+            for (float t : { 0.f, .01f, .3f, .77f, 1.f })
+                for (int kind = 0; kind < 4; ++kind) {
+                    vm::Drawn d;
+                    afx::Soft soft;
+                    afx::Build(make(afx::Is(is), t, kind), view, kind == 1 ? .25f : 1.f, d, soft);
+                    const size_t flat = soft.ix.size(), cards = soft.cards.size();
+                    vm::Finish(d);
+                    soft.Finish();
+                    CHECK(soft.ix.size() == flat + cards * 6 && d.v.size() < 20000 && soft.v.size() < 4000);
+                    if (d.ix.empty() && soft.ix.empty() && t == .3f && (is != int(afx::Is::Beak) || s_cued(kind))) std::printf("attack %d, kind %d: nothing\n", is, kind);
+                    if (t == .3f && (is != int(afx::Is::Beak) || s_cued(kind))) CHECK(!d.ix.empty() || !soft.ix.empty());
+                    bool fine = true;
+                    for (const auto& v : d.v) fine = fine && std::isfinite(v.p[0] + v.p[1] + v.p[2]) && unit(v);
+                    for (const auto& v : soft.v) fine = fine && std::isfinite(v.p[0] + v.p[1] + v.p[2]) && v.u >= 0.f && v.u <= 1.f && v.v >= 0.f && v.v <= 1.f;
+                    for (auto ix : d.ix) fine = fine && ix < d.v.size();
+                    for (auto ix : soft.ix) fine = fine && ix < soft.v.size();
+                    // from far to near
+                    const auto middle = [&](size_t i) { return soft.v[soft.ix[i]].p[2] + soft.v[soft.ix[i + 2]].p[2]; };
+                    if (is != int(afx::Is::Fire)) for (size_t i = flat + 6; i < soft.ix.size(); i += 6) fine = fine && middle(i) <= middle(i - 6) + 2e-3f;
+                    if (!fine) std::printf("attack %d at %.2f, kind %d: %zu %zu %zu %zu, %zu\n", is, double(t), kind, d.v.size(), d.ix.size(), soft.v.size(), soft.ix.size(), flat);
+                    CHECK(fine);
+                }
+        // v106: what warns of a danger is there at once, not only when its ice has grown; and nothing of it is a flat picture alone.
+        for (auto is : { afx::Is::Icicles, afx::Is::Rime, afx::Is::Patch, afx::Is::Portal, afx::Is::MarkBlue }) {
+            afx::Shot s;
+            s.is = is; s.at = ahead(5.f, 0.f, 0.f); s.size = is == afx::Is::MarkBlue ? .4f : 1.4f; s.seed = 3;
+            s.k = is == afx::Is::Patch ? 5.f : is == afx::Is::Portal ? 1.f : .09f; s.age = is == afx::Is::Patch ? .12f : .1f;
+            vm::Drawn early, late; afx::Soft soft, more;
+            afx::Build(s, view, 1.f, early, soft);
+            uint32_t most = 0;
+            for (const auto& v : soft.v) most = std::max(most, v.c >> 24);
+            if (is == afx::Is::Icicles || is == afx::Is::Rime) CHECK(most > 150);
+            s.k = is == afx::Is::Patch ? 5.f : 1.f; s.age = 1.f;
+            afx::Build(s, view, .15f, late, more);
+            vm::Finish(late);
+            CHECK(late.ix.size() > (is == afx::Is::MarkBlue ? 200u : 900u) && late.v.size() < 16000);
+            float out = 0.f, high = -9.f;             // they end about where the danger ends
+            for (const auto& v : late.v) { const float x = v.p[0], z = v.p[2] - 5.f; if (is != afx::Is::Icicles) out = std::max(out, std::sqrt(x * x + z * z)); high = std::max(high, v.p[1]); }
+            CHECK(out < s.size * 1.45f);
+            (void)high;
+        }
+        // v104: his own shots and moves, for every weapon, surface and creature, near and far, from the first moment to the last.
+        for (int is = int(afx::Is::Flash); is < int(afx::Is::Count); ++is)
+            for (int what = 0; what < 9; ++what)
+                for (float t : { 0.f, .004f, .05f, .3f, .7f, 1.f })
+                    for (float far_ : { .6f, 5.f, 40.f })
+                        for (int kind = 0; kind < 3; ++kind) {
+                            const auto I = afx::Is(is);
+                            afx::Shot s;
+                            s.is = I; s.what = what; s.at = ahead(far_, .3f, 1.4f); s.k = I == afx::Is::Flash || I == afx::Is::Dent || I == afx::Is::Speed ? 1.f : t; s.age = t * (I == afx::Is::Speed ? 5.f : .7f);
+                            s.dir = I == afx::Is::Trail ? ahead(far_ + 20.f, 2.f, 2.f) : I == afx::Is::Skid ? sm::V3{ 6.f, 0.f, 6.f } : sm::Unit(sm::Sub({ 0.f, 1.7f, 0.f }, s.at));
+                            s.size = I == afx::Is::Met ? .2f : I == afx::Is::Dent ? .1f : 1.f; s.minor = kind == 1; s.back = kind == 2; s.seed = what * 7 + kind; s.floorY = 0.f;
+                            const float much = kind == 1 ? .15f : 1.f;
+                            vm::Drawn d;
+                            afx::Soft soft;
+                            afx::Build(s, view, much, d, soft);
+                            const size_t flat = soft.ix.size(), cards = soft.cards.size();
+                            vm::Finish(d);
+                            soft.Finish();
+                            bool fine = soft.ix.size() == flat + cards * 6 && d.v.size() < 6000 && soft.v.size() < 1000;
+                            for (const auto& v : d.v) fine = fine && std::isfinite(v.p[0] + v.p[1] + v.p[2]) && unit(v);
+                            for (const auto& v : soft.v) fine = fine && std::isfinite(v.p[0] + v.p[1] + v.p[2]) && v.u >= 0.f && v.u <= 1.f && v.v >= 0.f && v.v <= 1.f;
+                            for (auto ix : d.ix) fine = fine && ix < d.v.size();
+                            for (auto ix : soft.ix) fine = fine && ix < soft.v.size();
+                            const bool seen = I == afx::Is::Met || I == afx::Is::Bits || I == afx::Is::Dent ? far_ < 10.f && t == .3f : I == afx::Is::Skid || I == afx::Is::Speed ? far_ == 5.f && t == .3f
+                                            : I == afx::Is::Trail ? what == int(sm::Gun::Rifle) && t == .05f && far_ < 10.f : what > 0 && what < 8 && far_ == 5.f && (s.minor ? t == .3f : t == .05f);
+                            if (seen && d.ix.empty() && soft.ix.empty()) fine = false;
+                            if ((I == afx::Is::Met || I == afx::Is::Bits || I == afx::Is::Skid) && t == 1.f && soft.ix.size() + d.ix.size() > 0) for (const auto& v : soft.v) fine = fine && (v.c >> 24) < 40;   // it is gone by then, not cut off
+                            if (!fine) std::printf("own effect %d of %d at %.3f, %.0f m, kind %d: %zu %zu %zu %zu\n", is, what, double(t), double(far_), kind, d.v.size(), d.ix.size(), soft.v.size(), soft.ix.size());
+                            CHECK(fine);
+                        }
+        {   // a mark lies on its surface, and none is seen from behind
+            for (const sm::V3 n : { sm::V3{ 0, 1, 0 }, sm::V3{ .6f, .8f, 0 }, sm::V3{ 1, 0, 0 }, sm::V3{ 0, 0, -1 } }) for (float side : { 1.f, -1.f }) {
+                afx::Shot s;
+                s.is = afx::Is::Dent; s.at = ahead(5.f, 0.f, 1.f); s.dir = sm::Mul(n, side); s.size = .2f; s.k = 1.f;
+                vm::Drawn d; afx::Soft soft;
+                afx::Build(s, view, 1.f, d, soft);
+                const sm::V3 eye{ 0.f, 1.7f, 0.f };
+                const bool toHim = sm::Dot(s.dir, sm::Sub(eye, s.at)) > 0.f;
+                CHECK(soft.ix.empty() == !toHim);
+                float c[3], nn[3];
+                for (int k = 0; k < 3; ++k) { c[k] = view.at.r[k][0] * s.at.x + view.at.r[k][1] * s.at.y + view.at.r[k][2] * s.at.z + view.at.r[k][3]; nn[k] = view.at.r[k][0] * s.dir.x + view.at.r[k][1] * s.dir.y + view.at.r[k][2] * s.dir.z; }
+                for (const auto& v : soft.v) { const float off = (v.p[0] - c[0]) * nn[0] + (v.p[1] - c[1]) * nn[1] + (v.p[2] - c[2]) * nn[2]; CHECK(off > .005f && off < .04f); }
+            }
+        }
+        {   // v103: what a thrown thing has lost stays where it was lost; the star can be made small or left out; less is less
+            const auto soft = [&](afx::Is is, float age, float density, float star, bool cued) {
+                vm::Drawn d;
+                afx::Soft s;
+                afx::Shot q;
+                q.is = is; q.dir = { 9.f, 1.f, 0.f }; q.fall = 3.f; q.size = .22f; q.age = age; q.k = .3f; q.star = star; q.cued = cued;
+                const sm::V3 from = ahead(6.f, -2.f, 1.5f);
+                q.at = { from.x + 9.f * age, from.y, from.z };
+                afx::Build(q, view, density, d, s);
+                return s;
+            };
+            // Seen from the ball, a puff is left behind: the same one is further back a moment later.
+            const auto a = soft(afx::Is::Ball, .150f, 1.f, 1.f, false), b = soft(afx::Is::Ball, .154f, 1.f, 1.f, false);
+            CHECK(a.cards.size() >= 9 && a.cards.size() <= b.cards.size() + 1);
+            CHECK(soft(afx::Is::Ball, .4f, .2f, 1.f, false).cards.size() < soft(afx::Is::Ball, .4f, 1.f, 1.f, false).cards.size());
+            CHECK(soft(afx::Is::Beak, .4f, 1.f, 1.f, true).cards.size() == 4);
+            CHECK(soft(afx::Is::Beak, .4f, 1.f, 0.f, true).cards.empty() && soft(afx::Is::Beak, .4f, 1.f, 1.f, false).cards.empty());
+            CHECK(soft(afx::Is::Beak, .4f, .2f, .6f, true).cards.size() == 4);
+            const auto wide = [](const afx::Soft& s) { return std::fabs(s.v[1].p[0] - s.v[0].p[0]) + std::fabs(s.v[1].p[1] - s.v[0].p[1]); };
+            CHECK(wide(soft(afx::Is::Beak, .4f, 1.f, .6f, true)) < .8f * wide(soft(afx::Is::Beak, .4f, 1.f, 1.f, true)));
+        }
+        {   // no ground, no mark; and the marks end where the danger ends
+            const auto edge = [&](afx::Is is, const float* g, const float* h, size_t& flat, size_t& solid) {
+                vm::Drawn d;
+                afx::Soft soft;
+                afx::Shot s = make(is, .5f, 0);
+                s.at = ahead(5.f, 0.f, 0.f); s.ground = g; s.here = h;
+                if (is == afx::Is::Wave) s.size = 3.f;
+                afx::Build(s, view, 1.f, d, soft);
+                flat = soft.ix.size(); solid = d.v.size();
+                vm::Finish(d);
+                return d.ix.size();
+            };
+            size_t whole = 0, half = 0, a = 0, b = 0;
+            edge(afx::Is::Icicles, ground, here, whole, a);
+            edge(afx::Is::Icicles, cut, here, half, b);
+            CHECK(whole > 0 && half < whole * 6 / 10 && half > whole * 4 / 10);
+            const size_t wave = edge(afx::Is::Wave, ground, here, whole, a), part = edge(afx::Is::Wave, ground, gone, half, b);
+            CHECK(wave > 6000 && part < wave * 7 / 10 && part > wave * 3 / 10);
+            for (afx::Is is : { afx::Is::Icicles, afx::Is::Patch }) {
+                vm::Drawn d;
+                afx::Soft soft;
+                afx::Shot s = make(is, .5f, 0);
+                s.at = ahead(5.f, 0.f, 0.f); s.ground = nullptr; s.size = is == afx::Is::Patch ? .75f : 2.3f;
+                afx::Build(s, view, 1.f, d, soft);
+                vm::Finish(d);
+                float far_ = 0.f;                          // the widest disc is the ring's: its picture has the ring at kRing
+                for (size_t i = 0; i + 25 <= soft.v.size() && soft.ix.size() >= 72; i += 25) {
+                    const auto &c = soft.v[i], &q = soft.v[i + 1];
+                    if (i / 25 < soft.ix.size() / 72) far_ = std::max(far_, std::sqrt((c.p[0] - q.p[0]) * (c.p[0] - q.p[0]) + (c.p[1] - q.p[1]) * (c.p[1] - q.p[1]) + (c.p[2] - q.p[2]) * (c.p[2] - q.p[2])));
+                }
+                if (is == afx::Is::Icicles) CHECK(std::fabs(far_ * afx::kRing - s.size) < .01f);
+                // v106: what stands on the ground (the ice, the bank of snow) ends where the danger ends too.
+                const float up[3] = { view.at.r[0][1], view.at.r[1][1], view.at.r[2][1] };
+                float mid[3], foot = 0.f;
+                for (int k = 0; k < 3; ++k) mid[k] = view.at.r[k][0] * s.at.x + view.at.r[k][1] * s.at.y + view.at.r[k][2] * s.at.z + view.at.r[k][3];
+                for (const auto& v : d.v) {
+                    const float q[3] = { v.p[0] - mid[0], v.p[1] - mid[1], v.p[2] - mid[2] }, h = q[0] * up[0] + q[1] * up[1] + q[2] * up[2];
+                    if (h < .05f && h > -.3f) foot = std::max(foot, std::sqrt(std::max(0.f, q[0] * q[0] + q[1] * q[1] + q[2] * q[2] - h * h)));
+                }
+                CHECK(foot > s.size * .92f && foot < s.size * 1.16f);
+            }
+        }
+        std::vector<uint32_t> sheet[afx::kSheetLevels];
+        if (afx::MakeSheet(sheet)) {
+            CHECK(sheet[0].size() == size_t(afx::kSheetW) * afx::kSheetH && sheet[4].size() == sheet[0].size() / 256);
+            bool fine = true;
+            const auto dent = [](int x, int y) {      // v104: these four take light away in one place and add some in another
+                for (int k = 0; k < 4; ++k) { const afx::Rect r = afx::Of(afx::Pic(int(afx::Pic::DentSnow) + k)); if (x >= int(r.u0 * afx::kSheetW) && x < int(r.u1 * afx::kSheetW + .5f) && y >= int(r.v0 * afx::kSheetH) && y < int(r.v1 * afx::kSheetH + .5f)) return true; }
+                return false;
+            };
+            for (int y = 0; y < afx::kSheetH; ++y) for (int x = 0; x < afx::kSheetW; ++x) {
+                const uint32_t c = sheet[0][size_t(y) * afx::kSheetW + size_t(x)];
+                if ((c >> 24) + 2 < std::max({ c >> 16 & 255, c >> 8 & 255, c & 255 }) && !dent(x, y)) fine = false;   // its colours are times its alpha
+            }
+            for (int i = 0; i < int(afx::Pic::Count); ++i) for (int j = 0; j < i; ++j) {   // v104: no picture on another
+                const afx::Rect a = afx::Of(afx::Pic(i)), b = afx::Of(afx::Pic(j));
+                const bool same = a.u0 == b.u0 && a.v0 == b.v0;
+                if (!same && std::min(a.u1, b.u1) > std::max(a.u0, b.u0) + 1e-4f && std::min(a.v1, b.v1) > std::max(a.v0, b.v0) + 1e-4f) { std::printf("pictures %d and %d overlap\n", i, j); CHECK(false); }
+            }
+            CHECK(fine);
+            for (int i = 0; i < int(afx::Pic::Count); ++i) {
+                const afx::Rect r = afx::Of(afx::Pic(i));
+                int most = 0;
+                for (int y = int(r.v0 * afx::kSheetH); y < int(r.v1 * afx::kSheetH); ++y) for (int x = int(r.u0 * afx::kSheetW); x < int(r.u1 * afx::kSheetW); ++x) most = std::max(most, int(sheet[0][size_t(y) * afx::kSheetW + x] >> 24));
+                CHECK(most > 100);
+            }
+        } else std::printf("skipped: the attacks' pictures (no game files beside the build)\n");
+    }
+    {   // v104: a slide shows his legs, never over what he aims at; a dash tips the weapon against his way; and the fire at the
+        // muzzle is left to the level when it is drawn there.
+        namespace vm = scit::shooter::vm;
+        // v105: his boots come from the game's model; here a block as large as one of them stands for each.
+        static scit::shooter::arms::Arm boots[2];
+        for (auto& boot : boots) {
+            boot.v.clear(); boot.ix.clear();
+            for (int k = 0; k < 8; ++k) boot.v.push_back({ { k & 1 ? .12f : -.12f, k & 2 ? .09f : -.11f, k & 4 ? .29f : -.10f }, { 0.f, 1.f, 0.f }, .6f, .9f, 0 });
+            for (uint16_t k : { 0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7 }) boot.ix.push_back(k);
+        }
+        vm::UseBoots(&boots[0], &boots[1]);
+        for (int look : { 1, 2, 3, 4 }) {
+            vm::SetLook(look);
+            for (int g = 0; g < int(sm::Gun::Count); ++g) {
+                const auto gun = sm::Gun(g);
+                vm::Look l; vm::Anim still, slide, left, right;
+                slide.slide = 1.f;
+                left.dash = right.dash = 1.f; left.dashAhead = right.dashAhead = 0.f; left.dashSide = -1.f; right.dashSide = 1.f;
+                vm::Drawn a, b;
+                vm::Build(gun, still, l, a);
+                vm::Build(gun, slide, l, b);
+                CHECK(b.v.size() > a.v.size() + 1200);
+                {   // the option leaves them out; half way down they are on their way, all in one piece
+                    vm::Look bare = l; bare.legs = false;
+                    vm::Drawn c;
+                    vm::Build(gun, slide, bare, c);
+                    CHECK(c.v.size() == a.v.size());
+                    for (float in : { .02f, .3f, .7f }) {
+                        vm::Anim part; part.slide = in;
+                        vm::Build(gun, part, l, c);
+                        bool whole = c.v.size() == b.v.size();
+                        for (const auto& v : c.v) whole = whole && std::isfinite(v.p[0] + v.p[1] + v.p[2] + v.n[0] + v.n[1] + v.n[2]) && std::fabs(v.p[1]) < 6.f;
+                        CHECK(whole);
+                    }
+                }
+                {   // v105: a parry is there within a tenth of a second, stands, and ends where it began; what it meets shakes it
+                    const auto rig = [&](float p, float met) { vm::Anim q; q.parry = p; q.met = met; return vm::Rig(gun, q, l); };
+                    const auto apart = [](const vm::M34& p, const vm::M34& q) { float m = 0.f; for (int j = 0; j < 3; ++j) for (int k = 0; k < 4; ++k) m = std::max(m, std::fabs(p.r[j][k] - q.r[j][k])); return m; };
+                    const vm::M34 rest = vm::Rig(gun, still, l);
+                    CHECK(apart(rig(0.f, -1.f), rest) < .01f && apart(rig(.9999f, -1.f), rest) < .01f);
+                    CHECK(apart(rig(.10f / vm::kGuardTime, -1.f), rest) > .10f && apart(rig(.22f, -1.f), rig(.45f, -1.f)) < .02f);
+                    CHECK(apart(rig(.3f, .03f), rig(.3f, -1.f)) > .03f && apart(rig(-1.f, .59f), rest) < .02f);
+                    float jump = 0.f;
+                    for (int f = 1; f <= 200; ++f) jump = std::max(jump, apart(rig(float(f) / 200.f * .9999f, -1.f), rig(float(f - 1) / 200.f * .9999f, -1.f)));
+                    CHECK(jump < .12f);
+                    vm::Anim fires; fires.parry = .4f; fires.shot = .06f;      // he fires out of it: the weapon is back in front
+                    vm::Anim only; only.shot = .06f;
+                    CHECK(apart(vm::Rig(gun, fires, l), vm::Rig(gun, only, l)) < .01f);
+                    if (gun == sm::Gun::Pistol) {
+                        float from[3], to[3];
+                        vm::Anim q; vm::Palm(gun, q, l, from); q.parry = .25f; vm::Palm(gun, q, l, to);
+                        if (look != 1) CHECK(to[2] > from[2] + .12f && to[1] > from[1] + .03f);
+                    }
+                }
+                bool clear = true;
+                for (const auto& v : b.v) if (v.p[2] > 2.f && v.p[1] / v.p[2] > -.03f) clear = false;
+                CHECK(clear);
+                slide.slideWay = 180.f;               // he slides backwards: they are behind him
+                vm::Build(gun, slide, l, b);
+                bool behind = true;
+                for (const auto& v : b.v) if (v.p[2] > 2.f) behind = false;
+                CHECK(behind);
+                CHECK(vm::Rig(gun, right, l).r[0][3] < vm::Rig(gun, still, l).r[0][3] - .01f && vm::Rig(gun, left, l).r[0][3] > vm::Rig(gun, still, l).r[0][3] - .02f);
+                CHECK(vm::Rig(gun, left, l).r[0][3] > vm::Rig(gun, right, l).r[0][3] + .04f);
+                if (gun == sm::Gun::Sack) continue;
+                vm::Anim shot; shot.shot = .01f; shot.shots = 3;
+                const auto glows = [](const vm::Drawn& d) { size_t n = 0; for (const auto& q : d.batches) n += q.glow ? q.count : 0; return n; };
+                vm::Build(gun, shot, l, a);
+                l.worldFlash = true;
+                vm::Build(gun, shot, l, b);
+                CHECK(glows(a) > glows(b));
+                l.flash = 0.f;
+                vm::Drawn none;
+                vm::Build(gun, shot, l, none);
+                CHECK(glows(b) == glows(none));
+            }
+        }
+        vm::UseBoots(nullptr, nullptr);
+        {   // v106: the Chimney Shotgun is fed through its hearth: the grate hangs open while a shell goes in, no shell is drawn past
+            // the wall, his second hand is only there in a reload, and one hand goes on where the other stops.
+            vm::SetLook(3);
+            const auto& mo = vm::Weapon(sm::Gun::Shotgun);
+            int spare = 0;
+            for (const auto& p : mo.parts) spare += p.id >= vm::kFeed;
+            CHECK(mo.plain ? spare == 6 : spare == 0);
+            if (mo.plain) {
+                const auto grate = [&](float r) { vm::Anim q; q.reload = r; const vm::M34 m = vm::PartMove(sm::Gun::Shotgun, vm::kDetail, q); return std::atan2(m.r[1][0], m.r[0][0]) * 57.29578f; };
+                CHECK(std::fabs(grate(.02f)) < .5f && std::fabs(grate(.80f)) < .5f && std::fabs(grate(.9999f)) < .5f);
+                for (float r = .20f; r < .67f; r += .01f) CHECK(grate(r) > 110.f && grate(r) < 140.f);
+                vm::Anim still, half;
+                half.reload = .5f;
+                vm::Drawn a, b;
+                vm::Build(sm::Gun::Shotgun, still, {}, a);
+                size_t weapon = 0, first = 0, own = 0;
+                for (const auto& p : mo.parts) { if (p.id == vm::kFeed) first = p.v.size(); if (p.id >= vm::kFeed) continue; weapon += p.v.size(); if (p.arm && p.hand == 1) own = p.v.size(); }
+                CHECK(first > 500 && own > 500 && a.v.size() < weapon + 6000);      // none of the six is drawn beside the usual one
+                float before[3] = {}, most = 0.f;
+                for (int n = 0; n <= 600; ++n) {
+                    vm::Anim q; q.reload = float(n) / 600.f * .9999f;
+                    float palm[3];
+                    vm::Palm(sm::Gun::Shotgun, q, {}, palm);
+                    if (n) most = std::max(most, std::sqrt((palm[0] - before[0]) * (palm[0] - before[0]) + (palm[1] - before[1]) * (palm[1] - before[1]) + (palm[2] - before[2]) * (palm[2] - before[2])));
+                    std::copy_n(palm, 3, before);
+                    vm::Build(sm::Gun::Shotgun, q, {}, b);
+                    bool fine = !b.v.empty();
+                    for (const auto& v : b.v) fine = fine && std::isfinite(v.p[0] + v.p[1] + v.p[2] + v.n[0] + v.n[1] + v.n[2]);
+                    CHECK(fine);
+                }
+                CHECK(most < .025f);
+            }
+        }
+        for (int look : { 1, 2, 3, 4 }) {                // v105: the cane in both hands: the left one is there in the middle and gone at both ends
+            vm::SetLook(look);
+            vm::Anim still, first, mid, last;
+            first.trick = mid.trick = last.trick = -1;
+            first.inspect = .05f; mid.inspect = .45f; last.inspect = .95f;
+            vm::Drawn a, b, c, d;
+            vm::Build(sm::Gun::Sack, still, {}, a); vm::Build(sm::Gun::Sack, first, {}, b); vm::Build(sm::Gun::Sack, mid, {}, c); vm::Build(sm::Gun::Sack, last, {}, d);
+            CHECK(b.v.size() == a.v.size() && d.v.size() == a.v.size());
+            CHECK(look == 1 ? c.v.size() == a.v.size() : c.v.size() > a.v.size() + 500);
+            if (look == 1) continue;
+            CHECK(std::fabs(vm::CaneTrick(mid).roll) > 30.f && vm::CaneTrick(mid).up == 0.f);
+            mid.inspect = .6f;
+            CHECK(std::fabs(vm::CaneTrick(mid).roll - 360.f) < .01f);
+        }
+        const auto floor = scit::shooter::surface::Guess({ 0, 1, 0 }), wall = scit::shooter::surface::Guess({ 1, 0, 0 });
+        CHECK(floor.what == scit::shooter::surface::kSnow && wall.what == scit::shooter::surface::kStone && !floor.known);
+    }
+    // v104: a reload is seen: in every style his hand goes to where the new thing goes in, holds it all the way (the two
+    // keep together), never jumps, and is in the picture most of the time, however low the weapon is held.
+    for (int look : { 1, 2, 3, 4 }) {
+        vm::SetLook(look);
+        for (int g = 1; g < int(sm::Gun::Count); ++g) {
+            const auto gun = sm::Gun(g);
+            const auto sounds = vm::LoadCues(gun);
+            CHECK(sounds.size() >= 2 && sounds.size() <= 8);
+            for (size_t i = 0; i < sounds.size(); ++i) CHECK(sounds[i].t > 0.f && sounds[i].t < 1.f && sounds[i].what > scit::shooter::voice::Dry && sounds[i].what < scit::shooter::voice::Stab && (i == 0 || sounds[i].t > sounds[i - 1].t));
+            for (bool inspect : { false, true }) {
+                float before[3] = {};
+                float most = 0.f;
+                for (int f = 0; f <= 400; ++f) {
+                    vm::Anim a;
+                    (inspect ? a.inspect : a.reload) = float(f) / 400.f * 0.9999f;
+                    float palm[3];
+                    vm::Palm(gun, a, {}, palm);
+                    for (int k = 0; k < 3; ++k) {
+                        CHECK(std::isfinite(palm[k]));
+                        if (f) most = std::max(most, std::fabs(palm[k] - before[k]));
+                        before[k] = palm[k];
+                    }
+                }
+                CHECK(most < 0.030f);              // in 1/400 of it: no jump
+            }
+            const vm::M34 first = [&] { vm::Anim a; a.reload = 0.f; return vm::LeftHand(gun, a); }(), rest = vm::LeftHand(gun, {});
+            for (int j = 0; j < 3; ++j) for (int k = 0; k < 4; ++k) CHECK(std::fabs(first.r[j][k] - rest.r[j][k]) < 1e-3f);
+            if (gun == sm::Gun::Pistol || gun == sm::Gun::Smg || gun == sm::Gun::Rifle || gun == sm::Gun::Icicle) {
+                float out = 0.f, gap[3] = {};
+                bool gone = false, home = false;
+                for (int f = 0; f <= 100; ++f) {
+                    vm::Anim a; a.reload = float(f) * 0.0099f;
+                    const vm::M34 clip = vm::PartMove(gun, vm::kClip, a), hand = vm::LeftHand(gun, a);
+                    const float away = std::sqrt(clip.r[0][3] * clip.r[0][3] + clip.r[1][3] * clip.r[1][3] + clip.r[2][3] * clip.r[2][3]);
+                    out = std::max(out, away);
+                    if (away > 1e-4f) {
+                        // a point of the hand and the same point of the clip: always the same way apart
+                        float in[3];
+                        for (int k = 0; k < 3; ++k) in[k] = hand.r[0][k] * clip.r[0][0] + hand.r[1][k] * clip.r[1][0] + hand.r[2][k] * clip.r[2][0];
+                        if (!gone) for (int k = 0; k < 3; ++k) gap[k] = in[k];
+                        for (int k = 0; k < 3; ++k) CHECK(std::fabs(in[k] - gap[k]) < 1e-3f);
+                        gone = true;
+                        CHECK(!home);              // once it is in it stays in
+                    } else if (gone) home = true;
+                }
+                CHECK(gone && home && out > 0.15f);
+            }
+            for (float low : { 0.f, -0.061f }) {
+                vm::Look hold; hold.ofs[1] = low;
+                int seen = 0;
+                for (int f = 0; f < 50; ++f) {
+                    vm::Anim a; a.reload = (float(f) + 0.5f) / 50.f;
+                    float p[3];
+                    vm::Palm(gun, a, hold, p);
+                    const float half = std::tan(hold.fovY * 0.5f * 3.14159265f / 180.f);
+                    if (p[2] > 0.05f && p[1] / p[2] > -half * 1.12f && std::fabs(p[0] / p[2]) < half * 1.7f) ++seen;
+                }
+                CHECK(seen >= (look == 1 && gun == sm::Gun::Pistol ? 26 : 30));   // (one hand on it: the other is not there to begin with)
+            }
+        }
+    }
+    for (int look : { 1, 2, 3, 4 }){
         vm::SetLook(look);
         for(int i=0;i<int(sm::Gun::Count);++i){
             const auto gun=sm::Gun(i);
@@ -5305,6 +6860,49 @@ static int TestShooter() {
         CHECK(!effect.v.empty() && !effect.ix.empty());
         for (auto index : effect.ix) CHECK(index < effect.v.size());
     }
+    return 0;
+}
+
+// The game sets the height below which Santa dies once, when it starts, and a level's file changes it only if it names one. Here the mod's real hook
+// sits on a stand-in for the game's program with the same call at the same place.
+static float g_levelNames = NAN;   // the height in the level's file, NAN: none
+static void __fastcall StandInLevelSettings(uint8_t* world, void*) {
+    if (!std::isnan(g_levelNames)) memcpy(world + scit::game::kWorldKillHeight, &g_levelNames, 4);
+}
+static int TestDeadlyHeight() {
+    namespace g = scit::game;
+    auto* module = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x400000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+    CHECK(module);
+    const auto jump = [&](uint32_t rva, uint8_t op, const void* to) {
+        const int32_t rel = int32_t(static_cast<const uint8_t*>(to) - (module + rva + 5));
+        module[rva] = op;
+        memcpy(module + rva + 1, &rel, 4);
+    };
+    jump(g::kRvaLevelSettingsCall, 0xE8, module + g::kRvaLevelSettings);
+    module[g::kRvaLevelSettingsCall + 5] = 0xC3;
+    jump(g::kRvaLevelSettings, 0xE9, reinterpret_cast<const void*>(&StandInLevelSettings));
+
+    std::vector<uint8_t> world(0x400);
+    const auto play = [&](float names) {   // the height in force once the level is there
+        g_levelNames = names;
+        reinterpret_cast<void(__fastcall*)(uint8_t*, void*)>(module + g::kRvaLevelSettingsCall)(world.data(), nullptr);
+        float now = 0.f;
+        memcpy(&now, world.data() + g::kWorldKillHeight, 4);
+        return now;
+    };
+    const float first = g::kFirstKillHeight;
+    memcpy(world.data() + g::kWorldKillHeight, &first, 4);
+    // Without the mod: Home at Last, First Carrots, The Great Clockwork. Its lower floors are at 2 m.
+    CHECK(play(10.f) == 10.f && play(NAN) == 10.f && play(NAN) == 10.f);
+
+    g::Init(reinterpret_cast<uintptr_t>(module), true);
+    scit::gameplay::pit::Install();
+    g::Init(0, false);
+    CHECK(play(10.f) == 10.f);           // a level's own height counts
+    CHECK(play(NAN) == -1.f);            // and stays in that level
+    CHECK(play(NAN) == -1.f);
+    CHECK(play(-3.f) == -3.f && play(26.9f) == 26.9f && play(NAN) == -1.f);
+    VirtualFree(module, 0, MEM_RELEASE);
     return 0;
 }
 
@@ -5410,6 +7008,100 @@ int TestBackdrop() {
     CHECK(p.props[1].floating && !p.props[1].stray);
     CHECK(p.props[2].floating && p.props[2].stray);
     CHECK(p.floating == 2 && p.strays == 1);
+    CHECK(p.columns.empty() && p.markers.empty());   // all of it fits the game's box of 12 m, and nothing in it is a marker
+    {   // What the game leaves out of the view although it could be seen (rendering/draw_reach.hpp), and the smoke's marker.
+        levelwalk::Elements big;
+        levelwalk::ElementInfo hill = house;
+        hill.name = "Hill_01_Large"; hill.visual = { 1.f, 0, 17.f, 15.f, -14.f, 9.f };
+        big.info[1] = hill;
+        levelwalk::ElementInfo wheel = hill;
+        wheel.name = "Swing"; wheel.cls = "SelfRotating"; wheel.visual = { 0, 0, 1.f, 1.f, -20.f, 0.f };
+        big.info[2] = wheel;
+        levelwalk::ElementInfo lift = hill;
+        lift.cls = "Mover";
+        big.info[3] = lift;
+        levelwalk::ElementInfo smoke = house;
+        smoke.name = "Smoke"; smoke.resource = "blade_dummy.crf"; smoke.visual = { 0, 0, .5f, .5f, 0.f, 0.f };
+        big.info[4] = smoke;
+        level::Level hills;
+        const auto place = [&](uint32_t id, float x, float y, float z) { level::Record r; r.element = id; r.a = { x, y, z }; r.b = r.a; hills.records.push_back(r); };
+        place(1, -40.f, 3.f, 13.f);
+        place(2, 100.f, 50.f, 0.f);
+        place(3, 200.f, 0.f, 0.f);
+        place(4, 7.f, 1.f, 8.f);
+        const bd::plan::Plan h = bd::plan::Make(hills, big);
+        CHECK(h.markers.size() == 1 && h.markers[0].x == 7.f);
+        CHECK(h.columns.size() == 2);                                  // not the lift: what moves is always drawn
+        if (h.columns.size() == 2) {
+            CHECK(h.columns[0].x == -6 && h.columns[0].z == 2);        // cut towards 0, as the game does (-40 / 6 = -6.7)
+            float box[6] = { -48.f, -9.f, 0.f, -24.f, 15.f, 24.f };    // the game's own for that column
+            CHECK(bd::plan::Widen(h.columns[0], box));
+            CHECK(box[0] <= -56.f && box[3] >= -22.f && box[1] <= -11.f && box[4] == 15.f && box[2] <= -2.f && box[5] >= 28.f);
+            CHECK(!bd::plan::Widen(h.columns[0], box));                // once is enough
+            CHECK(h.columns[1].box.y1 >= 70.f && h.columns[1].box.x0 <= 80.f);   // a swing points anywhere
+        }
+    }
+    {   // Grounded scenery: Full has walls, hills and houses' own stones, Partial none of them.
+        levelwalk::Elements many = el;
+        levelwalk::ElementInfo wall = floor;
+        wall.kind = levelwalk::kOther; wall.name = "Wall_Length_End"; wall.hasVisual = true; wall.visual = { 0, 0, 1.5f, 1.5f, -3.f, 0.f };
+        wall.foot = { { -1.5f, -1.5f, 1.5f, -1.5f } };
+        many.info[20] = wall;
+        levelwalk::ElementInfo hill = house;
+        hill.name = "Hill_01"; hill.visual = { 0, 0, 8.f, 8.f, -6.f, 6.f };
+        many.info[21] = hill;
+        many.info[292].foot = { { -2, -1, 2, -1 }, { 2, 1, -2, 1 } };
+        level::Level more = lv;
+        for (const auto& [id, x] : { std::pair{ 20u, 60.f }, { 21u, 100.f } }) { level::Record r; r.element = id; r.a = { x, 4.f, 30.f }; r.b = r.a; more.records.push_back(r); }
+        const bd::plan::Plan full = bd::plan::Make(more, many, true), part = bd::plan::Make(more, many, false);
+        const auto count = [](const bd::plan::Plan& q, bd::plan::Kind k) { return std::count_if(q.props.begin(), q.props.end(), [&](const bd::plan::Prop& r) { return r.kind == k; }); };
+        CHECK(full.feet && count(full, bd::plan::Kind::Wall) == 1 && count(full, bd::plan::Kind::Hill) == 1 && full.faded.size() == 4);
+        CHECK(!part.feet && part.props.size() == 3 && part.faded.empty());
+        CHECK(!full.props[1].foot.empty() && part.props[1].foot.empty());
+        // A wall over a way through stays as it is: two floors under it, a jump apart. And no hill's snow over a floor.
+        level::Level hall = more;
+        for (const float z : { 26.f, 31.f }) { level::Record r; r.element = 10; r.a = { 60.f, -2.f, z }; r.b = r.a; hall.records.push_back(r); }
+        CHECK(count(bd::plan::Make(hall, many, true), bd::plan::Kind::Wall) == 0);
+        hall.records.back().a.z = 60.f;   // the other floor is far away now: no way through
+        CHECK(count(bd::plan::Make(hall, many, true), bd::plan::Kind::Wall) == 1);
+        // Nor does a tower's foot that stands in a roof: a floor on both sides of it.
+        level::Level roof = more;
+        for (const float z : { 27.f, 30.f }) { level::Record r; r.element = 10; r.a = { 60.f, 4.f, z }; r.b = r.a; roof.records.push_back(r); }
+        CHECK(count(bd::plan::Make(roof, many, true), bd::plan::Kind::Wall) == 0);
+        // A gateway: the same wall between two that go deeper stays open; between one of them and nothing it goes down.
+        {
+            levelwalk::Elements gate = many;
+            levelwalk::ElementInfo post = wall;
+            post.name = "Wall_Single"; post.visual = { 0, 0, 1.f, 1.f, -9.f, -3.f };
+            post.foot = { { -1.f, -1.f, 1.f, -1.f } };
+            gate.info[22] = post;
+            level::Level open = more;
+            for (const float x : { 57.8f, 62.2f }) { level::Record r; r.element = 22; r.a = { x, 4.f, 28.5f }; r.b = r.a; open.records.push_back(r); }
+            const auto lintels = [&](const level::Level& l) { const bd::plan::Plan q = bd::plan::Make(l, gate, true); return std::count_if(q.props.begin(), q.props.end(), [](const bd::plan::Prop& r) { return r.element == 20; }); };
+            CHECK(lintels(open) == 0);
+            open.records.back().a.x = 90.f;
+            CHECK(lintels(open) == 1);
+            CHECK(bd::plan::HouseFade(true).left < bd::plan::HouseFade(false).left);   // softer by day
+        }
+        // A wall goes on as light as the piece above it ends, at each end of its edge.
+        {
+            bd::plan::Plan q; bd::plan::Prop w2; w2.kind = bd::plan::Kind::Wall; w2.record = 7; w2.foot = { { 0.f, 0.f, 3.f, 0.f, 1, 0.f, 0.f, 1.f, 0.f } };
+            q.props.push_back(w2);
+            level::Lightmap lm; lm.pages = { "a" }; lm.entries = { { 7, 0, 0.f, 0.f, 0.1f, 0.1f, 0 }, { 7, 1, 0.5f, 0.5f, 0.25f, 0.25f, 0 } };
+            CHECK(bd::plan::LightFeet(q, lm, [](uint32_t, float x, float) { return x; }) == 2);
+            CHECK(std::fabs(q.props[0].foot[0].la - 0.5f) < 0.001f && std::fabs(q.props[0].foot[0].lb - 0.75f) < 0.001f);
+            CHECK(bd::plan::LightFeet(q, lm, [](uint32_t, float, float) { return -1.f; }) == 0);
+            std::vector<bd::plan::Corner> down; bd::plan::WallDown(down, q.props[0].foot[0], 10.f, 0.f, 0, 0.f, 0.22f);
+            CHECK((down[0].colour >> 16 & 255) == 100 && (down[1].colour >> 16 & 255) == 150);
+            CHECK((down.back().colour >> 16 & 255) < 70);
+        }
+        // The night's light (100, -40): it comes from above and from -z, hardly from the side (seen in the game on 4-4's pillars).
+        float way[3]; bd::plan::ToSun(100.f * 0.0174533f, -40.f * 0.0174533f, way);
+        CHECK(std::fabs(way[0] - 0.133f) < 0.002f && std::fabs(way[1] - 0.643f) < 0.002f && std::fabs(way[2] + 0.754f) < 0.002f);
+        level::Level slope = more;
+        { level::Record r; r.element = 10; r.a = { 110.f, -6.f, 30.f }; r.b = r.a; slope.records.push_back(r); }
+        CHECK(count(bd::plan::Make(slope, many, true), bd::plan::Kind::Hill) == 0);
+    }
     std::vector<bd::plan::Corner> corners;
     bd::plan::Bases(p, -10.f, false, corners);
     CHECK(!corners.empty() && corners.size() % 3 == 0);
@@ -5612,14 +7304,64 @@ int TestBackdrop() {
         const auto normal = bd::mist::Make(own, sky, strength, true, 1.f);
         const auto dark = bd::mist::Make(own, sky, strength, true, 1.f, true);
         CHECK(dark.heightFrom == normal.heightFrom && dark.heightSpan == normal.heightSpan);
-        for (int i = 0; i < 3; ++i) CHECK(std::fabs(dark.colour[i] - normal.colour[i] / 2) <= 0.002f);
+        for (int i = 0; i < 3; ++i) CHECK(std::fabs(dark.colour[i] - normal.colour[i] * 0.72f) <= 0.002f);   // v99: a night is dark blue as it is
     }
     scit::core::ModConfig settings, copy;
     CHECK(!settings.world_dark_mist);
     settings.world_dark_mist = true;
     scit::core::CopyShared(copy, scit::core::ParseConfigToml(scit::core::SerializeConfigToml(settings)).config);   // v90: shared, no longer Blizzard's
     CHECK(copy.world_dark_mist);
-    CHECK(std::fabs(soft.heightFrom + soft.heightSpan - (-0.5f)) < 0.11f);
+    CHECK(std::fabs(soft.heightFrom + soft.heightSpan - (-1.3f)) < 0.11f);   // v99: a night's lies deeper than a day's
+    {
+        bd::mist::Fog haze = own;
+        haze.colour[0] = 0.6f; haze.colour[1] = 0.75f; haze.colour[2] = 0.82f;
+        const auto day = bd::mist::Make(haze, sky, 1, true, 1.f);
+        CHECK(std::fabs(day.heightFrom + day.heightSpan - (-0.5f)) < 0.11f && day.heightSpan < soft.heightSpan);
+        for (int i = 0; i < 3; ++i) CHECK(std::fabs(day.colour[i] - haze.colour[i]) < 1e-6f);
+        // Blue, and well under the light of the path (its snow has about 0.35 0.47 0.6).
+        CHECK(bright.colour[2] > 2.5f * bright.colour[1] && bright.colour[1] >= bright.colour[0] && bright.colour[2] < 0.2f);
+        const auto snowNight = bd::plan::SnowAtNight(bright.colour);
+        for (int i = 0; i < 3; ++i) CHECK(snowNight.c[i] > bright.colour[i]);
+        CHECK(snowNight.c[1] < 0.2f && snowNight.c[2] < 0.42f);
+    }
+    {   // v99: villages: a flat field of 200 x 200 m with a path across its middle.
+        bd::plan::Field f;
+        f.nx = f.nz = 51; f.cell = 4.f;
+        f.level.resize(51 * 51); f.nearAll.assign(51 * 51, 100.f); f.nearKept = f.nearAll; f.heightAll.assign(51 * 51, -5.f); f.heightKept = f.heightAll;
+        for (int k = 0; k < 51; ++k) for (int i = 0; i < 51; ++i) f.level[size_t(k) * 51 + i] = std::fabs(float(i - 25)) * 4.f;
+        bd::plan::Valley v = bd::plan::MakeValley(f, 0.f, -20.f, false), again = v;
+        const std::vector<float> before = v.h;
+        const auto all = bd::plan::Villages(f, v, 0.f), twice = bd::plan::Villages(f, again, 0.f);
+        CHECK(all.size() > 3 && all.size() == twice.size());
+        for (size_t i = 0; i < all.size(); ++i) {
+            CHECK(all[i].x == twice[i].x && all[i].y == twice[i].y);          // the same every time
+            CHECK(std::fabs(all[i].x - 100.f) > 11.f && all[i].y < -6.f);     // away from the path, and far below it
+            CHECK(all[i].y > v.deep + 1.f);                                   // on its hill, not in the thick of the mist
+        }
+        for (size_t c = 0; c < before.size(); ++c) CHECK(v.h[c] >= before[c] && (f.level[c] > 5.f || v.h[c] == before[c]));
+        std::vector<bd::plan::Corner> ground, built;
+        std::vector<bd::plan::Glow> glows;
+        const float snow[3] = { 0.1f, 0.14f, 0.3f };
+        bd::plan::Ground(v, snow, ground, 0.9f);
+        const auto plainGround = ground;
+        bd::plan::BuildVillages(all, v, snow, ground, built, glows);
+        CHECK(glows.size() == all.size() * 4 && built.size() % 3 == 0 && !built.empty());
+        int lit = 0, warm = 0;
+        for (const auto& c : built) lit += (c.colour >> 24) == 0x1F;
+        for (size_t c = 0; c < ground.size(); ++c) { warm += ground[c].colour != plainGround[c].colour; CHECK((ground[c].colour >> 24) == 0xFF); }
+        CHECK(lit == int(all.size()) * 6 * 6 && warm > 0);                    // six windows each
+        const float eye[3] = { 100.f, 5.f, 100.f };
+        const auto shine = bd::plan::Shine(glows, eye);
+        CHECK(!shine.empty() && shine.size() % 36 == 0);
+        for (const auto& c : shine) CHECK(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z));
+        const auto sheets = bd::Sheets(eye, -20.f);
+        CHECK(sheets.size() == 18);
+        for (const auto& c : sheets) CHECK(c.y > -20.f && c.y < -15.f);
+        CHECK(sheets.front().y < sheets.back().y);                            // from above: the lowest first
+        int n = 0;
+        const auto cloud = bd::CloudPixels(n);
+        CHECK(n == 128 && cloud.size() == 128 * 128 && *std::max_element(cloud.begin(), cloud.end()) > *std::min_element(cloud.begin(), cloud.end()) + 60);
+    }
     CHECK(bright.heightFrom + bright.heightSpan > soft.heightFrom + soft.heightSpan);
     const bd::mist::Fog old = bd::mist::Make(own, sky, 1);
     CHECK(std::fabs(old.heightFrom - (-15.f)) < 0.01f);   // without a route: as v84
@@ -5673,6 +7415,80 @@ int TestWatchdog() {
 }
 
 // v98: Rosso's scenery: a flower gets a stem down into the mist, a wall with nothing below a column, never one across a floor under it.
+// v100: nothing of Santa's levels hangs over the valley cut off: walls, houses, tall canes, toys and hills go on down, and the black
+// the game lays over their feet is taken out of its pictures.
+int TestFeet() {
+    namespace bp = scit::rendering::backdrop::plan;
+    using Edge = levelwalk::Edge;
+    // A house's foot with a notch in it: one ring round it, a hand wider.
+    const std::vector<Edge> foot = { { -3, -2, 3, -2 }, { 3, -2, 3, 2 }, { 3, 2, -3, 2 }, { -3, 2, -3, -2 } };
+    const std::vector<Edge> ring = bp::Plinth(foot);
+    CHECK(ring.size() >= 4);
+    float x0 = 9, x1 = -9, z0 = 9, z1 = -9;
+    for (const Edge& e : ring) { x0 = std::min({ x0, e.ax, e.bx }); x1 = std::max({ x1, e.ax, e.bx }); z0 = std::min({ z0, e.az, e.bz }); z1 = std::max({ z1, e.az, e.bz }); }
+    CHECK(std::fabs(x0 + 3.12f) < 0.02f && std::fabs(x1 - 3.12f) < 0.02f && std::fabs(z0 + 2.12f) < 0.02f && std::fabs(z1 - 2.12f) < 0.02f);
+    // One of each, 12 m over the ground: all of them reach the bottom, in one make each, and none is left out.
+    bp::Plan p;
+    p.route = true;
+    p.routeLow = 10.f;
+    const struct { bp::Kind kind; int picture; } all[] = { { bp::Kind::Wall, bp::kRock }, { bp::Kind::House, bp::kSquared }, { bp::Kind::Pole, bp::kStripes }, { bp::Kind::Stand, bp::kSquared }, { bp::Kind::Hill, bp::kSnow } };
+    for (const auto& a : all) {
+        bp::Prop q;
+        const float x = 40.f * float(p.props.size());
+        q.kind = a.kind; q.picture = a.picture; q.floating = true; q.pos = { x, 12, 0 };
+        q.box = { x - 3, x + 3, -2, 2, 12, 22 };
+        if (a.kind != bp::Kind::Stand && a.kind != bp::Kind::Hill) for (Edge e : ring) { e.ax += x; e.bx += x; q.foot.push_back(e); }
+        p.props.push_back(q);
+    }
+    std::vector<bp::Corner> out;
+    std::vector<bp::Range> ranges;
+    std::vector<bp::Base> kinds;
+    bp::Bases(p, -9.5f, false, out, nullptr, &ranges, &kinds);
+    CHECK(kinds.size() == p.props.size() && ranges.size() == p.props.size() && out.size() % 3 == 0);
+    for (const bp::Range& r : ranges) {
+        CHECK(kinds[r.prop] != bp::Base::None && r.count > 0 && size_t(r.first) + r.count <= out.size());
+        float low = 1e9f, high = -1e9f;
+        for (uint32_t i = r.first; i < r.first + r.count; ++i) {
+            low = std::min(low, out[i].y); high = std::max(high, out[i].y);
+            CHECK((out[i].colour >> 24) == (bp::kOwnWall >> 24));   // the game's own stones and light
+            CHECK(std::isfinite(out[i].x) && std::isfinite(out[i].z) && std::fabs(out[i].x - p.props[r.prop].pos.x) < 60.f);
+        }
+        CHECK(low <= -9.f && high >= 11.9f && high < 22.f);
+    }
+    // The pictures: an overlay's alpha goes down in its black patch and nowhere else; a hill's own picture turns to snow below.
+    const auto dds = [](const char* kind, uint32_t w, uint32_t h, const std::string& block) {
+        std::string d(128, '\0');
+        memcpy(&d[12], &h, 4); memcpy(&d[16], &w, 4); memcpy(&d[84], kind, 4);
+        d[28] = 1;
+        for (uint32_t i = 0; i < w / 4 * (h / 4); ++i) d += block;
+        return d;
+    };
+    const uint8_t over[16] = { 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, rock[8] = { 0x00, 0x20, 0x00, 0x10, 0x1B, 0, 0, 0 };
+    std::string d = dds("DXT5", 64, 64, std::string(reinterpret_cast<const char*>(over), 16));
+    bp::SoftenFade(d, 0.5f, 0.f, 1.f, 0.25f, 0.2f);
+    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) CHECK(uint8_t(d[128 + size_t(y * 16 + x) * 16]) == (x >= 8 && y < 4 ? 51 : 255));
+    d = dds("DXT1", 64, 256, std::string(reinterpret_cast<const char*>(rock), 8));
+    const std::string was = d;
+    const float snow[3] = { 0.5f, 0.6f, 0.7f };
+    bp::SnowyFoot(d, snow);
+    CHECK(d.size() == was.size() && !d.compare(0, 128 + 16 * 8 * 40, was, 0, 128 + 16 * 8 * 40));   // the rock stays as it is
+    uint16_t last = 0;
+    memcpy(&last, &d[d.size() - 8], 2);
+    CHECK(std::abs(int(last >> 11) - 16) <= 1 && std::abs(int(last >> 5 & 63) - 38) <= 1 && std::abs(int(last & 31) - 22) <= 1);
+    std::string other = dds("DXT5", 16, 16, std::string(16, 'x'));
+    const std::string same = other;
+    bp::SnowyFoot(other, snow);
+    CHECK(other == same);
+    // A hill's snow is the valley's once the light is on it, never lighter than the game's own.
+    for (const bool day : { false, true }) {
+        const float light[16] = { 0.4f, 0.6f, 1.2f, 0, 0.8f, 0.7f, 0.6f, 0, 0, 1, 0, 0, 0.2f, 0.3f, 0.8f, 0 }, mist[3] = { 0.03f, 0.04f, 0.12f };
+        float c[3];
+        bp::HillSnow(day ? bp::Colours(false, true) : bp::NightColours(mist), light, c);
+        for (float v : c) CHECK(v > 0.f && v <= 0.761f);
+    }
+    return 0;
+}
+
 int TestRossoScenery() {
     namespace bp = scit::rendering::backdrop::plan;
     bp::Plan p;
@@ -5691,6 +7507,19 @@ int TestRossoScenery() {
         CHECK(lowFlower <= -9.5f && lowBlock <= -9.5f);   // both end in the mist
         CHECK(high <= 13.f);                              // and stay below what stands on them
     }
+    p.earth = true;   // Grounded scenery on Full: the wall's own rock, all the way down
+    {
+        std::vector<bp::Corner> out;
+        std::vector<bp::Range> ranges;
+        bp::Bases(p, -9.5f, false, out, nullptr, &ranges, nullptr, bp::Colours(true, true));
+        CHECK(ranges.size() == 2);
+        float low = 1e9f, x0 = 1e9f, x1 = -1e9f;
+        for (uint32_t i = ranges[1].first; i < ranges[1].first + ranges[1].count; ++i) {
+            CHECK((out[i].colour >> 24) == (bp::kOwnWall >> 24));
+            low = std::min(low, out[i].y); x0 = std::min(x0, out[i].x); x1 = std::max(x1, out[i].x);
+        }
+        CHECK(low <= -9.5f && std::fabs(x0 - 28.f) < 0.01f && std::fabs(x1 - 32.f) < 0.01f);
+    }
     const auto same = [](const bp::Palette& a, const bp::Palette& b) { return !memcmp(&a, &b, sizeof a); };
     CHECK(!same(bp::Colours(true, true), bp::Colours(false, true)));    // grass, not snow
     CHECK(!same(bp::Colours(false, true), bp::Colours(false, false)));  // day, not night
@@ -5698,7 +7527,896 @@ int TestRossoScenery() {
     return 0;
 }
 
+// v112: the original chapters as made for the first-person mode, and what a won fight pays.
+// v113: creatures fight from their own paths (shooter/guard.hpp and Rules::guard of the creature brain).
+int TestGuard() {
+    {   // v119 "the others"
+        namespace gd = scit::shooter::guard;
+        namespace en = scit::shooter::enemy;
+        namespace sm = scit::shooter::math;
+        namespace br = scit::gameplay::brain;
+        CHECK(gd::Slides(11) && gd::Slides(12) && !gd::Slides(20) && gd::Races(14) && gd::Races(15) && !gd::Races(13) && !gd::Races(400));
+        // A sled on its track: 6 m away at 12 m/s, 1 m beside him: there in half a second. One that goes away, or stands: never.
+        const gd::Pass p = gd::Passing({ -6.f, 0.f, 1.f }, { 12.f, 0.f, 0.f });
+        CHECK(std::fabs(p.in - 0.5f) < 0.001f && std::fabs(p.miss - 1.f) < 0.001f);
+        CHECK(gd::Passing({ 6.f, 0.f, 1.f }, { 12.f, 0.f, 0.f }).in > 90.f && gd::Passing({ -6.f, 0.f, 1.f }, {}).in > 90.f);
+        for (int l = 0; l < 4; ++l) {
+            // Whatever is thrown is in the air long enough to be seen, from however near; from far off nothing changes.
+            for (float d = 2.f; d < 30.f; d += 1.f) { const float v = gd::FlySpeed(24.f, d, l); CHECK(v <= 24.f && (d / v >= gd::kFlyLeast[l] - 0.001f || v <= gd::kFlySlow + 0.001f)); }
+            CHECK(gd::FlySpeed(24.f, 28.f, l) == 24.f && gd::FlySpeed(5.f, 3.f, l) == 5.f);
+            // A bear of a racing sled is no faster on its way to him than any other bear.
+            br::Rules r; en::Rules(r, 6.f, l); en::RoleRules(en::Role::Brute, r); gd::Apply(en::Role::Brute, r, l, {}, false, 15);
+            CHECK(r.Chase(12.f) <= gd::kStride[l] && r.Chase(15.f) <= gd::kStride[l] && r.Rush(15.f) <= gd::kRunTop[l] && r.askFloor);
+            CHECK(l == 0 || (gd::kStride[l] > gd::kStride[l - 1] && gd::kFlyLeast[l] < gd::kFlyLeast[l - 1] && gd::kSlideFrom[l] > gd::kSlideFrom[l - 1] && gd::kSmallRest[l] < gd::kSmallRest[l - 1]));
+            // The penguin slides straight and past him and lies there; the little yeti turns after him, and hops to and fro.
+            gd::Temper hot; hot.anger = 1.f;
+            br::Rules peng = r, yeti = r;
+            en::Rules(peng, 6.f, l); en::Rules(yeti, 6.f, l); peng.extraRecovery = yeti.extraRecovery = 0.f;
+            gd::Apply(en::Role::Leaper, peng, l, hot, false, 11); gd::Apply(en::Role::Leaper, yeti, l, hot, false, 20);
+            CHECK(peng.past > br::kChargePast && peng.extraRecovery > 0.4f && peng.weave == 0.f && peng.rush > 0 && yeti.weave > 0.f && yeti.past == br::kChargePast);
+            CHECK(l == 0 || (peng.rushTurn < yeti.rushTurn && peng.rushFrom > yeti.rushFrom));
+            for (int c = 1; c <= 5; ++c) CHECK(en::HealthAt(en::Role::Flyer, c, l) <= 90);      // a parried raven goes down, always
+        }
+        CHECK(gd::kBump < gd::kTouch[int(en::Role::Brute)] && en::TouchAt(gd::kBump, 3) <= 45);
+        // One asked over a gap has no floor. Asked again on its path, it has: after three yeses in a row, and only where that is asked for.
+        for (const bool again : { true, false }) {
+            br::Body b; br::Rules r; r.askFloor = again; int active = 0;
+            bool gap = true;
+            const auto ray = [&](br::V, br::V d, float len, float& dist) { if (d.y > -0.9f) return 0; dist = 1.f; return !gap && dist <= len ? 1 : 0; };
+            b.pos = { 0.f, 0.f, 0.f };
+            br::Probe(b, { 5.f, 0.f, 0.f }, r, ray);
+            CHECK(b.noFloor && !b.floorKnown);
+            gap = false;
+            float took = 0.f;
+            for (; took < 5.f && b.noFloor; took += 1.f / 60.f) { br::Probe(b, { 5.f, 0.f, 0.f }, r, ray); r.wait = true; br::Tick(b, r, { 5.f, 0.f, 0.f }, 1.9f, 1.9f, { -2.f, 0.f, 0.f }, { 2.f, 0.f, 0.f }, 1.9f, active, 1.f / 60.f); }
+            CHECK(again ? !b.noFloor && b.floorKnown && took > 0.6f && took < 2.f : b.noFloor);
+        }
+        CHECK(!br::Walker(12));                                                                 // only in this mode, as number 11
+        CHECK(en::Dealt(40, { sm::Gun::Smg, false, false }, { en::Role::Leaper, false, false, false, true, false, 5.f }) == 60);
+    }
+    namespace br = scit::gameplay::brain;
+    namespace gd = scit::shooter::guard;
+    namespace en = scit::shooter::enemy;
+    namespace sm = scit::shooter::math;
+    // A path as in the originals: 3 m wide, along x from -12 to 12, over a drop; and another beside it, 6 m further in z.
+    bool wall = false, step = false;
+    const auto floorAt = [&](float x, float z) { return (std::fabs(x) <= 12.f && std::fabs(z) <= 1.5f) || (std::fabs(x) <= 12.f && std::fabs(z - 9.f) <= 1.5f); };
+    const auto cast = [&](float fx, float fy, float fz, float dx, float dy, float dz, float len, float& dist) {
+        if (dy < -0.9f) {
+            const float top = step && fx > 3.f ? 1.f : 0.f;
+            dist = fy - top;
+            return floorAt(fx, fz) && dist >= 0.f && dist <= len ? 1 : 0;
+        }
+        if (wall && dz > 0.01f && fz < 1.2f) { dist = (1.2f - fz) / dz; if (dist <= len) return 1; }
+        (void)dx;
+        return 0;
+    };
+    const auto ray = [&](br::V f, br::V d, float len, float& dist) { return cast(f.x, f.y, f.z, d.x, d.y, d.z, len, dist); };
+    const auto ray3 = [&](sm::V3 f, sm::V3 d, float len, float& dist) { return cast(f.x, f.y, f.z, d.x, d.y, d.z, len, dist); };
+    const auto rules = [&](en::Role role, int level) {
+        br::Rules r;
+        r.fierce = true; r.toss = r.jump = true; r.rush = 3; r.noise = 2;
+        en::Rules(r, 6.f, level); en::Squad(r, level); en::RoleRules(role, r); en::Approach(role, r, false);
+        gd::Apply(role, r, level);
+        return r;
+    };
+    // v114: the same with a temper, as the game has it, and with what he does: what comes of it, counted.
+    const auto tempered = [&](en::Role role, int level, const gd::Temper& temper, bool stuck = false) {
+        br::Rules r;
+        static constexpr int kQuick[4] = { 0, 1, 2, 2 };
+        r.fierce = true; r.toss = r.jump = true; r.rush = kQuick[level]; r.noise = 2; r.pace = br::PaceOf(kQuick[level]);
+        en::Rules(r, 6.f, level); en::Squad(r, level); en::RoleRules(role, r); en::Approach(role, r, false);
+        r.tossFrom = 32.f;
+        if (temper.fire > 0.f) { r.roused = true; r.sight += 70.f; r.roam += 45.f; r.noticeUp = 30.f; r.tossFrom += 25.f; }
+        gd::Apply(role, r, level, temper, stuck);
+        return r;
+    };
+    struct Fought { int throws = 0, strikes = 0, leaps = 0, off = 0; float first = 99.f, nearest = 99.f, away = 0.f, home = 99.f; };
+    // Santa stands `at`; from second 1 on he fires every `shots` s (0: never); from second `leaves` on he backs away along +x at `away` m/s.
+    const auto fight = [&](en::Role role, uint32_t id, int level, br::V at, float shots, float leaves, float away, float seconds, const auto& cast_, bool calm = false) {
+        Fought got;
+        SimFoe f;
+        f.way[0] = { -4.f, 0.f, 0.f }; f.way[1] = { 0.f, 0.f, 0.f };
+        f.pos = { -2.f, 0.f, 0.f }; f.prev = f.way[0]; f.target = f.way[1]; f.walk = f.speed = 1.9f;
+        f.b.combo = br::ComboOf(id);
+        gd::Temper temper;
+        int active = 0;
+        float shot = 1.f;
+        const float dt = 1.f / 60.f;
+        const br::Rules quiet = tempered(role, level, {});
+        for (int i = 0; float(i) * dt < seconds; ++i) {
+            const float t = float(i) * dt;
+            if (t > leaves) at.x += away * dt;
+            f.b.pos = f.pos;
+            const float d = br::HDist(f.pos, at);
+            if (!calm) {
+                if (shots > 0.f && t >= shot) { shot += shots; if (temper.ShotAt(role, level, d)) f.b.tossWait = std::min(f.b.engaged ? f.b.tossWait : 99.f, gd::kReact[level] * quiet.pace); }
+                temper.Step(role, level, d, br::SegDist(at, f.way[0], f.way[1]), at.y - f.pos.y, f.b.los, dt);
+            }
+            const br::Rules r = tempered(role, level, temper, f.b.stuck > 1.2f);
+            br::Probe(f.b, at, r, cast_);
+            const br::St was = f.b.st;
+            const br::Out o = br::Tick(f.b, r, at, 1.4f, f.walk, f.prev, f.target, f.speed, active, dt);
+            if (o.place) f.pos = o.at;
+            if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+            else if (o.drive) { f.prev = f.b.pos; f.target = o.target; f.speed = o.speed; }
+            const bool strikes = was != f.b.st && (f.b.st == br::St::Lunge || f.b.st == br::St::Charge);
+            if (std::getenv("SCIT_GAP") && was != f.b.st && role == en::Role::Rusher && level == 1 && at.x == 10.5f && at.y == 0.f) std::printf("   gap %.2f s: state %d at %.1f, his %.1f, charging %d\n", double(t), int(f.b.st), double(f.pos.x), double(at.x), int(f.b.charging));
+            got.throws += o.toss; got.strikes += strikes; got.leaps += was != f.b.st && f.b.st == br::St::Leap && !f.b.tossed;
+            if (o.toss || strikes) got.first = std::min(got.first, t);
+            f.GameStep(dt);
+            float down = 0.f;
+            got.off += !f.b.flying && cast_(br::V{ f.pos.x, f.pos.y + 1.f, f.pos.z }, br::V{ 0.f, -1.f, 0.f }, 3.f, down) != 1;
+            got.nearest = std::min(got.nearest, br::HDist(f.pos, at));
+            got.away = std::max(got.away, br::SegDist(f.pos, f.way[0], f.way[1]));
+            if (!f.b.engaged && t > 5.f) got.home = std::min(got.home, t);
+        }
+        return got;
+    };
+    {
+        // A long path, and one with a gap of 3 m from x = 4 to 7.
+        const auto longWay = [](br::V p, br::V d, float len, float& dist) { dist = p.y; return d.y < -0.9f && std::fabs(p.z) <= 1.5f && p.x > -8.f && p.x < 200.f && dist >= 0.f && dist <= len ? 1 : 0; };
+        const auto gapWay = [](br::V p, br::V d, float len, float& dist) { dist = p.y; return d.y < -0.9f && std::fabs(p.z) <= 1.5f && p.x > -8.f && p.x < 200.f && !(p.x > 4.f && p.x < 7.f) && dist >= 0.f && dist <= len ? 1 : 0; };
+        const bool show = std::getenv("SCIT_DUEL") != nullptr;
+        struct Kind { en::Role role; uint32_t id; };
+        for (const Kind k : { Kind{ en::Role::Rusher, 366 }, Kind{ en::Role::Thrower, 368 }, Kind{ en::Role::Leaper, 20 }, Kind{ en::Role::Brute, 13 }, Kind{ en::Role::Roller, 1 } }) {
+            int shotWas = 0;
+            for (int level = 0; level < 4; ++level) {
+                const Fought left = fight(k.role, k.id, level, { 23.f, 0.f, 0.f }, 0.f, 99.f, 0.f, 21.f, longWay), under = fight(k.role, k.id, level, { 23.f, 0.f, 0.f }, .38f, 99.f, 0.f, 21.f, longWay);
+                const float in = gd::NearOf(k.role, level) - 2.5f;
+                const Fought close = fight(k.role, k.id, level, { in, 0.f, 0.f }, 0.f, 99.f, 0.f, 11.f, longWay), was = fight(k.role, k.id, level, { in, 0.f, 0.f }, 0.f, 99.f, 0.f, 11.f, longWay, true);
+                const Fought backs = fight(k.role, k.id, level, { 5.f, 0.f, 0.f }, .38f, .8f, 8.1f * sm::kBack, 8.f, longWay), runs = fight(k.role, k.id, level, { 5.f, 0.f, 0.f }, 0.f, .8f, 8.1f, 30.f, longWay);
+                const Fought gap = fight(k.role, k.id, level, { 10.5f, 0.f, 0.f }, .38f, 99.f, 0.f, 11.f, gapWay);
+                if (show) std::printf("  %-7s %d | 25 m, 20 s: left alone %2d throws, shot at %2d (first %.1f s) | %.0f m, 10 s: %2d strikes %2d throws first %.1f s (calm: %d and %d) | backs off: %d strikes, nearest %.1f | runs: %d, home at %.0f, %.0f m out | gap: %d leaps %d strikes %d throws, off %d\n",
+                    en::kRoleName[int(k.role)], level, left.throws, under.throws, double(under.first - 1.f), double(in), close.strikes, close.throws, double(close.first), was.strikes, was.throws, backs.strikes, double(backs.nearest), runs.strikes, double(runs.home), double(runs.away),
+                    gap.leaps, gap.strikes, gap.throws, gap.off + close.off + backs.off + runs.off);
+                CHECK(gap.off + close.off + backs.off + runs.off + left.off + under.off == 0);                 // nobody walks over nothing
+                // From far: he starts it, and it answers, the more the harder; left alone it throws half as often at most (none on Easy).
+                CHECK(under.throws >= 4 && under.throws > shotWas && left.throws <= under.throws * 6 / 10 && under.strikes == 0);
+                if (left.throws == 0) CHECK(under.first - 1.f > gd::kReact[level] && under.first - 1.f < 2.2f);
+                shotWas = under.throws;
+                // Near: at him within a second and a half, again and again; the snowmen throw instead. It never comes without that.
+                CHECK(close.first < 1.6f && close.strikes + close.throws >= (gd::Comes(k.role) ? (level ? 5 : 4) : level > 1 ? 6 : 1));
+                if (gd::Comes(k.role) && level > 0) CHECK(close.strikes >= was.strikes);
+                // Backing off alone does not save him from Hard on; running does, and it goes home then. (v118: on Normal its sign is
+                // long enough to step back out of its reach.)
+                if (k.role == en::Role::Rusher) CHECK(level < 2 ? backs.nearest > 2.f : backs.nearest < 2.f);
+                CHECK(runs.strikes <= 2 && runs.home < 28.f && runs.away <= gd::ChaseOf(k.role, level) + br::kRushLeash + 1.f);
+                CHECK(gap.strikes + gap.throws >= 3);                                                          // a gap is no place to be safe from any of them
+                if (k.role == en::Role::Rusher) CHECK(level == 0 ? gap.leaps == 0 && gap.throws >= 3 : gap.leaps >= 1 && gap.strikes >= 3);
+            }
+        }
+    }
+    // Whoever stands on his path or on the one beside it, at every level: the creature keeps within its leash, is never over
+    // the drop, never leaps, attacks him, and when he is gone it walks its path again.
+    const float dt = 1.f / 60.f, reach = 1.4f;
+    struct Way { en::Role role; uint32_t id; };
+    for (const Way w : { Way{ en::Role::Rusher, 366 }, Way{ en::Role::Thrower, 368 }, Way{ en::Role::Brute, 13 }, Way{ en::Role::Roller, 1 } })
+        for (int level = 0; level < 4; ++level)
+            for (const br::V him : { br::V{ 6.f, 0.f, 0.f }, br::V{ 11.f, 0.f, 0.f }, br::V{ 0.f, 0.f, 9.f }, br::V{ -10.f, 0.f, 9.f } }) {
+                const br::Rules r = rules(w.role, level);
+                SimFoe f;
+                f.way[0] = { -4.f, 0.f, 0.f }; f.way[1] = { 1.f, 0.f, 0.f };
+                f.pos = { -2.f, 0.f, 0.f };
+                f.prev = f.way[0]; f.target = f.way[1];
+                f.walk = f.speed = 1.9f;
+                f.b.combo = br::ComboOf(w.id);
+                int active = 0, throws = 0, warns = 0, leaps = 0, off = 0;
+                float farthest = 0.f, lost = 0.f;
+                bool home = false;
+                for (int i = 0; i < 60 * 60; ++i) {
+                    const bool here = i < 60 * 25;
+                    const br::V santa = here ? him : br::V{ 300.f, 0.f, 0.f };
+                    f.b.pos = f.pos;
+                    br::Probe(f.b, santa, r, ray);
+                    const br::Out o = br::Tick(f.b, r, santa, reach, f.walk, f.prev, f.target, f.speed, active, dt);
+                    if (o.place) f.pos = o.at;
+                    if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+                    else if (o.drive) { f.prev = f.b.pos; f.target = o.target; f.speed = o.speed; }
+                    throws += o.toss; warns += o.cue == br::Cue::Warn || o.cue == br::Cue::Charge; leaps += f.b.flying;
+                    f.GameStep(dt);
+                    off += !floorAt(f.pos.x, f.pos.z);
+                    farthest = std::max(farthest, br::SegDist(f.pos, f.way[0], f.way[1]));
+                    if (here) lost = f.b.engaged ? 0.f : lost + dt;
+                    if (!here && !f.b.engaged) home = true;
+                }
+                if (off || leaps || !home || active || throws + warns < 2 || lost >= 5.f || farthest > gd::kLeash[int(w.role)] + br::kRushLeash + 0.5f)
+                    std::printf("  guard %s level %d him %.0f %.0f: off %d leaps %d throws %d warns %d far %.1f home %d active %d lost %.1f\n", en::kRoleName[int(w.role)], level, double(him.x), double(him.z), off, leaps, throws, warns, double(farthest), int(home), active, double(lost));
+                CHECK(off == 0 && leaps == 0);
+                CHECK(farthest <= gd::kLeash[int(w.role)] + br::kRushLeash + 0.5f);
+                CHECK(throws + warns >= 2);
+                if (him.z > 5.f) CHECK(throws >= 3 && warns == 0 && farthest < 0.5f);          // over the gap: only what flies, from its path
+                if (him.x == 6.f && w.role != en::Role::Thrower) CHECK(warns >= 2);             // on its path and near: along it
+                CHECK(lost < 5.f && home && active == 0);
+                CHECK(br::SegDist(f.pos, f.way[0], f.way[1]) < 0.1f);
+            }
+    {   // the little yeti still comes, but no further than its leash; the others may not leap
+        for (int level = 0; level < 4; ++level) {
+            const br::Rules l = rules(en::Role::Leaper, level), t = rules(en::Role::Rusher, level);
+            CHECK(l.guard == 0.f && l.jump && std::fabs(l.Leash() - 14.f) < 0.01f && t.guard == 5.f && !t.jump && t.Leash() == 5.f);
+            gd::Temper shot, near_;          // v114: shot at from far it stands and answers; with him near all but the snowmen come
+            CHECK(shot.ShotAt(en::Role::Leaper, level, 40.f) && !shot.ShotAt(en::Role::Leaper, level, 40.f) && !shot.Angry());
+            CHECK(tempered(en::Role::Leaper, level, shot).guard > 0.f && tempered(en::Role::Leaper, level, shot).toss);
+            CHECK(!near_.Step(en::Role::Rusher, level, gd::kNear[level] + 0.5f, 3.f, 0.f, true, 0.1f) && !near_.Step(en::Role::Rusher, level, 3.f, 3.f, 0.f, false, 0.1f));   // too far, or unseen
+            CHECK(near_.Step(en::Role::Rusher, level, gd::kNear[level] - 0.5f, 3.f, 0.f, true, 0.1f) && !near_.Step(en::Role::Rusher, level, 3.f, 3.f, 0.f, true, 0.1f));       // once
+            for (const en::Role role : { en::Role::Rusher, en::Role::Brute, en::Role::Roller })
+                CHECK(tempered(role, level, near_).guard == 0.f && std::fabs(tempered(role, level, near_).Leash() - gd::ChaseOf(role, level)) < 0.01f && tempered(role, level, near_).run > tempered(role, level, {}).run);
+            CHECK(tempered(en::Role::Thrower, level, near_).guard > 0.f && tempered(en::Role::Thrower, level, near_).tossRest < tempered(en::Role::Thrower, level, {}).tossRest);
+            for (float s = 0.f; s < gd::kAngryFor[level] + 0.3f; s += 0.1f) near_.Step(en::Role::Rusher, level, gd::kNear[level] * 1.6f, 3.f, 0.f, true, 0.1f);
+            CHECK(!near_.Angry() && near_.angryFor == 0.f);                                                  // away again: it cools down
+            near_.ShotAt(en::Role::Rusher, level, gd::kNear[level] * 1.5f);
+            CHECK(near_.Angry() && near_.Step(en::Role::Rusher, level, gd::kNear[level] * 1.5f, 3.f, 0.f, true, 0.1f));   // a shot from half far does it as well
+            near_.Step(en::Role::Rusher, level, 5.f, gd::kChase[level] + 4.f, 0.f, true, 0.1f);
+            CHECK(!near_.Angry());                                                                           // further than it would come
+        }
+        CHECK(rules(en::Role::Rusher, 2).tossRest < rules(en::Role::Rusher, 0).tossRest);
+        CHECK(std::fabs(gd::Miss({ 0, 1, 0 }, { 0, 0, 1 }, 50.f, { 2.f, 1.f, 20.f }) - 2.f) < 1e-4f && gd::Miss({ 0, 1, 0 }, { 0, 0, 1 }, 50.f, { 0, 1, -3.f }) > 100.f && gd::Miss({ 0, 1, 0 }, { 0, 0, 1 }, 50.f, { 0, 1, 60.f }) > 100.f);
+        for (int level = 0; level < 4; ++level) CHECK(gd::BallSpeed(15.f, 8.f, level) == 15.f && gd::BallSpeed(15.f, 60.f, level) <= 15.f * 1.71f && (level == 0 || gd::BallSpeed(15.f, 30.f, level) > gd::BallSpeed(15.f, 30.f, level - 1)));
+        // What a kill gives back, and the way he backs off.
+        CHECK(en::RecoveryFor(en::Role::Rusher, 1, 80, 4.f) == 9 && en::RecoveryFor(en::Role::Rusher, 1, 80, 10.f) == 5 && en::RecoveryFor(en::Role::Rusher, 1, 80, 25.f) == 2 && en::RecoveryFor(en::Role::Rusher, 1, 20, 25.f) == 8 && en::RecoveryFor(en::Role::Rusher, 3, 20, 4.f) == 6 && en::RecoveryFor(en::Role::Rusher, 3, 20, 9.f) == 0);
+        for (float yaw : { 0.f, 90.f, -130.f }) {
+            CHECK(std::fabs(sm::Len(sm::Backing(sm::Wish(yaw, 1.f, 0.f), yaw)) - 1.f) < 1e-3f && std::fabs(sm::Len(sm::Backing(sm::Wish(yaw, 0.f, 1.f), yaw)) - 1.f) < 1e-3f);
+            const float straight = sm::Len(sm::Backing(sm::Wish(yaw, -1.f, 0.f), yaw)), slanting = sm::Len(sm::Backing(sm::Wish(yaw, -1.f, 1.f), yaw));
+            CHECK(std::fabs(straight - sm::kBack) < 1e-3f && slanting > straight && slanting < 1.f);
+        }
+    }
+    // Edges. In the middle of the path: a push along it finds none, a slanting one goes over the side, a weak one doesn't.
+    const sm::V3 mid{ 0.f, 0.f, 0.f };
+    gd::Edge e;
+    CHECK(!gd::FindEdge(mid, { 1.f, 0.f }, gd::kKick, ray3, e));
+    CHECK(gd::FindEdge(mid, { 0.f, 1.f }, gd::kKick, ray3, e) && e.at > 1.4f && e.at < 2.1f && e.drop == gd::kDeep && e.dir.z > 0.9f);
+    const float a60 = 1.05f;
+    CHECK(gd::FindEdge(mid, { std::cos(a60), std::sin(a60) }, gd::PushOf(sm::Gun::Shotgun, false), ray3, e) && e.dir.z > 0.8f);
+    CHECK(!gd::FindEdge(mid, { std::cos(0.2f), std::sin(0.2f) }, gd::PushOf(sm::Gun::Sack, false), ray3, e));
+    CHECK(gd::FindEdge({ 11.f, 0.f, 0.f }, { 1.f, 0.f }, gd::kKick, ray3, e) && e.at < 1.5f);                 // the end of the path
+    CHECK(!gd::FindEdge(mid, { 0.f, 1.f }, {}, ray3, e) && !gd::FindEdge(mid, { 0.f, 1.f }, gd::PushOf(sm::Gun::Smg, false), ray3, e));
+    wall = true;
+    CHECK(!gd::FindEdge(mid, { 0.f, 1.f }, gd::kKick, ray3, e));                                               // a fence along that side
+    CHECK(gd::FindEdge(mid, { 0.f, -1.f }, gd::kKick, ray3, e));
+    wall = false;
+    step = true;
+    CHECK(!gd::FindEdge({ 2.f, 0.f, 0.f }, { 1.f, 0.f }, gd::kKick, ray3, e));                                 // a block in the way
+    step = false;
+    CHECK(!gd::FindEdge({ 0.f, 0.f, 5.f }, { 0.f, 1.f }, gd::kKick, ray3, e));                                 // nothing fixed under it
+    CHECK(!gd::FindEdge(mid, { 0.f, 1.f }, gd::kKick, [](sm::V3, sm::V3, float, float&) { return -1; }, e));   // the level can't be asked
+    {   // the joint between two tiles, 5 cm wide, is no edge; a floor 6 m down is where it lands
+        const auto joint = [&](sm::V3 f, sm::V3 d, float len, float& dist) {
+            if (d.y > -0.9f) return 0;
+            const float top = f.z > 3.f ? -6.f : 0.f;
+            dist = f.y - top;
+            return std::fabs(f.z - 1.4f) < 0.025f ? 0 : dist <= len ? 1 : 0;
+        };
+        CHECK(!gd::FindEdge(mid, { 0.f, 1.f }, gd::kKick, joint, e));
+        CHECK(gd::FindEdge({ 0.f, 0.f, 2.f }, { 0.f, 1.f }, gd::kKick, joint, e) && std::fabs(e.drop - 6.f) < 0.01f);
+    }
+    // The fall: over the path until it is past the edge, then down; never up again, and gone where it lands.
+    for (const float at : { 0.6f, 1.4f, 2.6f, 3.0f })
+        for (const float drop : { 3.2f, 6.f, gd::kDeep }) {
+            float was = 0.f, along = 0.f;
+            bool through = false, gone = false, fell = false, back = false;
+            for (float s = 0.f; s < 2.5f && !gone; s += dt) {
+                const gd::Fall f = gd::FallAt(s, at, drop);
+                through = through || (f.up < -0.01f && f.along < at + 0.3f);
+                fell = fell || f.up < was - 1e-4f;
+                back = back || f.along < along - 1e-4f || (fell && f.up > was + 1e-4f);
+                was = f.up; along = f.along; gone = f.gone;
+            }
+            CHECK(!through && gone && !back && along > at);
+        }
+    CHECK(!gd::GoesOver(en::Role::Flyer, 500, 1, 40) && !gd::GoesOver(en::Role::Brute, 80, 500, 520) && gd::GoesOver(en::Role::Brute, 80, 200, 520) && gd::GoesOver(en::Role::Brute, 350, 500, 520) && gd::GoesOver(en::Role::Rusher, 40, 180, 180));
+    CHECK(gd::Joined({ -8.f, 0.f, 0.f }, { 8.f, 0.f, 0.f }, ray3) && !gd::Joined({ 0.f, 0.f, 0.f }, { 0.f, 0.f, 9.f }, ray3));
+    // v114: a hit throws him back only as far as there is floor: along the path all the way, over its side not at all.
+    CHECK(gd::ThrowBack(mid, { 1.f, 0.f }, ray3) == 1.f && gd::ThrowBack(mid, { 0.f, 1.f }, ray3) <= 0.4f && gd::ThrowBack({ 0.f, 0.f, 1.3f }, { 0.f, 1.f }, ray3) == 0.f);
+    CHECK(gd::ThrowBack({ 0.f, 0.f, -1.3f }, { 0.f, 1.f }, ray3) >= 0.7f && gd::ThrowBack({ 11.f, 0.f, 0.f }, { 1.f, 0.f }, ray3) == 0.2f);
+    for (float x = -11.5f; x < 11.6f; x += 0.5f) for (float z = -1.4f; z < 1.5f; z += 0.35f) for (float a = 0.f; a < 6.2f; a += 0.3f) {
+        const float k = gd::ThrowBack({ x, 0.f, z }, { std::cos(a), std::sin(a) }, ray3), by = k * gd::kBackBy;
+        if (k > 0.f && !floorAt(x + std::cos(a) * by, z + std::sin(a) * by)) CHECK(false);
+    }
+    {   // a kill gives the dash back, in the air too; a kicked slide ends softly
+        sm::Moves m;
+        CHECK(!gd::GiveDash(m));
+        CHECK(sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, false) && m.airUsed);
+        sm::V2 v{};
+        for (int i = 0; i < 20; ++i) sm::StepMoves(m, v, false, 8.f, dt);
+        CHECK(!sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, false) && gd::GiveDash(m) && sm::StartDash(m, { 1.f, 0.f }, { 0.f, 1.f }, false));
+        sm::Moves k;
+        CHECK(sm::StartSlide(k, { 8.f, 0.f }, true, 8.f));
+        for (int i = 0; i < 6; ++i) sm::StepMoves(k, v, true, 8.f, dt);
+        CHECK(sm::Duck(k) > 0.95f && v.x > 8.f);
+        sm::HaltSlide(k);
+        float duck = sm::Duck(k), most = 0.f, gone = 0.f;
+        while (sm::Sliding(k)) { sm::StepMoves(k, v, true, 8.f, dt); most = std::max(most, std::fabs(sm::Duck(k) - duck)); duck = sm::Duck(k); gone += v.x * dt; }
+        CHECK(most < 0.2f && gone < 0.4f);
+        for (int i = 0; i < 120; ++i) sm::StepMoves(k, v, true, 8.f, dt);
+        CHECK(sm::StartSlide(k, { 8.f, 0.f }, true, 8.f) && !k.halt);
+    }
+    {   // the setting
+        CHECK(scit::core::ParseConfigToml("").config.blizzard_paths);
+        bool there = false;                  // and Blizzard's own menu has its row, and the one for the levels
+        for (const auto& m : scit::menu::BlizzardOutline()) {
+            const auto has = [&](const wchar_t* row) { return std::find(m.rows.begin(), m.rows.end(), row) != m.rows.end(); };
+            if (m.page == L"Combat" && has(L"Creatures")) there = has(L"Creatures fight") && has(L"Original levels") && m.shown <= 8;
+        }
+        CHECK(there);
+        scit::core::ModConfig c;
+        c.blizzard_paths = false;
+        CHECK(!scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.blizzard_paths);
+    }
+    return 0;
+}
+
+int TestFights() {
+    const bool show = std::getenv("SCIT_DUEL") != nullptr;
+    if (show) FightTable(100);
+    Fight3 got[3][2][4];
+    for (const int before : { 2, 1, 0 })
+        for (int style = 0; style < 2; ++style)
+            for (int level = 0; level < 4; ++level) {
+                const Fight3 f = got[before][style][level] = FightThree(level, style, before, 100);
+                if (show) std::printf("  %s, %s, level %d: %4.1f s, %4.1f strikes begun, hit %.2f times by them and %.2f by snowballs, %3.0f damage, dies %2.0f %%\n", before == 2 ? "v114" : before ? "v115" : "now ",
+                    style ? "stands his ground" : "backs off        ", level, f.seconds, f.strikes, f.touches, f.balls, f.damage, f.deaths * 100.0);
+            }
+    // Every level is clearly harder than the one before, whatever he does; Easy and Normal kill nobody who fights back.
+    // v118: he who stands there and shoots dies now and then on Hard and often on Nightmare; he who backs off seldom.
+    for (int style = 0; style < 2; ++style) {
+        const auto& f = got[0][style];
+        for (int level = 1; level < 4; ++level) CHECK(f[level].damage > 1.25 * f[level - 1].damage + 2.0);
+        CHECK(f[0].damage < 12.0 && f[1].damage < 50.0 && f[0].deaths == 0.0 && f[1].deaths <= 0.02);
+        CHECK(style ? f[2].deaths >= 0.01 && f[2].deaths <= 0.3 && f[3].deaths >= 0.3 && f[3].deaths <= 0.8 : f[2].deaths <= 0.1 && f[3].deaths >= 0.08 && f[3].deaths <= 0.45);
+        CHECK(f[3].deaths > f[2].deaths);
+    }
+    {   // v118 "The raven's measure", as it comes out in fights, for every kind, whatever he does
+        namespace gd = scit::shooter::guard;
+        namespace en = scit::shooter::enemy;
+        namespace sm = scit::shooter::math;
+        // (v119: with their real sizes and speeds; the snowmen only throw)
+        for (const Kind3& k : kReal) {
+            if (k.role == en::Role::Thrower) continue;
+            for (int l = 0; l < 4; ++l) {
+                Fight3 now[3];
+                for (int style = 0; style < 3; ++style) {
+                    const Fight3 f = now[style] = FightThree(l, style, 0, 100, k, k.role == en::Role::Brute ? sm::Gun::Rifle : sm::Gun::Pistol, 3, 1);
+                    CHECK(f.soonRun >= gd::kRunLeast[l] * (k.role == en::Role::Leaper ? 0.8f : 1.f) - 0.12f);       // seen for that long, however near it was
+                    CHECK(f.soonHit >= gd::kHitNext[l] * gd::kSlow[int(k.role)] - 0.06f);      // (the second blow of one is wound up for less long)
+                    CHECK(f.fastest <= gd::kRunTop[l] * gd::kQuick[int(k.role)] + 0.1f);
+                    CHECK(f.heard >= 0.24f);                                                                       // and heard before it is there
+                    CHECK(f.together * 40 <= f.there + 39);                                                        // hardly ever two at once
+                }
+                if (l >= 2) {   // it pays to look: far less than for one who stands there, and never more than it was
+                    const Fight3 was = FightThree(l, 2, 3, 100, k, k.role == en::Role::Brute ? sm::Gun::Rifle : sm::Gun::Pistol, 3, 1);
+                    if (show) std::printf("  %-11s level %d: he who looks %3.0f damage (v117 %3.0f), he who stands %3.0f\n", k.name, l, now[2].damage, was.damage, now[1].damage);
+                    CHECK(now[2].damage < 0.8 * now[1].damage && now[2].damage <= was.damage + 2.0);
+                    // v119: and none of them is harmless to one who does not look.
+                    CHECK(now[1].damage > (l == 3 ? 30.0 : 14.0));
+                }
+            }
+        }
+        for (int l = 1; l < 4; ++l) {
+            CHECK(gd::kRunWarn[l] < gd::kRunWarn[l - 1] && gd::kRunTop[l] > gd::kRunTop[l - 1] && gd::kRunLeast[l] < gd::kRunLeast[l - 1] && gd::kRunFrom[l] > gd::kRunFrom[l - 1] && gd::kRunRest[l] < gd::kRunRest[l - 1]);
+            CHECK(gd::kHitWarn[l] < gd::kHitWarn[l - 1] && gd::kApart[l] < gd::kApart[l - 1] && gd::kSlamTell[l] < gd::kSlamTell[l - 1]);
+        }
+        for (int l = 0; l < 4; ++l)
+            for (int r = 0; r < int(en::Role::Count); ++r) CHECK(gd::kTouch[r] < en::kStats[r].touch + 9 && en::TouchAt(gd::kTouch[r] + gd::kRunDown, l) <= 72);
+    }
+    namespace gd = scit::shooter::guard;
+    namespace en = scit::shooter::enemy;
+    namespace sm = scit::shooter::math;
+    if (show)
+        for (const auto& [gun, name] : { std::pair{ sm::Gun::Rifle, "rifle" }, std::pair{ sm::Gun::Smg, "smg" }, std::pair{ sm::Gun::Icicle, "icicle" } })
+            for (int count = 1; count <= 3; ++count)
+                for (int level = 0; level < 4; ++level) {
+                    const Kind3 k = kReal[3];
+                    const Fight3 f = FightThree(level, 0, 0, 100, k, gun, count, 3), g = FightThree(level, 1, 0, 100, k, gun, count, 3);
+                    std::printf("  %d bears, %-6s level %d | backs off: %4.1f s, touched %.2f, balls %.2f, %3.0f damage, dies %2.0f %% | stands: %4.1f s, touched %.2f, balls %.2f, %3.0f damage, dies %2.0f %%\n", count, name, level,
+                        f.seconds, f.touches, f.balls, f.damage, f.deaths * 100, g.seconds, g.touches, g.balls, g.damage, g.deaths * 100);
+                }
+    {   // v116: two bears with the weapon he has by then: a duel each, harder at every level, and never a lost fight
+        const Kind3 bear = kReal[3], yeti = kReal[1];
+        Fight3 b[4], y[4];
+        for (int l = 0; l < 4; ++l) { b[l] = FightThree(l, 0, 0, 100, bear, sm::Gun::Rifle, 2, 3); y[l] = FightThree(l, 1, 0, 100, yeti); }
+        for (int l = 1; l < 4; ++l) CHECK(b[l].damage > b[l - 1].damage && y[l].damage > y[l - 1].damage);
+        CHECK(b[0].deaths == 0.0 && b[1].deaths <= 0.03 && b[2].deaths <= 0.4 && b[3].deaths <= 0.55);
+        CHECK(y[1].damage > 1.5 && y[3].damage > 10.0 && y[3].deaths <= 0.1);
+    }
+    for (int l = 0; l < 4; ++l) {   // one mistake never ends a life that was whole; who hits harder still hits harder
+        int most = 0;
+        for (int r = 0; r < int(en::Role::Count); ++r) most = std::max(most, en::TouchAt(en::kStats[r].touch + gd::kRunDown, l));
+        CHECK(most < 75 && en::TouchAt(45, l) > en::TouchAt(28, l) && (l == 0 || en::TouchAt(28, l) > en::TouchAt(28, l - 1)));
+        CHECK(l == 0 || (gd::kDiveFar[l] > gd::kDiveFar[l - 1] && gd::kDiveRest[l] < gd::kDiveRest[l - 1] && gd::kNearTell[l] < gd::kNearTell[l - 1] && gd::kNearRest[l] < gd::kNearRest[l - 1] && gd::kPounce[l] > gd::kPounce[l - 1]));
+        CHECK(gd::kNearTell[l] >= 0.4f);     // time to see it and be gone
+    }
+    CHECK(std::fabs(gd::Landing(0.f, 6.3f) - 1.3696f) < 0.01f && std::fabs(gd::Landing(2.157f, 0.f) - 0.685f) < 0.01f && gd::Landing(0.f, 0.f) == 0.f);
+    {   // one that waits its turn comes near and doesn't strike; as soon as it may, it does
+        namespace br = scit::gameplay::brain;
+        const auto flat = [](br::V p, br::V d, float len, float& dist) { dist = p.y; return d.y < -0.9f && dist >= 0.f && dist <= len ? 1 : 0; };
+        SimFoe f;
+        f.way[0] = { -4.f, 0.f, 0.f }; f.way[1] = { 0.f, 0.f, 0.f }; f.pos = { 0.f, 0.f, 0.f }; f.prev = f.way[0]; f.target = f.way[1]; f.walk = f.speed = 2.5f;
+        gd::Temper temper;
+        int active = 0, early = 0, later = 0;
+        for (float t = 0.f; t < 12.f; t += 1.f / 60.f) {
+            const br::V me{ 6.f, 0.f, 0.f };
+            f.b.pos = f.pos;
+            temper.Step(en::Role::Brute, 3, br::HDist(f.pos, me), 6.f, 0.f, f.b.los, 1.f / 60.f);
+            br::Rules r;
+            r.fierce = true; r.toss = r.jump = true; r.rush = 2;
+            en::Rules(r, 6.f, 3); en::Squad(r, 3); en::RoleRules(en::Role::Brute, r); en::Approach(en::Role::Brute, r, false);
+            gd::Apply(en::Role::Brute, r, 3, temper, false);
+            r.waits = t < 6.f;
+            br::Probe(f.b, me, r, flat);
+            const br::St st = f.b.st;
+            const br::Out o = br::Tick(f.b, r, me, 2.3f, f.walk, f.prev, f.target, f.speed, active, 1.f / 60.f);
+            if (st != f.b.st && (f.b.st == br::St::Windup || f.b.st == br::St::Charge)) ++(t < 6.f ? early : later);
+            if (o.place) f.pos = o.at;
+            if (o.restore) { f.prev = f.b.prev; f.target = f.b.target; f.speed = f.walk; }
+            else if (o.drive) { f.prev = f.b.pos; f.target = o.target; f.speed = o.speed; }
+            f.GameStep(1.f / 60.f);
+        }
+        CHECK(early == 0 && later > 0);
+    }
+    CHECK(gd::HeadStuns(0, true, 1.1) && !gd::HeadStuns(0, true, 0.9) && gd::HeadStuns(1, false, 2.0) && !gd::HeadStuns(1, true, 9.0) && !gd::HeadStuns(2, true, 9.0) && !gd::HeadStuns(3, false, 1000.0));
+    return g_failed ? 1 : 0;
+}
+
+// v117: the ravens' and snowmen's own movements, the ravens' timing, the snowmen's turns.
+int TestPose() {
+    namespace ps = scit::shooter::pose;
+    namespace gd = scit::shooter::guard;
+    // A little rig of the raven's and the snowman's size: a chain, so that every joint counts.
+    const auto rigOf = [](int n) { ps::Rig r; for (int i = 0; i < n; ++i) { r.parent.push_back(i ? (i - 1) / 2 : -1); r.joint.push_back({ 0.05f * float(i % 5) - 0.1f, 0.04f * float(i % 7), 0.03f * float(i % 3) }); } return r; };
+    const auto still = [](int n) { std::vector<ps::Mat> m(static_cast<size_t>(n)); for (auto& b : m) for (int i = 0; i < 3; ++i) b.r[i][i] = 1.f; return m; };
+    const auto far_ = [](const std::vector<ps::Mat>& a, const std::vector<ps::Mat>& b) { float d = 0.f; for (size_t i = 0; i < a.size(); ++i) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) d = std::max(d, std::fabs(a[i].r[r][c] - b[i].r[r][c])); return d; };
+    const ps::Rig bird = rigOf(ps::kRavenBones), snow = rigOf(ps::kSnowmanBones);
+    {   // nothing asked: nothing changes, whatever the game's clip does; and what is no skeleton is not taken for one
+        auto m = still(ps::kRavenBones);
+        for (size_t i = 1; i < m.size(); ++i) m[i] = ps::Times(m[size_t(bird.parent[i])], ps::TurnAt(ps::ToRot(ps::About(int(i % 3), 17.f)), { 1, 1, 1 }, bird.joint[i], bird.joint[i]));
+        const auto was = m;
+        CHECK(ps::Fits(m, bird) && !ps::Fits(m, snow));
+        ps::Put(m, bird, ps::AskOf(ps::Raven{}));
+        CHECK(far_(m, was) < 1e-4f);
+        m[5].r[0][3] += 3.f;
+        CHECK(!ps::Fits(m, bird));
+        std::vector<ps::Mat> none(still(ps::kRavenBones).size());
+        CHECK(!ps::Fits(none, bird));
+    }
+    // From one picture to the next no jump (but the snowman's throw, which is one), every number sound, and still a skeleton.
+    for (int kind = 0; kind < 5; ++kind) {
+        const bool isBird = kind < 2;
+        const ps::Rig& rig = isBird ? bird : snow;
+        std::vector<ps::Mat> last;
+        float most = 0.f;
+        const float len = kind == 0 ? 0.75f : kind == 1 ? 2.f : 0.5f + ps::kSettle;
+        for (float t = 0.f; t <= len; t += 1.f / 144.f) {
+            auto m = still(isBird ? ps::kRavenBones : ps::kSnowmanBones);
+            const float u = t / len;
+            ps::Put(m, rig, kind == 0 ? ps::AskOf(ps::Rears(u, len)) : kind == 1 ? ps::AskOf(ps::Stoops(u, u < 0.5f ? -0.6f * std::sin(u * 6.283f) : 0.5f * std::sin((u - 0.5f) * 6.283f), 20.f * std::sin(u * 6.283f))) : ps::AskOf(ps::Heaves(ps::Heave(kind - 2), t, 0.5f)));
+            bool sound = true;
+            for (const auto& b : m) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) sound = sound && std::isfinite(b.r[r][c]) && std::fabs(b.r[r][c]) < 4.f;
+            CHECK(sound);
+            if (!last.empty()) most = std::max(most, far_(m, last));
+            last = m;
+        }
+        CHECK(most < 0.35f);
+        CHECK(far_(last, still(isBird ? ps::kRavenBones : ps::kSnowmanBones)) < (kind == 0 ? 9.f : 0.05f));   // at rest again (the bird that reared goes on into its stoop)
+    }
+    {   // the stoop begins where the rearing ends
+        auto a = still(ps::kRavenBones), b = a;
+        ps::Put(a, bird, ps::AskOf(ps::Rears(1.f, 0.75f)));
+        ps::Put(b, bird, ps::AskOf(ps::Stoops(0.f, 0.f, 0.f)));
+        CHECK(far_(a, b) < 0.02f);
+    }
+    for (int l = 0; l < 4; ++l) {   // a raven: seen and heard long enough, and never faster than he can follow
+        for (float d = 3.f; d <= 36.f; d += 1.f) {
+            const float there = gd::kDiveWarn[l] + gd::DiveFor(l, d) * 0.5f;
+            CHECK(there >= 1.4f && gd::DiveFor(l, d) * 0.5f > gd::kDiveHeard && d / (gd::DiveFor(l, d) * 0.5f) <= gd::kDiveSpeed[l] + 0.01f);
+        }
+        CHECK(l == 0 || (gd::kDiveSpeed[l] > gd::kDiveSpeed[l - 1] && gd::kDiveWarn[l] < gd::kDiveWarn[l - 1] && gd::kDivesAtOnce[l] >= gd::kDivesAtOnce[l - 1]));
+        CHECK(scit::shooter::enemy::TouchAt(gd::kDiveTouch, l) <= 36);
+    }
+    // v118: everyone else. Nothing asked, nothing changes; no jump whatever it is interrupted by; and at rest again after it.
+    for (int b = int(ps::Beast::Troll); b < int(ps::Beast::Count); ++b) {
+        const ps::Beast beast = ps::Beast(b);
+        const int n = ps::kBonesOf[b];
+        const ps::Rig rig = rigOf(n);
+        ps::Moves clip;
+        for (int i = 0; i < ps::kMoments; ++i) {      // a clip of its own: the hedgehog's turns once round, the others' sway
+            auto m = still(n);
+            for (auto& bone : m) bone = ps::Times(ps::TurnAt(ps::ToRot(ps::About(0, beast == ps::Beast::Hedgehog ? 360.f * float(i) / float(ps::kMoments) : beast == ps::Beast::Penguin ? -75.f + 10.f * std::sin(6.2832f * float(i) / float(ps::kMoments)) : 40.f + 25.f * std::sin(6.2832f * float(i) / float(ps::kMoments)))), { 1, 1, 1 }, { 0.f, 0.1f, 0.f }, { 0.f, 0.1f, 0.f }), bone);
+            ps::AddMoment(clip, m, rig);
+        }
+        auto calm = still(n);
+        ps::Put(calm, rig, ps::AskOf(beast, ps::Walker{}, clip, 0.4f));
+        CHECK(far_(calm, still(n)) < 1e-4f);
+        for (int act = 1; act <= int(ps::Act::Spent); ++act)
+            for (const float cut : { 9.f, 0.3f, 0.75f }) {      // (shot out of it after so much of it)
+                ps::Walker now{};
+                float phase = 0.f, most = 0.f, seen = 0.f;
+                std::vector<ps::Mat> last;
+                const float len = 0.6f;
+                for (float t = 0.f; t < 2.6f; t += 1.f / 144.f) {
+                    ps::Doing d;
+                    if (t < std::min(cut, 1.f) * len) d = { ps::Act(act), t, len, false };
+                    else if (cut > 1.f && t < len + 0.7f && act != int(ps::Act::Spent)) d = { ps::Act(act), t - len, 1.f, true };
+                    ps::Follow(beast, now, phase, ps::Shows(beast, d), d.goes, 1.f / 144.f);
+                    auto m = still(n);
+                    ps::Put(m, rig, ps::AskOf(beast, now, clip, phase));
+                    bool sound = true;
+                    for (const auto& x : m) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) sound = sound && std::isfinite(x.r[r][c]) && std::fabs(x.r[r][c]) < 4.f;
+                    CHECK(sound);
+                    if (t < len) seen = std::max(seen, far_(m, still(n)));
+                    if (!last.empty()) most = std::max(most, far_(m, last));
+                    last = m;
+                }
+                if (std::getenv("SCIT_DUEL") && most > 0.4f) std::printf("  beast %d act %d cut %.2f: %.2f from one picture to the next\n", b, act, cut, most);
+                CHECK(most < 0.62f);
+                CHECK(ps::Still(now) && far_(last, still(n)) < 0.02f);
+                CHECK(act == int(ps::Act::Leap) || act == int(ps::Act::Flail) || act == int(ps::Act::Spent) || cut < 1.f || seen > 0.25f);      // its sign is seen
+            }
+    }
+    CHECK(ps::BeastOf(366) == ps::Beast::Troll && ps::BeastOf(1) == ps::Beast::Hedgehog && ps::BeastOf(20) == ps::Beast::Yeti && ps::BeastOf(14) == ps::Beast::Bear && ps::BeastOf(11) == ps::Beast::Penguin && ps::BeastOf(9) == ps::Beast::Count);
+    // Eleven snowmen for a minute: how many attacks, the most in 3.5 s, and the longest rest of theirs.
+    double before = 0.0;
+    for (int l = 0; l < 4; ++l) {
+        gd::Turns turns;
+        std::vector<float> wait(11), at;
+        for (size_t i = 0; i < wait.size(); ++i) wait[i] = 0.1f * float(i);
+        for (float t = 0.f; t < 60.f; t += 1.f / 60.f) {
+            turns.Step(1.f / 60.f);
+            for (float& w : wait) { w -= 1.f / 60.f; if (w <= 0.f && turns.May()) { at.push_back(t); turns.Take(l); w = gd::kTossFire[l] + gd::kHeave[l]; } }
+        }
+        size_t most = 0;
+        float rest = 0.f;
+        for (size_t i = 0; i < at.size(); ++i) { size_t n = 0; for (float x : at) n += x >= at[i] && x < at[i] + 3.5f; most = std::max(most, n); if (i) rest = std::max(rest, at[i] - at[i - 1]); }
+        if (std::getenv("SCIT_DUEL")) std::printf("  eleven snowmen, level %d: %.2f attacks a second, at most %zu in 3.5 s, then %.1f s of rest\n", l, double(at.size()) / 60.0, most, double(rest));
+        CHECK(double(at.size()) / 60.0 > before && most <= 6 && rest >= gd::kTurnPause[l] - 0.05f && rest <= gd::kTurnPause[l] + 0.1f);
+        before = double(at.size()) / 60.0;
+        CHECK(gd::kHeave[l] >= 0.5f && (l == 0 || gd::kHeave[l] < gd::kHeave[l - 1]));
+    }
+    return g_failed ? 1 : 0;
+}
+
+int TestCut() {
+    namespace sr = scit::random;
+    namespace sm = scit::shooter::math;
+    namespace ft = scit::shooter::fights;
+    {   // who stands together
+        int e[8] = {};
+        std::vector<ft::Foe> foes = { { &e[0], { 0, 0, 0 } }, { &e[1], { 8, 0, 0 } }, { &e[2], { 16, 0, 0 } },      // a row: one fight
+                                      { &e[3], { 40, 0, 0 } }, { &e[4], { 46, 0, 0 } },                              // two: none
+                                      { &e[5], { 0, 9, 0 } } };                                                      // over their heads: none
+        ft::Level l = ft::Make(foes);
+        CHECK(l.list.size() == 1 && l.list[0].all == 3 && std::fabs(l.list[0].at.x - 8.f) < 0.01f);
+        CHECK(!ft::Down(l, &e[3]) && !ft::Down(l, &e[0]) && !ft::Down(l, &e[2]) && !ft::Down(l, &e[0]) && !ft::Down(l, nullptr));
+        const ft::Fight* won = ft::Down(l, &e[1]);
+        CHECK(won && won->all == 3 && l.won == 1 && !ft::Down(l, &e[1]) && l.won == 1);   // once
+        CHECK(ft::Make({}).list.empty());
+        // The pay: the two emptiest kinds he has a weapon for, never more armour than there is room for.
+        sm::Kit k;
+        sm::EnterLevel(k, 6);
+        for (int a = 1; a < int(sm::Ammo::Count); ++a) k.ammo[a] = 0;
+        const ft::Pay p = ft::PayFor(*won, k, 0, false), few = ft::PayFor(*won, k, 90, false), half = ft::PayFor(*won, k, 0, true);
+        CHECK(p.box[0].kind != sm::Ammo::None && p.box[1].kind != sm::Ammo::None && p.box[0].kind != p.box[1].kind && p.armour == ft::kArmour && few.armour == 0);
+        CHECK(ft::PayFor(*won, k, 45, false).armour == 5 && ft::PayFor({ 6, 0, {} }, k, 0, false).armour == ft::kArmourBig);
+        CHECK(half.armour < p.armour && half.box[0].count < p.box[0].count && half.box[0].count > 0);
+        for (int a = 1; a < int(sm::Ammo::Count); ++a) k.ammo[a] = sm::kAmmoMost[a];
+        const ft::Pay full = ft::PayFor(*won, k, sm::kArmourMost, false);
+        CHECK(full.box[0].kind == sm::Ammo::None && full.armour == 0);
+    }
+    {   // the setting
+        CHECK(!scit::core::ParseConfigToml("").config.blizzard_cut);   // v113: the originals as they were, unless he asks
+        scit::core::ModConfig c;
+        c.blizzard_cut = true;
+        CHECK(scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c)).config.blizzard_cut);
+    }
+    CHECK(sr::IsCut(81) && !sr::IsCut(80) && !sr::IsCut(86) && !sr::IsRosso(81) && !sr::IsHome(81) && !sr::IsNight(81) && sr::HardChapterOf(81) == 1);
+    CHECK(sr::HardExists(81) && !sr::HardExists(82) && sr::HardLevelNames(81) == "Level 1-1, The Village Square, Level 1-3, Level 1-4");
+    const auto& ids = scit::gameplay::random_chapter::HardChapterName(81);
+    CHECK(!ids.empty());
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir(exe);
+    for (int i = 0; i < 4; ++i) dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    sr::GameData g;
+    std::string err;
+    if (!g.Open(dir, err)) { std::printf("  (cut: game paks not found, levels skipped)\n"); return 0; }
+    const levelgen::ReadFn read = [&g](const std::string& p, std::string& o) { return g.Read(p, o); };
+    std::string et, pt;
+    CHECK(read("settings/elements.txt", et) && read("settings/physics.txt", pt));
+    const levelwalk::Elements el = levelwalk::LoadElements(et, pt);
+    for (int id = sr::kCut + 1; id <= sr::kCut + 5; ++id) {
+        if (!sr::HardExists(id)) continue;
+        levelgen::Chapter built;
+        std::vector<sr::CutReport> reports;
+        CHECK(sr::BuildCuts(read, sr::BlueprintOf(id), built, reports, err));
+        if (!err.empty()) std::printf("  cut %d: %s\n", id, err.c_str());
+        CHECK(reports.size() == 4 && built.levels.size() == 4);
+        for (const auto& r : reports) {
+            for (const auto& why : r.problems) { std::printf("  cut %d (%d): %s\n", id, r.from, why.c_str()); CHECK(false); }
+            char name[32];
+            std::snprintf(name, sizeof name, "levels/%03d.dat", r.number);
+            std::string was, raw, raw2;
+            level::Level now, before;
+            std::snprintf(name, sizeof name, "levels/%03d.dat", r.from);
+            CHECK(read(name, was) && level::Unpack(was, raw, &before, err));
+            std::snprintf(name, sizeof name, "levels/%03d.dat", r.number);
+            CHECK(level::Unpack(built.files[name], raw2, &now, err) && now.records.size() >= before.records.size());
+            // Everything of the original that matters is where it was: presents, checkpoints, lives, the exit, the start.
+            const auto kept = [&](const level::Level& lv) {
+                std::multiset<std::tuple<uint32_t, int, int, int>> all;
+                for (const auto& q : lv.records) {
+                    const auto k = q.kind == 1 ? el.Of(q.element) : levelwalk::kOther;
+                    if ((k >= levelwalk::kPresentA && k <= levelwalk::kPresentC) || k == levelwalk::kSave || k == levelwalk::kExit || k == levelwalk::kLife)
+                        all.insert({ q.element, int(std::lround(q.a.x * 10)), int(std::lround(q.a.y * 10)), int(std::lround(q.a.z * 10)) });
+                }
+                return all;
+            };
+            CHECK(kept(before) == kept(now) && !kept(now).empty());
+            if (!r.tiles && !r.foes) { CHECK(raw == raw2); continue; }   // not changed: the original to the byte
+            // Every creature that walks stands on a floor, clear of blocks, and what stands together makes fights.
+            std::vector<ft::Foe> foes;
+            std::vector<levelwalk::Rect> floors;
+            for (const auto& q : now.records) if (q.kind == 1 && (el.Get(q.element).kind == levelwalk::kFloor || el.Get(q.element).kind == levelwalk::kSolid)) levelwalk::BoxesAt(el.Get(q.element), q, q.a, false, floors);
+            int walkers = 0;
+            for (const auto& q : now.records) {
+                if (q.kind != 1 || el.Of(q.element) != levelwalk::kEnemy) continue;
+                const std::string& n = el.Get(q.element).name;
+                if (n.find("troll") == std::string::npos && n.find("Snowman") == std::string::npos) continue;
+                ++walkers;
+                bool on = false, in = false;
+                for (const auto& b : floors) {
+                    if (q.a.x < b.x0 - 0.05f || q.a.x > b.x1 + 0.05f || q.a.z < b.z0 - 0.05f || q.a.z > b.z1 + 0.05f) continue;
+                    on = on || std::fabs(b.y1 - q.a.y) < 0.35f;
+                    in = in || (b.y1 > q.a.y + 0.6f && b.y0 < q.a.y + 0.3f);
+                }
+                if (!on || in) std::printf("  cut %d (%d): %s at %.1f %.1f %.1f %s\n", id, r.from, n.c_str(), double(q.a.x), double(q.a.y), double(q.a.z), in ? "is inside something" : "stands on nothing");
+                CHECK(on && !in);
+                foes.push_back({ &q, { q.a.x, q.a.y, q.a.z } });
+            }
+            const ft::Level fights = ft::Make(foes);
+            std::string sizes;
+            for (const auto& f : fights.list) sizes += " " + std::to_string(f.all) + " at " + std::to_string(int(f.at.x)) + "/" + std::to_string(int(f.at.z));
+            std::printf("  %d for Blizzard: %d tiles laid, %d creatures (%d walk), %d fights:%s\n", r.from, r.tiles, r.creatures, walkers, int(fights.list.size()), sizes.c_str());
+            CHECK(fights.list.size() >= 4);
+        }
+    }
+    return g_failed ? 1 : 0;
+}
+
+// The Definitive edition's Settings: where things stand is where the pointer finds them, the keys reach everything, and no setting was left behind.
+// The Definitive edition's screens round a level: nothing on top of anything else, every item found by the pointer and reached by the keys.
+static int TestFlow() {
+    namespace bo = scit::menu::book;
+    int part = 0;
+    const auto apart = [](const std::vector<bo::Box>& all) {
+        for (size_t a = 0; a < all.size(); ++a) for (size_t b = a + 1; b < all.size(); ++b)
+            if (all[a].x < all[b].x + all[b].w && all[b].x < all[a].x + all[a].w && all[a].y < all[b].y + all[b].h && all[b].y < all[a].y + all[a].h) { printf("  %d over %d\n", int(a), int(b)); return false; }
+        return true;
+    };
+    const auto inside = [](const bo::Box& b, const bo::Box& p) { return b.x >= p.x + bo::kBorder && b.y >= p.y + bo::kBorder && b.x + b.w <= p.x + p.w - bo::kBorder && b.y + b.h <= p.y + p.h - bo::kBorder; };
+    const auto walk = [&](bo::View& v, int start, const std::vector<std::pair<int, bo::Box>>& items) {   // all of them, from the first focus
+        std::set<int> seen{ start };
+        for (std::vector<int> todo{ start }; !todo.empty();) {
+            const int f = todo.back();
+            todo.pop_back();
+            for (const auto& [dx, dy] : { std::pair{ 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } }) if (const int to = bo::FlowStep(v, f, dx, dy); seen.insert(to).second) todo.push_back(to);
+        }
+        bool ok = seen.size() == items.size();
+        for (const auto& [id, b] : items) { const bool k = seen.contains(id), h = bo::FlowAt(v, b.x + b.w * 0.5f, b.y + b.h * 0.5f, part) == id; if (!k || !h) printf("  screen %d item %d: keys %d pointer %d\n", v.screen, id, k, h); ok = ok && k && h; }
+        if (seen.size() != items.size()) printf("  screen %d: %d reached of %d\n", v.screen, int(seen.size()), int(items.size()));
+        return ok;
+    };
+    for (const bool pad : { false, true }) {
+        bo::View v;
+        v.pad = pad;
+        for (int n = 2; n <= 4; ++n) {   // Choose a Game
+            v.screen = bo::kGames;
+            v.flow = {};
+            v.flow.game.resize(size_t(n));
+            std::vector<std::pair<int, bo::Box>> items;
+            std::vector<bo::Box> all{ bo::kWideStory, bo::kFlowBack, bo::kFlowHintsMouse };
+            for (int i = 0; i < n; ++i) { items.push_back({ bo::kGame0 + i, bo::GameBox(i, n) }); all.push_back(bo::GameBox(i, n)); }
+            if (!pad) items.push_back({ bo::kBack, bo::kFlowBack });
+            CHECK(apart(all) && walk(v, bo::kGame0, items));
+            for (const auto& b : all) CHECK(inside(b, bo::kPanel));
+        }
+        for (int chapters : { 3, 5, 6 }) for (int levels = 2; levels <= 4; ++levels) {   // Levels
+            v.screen = bo::kLevels;
+            v.flow = {};
+            v.flow.chapter.resize(size_t(chapters));
+            v.flow.level.resize(size_t(levels));
+            v.flow.chosen = chapters - 1;
+            std::vector<std::pair<int, bo::Box>> items;
+            std::vector<bo::Box> all{ bo::kLevelStory, bo::kFlowBack, bo::kFlowHintsMouse, bo::MeaningBox(0), bo::MeaningBox(1), bo::MeaningBox(2) };
+            for (int i = 0; i < chapters; ++i) { items.push_back({ bo::kChapter0 + i, bo::ChapterBox(i) }); all.push_back(bo::ChapterBox(i)); }
+            for (int i = 0; i < levels; ++i) { items.push_back({ bo::kLevel0 + i, bo::LevelBox(i) }); all.push_back(bo::LevelBox(i)); }
+            if (!pad) items.push_back({ bo::kBack, bo::kFlowBack });
+            CHECK(apart(all) && walk(v, bo::kChapter0, items));
+            for (const auto& b : all) CHECK(inside(b, bo::kPanel));
+        }
+        for (const bool both : { false, true }) {   // Before You Go, with and without Rosso
+            v.screen = bo::kGo;
+            v.flow = {};
+            v.heroes = both;
+            v.version.assign(1, {});
+            v.version[0].names = { "a", "b", "c" };
+            const int rows = both ? 4 : 3;
+            v.flow.choice.resize(size_t(rows));
+            for (auto& k : v.flow.choice) k.option = { "a", "b", "c" };
+            std::vector<std::pair<int, bo::Box>> items{ { bo::kVersion, bo::kGoVersion }, { bo::kBack, bo::kGoBack }, { bo::kAllDefault, bo::kAllDefaultBox }, { bo::kStart, bo::kStartBox } };
+            std::vector<bo::Box> all{ bo::kGoHero, bo::kGoVersion, bo::kGoCard, bo::GoStory(rows), bo::kGoBack, bo::kAllDefaultBox, bo::kGoBoard, bo::kStartBox };
+            if (both) items.push_back({ bo::kHero, bo::kGoHero });
+            for (int i = 0; i < rows; ++i) { items.push_back({ bo::kChoice0 + i, bo::ChoiceBox(i, rows) }); all.push_back(bo::ChoiceBox(i, rows)); }
+            CHECK(apart(all) && walk(v, bo::kStart, items));
+            for (const auto& b : all) CHECK(inside(b, bo::kPanel));
+            const auto p = bo::Part(bo::ChoiceBox(1, rows), 3, 2);
+            CHECK(bo::FlowAt(v, p.x + 5, p.y + 5, part) == bo::kChoice0 + 1 && part == 2);
+            CHECK(bo::FlowStep(v, bo::kChoice0, 1, 0) == bo::kChoice0);   // left and right change it
+        }
+        {   // Add Your Old Games
+            v.screen = bo::kAdd;
+            v.flow = {};
+            v.flow.old.resize(3);
+            std::vector<std::pair<int, bo::Box>> items;
+            std::vector<bo::Box> all{ bo::kOldStory, bo::kFlowBack, bo::kFlowHintsMouse, bo::kOldClose };
+            for (int i = 0; i < 3; ++i) {
+                items.push_back({ bo::kOld0 + i, bo::OldBox(i) });
+                all.push_back(bo::OldBox(i));
+                const auto b = bo::OldBox(i), q = bo::OldButton(i);
+                CHECK(q.x > b.x && q.y > b.y && q.x + q.w < b.x + b.w && q.y + q.h < b.y + b.h);
+            }
+            if (!pad) items.push_back({ bo::kBack, bo::kFlowBack });
+            if (!apart({ bo::kFlowHintsMouse, bo::kOldClose })) all.erase(all.begin() + 2);
+            CHECK(apart(all) && walk(v, bo::kOld0, items));
+            v.flow.closing = true;   // one was added: nothing but the way out
+            CHECK(walk(v, bo::kStart, { { bo::kStart, bo::kOldClose } }));
+        }
+        for (const bool off : { false, true }) {   // Paused; together there is no way back to a checkpoint
+            v.screen = bo::kPaused;
+            v.flow = {};
+            v.flow.off[bo::kCheckpoint] = off;
+            std::vector<std::pair<int, bo::Box>> items{ { bo::kSetup, bo::kSetupBox } };
+            std::vector<bo::Box> all{ bo::kPauseCard, bo::kSetupBox, bo::kPauseHints };
+            for (int i = 0; i < bo::kPauseButtons; ++i) { all.push_back(bo::PauseBox(i)); if (!off || i != bo::kCheckpoint) items.push_back({ bo::kPause0 + i, bo::PauseBox(i) }); }
+            for (int i = 0; i < 4; ++i) all.push_back(bo::FactBox(i));
+            CHECK(apart(all) && walk(v, bo::kPause0, items));
+            for (const auto& b : all) CHECK(inside(b, bo::kPausePanel));
+        }
+    }
+    if (scit::core::kDefinitive) {   // Continue is kept
+        scit::core::ModConfig c;
+        CHECK(c.last_chapter == -1);
+        c.last_set = 6; c.last_chapter = 5; c.last_level = 2;
+        const auto back = scit::core::ParseConfigToml(scit::core::SerializeConfigToml(c));
+        CHECK(back.config.last_set == 6 && back.config.last_chapter == 5 && back.config.last_level == 2);
+    }
+    for (int n = 1; n <= bo::kStopsShown; ++n) {   // the checkpoints: on the screen, inside the frame, room for two lines below them
+        const bo::Box p = bo::TravelPanel(n), last = bo::StopBox(n - 1, n);
+        CHECK(p.y >= 40.f && p.y + p.h <= bo::kH - 40.f && bo::StopBox(0, n).y >= p.y + bo::kBorder + 62.f && last.y + last.h + 80.f <= p.y + p.h - bo::kBorder);
+        for (int i = 0; i < n; ++i) CHECK(inside(bo::StopBox(i, n), p));
+    }
+    {   // Where the old games are: remembered while they are there; a folder without the wanted one changes nothing
+        namespace fs = std::filesystem;
+        namespace im = scit::importer;
+        const fs::path root = fs::temp_directory_path() / (L"scit-old-games-\u00e9-" + std::to_wstring(GetCurrentProcessId()));
+        fs::remove_all(root);
+        Put(root / L"old" / L"bb.xpk", "not a real one");
+        Put(root / L"game" / L"SantaClausInTrouble.exe", "x");
+        const std::wstring game = (root / L"game").wstring(), old = (root / L"old").wstring();
+        im::OldGames g = im::FindOldGames(old);
+        CHECK(!g.rosso.empty() && g.classic.empty());
+        g.classic = (root / L"gone.xpk").wstring();
+        CHECK(im::NoteOldGames(game, g));
+        const im::OldGames back = im::ReadOldGames(game);
+        CHECK(back.rosso == g.rosso && back.classic.empty());
+        const auto quiet = [](const std::string&) {};
+        CHECK(im::AddOldGame(game, 0, L"", quiet) == im::Added::NoFolder && im::AddOldGame(game, 1, old, quiet) == im::Added::NotThere);
+        Put(root / L"game" / L"bin_win32" / L"textures" / L"ui" / L"ct_title.dds", "x");   // the game of 2002 was added, and is not to be found
+        CHECK(im::AddOldGame(game, 0, old, quiet) == im::Added::NeedsOthers);
+        CHECK(!fs::exists(root / L"game" / L"bin_win32" / L"settings"));
+        fs::remove_all(root);
+    }
+    return 0;
+}
+static int TestBook() {
+    namespace bo = scit::menu::book;
+    namespace ga = scit::overlay::garden;
+    using R = bo::View::Row;
+    bo::View v;
+    v.cats.assign(7, "x");
+    const auto row = [&](R::Kind k, std::vector<std::string> names = {}) { R r; r.kind = k; r.names = std::move(names); if (k == R::Dots) r.colours.assign(5, 1u); v.rows.push_back(r); };
+    row(R::Head); row(R::Pills, { "a", "b", "c", "d" }); row(R::Switch, { "Off", "On" }); row(R::Step); row(R::Head); row(R::Rail); row(R::Press); row(R::Dots); row(R::Info);
+    for (int i = 0; i < 9; ++i) row(R::Pills, { "a", "b" });
+    int part = 0;
+    for (int page : { bo::kList, bo::kHeroPage, bo::kCardPage }) {
+        v.page = page; v.top = 0; v.pad = false;
+        v.rows[1].names.resize(page == bo::kHeroPage ? 3 : 4, "d");   // (beside the hero more than three become a step)
+        v.version.assign(1, {});
+        v.version[0].names = { "a", "b", "c" };
+        v.cards = { "a", "b", "c" };
+        const bo::Box list = bo::ListBox(page);
+        CHECK(list.y + list.h <= bo::kStory.y && bo::ScrollBox(page).x + 9 <= bo::In(1396, 0, 0, 0).x);
+        for (int i = 0; i < 7; ++i) { const auto b = bo::CatBox(i); CHECK(bo::At(v, b.x + 5, b.y + 5, part) == bo::kCat0 + i && b.y + b.h < bo::kBackBox.y && b.x + b.w < list.x); }
+        CHECK(bo::At(v, bo::kBackBox.x + 5, bo::kBackBox.y + 5, part) == bo::kBack);
+        // All the way down with the keys: every row that can be chosen comes by, shows, and is found by the pointer.
+        int f = bo::FirstItem(v), seen = 0;
+        for (int k = 0; k < 40; ++k) {
+            if (f >= bo::kRow0) {
+                bo::Reveal(v, f - bo::kRow0);
+                const auto b = bo::RowBox(v, f - bo::kRow0);
+                CHECK(b.w > 0.f && b.y >= list.y && b.y + b.h <= list.y + list.h + 0.5f && bo::At(v, b.x + 3, b.y + 26, part) == f);
+                const auto w = bo::ValueBox(v, f - bo::kRow0);
+                CHECK(w.x > b.x + 150.f && w.x + w.w < b.x + b.w);
+            }
+            const int to = bo::Step(v, f, 0, 1);
+            if (to == f) break;
+            CHECK(bo::Step(v, to, 0, -1) == f);
+            f = to; ++seen;
+        }
+        CHECK(f == bo::kRow0 + int(v.rows.size()) - 1 && seen >= 15 && v.top == bo::LastTop(v));
+        CHECK(bo::Step(v, f, 1, 0) == f && bo::Step(v, bo::kCat0 + 2, 1, 0) == bo::FirstItem(v));
+        v.pad = true;
+        CHECK(bo::Step(v, bo::kCat0 + 6, 0, 1) == bo::kCat0 + 6 && bo::At(v, bo::kBackBox.x + 5, bo::kBackBox.y + 5, part) != bo::kBack);
+    }
+    // Both heroes in the square: two lines of versions, one below the other, each found by the pointer. And two pictures instead of three.
+    v.page = bo::kHeroPage; v.top = 0; v.pad = false;
+    v.version.assign(2, {});
+    for (auto& n : v.version) n.names = { "a", "b", "c" };
+    CHECK(bo::Step(v, bo::kHero, 0, 1) == bo::kVersion && bo::Step(v, bo::kVersion, 0, 1) == bo::kVersion2 && bo::Step(v, bo::kVersion2, 0, 1) == bo::kRow0 + 1);
+    CHECK(bo::Step(v, bo::kRow0 + 1, 0, -1) == bo::kVersion2 && bo::Step(v, bo::kVersion2, 0, -1) == bo::kVersion);
+    for (int l = 0; l < 2; ++l) {
+        const auto b = bo::Part(bo::VersionPills(true, l), 3, 1);
+        CHECK(bo::At(v, b.x + 5, b.y + 5, part) == bo::kVersion + l && part == 1);
+        CHECK(bo::VersionBox(true, l).y >= bo::HeroBox(true).y + bo::HeroBox(true).h && bo::VersionBox(true, l).y + 52.f < bo::kStory.y);
+    }
+    v.heroes = false;   // Santa alone: nothing to choose in the square
+    v.version.resize(1);
+    CHECK(bo::FirstItem(v) == bo::kVersion && bo::Step(v, bo::kVersion, 0, -1) == bo::kVersion);
+    CHECK(bo::At(v, bo::HeroBox(false).x + 9, bo::HeroBox(false).y + 9, part) == bo::kNobody);
+    v.page = bo::kCardPage;
+    v.cards = { "a", "b" };
+    CHECK(bo::At(v, bo::CardBox(1, 2).x + 5, bo::CardBox(1, 2).y + 5, part) == bo::kCards && part == 1 && std::fabs(bo::CardBox(1, 2).x + bo::CardBox(1, 2).w - bo::CardBox(2, 3).x - bo::CardBox(2, 3).w) < 0.5f);
+    v.page = bo::kList; v.top = 0; v.rows[1].names.resize(4, "d");
+    const auto pill = bo::Part(bo::ValueBox(v, 1), 4, 2);
+    CHECK(bo::At(v, pill.x + 5, pill.y + 5, part) == bo::kRow0 + 1 && part == 2);
+    const auto fit = bo::FitTo(2560.f, 1600.f);
+    CHECK(std::fabs(fit.scale - 2560.f / 1920.f) < 1e-4f && fit.x == 0.f && fit.y > 0.f);
+    // Rosso's frame: red turns orange, green stays green, the cream and what cannot be seen are kept.
+    const auto hue = [](uint32_t c) { return std::array<int, 3>{ int(c >> 16 & 255), int(c >> 8 & 255), int(c & 255) }; };
+    const auto red = hue(ga::Recolour(0xffb3202a)), green = hue(ga::Recolour(0xff4f8a34));
+    CHECK(red[0] > red[1] && red[1] > red[2] + 20 && red[1] > 70);
+    CHECK(green[1] > green[0] && green[1] > green[2] + 40);
+    CHECK(ga::Recolour(0x00000000) == 0 && (ga::Recolour(0x80b3202a) >> 24) == 0x80 && ga::Recolour(0xffffffff) == 0xffffffff);
+    for (const auto& s : ga::kAlong) CHECK(s.x < 780.f && s.y < 40.f);
+    if (scit::core::kDefinitive) {
+        const auto left = scit::menu::SettingsWithoutPlace();
+        for (const auto& l : left) printf("no place in Settings: %ls\n", l.c_str());
+        CHECK(left.empty());
+        for (int m : { 0, 1, 5, 6, 7, 8, 9, 10 }) {   // every soundtrack of its menu stays chosen
+            scit::core::ModConfig c;
+            c.music_source = m;
+            scit::core::presets::Definitive(c);
+            CHECK(c.music_source == m);
+        }
+    }
+    return 0;
+}
+
+// Every setting of the menus, chosen, saved and read again at the next start.
+static int TestSettingsKept() {
+    int seen = 0;
+    const auto lost = scit::menu::SettingsNotKept(seen);
+    printf("%d settings stepped through\n", seen);
+    CHECK(seen > 40);
+    for (const auto& l : lost) printf("not kept: %ls\n", l.c_str());
+    CHECK(lost.empty());
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    std::set_terminate([] {   // says what went wrong; without it only a number is left
+        try { if (auto e = std::current_exception()) std::rethrow_exception(e); } catch (const std::exception& e) { std::fprintf(stderr, "ended by: %s\n", e.what()); } catch (...) {}
+        std::fflush(nullptr);
+        std::_Exit(3);
+    });
     struct Group { const char* name; int (*run)(); };
 #define GROUP(f) { #f, &f }
     static const Group groups[] = {
@@ -5709,10 +8427,14 @@ int main(int argc, char** argv) {
         GROUP(TestPeDetection),
         GROUP(TestControllerAndProjection),
         GROUP(TestMenuFiles),
+        GROUP(TestChoices),
+        GROUP(TestSettingsScreen),
+        GROUP(TestFreeCamera),
         GROUP(TestSkinAndConfigV5),
         GROUP(TestGameFont),
         GROUP(TestKeyHold),
         GROUP(TestMenuV17),
+        GROUP(TestBook), GROUP(TestSettingsKept), GROUP(TestFlow),
         GROUP(TestAdventureV171),
         GROUP(TestLockOn),
         GROUP(TestCameraV192),
@@ -5723,23 +8445,33 @@ int main(int argc, char** argv) {
         GROUP(TestModesV8),
         GROUP(TestCreatures),
         GROUP(TestRandomV9),
-        GROUP(TestRemix),
-        GROUP(TestPlans1),
-        GROUP(TestPlans2),
-        GROUP(TestPlans3),
-        GROUP(TestPlans4),
-        GROUP(TestPlans5),
-        GROUP(TestPlans6),
-        GROUP(TestMachinations),
+        GROUP(TestHome1),
+        GROUP(TestHome2),
+        GROUP(TestHome3),
+        GROUP(TestHome4),
+        GROUP(TestHome5),
+        GROUP(TestAdvent),
+        GROUP(TestAdvent1),
+        GROUP(TestAdvent2),
+        GROUP(TestAdvent3),
+        GROUP(TestAdvent4),
+        GROUP(TestAdvent5),
+        GROUP(TestAdvent6),
         GROUP(TestHardThemesV12),
         GROUP(TestScoreGuard),
         GROUP(TestRide),
+        GROUP(TestDeadlyHeight),
         GROUP(TestShooter),
         GROUP(TestNight),
+        GROUP(TestCut),
+        GROUP(TestGuard),
+        GROUP(TestFights),
+        GROUP(TestPose),
         GROUP(TestMusic),
         GROUP(TestInstaller),
         GROUP(TestBackdrop),
         GROUP(TestWatchdog),
+        GROUP(TestFeet),
         GROUP(TestRossoScenery),
     };
 #undef GROUP
@@ -5754,7 +8486,7 @@ int main(int argc, char** argv) {
         for (int a = rest ? 2 : 1; a < argc; ++a) named = named || std::strcmp(g.name, argv[a]) == 0;
         if (argc > 1 && named == rest) continue;
         const ULONGLONG from = GetTickCount64();
-        if (g.run() != 0) return 1;
+        if (g.run() != 0 || g_failed) return 1;
         std::printf("[%s: %.1f s]\n", g.name, double(GetTickCount64() - from) / 1000.0);
     }
     std::printf("All %d native checks passed.\n", g_test_count);

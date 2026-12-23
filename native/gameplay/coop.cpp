@@ -68,6 +68,8 @@ void Close(uint64_t id) { g_local ? net::local::Close(id) : steam::Close(id); }
 } // namespace wire
 
 std::string g_notice;
+double g_invitedUntil = 0;   // a Steam invite is out: who has it may join
+constexpr uint8_t kInMenus = 100;   // added to the pose's last byte outside levels, where it counts the heroes as the menu does; 5 more: Rosso's game is there
 double g_noticeUntil = 0;
 
 bool Core() {
@@ -91,7 +93,7 @@ std::string Text(const ScCmd& c) { return std::string(reinterpret_cast<const cha
 ScWhere Here(bool& inLevel) {
     ScWhere w{};
     int e = 0, l = 0;
-    inLevel = game::InLevel() && game::SessionLevel(e, l);
+    inLevel = game::InLevel() && game::SessionLevel(e, l) && e > 0;   // Classic Mode is for one
     if (inLevel) {
         w.episode = int16_t(e);
         w.level = int16_t(l);
@@ -107,7 +109,7 @@ bool InMenus() {
     uint32_t mode = 0, sub = 6;
     if (!desk || !game::ReadU32(desk + game::kDeskMode, mode) || mode != 1) return false;
     game::ReadU32(desk + game::kDeskSubScreen, sub);
-    return !menu::IsOpen() && (game::WindowVisible(game::kDeskMainMenu) || sub != 6);
+    return menu::IsOpen() || game::WindowVisible(game::kDeskMainMenu) || sub != 6;   // waiting in the lobby counts: the level closes our menu
 }
 
 // ---- the level: shared elements by element index (the same level file on both PCs) ----
@@ -284,7 +286,8 @@ void Frame(const core::ModConfig& c, double now) {
     // v16: Steam invites. "Join Game" / an accepted invite: join that friend. While I play alone (and let
     // friends in), Steam's "connect" presence makes "Join Game" show on me.
     if (!g_loopback && !g_local) {
-        scit_coop_set_open(g_core, uint8_t(c.coop_open));
+        const bool open = c.coop_open || now < g_invitedUntil;
+        scit_coop_set_open(g_core, uint8_t(open));
         uint64_t host = 0;
         while (steam::TakeJoinRequest(host)) {
             if (g_status.state == 3) { Log("a Steam join while playing together: ignored"); continue; }
@@ -295,7 +298,7 @@ void Frame(const core::ModConfig& c, double now) {
             Drain();
         }
         static std::string s_connect = "?";
-        const std::string want = (g_status.state == 0 && c.coop_open) ? steam::ConnectString() : std::string();
+        const std::string want = (g_status.state == 0 && open) ? steam::ConnectString() : std::string();
         if (want != s_connect) {
             s_connect = want;
             steam::SetRichPresence("connect", want.c_str());
@@ -365,7 +368,8 @@ void Frame(const core::ModConfig& c, double now) {
     in.hard_version = scit::random::HardFingerprint() ^ (core::kDefinitive ? 0x5A17A055u : 0u);   // the two mods don't play together
     in.loopback = uint8_t(g_loopback);
     std::string pose = rendering::partner_santa::MyPose();
-    if (core::kDefinitive && !pose.empty()) pose += char(heroes::Playing());
+    if (core::kDefinitive && !inLevel) pose = std::string(1, char(kInMenus + menu::CastNow() + (heroes::Here(heroes::kRosso) ? 5 : 0)));
+    else if (core::kDefinitive && !pose.empty()) pose += char(heroes::Playing());
     in.pose = pose.empty() ? nullptr : reinterpret_cast<const uint8_t*>(pose.data());
     in.pose_len = uint32_t(pose.size());
     scit_coop_frame(g_core, &in, g_flags.data(), uint32_t(g_flags.size()));
@@ -457,12 +461,38 @@ bool FriendInvitesMe(int i) {
 bool CanSteamInvite() { return g_available && !g_loopback && !g_local && !Active() && steam::OverlayAvailable(); }
 void SteamInvite() {
     if (!CanSteamInvite()) return;
+    g_invitedUntil = g_now + 600.0;
     if (!steam::OpenInviteOverlay()) {
-        g_notice = "The Steam overlay didn't open: invite a friend from the list instead";
+        g_notice = "The Steam overlay didn't open: your friend can pick Join Game on you in Steam";
         g_noticeUntil = g_now + 6.0;
     }
 }
 bool Local() { return g_local && !g_loopback; }
+std::string MyName() {
+    std::string out;
+    for (unsigned char ch : wire::NameOf(wire::MyId())) {
+        if (out.size() >= 20) break;
+        if (ch >= 0x20 && ch < 0x7F) out += char(ch);
+        else if (ch >= 0xC0) out += '?';
+    }
+    return out.empty() ? "You" : out;
+}
+bool PartnerInLevel() { return Active() && g_status.partner_known && g_status.partner_in_level; }
+bool PartnerHasRosso() {
+    static bool s_last = true;
+    if (!Active()) return s_last = true;
+    const int tag = g_status.partner_tag;
+    if (tag >= kInMenus && tag < kInMenus + 10) s_last = tag >= kInMenus + 5;
+    return s_last;
+}
+int PartnerCast() {
+    static int s_last = -1;
+    if (!Active()) return s_last = -1;
+    const int tag = g_status.partner_tag;
+    if (tag >= kInMenus && tag < kInMenus + 10) s_last = (tag - kInMenus) % 5;
+    else if (g_status.partner_in_level && tag < heroes::kHeroes) s_last = tag == heroes::kClassicSanta ? 0 : tag == heroes::kRosso ? 3 : tag == heroes::kRossoPlus ? 4 : s_last < 0 || s_last > 2 ? 1 : s_last;
+    return s_last;
+}
 void PickFriend(int i) {
     const auto& fs = Friends();
     if (i < 0 || size_t(i) >= fs.size() || !Core()) return;

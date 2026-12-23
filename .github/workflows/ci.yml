@@ -70,10 +70,10 @@ jobs:
           Run `Santa-Rosso-Definitive-Setup.exe`. It installs, updates and uninstalls the mod, in a copy of the game or in the game's own folder.
 
           - Needs **Santa Claus in Trouble (HD)** on Steam, version of July 2023.
-          - For Rosso's levels, the old heroes and the old music it needs your own copies of *Rosso Rabbit in Trouble* and *Santa Claus in Trouble* (2002). Setup converts them on your PC; nothing of the games is in the download.
+          - For Rosso's levels, the old heroes and the old music it needs your own copies of *Rosso Rabbit in Trouble*, *Santa Claus in Trouble* (2002) and *Santa Claus in Trouble... Again*. Setup converts them on your PC; nothing of the games is in the download.
           - Windows may warn about an unknown publisher: the installer isn't signed. With Smart App Control on, Windows blocks the mod.
-          - **Co-op is a beta** and new in this mod. Both players need this same version.
+          - **Co-op is a beta.** Both players need this same version.
 
           What the mod does: see the README. What is new: see docs/CHANGELOG.md.
           NOTES
-          gh release create "$TAG" dist/* --draft --verify-tag --title "Santa & Rosso Definitive ${TAG#v}" --notes-file notes.md $(case "$TAG" in *-*) echo --prerelease;; esac)
+          gh release create "$TAG" dist/* --draft --verify-tag --title "Double Trouble Deluxe ${TAG#v}" --notes-file notes.md $(case "$TAG" in *-*) echo --prerelease;; esac)

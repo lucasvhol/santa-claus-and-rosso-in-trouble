@@ -39,6 +39,7 @@ using LoadFn = bool(__fastcall*)(void*, void*, int);
 using ProcessFn = void(__fastcall*)(void*, void*, void*, int);
 using AssignFn = void*(__fastcall*)(void*, void*, const char*, size_t);
 int g_playing = kSanta;
+bool g_menu = false;      // the main menu shows: Santa stands there, and Rosso beside him (importer: MenuScene)
 int g_asked = 0;          // the chapter asked for last; 0: go by the session
 bool g_ready = false, g_failed[kHeroes]{};
 
@@ -186,14 +187,14 @@ bool Here(int i) {
 
 bool RossoLevel() {
     int e = 0, l = 0;
-    return core::kDefinitive && game::SessionLevel(e, l) && e == random_chapter::kEpisode && scit::random::IsRosso(random_chapter::CurrentHard());
+    return game::SessionLevel(e, l) && e == random_chapter::kEpisode && scit::random::IsRosso(random_chapter::CurrentHard());
 }
 
 int Wanted() {
     if (!core::kDefinitive) return kSanta;
     const auto& c = core::PluginMain::Instance().GetConfig();
     const bool there = g_asked ? g_asked == random_chapter::kEpisode && scit::random::IsRosso(random_chapter::CurrentHard()) : RossoLevel();
-    const bool rosso = c.hero == 2 || (c.hero == 0 && there);
+    const bool rosso = !g_menu && (c.hero == 2 || (c.hero == 0 && there));
     const int want = rosso ? (c.rosso_look ? kRossoPlus : kRosso) : c.santa_look == 0 ? kClassicSanta : kSanta;
     if (Here(want)) return want;
     return rosso && Here(kRosso) ? kRosso : kSanta;
@@ -205,7 +206,16 @@ void Asked(int episode) {
     Switch();
     g_asked = 0;
 }
-void Frame() { if (core::kDefinitive && game::InLevel()) Switch(); }
+void Frame() {
+    if (!core::kDefinitive) return;
+    if (game::InLevel()) { Switch(); return; }
+    static int shown = 0;
+    shown = game::WindowVisible(game::kDeskMainMenu) ? shown + 1 : 0;
+    if (shown < 3) return;
+    g_menu = true;
+    Switch();
+    g_menu = false;
+}
 int Playing() { return g_playing; }
 
 bool ReadAsset(const std::string& name, std::string& out) {

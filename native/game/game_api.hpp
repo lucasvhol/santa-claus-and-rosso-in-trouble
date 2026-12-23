@@ -55,6 +55,8 @@ constexpr uint32_t kWorldPlayer   = 0x1B0;
 constexpr uint32_t kWorldCamera   = 0x1B4;
 constexpr uint32_t kWorldLevel    = 0x1B8;
 constexpr uint32_t kWorldKillHeight = 0x170; // Santa dies below it (0x426AA7)
+constexpr float    kFirstKillHeight = -1.f;  // what the game itself starts with (0x454601): once, with its world, not once a level
+constexpr uint32_t kRvaLevelSettings = 0x53200, kRvaLevelSettingsCall = 0x531C2;   // reads environment_01.txt and the level's own .txt; ecx = world
 // player (XMas::CCharacter)
 constexpr uint32_t kPlayerFlags   = 0x008;   // bit 2: double jump spent
 constexpr uint32_t kPlayerGame    = 0x00C;   // -> +0x38 character settings, +0x48 effects, +0x58 sounds
@@ -97,6 +99,7 @@ constexpr uint32_t kTypeSpeed     = 0x10C;   // copied into the creature at ever
 constexpr uint32_t kTypeEffects   = 0x58;    // pickup effect list
 constexpr uint32_t kTypeSphereRadius = 0xF4; // collision sphere radius
 constexpr uint32_t kTypeSphereYOff = 0xFC;   // collision sphere height offset
+constexpr uint32_t kTypeRange     = 0x11C;   // m from which a yeti throws, a rolling penguin looks for him
 constexpr uint32_t kTypeMisc      = 0x120;   // presents: variant 0/1/2; rolling penguins: speed while rolling
 constexpr uint32_t kElemNext      = 0x6C;
 constexpr uint32_t kTypeBehaviour = 0x54;    // 6 present, 8 exit, 10 savepoint, 11 extra life
@@ -104,7 +107,9 @@ constexpr uint32_t kBehaviourPresent = 6;
 constexpr uint32_t kBehaviourSavepoint = 10;
 constexpr uint32_t kBehaviourExit = 8;
 constexpr uint32_t kBehaviourBullet = 17;
-constexpr uint32_t kElemLife      = 0x70;    // s a snowball still has
+constexpr uint32_t kElemLife      = 0x70;    // s a snowball still has; s until a yeti's next own throw
+// Animated, so a creature; not our own pieces that roll or wait (random/own_pieces.hpp).
+bool IsCreatureType(const uint8_t* type);
 // Creatures (the exe's behaviour table at 0x2892F0): Enemy 9, EnemyWaylist 13, EnemyShooting 16, EnemyRollOver 18.
 inline bool IsCreatureBehaviour(uint32_t b) { return b == 9 || b == 13 || b == 16 || b == 18; }
 
@@ -125,6 +130,8 @@ bool PatchPointer(void** slot, void* value);   // VirtualProtect + write
 bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk);   // an E8 call to targetRva goes to thunk; false if it differs
 
 // Captured by hooks.
+bool CommandsCount();                 // a command that starts a level is heard now; if not, it has to wait for ...
+void AfterDeskUpdate(void (*f)());    // ... f, called at the end of every update of the desktop
 bool WatchDesk();   // v37: knows the desktop from the first frame
 void  SetDesk(void* desk);       // CDesktop::OnCommand hook
 void* Desk();
@@ -142,6 +149,7 @@ bool LevelShown();   // InLevel, and still in the window after a level (the desk
 bool WindowVisible(uint32_t desk_offset);   // a desk window (main / pause / game over) is shown
 bool Paused();                   // pause menu or game over on screen
 bool SessionLevel(int& episode, int& level);
+void CountClassicLevels(bool on);   // Classic Mode's ten (episode 0) are levels like any other then: Rewrapped, the Definitive edition
 
 // Presents in the current level: total and collected (false outside a level).
 bool CountPresents(int& total, int& collected);

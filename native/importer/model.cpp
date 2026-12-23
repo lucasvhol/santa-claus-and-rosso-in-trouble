@@ -447,6 +447,11 @@ std::string WriteCrf(const Model& m, const WriteOptions& opt) {
     const bool sk = !m.bones.empty();
     Bounds all;
     for (auto& p : m.parts) for (auto& v : p.v) all.Add(v.p);
+    // The game leaves out what has its box outside the picture. The old heroes' vertices lie around their middle and the bones lift
+    // them onto their feet, so the box of the vertices ends at their waist: at the edge of the picture, and from their own eyes, they
+    // were gone. The HD Santa's box goes from his feet to his hat; so does theirs.
+    const auto stand = [&opt](Bounds& b) { if (opt.hero) { b.Add({ -0.9f, -0.05f, -0.9f }); b.Add({ 0.9f, 1.4f, 0.9f }); } };
+    stand(all);
     // Meshes of 16-bit indices: a part with more vertices than that would have to be split (none of the old models comes near).
     Out mf, pal;
     mf.U(0xFFFF8008u);
@@ -494,6 +499,7 @@ std::string WriteCrf(const Model& m, const WriteOptions& opt) {
         mf.U(0x80000u); mf.U(8);
         for (auto& v : p.v) { mf.F(v.lu); mf.F(v.lv); }
         if (sk) { mf.U(0xCu); mf.U(8); for (auto& v : p.v) SkinBytes(v, slot, mf); }
+        stand(b);
         b.Write(mf);
         mf.s += "sm";
         mf.U(1); mf.U(2);
@@ -615,6 +621,22 @@ std::string WriteCrf(const Model& m, const WriteOptions& opt) {
     return f.s;
 }
 
+bool TreeOk(const std::string& f) {
+    const auto u = [&](size_t p) { uint32_t v = 0xFFFFFFFFu; if (p + 4 <= f.size()) memcpy(&v, &f[p], 4); return v; };
+    if (f.size() < 0x40) return false;
+    size_t o = 0;
+    for (size_t t = u(8), i = 0; i < u(16) && t + 32 <= f.size(); ++i, t += 32) if (u(t) == 0x4D4A37B0u) o = u(t + 8);
+    if (!o) return true;   // none
+    const uint32_t n = u(o + 5);
+    if (n > f.size() / kTreeNode || o + 9 + n * kTreeNode + 4 > f.size()) return false;
+    for (uint32_t i = 0; i < n; ++i) {
+        const size_t p = o + 9 + i * kTreeNode;
+        for (size_t k = 0; k < 12; ++k) { float x; memcpy(&x, &f[p + k * 4], 4); if (!(std::fabs(x) < 1e6f)) return false; }
+        for (size_t k = 12; k < 14; ++k) if (const uint32_t kid = u(p + k * 4); kid && (kid <= i || kid >= n)) return false;
+    }
+    return true;
+}
+
 // ---- .caf ---------------------------------------------------------------------------------------------------
 bool BuildClips(const XNode& x, const std::vector<AniClip>& ani, float scale, Model& m, std::vector<santa_anim::Clip>& out, std::string& err) {
     const auto frames = Frames(x);
@@ -711,5 +733,39 @@ bool BuildClips(const XNode& x, const std::vector<AniClip>& ani, float scale, Mo
         out.push_back(std::move(clip));
     }
     return true;
+}
+
+void Rolling(Model& m, V3 pivot, int keys, float seconds, santa_anim::Clip& out) {
+    ModelBone b;
+    b.name = "Bip01";
+    const Mat at = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pivot.x, pivot.y, pivot.z, 1 };
+    b.bind = Mul(InverseRigid(at), InverseRigid(kAxes));
+    m.bones = { b };
+    for (auto& p : m.parts) for (auto& v : p.v) { v.bone[0] = 0; v.w[0] = 1.f; }
+    out = {};
+    out.duration = seconds;
+    out.loop = 1;
+    out.events = std::string(4, '\0');
+    std::vector<santa_anim::Vec4> pos, rot;
+    for (int s = 0; s <= keys; ++s) {
+        const float a = -2.f * 3.14159265f * float(s) / float(keys), co = std::cos(a), si = std::sin(a);
+        const Mat turn = { 1, 0, 0, 0, 0, co, si, 0, 0, -si, co, 0, 0, 0, 0, 1 };   // the top goes to -z
+        const Mat w = Mul(kAxes, Mul(turn, at));
+        pos.push_back({ w[12], w[13], w[14], 1 });
+        auto q = Quat(w);
+        if (s) { float d = 0; for (int k = 0; k < 4; ++k) d += q[size_t(k)] * rot.back()[size_t(k)]; if (d < 0) for (float& v : q) v = -v; }
+        rot.push_back(q);
+    }
+    for (int kind = 0; kind < 2; ++kind) {
+        const auto& v = kind ? rot : pos;
+        out.tracks.push_back({ uint32_t(out.times.size()), uint32_t(keys + 1), uint32_t(kind), BoneHash(b.name) });
+        for (int s = 0; s <= keys; ++s) {
+            const int a = std::max(0, s - 1), z = std::min(keys, s + 1);
+            santa_anim::Value k{ v[size_t(s)], {} };
+            for (size_t j = 0; j < 4; ++j) k.tangent[j] = (v[size_t(z)][j] - v[size_t(a)][j]) * float(keys) / float(z - a);
+            out.times.push_back(float(s) / float(keys));
+            out.values.push_back(k);
+        }
+    }
 }
 } // namespace scit::importer

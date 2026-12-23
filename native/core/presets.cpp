@@ -1,6 +1,9 @@
 #include "core/presets.hpp"
 
+#include <algorithm>
 #include <cmath>
+
+#include "core/choices.hpp"
 
 namespace scit::core::presets {
 namespace {
@@ -112,6 +115,8 @@ void Apply(ModConfig& c, int i) {
     c.camera_distance = s.dist;
     c.camera_height = s.height;
     c.camera_smoothing = s.smooth;
+    c.first_person = false;
+    c.camera_look = false; c.camera_follow = 0.f; c.camera_free = s.analog;   // the first two play exactly like the original: the mouse turns Santa
     c.santa_anims = s.anims ? 3 : 0; c.plusSuit=s.anims;
     c.feet_ground = i != 0;   // v22.1
     c.free_move = s.analog;
@@ -182,6 +187,7 @@ std::vector<const wchar_t*> Differences(const ModConfig& c, int i) {
     is(Eq(c.air_control_scale, s.air), L"Air control");
     is(c.infinite_lives == s.lives, L"Infinite lives");
     is(Eq(c.fov_degrees, s.fov) && Eq(c.camera_distance, s.dist) && Eq(c.camera_height, s.height) && Eq(c.camera_smoothing, s.smooth), L"Camera");
+    is(!c.first_person, L"View");
     if (i <= kClassicPlus) {
         is(c.suit_colour == 0, L"Suit colour");
         is(!c.present_combo, L"Present combo");
@@ -220,6 +226,8 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
     to.infinite_lives = from.infinite_lives;
     to.fov_degrees = from.fov_degrees;
     to.camera_distance = from.camera_distance; to.camera_height = from.camera_height; to.camera_smoothing = from.camera_smoothing;
+    to.first_person = from.first_person;
+    to.camera_look = from.camera_look; to.camera_free = from.camera_free; to.camera_follow = from.camera_follow;
     to.plusSuit=from.plusSuit; to.santa_anims = from.santa_anims; to.feet_ground = from.feet_ground;
     to.free_move = from.free_move;
     to.key_strafe = from.key_strafe;
@@ -247,6 +255,27 @@ void CopyStyle(ModConfig& to, const ModConfig& from) {
 
 bool Changed(const ModConfig& c) { return !Differences(c, Base(c)).empty(); }
 
+void SetGraphics(ModConfig& c, int i) {
+    c.hd_levels = i > 0;
+    c.santa_look = std::clamp(i, 0, 2);
+    c.plusSuit = c.santa_look == 2;
+    c.rosso_look = i > 0 ? 1 : 0;   // (there never was an HD Rosso: the remade one goes with HD levels)
+    c.santa_anims = i > 1 ? 3 : 0;
+    c.feet_ground = i > 1;
+    c.world_enabled = i > 1 ? 2 : 0;
+    if (i < 2) c.suit_colour = 0;
+}
+int GraphicsNow(const ModConfig& c) { return !c.hd_levels ? 0 : c.world_enabled ? 2 : 1; }
+
+namespace { constexpr float kDistances[3][2] = { { 0.8f, 0.85f }, { 1.f, 1.f }, { 1.3f, 1.2f } }; }   // distance, height: Near, Default, Far
+void SetCameraDistance(ModConfig& c, int i) { const auto& k = kDistances[std::clamp(i, 0, 2)]; c.camera_distance = k[0]; c.camera_height = k[1]; }
+int CameraDistance(const ModConfig& c) {
+    int best = 1;
+    const auto off = [&](int i) { return std::fabs(c.camera_distance - kDistances[i][0]) + 0.5f * std::fabs(c.camera_height - kDistances[i][1]); };
+    for (int i = 0; i < 3; ++i) if (off(i) < off(best) - 0.001f) best = i;
+    return best;
+}
+
 void Definitive(ModConfig& c) {
     const ModConfig was = c;
     Apply(c, 0);
@@ -254,24 +283,70 @@ void Definitive(ModConfig& c) {
     c.edition = 1;
     c.fpsShell = c.combinedMenu = false;
     c.world_enabled = was.world_enabled ? 2 : 0;   // on or off: there is no first-person mode here
-    c.santa_anims = was.santa_anims; c.feet_ground = was.feet_ground; c.suit_colour = was.suit_colour;
+    c.santa_anims = was.santa_anims ? 3 : 0; c.feet_ground = was.feet_ground; c.suit_colour = was.suit_colour;
     c.plusSuit = c.santa_look == 2;
     c.santa_speed = was.santa_speed;
     // The moves and the finder: extras to switch on, off until then. The levels and their creatures stay as they are.
     c.free_move = was.free_move; c.key_strafe = was.key_strafe && !was.free_move;
     c.santa_dash = was.santa_dash; c.santa_dash_style = was.santa_dash_style; c.santa_sack = was.santa_sack; c.stomp_kills = was.stomp_kills;
-    c.gift_finder = was.gift_finder; c.gift_finder_mode = was.gift_finder_mode;
+    c.gift_finder = was.gift_finder; c.gift_finder_mode = was.gift_finder_mode; c.checkpoint_travel = was.checkpoint_travel;
+    c.hd_levels = was.hd_levels;
+    // Never without a limit: left to the game's own pace, Windows' desktop at times all but stops being drawn, and the game's last picture
+    // stays on the screen for a minute after it has closed (2026-12-22, twice; never seen with 144, nor in the big mod, which has it set).
+    if (c.fps_limit <= 0) c.fps_limit = 144;
+    if (c.frame_pacing == FramePacingMode::None) c.frame_pacing = FramePacingMode::Hybrid;
+    c.sound_source = was.sound_source; c.collectibles = was.collectibles;
     const int m = was.music_source;
-    c.music_source = m == 1 || m == 5 || m == 9 || m == 10 ? m : 0;
-    c.fov_degrees = was.fov_degrees; c.camera_distance = was.camera_distance; c.camera_height = was.camera_height; c.camera_smoothing = was.camera_smoothing;
-    c.chapter_tone = c.ranks = c.practice_mode = c.present_tracker = c.quick_restart_enabled = c.present_combo = false;
+    c.music_source = m == 1 || (m >= 5 && m <= 10) ? m : 0;   // the old games', the three made for the mod, the player's own
+    // The camera: three of them, three distances (each with its height), smooth or not. A file from before may say more: the nearest of what there is.
+    c.fov_degrees = was.fov_degrees;
+    SetCameraDistance(c, CameraDistance(was));
+    c.camera_smoothing = was.camera_smoothing > 0.01f ? kSmooth : 0.f;
+    c.first_person = was.first_person;
+    c.camera_free = (was.camera_free || was.camera_look) && !was.first_person;
+    c.camera_look = false; c.camera_follow = was.camera_follow;
+    if (was.music_mute) { c.music_mute = false; c.music_volume = 0.f; }   // the slider says it now
+    c.practice_mode = was.practice_mode; c.present_tracker = was.present_tracker;   // the level timer and what is left to find: off until switched on
+    c.chapter_tone = c.ranks = c.quick_restart_enabled = c.present_combo = false;
     // Co-op: who may join, the style and its rules.
     c.coop_open = was.coop_open; c.coop_local = was.coop_local; c.coop_loopback = was.coop_loopback;
     c.coop_style = was.coop_style; c.coop_bubble = was.coop_bubble; c.coop_bubble_limit = was.coop_bubble_limit;
     c.coop_bounce = was.coop_bounce; c.coop_twins = was.coop_twins; c.coop_exit = was.coop_exit; c.coop_combo = was.coop_combo; c.coop_rank = was.coop_rank;
     if (c.window_mode == WindowMode::Vanilla) c.window_mode = WindowMode::Borderless;   // nothing chosen yet: the game's own fullscreen gave trouble
-    if (c.chapter_levels != 6 && c.chapter_levels != 7) c.chapter_levels = 0;
+    if (c.chapter_levels < 6 || c.chapter_levels > 8) c.chapter_levels = 0;
     NormalizeMasters(c);
+}
+
+// v64: the platform game is the original one here, with the fixes and nothing else.
+void BlizzardAlone(ModConfig& c) {
+    const ModConfig before = c;
+    Apply(c, 0);
+    CopyShared(c, before);
+    CopyBlizzard(c, before);
+    c.world_enabled = before.world_enabled;   // v90: the World look is the player's choice here too
+    c.fpsShell = before.fpsShell;
+    c.edition = 2;
+    c.mouse_sensitivity = before.mouse_sensitivity;
+    c.right_stick_sensitivity = before.right_stick_sensitivity;
+    c.left_stick_deadzone = before.left_stick_deadzone;
+    c.right_stick_deadzone = before.right_stick_deadzone;
+    c.invert_camera_y = before.invert_camera_y;
+    c.invert_camera_x = before.invert_camera_x;
+    c.music_source = before.music_source;
+    c.game_mode = 0;
+    c.chapter_levels = 0;
+    c.chapter_tone = true;   // The Long Way Home in its own light
+    c.practice_mode = c.present_tracker = c.quick_restart_enabled = c.ranks = false;
+    if (c.fps_limit <= 0) c.fps_limit = 144;   // as in the other mods: there is no "off" any more
+    c.world_sky = c.world_solid = c.world_bases = c.world_mist_surface = c.world_valley = true;   // the scenery's repairs: no rows for them either
+    c.world_dark_mist = false;
+    NormalizeMasters(c);
+}
+
+void AtStart(ModConfig& c) {
+    if (kDefinitive) Definitive(c);
+    else if (BlizzardOnly(c)) BlizzardAlone(c);
+    else if (c.edition == 1 && !c.fpsShell) choices::KeepFixes(c);   // its menus have no rows for them
 }
 
 void NormalizeMasters(ModConfig& c) {
@@ -280,7 +355,7 @@ void NormalizeMasters(ModConfig& c) {
                          c.stomp_kills || c.gift_finder || c.checkpoint_travel || c.free_move || c.key_strafe ||
                          c.pit_rescue || c.practice_mode || c.infinite_lives || c.AnyMove();
     c.camera_enabled = std::fabs(c.fov_degrees - 100.f) > 0.1f || std::fabs(c.camera_distance - 1.f) > 0.01f ||
-                       std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f;
+                       std::fabs(c.camera_height - 1.f) > 0.01f || c.camera_smoothing > 0.01f || c.camera_look || c.camera_free || c.first_person;
     c.controls_enabled = std::fabs(c.left_stick_deadzone - 0.15f) > 0.001f || std::fabs(c.right_stick_deadzone - 0.15f) > 0.001f ||
                          std::fabs(c.right_stick_sensitivity - 1.f) > 0.01f || c.invert_camera_x || c.invert_camera_y ||
                          std::fabs(c.mouse_sensitivity - 1.f) > 0.01f || std::fabs(c.rumble_scale - 1.f) > 0.01f ||

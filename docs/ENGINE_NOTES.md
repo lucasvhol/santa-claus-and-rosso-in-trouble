@@ -171,7 +171,8 @@ fronts below them, and for every record a lit donor of the same element, whose l
 with `fresh`: it computes all the light anew, because donors from different places would show as patches of brightness.
 The checks: checkpoints and the exit within 2.7 m up and 4.8 m across, presents reachable, 60 + 30 + 10 of them, no solids in
 each other, creatures on floors, and no checkpoint that the longest jumps can pass by. The native tests build every plan.
-Chapters go by an id (`random/hard_version.hpp`): 1-5 Remix, 11-15 New, 21-25 Hard 2 (v30, v32); the folder under `bin_win32\hard`, the records and
+Chapters go by an id (`random/hard_version.hpp`): 31-35 The Long Way Home, 41 Long Night, 61-67 the Advent calendar, 71-76 Rosso (no more: 1-5 Remix, 11-15 Towers,
+21-25 Journeys, 51-55 Machinations: `Retired(id)`); the folder under `bin_win32\hard`, the records and
 the co-op message carry it. A New chapter's version is a hash of its plan, so a changed plan is rebuilt by itself.
 v28: what is plain reach grows with the chapter (up 2.7 + 0.08 m, across 4.8 + 0.25 m for each). "too far" names the easiest
 missing jump, as if each one told were mended. Nothing to stand on above the start (0 0): the game may put Santa on top of it.
@@ -211,6 +212,12 @@ line replaces an earlier one: `DirectionalLightColor` is ONE light (environment_
 DirectionalLightColor, DirectionalLightAngles, EnvironmentCubeMap, FogColor, FogDepthRanges, FogHeightRanges,
 SkyColors, SkyPositionOffset, SkySunColors, SkySunAngles, SkySunExponents, SnowFieldEffect,
 SnowFieldMinMaxOffsets, SnowFieldLowerYLimit, SnowFieldSampleDims. Hard chapter looks: random/hard_themes.cpp.
+
+One more key: `LevelDeadZoneHeightStart`, the height below which Santa dies (world +0x170 = settings at world +0x5C, +0x114; compared at 0x426AA7).
+Its start value -1 is set once, when the game makes its world (0x4541E0 from 0x45230D); each level load (0x453200, called only at 0x4531C2) reads
+environment_01.txt and the level's file again but does not set it back. So a level without the key (2-x, 3-x, 5-x, Rosso's) kept the last level's. The
+originals only name -3 and -4, so it never showed there; ours name up to 27. It is the only key of the levels that environment_01.txt lacks, so the only one that
+stays. pit_rescue.cpp writes -1 before each load and logs the height; it also logs every death (`pit: Santa died at ...: fell below / touched ...`).
 
 ## Environment at run time (v84)
 The settings the parser fills live in the world at +0x5C: +0x44 fog on (byte), +0x48 FogColor, +0x54 FogDepthRanges (start, length:
@@ -356,6 +363,12 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
   (+0x1CC37C)++; element = level + 0x13BC + index * 0xBC (10000 places); constructor 0x42E620 thiscall (index, type, world
   = [level], position*, rotation), ret 0x14; next (+0x6C) = 0 and linked to the end of the list at [level +0x1CC3BC] + 4;
   target (+0x30) = 100 m along the line to Santa. The ball's life is +0x70, at 0 the game removes it (0x431940).
+- EnemyShooting (16), 0x4338F1: within type +0x11C (`Range`) and with element +0x70 at 0, +0x70 = type +0x120 (`Misc 0`, s between
+  two) and +0x74 = type +0x124 (`Misc 1`, s its throwing clip runs first); at +0x74 = 0 the ball leaves. Holding +0x70 above 0
+  keeps it from throwing by itself (v119, `StepPosts`).
+- EnemyRollOver (18), 0x433E04: within `Range` and when its way (target - place) and the line to Santa agree (dot > 0.8) its speed
+  becomes type +0x120 and clip 2 runs, else type +0x10C and clip 0. At exactly +0x120 it is left alone until its next waypoint.
+  The waypoints go by a type flag (bit 18), not by the behaviour: with 13 written at type +0x54 it walks on as number 11 does.
 - Types: vector at level +0x13A8, index = number in elements.txt, the snowball is 0 (behaviour 17). Every type and its model are
   loaded at start (0x4318B0), so it works in every level.
 - `game::ThrowSnowball` does the same. Returned balls are steered in `moves.cpp` (BallsFrame).
@@ -454,8 +467,11 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - The test "high ground" in `TestCreatures` lets one creature deal with Santa on 324 ledges and posts; 181 of them were safe before.
 - Tests run in parts: `ctest -j 6`. `scit_native_tests` alone runs everything, with names only those groups.
 
-## Homeward (v50)
-- Ids 31-35 (`kHome`), plans `random/blueprints/home1.inc` .. `home5.inc`, `chapter_levels = 4`. `IsHard2` is 21-25 only.
+## The Long Way Home (Homeward, v50; laid anew for Rewrapped)
+- Ids 31-35 (`kHome`), plans `random/blueprints/home1.inc` .. `home5.inc`, `chapter_levels = 4`. The plans are written by a generator outside this repository.
+- They use pieces of our own (`own_pieces.cpp`), so like the calendar they need those installed: `OfOwnPieces(id)`.
+- `turn <element> x z y [clear]` in a plan: a big piece that turns or swings by itself.
+- One string literal holds 16 KB at most: a long plan is two literals, one after the other.
 - `mixed` in a plan: at least 30% narrow floor (trunks, platforms and drums count as one place each) and 20% in places of 4 x 4 tiles and more.
 - `look home`: houses and firs close by, lanterns all along. New looks go at the end of the tables, or the older chapters change.
 - `Theme(31..35, dir, level)`: the sky by level. `[31]`..`[35]` in scit-hard-themes.ini change all four levels of one.
@@ -472,17 +488,22 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
 - An exit level with its floor tile ties with the tile: the level may never end. The originals put the exit's top 1 m over the pavement.
   `Settle()` in blueprint.cpp does the same for every plan, the scenery keeps 3.6 m away, and `Check()` reports any piece at or over the
   exit's height within reach of its top. `SCIT_FLUSH_EXIT=1` builds the old way, to see the check fire.
-- `lamps <0..1>` in a plan: lanterns at open sides whatever the look. Homeward rises from 0.05 to 0.64 over its 20 levels. Lanterns can be
+- `lamps <0..1>` in a plan: lanterns at open sides whatever the look. Lanterns can be
   stood on, so more of them can open a short cut past a checkpoint; the check for that shows it.
 - The game stops its loop while its window is not in front, so nothing can be tried in the running game from a script in the background.
 
-## Carols by place (v52)
-- `music_source = 6`. `audio/carol_places.hpp` says which file plays where (pure, tested); `PlaceNow()` in music_player.cpp reads the
-  place: session episode and level, `CurrentHard() % 10` for a drawn chapter, the finish flag `world+0x1C4` for the end of a level.
-- One track in the list, so it loops; `Tick()` counts another place as a change (fade, then the new piece).
-- tools/make_carols.py: tunes in ABC, feel `six` for 6/8, `HOME` for Homeward's versions, `CREDITS` for the MIDI text. A new file needs
-  its line in `kCarols` (setup_core.hpp) and setup.rc.in, both in the order of the file names.
-- The melodies were typed from memory and checked for bar lengths only; nobody has compared them with a printed source yet.
+## The mod's own soundtracks
+- `music_source` 6 Starlight, 7 Nocturne, 8 Fireside. `audio/carol_places.hpp` says which file plays where (pure, tested): 93 places, the same names in all three.
+  `PlaceNow()` in music_player.cpp reads the session's level, the mod's chapter in the slot and the game's own "exit reached" flag (world +0x1C4). One piece goes round until the place changes.
+- FMOD plays MIDI with Windows' gm.dls: velocity, CC7 and CC11 each count 40*log10(v/127) dB, and there is no reverb. So the music player puts FMOD's SFXREVERB
+  and a limiter on the channel of every own piece (`audio/hall.hpp`, `GiveRoom`), both after the channel's volume. An effect has to be taken off before it can be released.
+- **Making the music**: `tools/scores/<santa|home|advent|rosso|extra>_<starlight|nocturne|fireside>.txt` hold the pieces (chords, melodies in ABC, layers; the format is
+  described at `load()` in tools/compose.py), samples.py the first nine. `tools/make_music.py` writes them, records each with the game's own fmod.dll through `render_music`
+  (no sound, no game), levels all to -14 LUFS (`levels.json`) and reports what rubs, leaves an instrument's soft range or is shrill; `--similar` finds pieces that are too much
+  alike; `--assets` takes them into assets/carols and setup.rc.in. Several `--part k/n` can run at once.
+- `tools/carol_tunes.py` has the old tunes, note by note, for `{Name first-last}` in a score. They were typed from memory and
+  checked for bar lengths only; nobody has compared them with a printed source yet.
+- `music_probe --own` (in the game's folder) walks through the places on the real FMOD: slowest frame, one piece at a time, no effect left behind.
 
 ## Blizzard, the first-person mode (v54)
 
@@ -504,3 +525,300 @@ Found for `native/shooter/` (all for the exe with TimeDateStamp 0x64A72F36).
 - **The level is over**: the byte at world + 0x1C4.
 - Santa's own model in the main pass has a 2048 × 2048 texture at one of the first stages; his shadow pass has not.
   That is how the mode leaves his body out and keeps his shadow.
+
+## The Original weapon style (v100, Blizzard)
+
+`blizzard_style = 2` is look 3 of `view_mesh`: the weapons as the game itself would have made them. `tools/original_weapons`
+(`python export.py`, needs numpy) makes `native/resources/original_weapons.bin`: eight weapons, a shell, a bauble and a star,
+with their corner shading, and our own painted surfaces. It holds no game data: a surface taken from the game is only a picture's
+name and a rectangle, cut from the player's own files by `original_art.cpp` when it is first wanted (about 50 ms for all).
+
+- Measures, hands and animations are the Festive ones (`look4::Make` takes their `RigData`); `RigData::plain` leaves the drawn rim out.
+- Corners carry their colour halved (pictures are drawn times two) and `255 - alpha` = how much they glow.
+- `toy.hlsl`, `finish.w` = 1: soft sky light, hardly any shine, holes where a picture is clear (snow drops).
+- What moves elsewhere than on the Festive weapon (the SMG's wheel, key and scarf, the rifle's bow): `look4::Move`.
+- Test groups that need the game's levels say "All 0 checks passed" when the paks are not up to four folders above the test program.
+- **v101**: the same file also holds what was made anew for the two other styles (21 models): 11-13 the Festive SMG, rifle and shotgun,
+  14 / 15 the Minimal launcher and star cannon, 16-20 wooden stocks and the knife's bow for the other Minimal ones. `look4::Anew` puts a whole
+  model from the file in the old one's place and keeps its measures; `look4::With` adds a part to one still built in the code.
+  `RigData::made` marks a model that has its shading and final width already, so neither is worked out a second time.
+- Surfaces 0 and up are the file's own; below 0 the model asks for one of the mod's painted ones.
+- `export.py` works the shading out anew each time (slow). `SCIT_BAKE_KEEP=<folder>` keeps what it worked out and takes it from there.
+
+## The creatures' attacks (v102)
+
+- What they do is told by `shooter::Attacks` (one `afx::Shot` for each attack); `attack_fx.cpp` turns that into models and
+  soft pictures in view space; `viewmodel.cpp` (`BuildAttacks`, `Draw`) draws them in the game's depth buffer. Only looks:
+  damage, times, areas and parries are where they were. For every weapon style; there is no setting for it.
+- The soft pictures are the game's own (`fx_fireshapes`, `fx_steam_02`, `fx_01_c`, `fx_fire_02`, `misc_01_c` from
+  `data_textures_win32.pak`), read on a second thread (about half a second) and laid on one sheet of 2048 x 1024 with the
+  painted ones (`attack_art.cpp`). Nothing of the game is in the mod. If they can't be read, `afx::Ready()` stays false and
+  `Items` gives the older effects (`vm::BuildFx`), which the platform game's own attacks still use.
+- The sheet's colours are times its alpha, and it is mixed in with ONE / INVSRCALPHA: a corner's alpha 0 adds light, 1
+  covers. So flames, powder and shadows are one draw: first what lies on the ground, then the cards from far to near.
+- The models are 21 to 32 in `original_weapons.bin` (`tools/original_weapons/attacks.py`), not shaded beforehand.
+- A mark on the ground ends where the danger ends: the ring is at `afx::kRing` of its picture, which is drawn that much
+  larger. Slices without ground are left out. The wave looks at four places of its ring each step (`WaveGround`), so it
+  follows the ground and is cut where there is none.
+- `vm::AddPart` gathers in one place until `vm::Finish`: finish a lot before anything is added to the next.
+- Effects "Soft" and "Minimal" (`FxAmount` .55 and .25) thin out the soft pieces; the marks and the things themselves stay.
+- To see them without the game: `SCIT_UI_PREVIEW=blizzard1` with `SCIT_ATTACKS=1` makes `Attacks` give one of each kind.
+
+### Calmer (v103)
+
+- **What is lost stays behind.** Everything that comes off a flying thing was placed from where that thing is now, so it
+  flew along with it and seemed to hover round it. `Shed` places each piece from where the thing was when it lost it
+  (`Was`: speed and fall, `Shot::fall`), without keeping any state. With fewer pieces a trail is shorter (`Stage::Trail`),
+  not thinner: thinned out it is a row of dots.
+- **The raven** still had the trail of v63 (36 pieces a second, whatever the settings said) under that of v102. Now it
+  loses two or three feathers as it tips over, one now and then on the way, and thin snow (`StepBirds`, `lose`); they are
+  `g_flakes`, so they hang where they were lost. While its star says "now", its blue mark is not shown (`BirdCued`); on
+  its way to its place above him it has no mark at all.
+- **Landings.** `Is::Shatter`: the big icicle sticks in the ground, the others fly to pieces (`Splinter`), the rime goes at
+  once; the zone lives `kShatterTime` longer for it and hurts no more. `Is::Splat` (`g_splats`): a snowball where it meets
+  something; `dir` is that thing's own direction (`ray::Hit`), none when it met him, and then nothing is drawn before his
+  eyes. The pink fog of a present no longer comes with a creature's attack.
+- **Settings**, apart from Effects: `blizzard_creature_fx` (loose snow, smoke, sparks, feathers: 1 / .5 / .2),
+  `blizzard_marks`, `blizzard_parry_star` (normal, small, off). A file without the first takes it from
+  `blizzard_effects`, which had a say over these effects before. What hurts and where it lands is never made less.
+- Marks and stars have a largest size on the screen (by their distance), so close by they do not hide what they mark.
+
+### His own hands, moves and shots (v104)
+
+- **Reloads and the look at a weapon** (`shooter/view_mesh_moves.inc`): one table per weapon (`PlanOf`) says where his left
+  hand is and when, what it holds, when the bolt or the slide is worked and how the weapon is held meanwhile. The sounds
+  come from the same table (`vm::LoadSounds`). A key frame is given from a place on the weapon (`Rest`, `Seat`, `Work`,
+  `Away`), so the three styles share it; only the Original machine pistol has its own (wheel out, wheel in, wind the key).
+- **Gloves**: `blizzard_gloves`, six colours for all styles (`GloveTint`; the felt's picture is kept grey for it).
+- **Slide**: model 33 (`art::kLeg`) twice, turned against his view so that they stay level (`Anim::pitch`, `slideWay`). They are
+  drawn three times as large and as far off: the same picture, but always behind the weapon. Never over the crosshair (tested).
+- **Dash**: it is over in .18 s; what is seen of it lasts .40 s (`g_dashAt`).
+- **`shooter/shot_fx.inc`**, drawn in the level with the creatures' effects: `Flash` (the fire at the muzzle; with `minor` the
+  smoke, sparks and paper it leaves), `Trail`, `Dent`, `Met`, `Bits` (by `enemy::Role`), `Skid`, `Speed`. `Shot::much` is their own
+  share of pieces. With `afx::Ready()` false the flat ones of before are used, all of them.
+  The weapon has another lens than the level: `MuzzlePlace` gives the place that looks to be at its mouth. `Look::worldFlash`
+  keeps `look.flash` for the light on the weapon only.
+- **Marks** keep the level's light: their pictures mostly take light away (alpha without colour) and add a little where
+  something is thrown up (colour without alpha), so they fit in the dark and in the sun.
+- **What was hit** (`shooter/surface.cpp`): the ray knows only the collision shapes, and those are boxes, up to 1 m off
+  what is seen. The level's file is read again on a thread of its own (.1 to .4 s, 2 to 5 MB), and the shot's line is followed
+  from .6 m before to 1.2 m behind the box to the first triangle: place, direction, colour, and by the picture's
+  name and colour snow, stone, wood, ice or something soft (.02 ms a shot). Model names are written with capitals in
+  `elements.txt`, stored without. What moves is left out: there is dust, but no mark that would hang in the air.
+  Measured with 9000 lines on eleven levels: 63 to 91 % found; most of the rest go through a fence or past a round thing.
+
+### A parry with weight, his own legs, the rifle (v105)
+
+- **Legs in a slide** (`shooter/view_mesh_legs.inc`): the boots are the game's own, cut from `santa_claus_01.crf` by their bones and
+  their place in his picture (`arms::Boot`: v above .703). His trousers in the model are only .2 m long, so between boot and
+  hip a leg with a knee is built every frame and laid on the trousers' own piece of the picture: the front of the leg is
+  u .396 to .652, its back .652 to .846, the seam outside behind. Without the file there are no legs. `blizzard_slide_legs`.
+  The model of v104 (33) is gone; its number is the red snowball's now.
+- **Parry** (`moves::kGuards`, `Guarded`): a pose for each weapon that is reached in .06 s, held to half of `kGuardTime` (.46 s) and left
+  again; the window that counts (`math::kParryWindow`) is as it was. A shot taken after it brings the weapon back at once.
+  `Anim::met`: s since it met something: the weapon gives, shakes and throws it off (`Gave`). The pistol's left fist: `GuardFist`.
+  `Is::Clash` is drawn .5 to .7 m before his eyes, for a troll's head is nearer than its middle by more than a metre.
+- **The cane looked at**: every other time (and always with Knife tricks short or off) he turns it between both hands and rings
+  its bell; the left glove is the rifle's, set on the cane by its foot (`CaneHand`). In the tricks it is held high enough for the
+  whole round to be seen.
+- **Snowballs** (`attacks.py: ball`): a pressed one: flats, four finger dents, blue in the hollows. The red one (which only a
+  parry just before it answers) has a shape of its own. `kDusk`: by night no whiter than the snowmen.
+- **Candy Cane Rifle**: a stock, a body and a handguard of wood; the cane is its barrel. The magazine, the bolt's knob and the bow
+  are where they were, so the reload and the look at it did not change.
+
+### No danger is a flat picture any more, and the shotgun is fed through its hearth (v106)
+
+- **On the ground** (`attack_fx.cpp`): `Bank` is a low ring of broken snow made every frame, lit from inside by whatever shines in
+  the hole; `Crystals` is a ring of ice that grows out of the ground; both follow `Shot::ground` and leave out what has none.
+  The hedgehog's quills (`Patch`) shoot up one by one out of such a hole and go down again; the falling icicles' mark is crystals
+  and a snowflake of ice (`IceMark`), which breaks when they land; the raven's ring (`Rime`; `minor`: it is on its way down) and
+  the portal have theirs. What stands on the ground ends where the danger ends (tested). The frost itself is still a picture and
+  is there at once: the crystals need a moment, and he must be warned in time.
+- **Over a head**: the blue snowflake is a solid one (`kFlake3`), made of bars with an edge along their middle.
+- Shapes 34 to 38 in `attacks.py`: a quill, two groups of crystals, the snowflake, a star. Left as pictures: flames, powder, light
+  and the raven's shadow.
+- **The Chimney Shotgun's reload** (`view_mesh_load.inc`, Original only): the hearth's near grate is `kDetail`, hinged below. A second
+  left hand holds a shell between thumb and mitten. The knit is one skin and cannot be bent, so six stages of it are made with
+  the weapon and stored with it as parts `kFeed` and on, which are never drawn but there. A shell's corners stop at the wall.
+
+### Every weapon has a voice of its own, and the bolt is held by its knob (v107)
+
+- **Why**: all seven shots of `sfx_synth.hpp` are one recipe (a burst of noise and a falling thump), and `Refined` (Soft) takes the
+  highs away where they differed: pistol and sniper were 91 % alike in what is loud, and all weapons shared seven reload sounds.
+- **Weapon sound: Unique** (`blizzard_tone` 2; `sfx_voices.hpp`): each weapon is built of what it is made of (`Knock` by material,
+  `Bits`, `Paper`, `Rub`, `Tube`, `Lake`, `Teeth`, `Hum`), four versions of every shot (never the same twice running). Nothing above
+  4 kHz, no louder than Soft. Crisp and Soft are as they were. `Make` gives two channels at `kStored` (22050 per second); they are
+  stored in the DLL as 900 + `Number(gun, slot)`. `sfx::Voice` says false if the set is not chosen or has no such sound: then `Play`.
+- **When they are heard**: `vm::LoadCues`, `DrawCues`, `WorkCues` come from the same tables as the hands and give the moment something
+  stops or clicks; `voice::Lead` is how long a sound runs before that. The pump and the bolt after a shot were silent before (and
+  still are in Crisp and Soft).
+- **Play sample** (`shooter::Rehearsal`): the whole weapon as in play, drawn, fired, reloaded, for all three sets.
+- **The bolt** (`view_mesh_bolt.inc`, all three styles): one clock (`Times`) for the bolt, his hand, the jolt and the sounds. The hand opens
+  on its way (six baked steps, `kFeed` and on, as the shotgun's), closes round the knob and keeps exactly its distance to it
+  until the bolt is down (tested). A shot out of the scope has a quicker clock (`Anim::quick`), done in `kScopeBack`.
+- **Tests**: a CHECK inside a helper only left the helper, and the group still passed; `g_failed` counts them all now.
+- **Linking**: the DLL is linked incrementally and never gets smaller. Delete `build/rel/d3d9.ilk` and `d3d9.dll` before an install.
+
+### One set of sounds, as loud as the rest, and hits that belong to it (v108)
+
+- **Crisp and Soft are gone** at the user's wish, with the row *Weapon sound* and `blizzard_tone` (still read, and ignored).
+  `sfx_synth.hpp` only holds what is no weapon and no hit: ice breaking, finds, bursts of creatures, warps, throws, being hurt, a parry.
+- **Loudness**: v107 was levelled by K weighting, which counts bass in full; to an ear at an ordinary level the shots were 5 to 9 dB
+  below the hits. `voice::Loud` is now half that and half A weighting: shots about -14 to -17, small things about -22, hits about -16. The
+  tone is the same: `Fit` turns down what would not fit for a moment instead of bending it.
+- **The ceiling** (`sfx_ceiling.hpp`, `CeilingEffect` in `sfx.cpp`): several sounds at once may be more than 1; an effect on the output
+  turns them down together, 2 ms ahead. IXAPO is written out: `xapobase.lib` does not link with the static C library.
+- **Hits** (`voice::Marks`, set `kMarks`): snow on wood (four of them), two rising notes of glass for the head, two falling notes of wood
+  for the last one, in D as the star's chord. Every one is at least 10 dB above every shot in its best third of an octave.
+
+### Every Original weapon its own colour, a richer launcher and star cannon (v109)
+
+- The rifle, the Icicle Rifle, the shotgun's stock and the launcher all had the game's brown planks. Now: rifle cream with red bands, Icicle Rifle
+  ice blue with silver, shotgun soot black, launcher honey wood, star cannon violet and gold; knife, pistol and SMG as they were. No setting.
+- `toywood` (kit.py) is planks without a colour of their own: any tint can go on it. The game's planks can only be tinted within brown.
+- **Launcher**: painted bands (`folk`), rivets, a painted great bauble (`dred`), a garland of the game's own snowy fir, two small baubles on a hook
+  (`kDetail`, `look4::Move`). **Star cannon**: the night in a glass (`sky`), a star field of our own (`field`), blue stones, gold stars and rays, a
+  moon, planets that go round a small sun and hurry after a shot (`kDetail`).
+- `Surface::own` = 2: a piece of a game picture with what is see-through in it (`fir`); `Read` weighs its colours by how much is seen.
+- All 40 places for surfaces (`paint::kArtCount`) are taken now; one more needs a higher number there.
+
+### Detailed, Simple, Minimal (v110)
+
+- `blizzard_style`: 2 Detailed (look 3, the default), 3 Simple (look 4), 1 Minimal (look 1). 0 was Festive: a file with it is read as Detailed.
+  The Festive weapons (look 2) are out of the menu, with their "Dark rim"; the code stays, because the Original ones take their measures,
+  hands and animations. To offer them again: a value for them in `WeaponLook` (`vm::SetLook(2)`), in `ParseConfigToml`, in the menu's row and in
+  `bake_blizzard.cpp` (they are not packed ready-made any more, 12 MB; without that the first sight of each would hold a picture up).
+- Simple is the Original style without the decoration, in the same colours: `tools/original_weapons/plain.py`, models 39 to 45 of the file
+  (`look4::kPlainer`). Knife and shotgun are one model for both looks and are made only once.
+- New on the Detailed ones: the pistol (gold edges, three stars in a purple panel, holly), the SMG (panels, a cog on the key's axle, `tinsel`),
+  the rifle (panels, bands with gold lips, a peppermint in the stock, fir, holly), the Icicle Rifle (v111: silver instead of gold: snowflakes in
+  dark blue panels, silver edges, blue stones, fir and small icicles). Pieces for more of it: `stud`, `inlay`, `gear`, `holly`, `snowflake`,
+  `icicles` in guns.py.
+- A model more or less in the file: `art::kModels` must say how many there are, or none is read and the Festive ones are shown.
+
+## Sound effects and things to collect (Definitive edition)
+
+- **Sound effects** are opened by `System::createSound` through the thunk at 0x513488 (one call, 0x4C4264): the name is a path like the music's,
+  the mode `(0x20 + looped) << 4`, with 0x10000 (in the background) for most. No exinfo. `audio/old_sounds.cpp` opens the old games' file
+  of the same name right after it, and `playSound` gets that one instead.
+- **Things to collect**: an element's look comes from its type alone (`elem + 0x04`). Every type and model is loaded at the start, so another
+  type of the same behaviour (6) and variant (+0x120: 0, 1, 2) can be put there at any time: `gameplay/collectibles.cpp`. Presents 343 to 345,
+  vegetables 728, 730, 729, eggs 731, 733, 732 (by variant).
+- *Santa Claus in Trouble... Again*: its twelve levels are the HD game's chapters 2, 3 and 5 (91 to 100 % of the pieces are the same).
+
+## Level names and stories (2026-12-22)
+- `native/menu/level_stories.hpp`; Rosso's names are in `random/blueprint.cpp` (both mods show them). Written from the level files:
+  `scit_level_view` now also draws the HD game's levels (its own texture names, views along the presents), from a folder with the paks unpacked.
+- Found on the way: levels 101-104 are 002-005 and 401-404 are 007-010 of the 2002 set (`001`-`010`), with more scenery and creatures.
+- The game's own names pass through `NumberThunk` (pause, after a level) and `NameLevel` (the caption at the start).
+- Play's rows are the page's rows 4-7 as in the lobby, so `RowCommand` serves both; the elements are `Opt0`-`Opt3`, and `Pick0` / `Pick1` for the
+  hero and his version, all in the button's left / right mode (+0x164 = 2). The overlay draws over all of them.
+
+## Old and new pieces under one name (2026-12-22, measured, nothing built yet)
+- The three games' `data/elements.txt` and the HD game's `settings/elements.txt` name their pieces alike. Of the pieces placed in the HD game's 20
+  levels 81% have a piece of the same name in the game of 2002 or in "Again"; most of the others only have another name there (houses, trolls,
+  snow platforms). Of those in Rosso's 21 levels 67% have one in the HD game, nearly all with the same radius; what is missing is mostly his
+  own plants, earth beds, leaves and flowers.
+
+## What the game hides in black (own measurements, 2026-12-23)
+
+- **Black feet.** Houses, chimneys and the lowest pieces of walls (`House_*`, `Kamin`, `BuildWall_*_End`, `Wall_*_End`) carry a second
+  picture whose alpha fades them to black at the bottom: `overlays_01_c` (DXT5, 2048 x 2048; the black patch is u 0.887 to 1, v 0 to 0.172) and
+  `overlays_03_c` (u 0 to 0.115, v 0.25 to 0.385). The hills (`hill_01`, `hill_01_b`, `hill_02`) end black in their own `hills_01_c` (v from 0.66
+  on). Before a black sky that hides where they end; over a lit valley it is a black box in the air. `rendering/backdrop_plan.hpp`:
+  `SoftenFade`, `SnowyFoot` make copies without it, `backdrop.cpp` `PutSoft` puts them in for those draws only.
+- `House_02` and `House_03` have scraps of other pictures on their long sides up to the eaves (0.42 of the height): the black hid them.
+- **Wall pictures** repeat: `buildwalls_01_c` 3 x 3 m, `rockwall_01_c` 3 x 2 m, `wall_01_c` 3 x 3 m. In a .crf the number after the names of
+  the pictures has bit 2 set when a picture repeats; then the stored u and v run from -3 to 3 instead of 0 to 1.
+- **Light.** A lit piece is picture x (light from above and below, by its normal, x lightmap + sun) with the numbers of
+  `settings/environment_01.txt`, times 1.8 (measured on snow and walls in pictures of the game).
+- In a pixel program, never multiply a direction taken from `ddx` / `ddy` with a world position: at 150 m from the middle of a level its small
+  error moves a picture by half a metre and the stones turn to dots. Snap it (`scenery.hlsl`, `solid`).
+## The Definitive edition's screens round a level (2026-12-23)
+
+- `menu/definitive_flow.hpp`: places, pointer and key steps (TestFlow checks that nothing overlaps and that keys and pointer reach the same items);
+  `definitive_flow.inc`: what they show and do; `overlay/overlay_flow_definitive.inc`: the drawing. `g_book.screen` 0 is Settings.
+- A game command given from the mod's own frame is undone by the desktop's next update: `Later()` keeps it for BookAfterDesk; inside the game's own command
+  (`game::CommandsCount()`) it goes at once.
+- The pause menu: the game's own window stays open with its elements hidden, so everything that hangs on it goes on. Leave Level is command (8, 1).
+- The ten levels of 2002 are episode 0, levels 1-10 of the session (`game::CountClassicLevels`).
+- An old game was added when its title is in `bin_win32/textures/ui` (rr, ct, ag `_title.dds`): the importer writes those last. `definitive-import.exe --add
+  <0 Rosso, 1 2002, 2 Again> [folder]` remembers the paths in `santa-rosso-old-games.txt`, because the piece lists are written whole and need every game again.
+- The old windowed New Game screens (definitive_play.inc, overlay_play.inc) are not reachable any more; the co-op lobby still uses that window.
+- Developer check: `SCIT_CHECK="menu; mouse; settings; 71 1 2 1 b"`. Pictures: `SCIT_UI_PREVIEW=flow<1-5>-<focus>` with SCIT_UI_SET, _CH, _PAD, _ADD.
+
+### The guides in a level (overlay_guides.inc, Definitive only)
+- `DrawCompass` (the finder), `DrawCheckpoints` (the tag at a checkpoint, the list, the black in between). The other editions keep `DrawGiftFinder` / `DrawTravel`.
+- The list is `DrawBook` with `menu::book::kTravel`; its keys stay in gameplay/travel.cpp. `menu::UsingPad()` goes by what moved since it was asked last, so ask it
+  every frame. `SmoothTri` is a triangle with smooth edges (the device draws without multisampling).
+- Pictures over a real screenshot: `SCIT_UI_BACK=<1920x1080 .bmp>` with `d3d9_harness --ui-shot`; `SCIT_UI_PREVIEW=finder`, `prompt`, `travel`, `travel9`.
+
+### The Deluxe heroes (anim/life.hpp, rendering/foot_fit.cpp, importer/fur.cpp)
+- `life::Step` moves what hangs on a hero once a picture (ears, tail, bow, basket; hat, sack, beard), his eyes and his weight; `life::Apply` puts it on the bones in
+  every pass, between `footfit::Fit` and `Tailor`. Definitive only. Swaying goes with `santa_anims = 3`, the eyes with the Deluxe look. No clip or speed changes.
+- Santa's beard has no bone: his weights (stream 2) are lent a copy where the beard uses the free bone 36 (`BeardShare`). His eyes are the 202-vertex part with a
+  128 x 128 picture. The game blinks and looks about for him (`CEyeDynamics`, made at 0x25780, player + 0x15E8) and its shader lays `eyes_lid_01` over
+  them, half shut at rest: leave the lids alone. `EyePicture` only moves the iris towards what is near, in a copy. Both are put back in `AfterDraw`.
+  `scit_anim_view` does not draw those lids.
+- Rosso's "Toe0" is his heel, right under the ankle; the ball of his paw is the bone after it (Toe01). Gaits with `hop > 0` and `kRabbitBones` count on that.
+- His Deluxe model and picture are made by the importer (`SoftenJoints`, `PaintCoat`, `AddLids`), so a change there needs the old games added again.
+- Previews: `scit_anim_view <game> sheet|gif|feet`, with HERO="<folder>;rossoplus_01.crf;rossoplus_;rossoplus_c" or SCIT_PLUS_VIEW=1; LOOK, BLINK, EDGE, NOLIFE.
+
+**Wobble, cheer, waiting** (`MakeExtra`, poses Wobble / Cheer / Shiver / Stamp of `loco::Chooser`, only with `in.plus`). *Wobble*: `Motion::riding`
+(moves.cpp, `g_board.actor`) is known one step after the landing, so it takes over from Land in its first 0.1 s. *Cheer*: `LastFound` counts the presents five
+times a second while Deluxe plays; one step from "some left" to "none left" counts, a level that begins complete does not. Standing it is a clip; running
+or in the air `anim::Cheering()` raises the free arm in life.hpp, on top of whatever plays. *Waiting*: after 9 s, then every 13 s, only while the breathing
+clip plays (`in.rests`: the game's own idle moves go first), shiver and stamp in turn; in Rosso's levels (`cold` false) only the stamp. Rosso stamps with
+one paw. Viewer: `extra:0..3`, `CHEER=1`.
+
+**Drawn from the front.** Santa's vertex program (21) is also that of many houses, so "solid undersides" (backdrop.cpp, BeforeDraw) switched culling off for
+him too. `IsHero` leaves the heroes out. (This was not the grey patch on his leg, see next.)
+
+**The tip of his right boot** (`ff::ToeTip`). The HD Santa has 48 bones and 322 points of his right boot hang partly on the last (47, `Bip01RToe01`), but the
+game uploads 47 (c11 to c151). Those points followed whatever c152 to c154 last held: the front of the boot was pulled up into a sheet with only rim light on
+it (flat grey-violet, 56 62 93), seen from the front. foot_fit.cpp gives the tip the toe's own matrix in every draw of him, in and outside levels, whatever
+the settings; partner_santa.cpp does it for a partner. Rosso's 49 bones are all uploaded.
+
+**In the menus** (rendering/portraits.cpp): one round of the run is made ahead (30 pictures for 0.42 s, about 0.4 s of work a hero on the low-priority
+thread, 5-6 MB) and then only shown by the clock; he stands until it is ready. `life::State` is gone through first, some rounds, so the loop has no seam.
+The suit's colour is put on as the picture is shown (`Frame::suit`), so a new colour makes nothing again.
+
+**The suit's mask**: in his picture the nose touches the hat, so the nose is cut out by its place; for the finished picture `FinishedSuitMask` keeps only
+what is suit in the plain one (the finish makes the cheeks as red).
+
+**In the air** (loco_state.hpp): the jump's pose goes by the vertical speed and ends at the take-off's, so a jump pad (or a long fall) held one pose. Faster
+than 1.12 x the take-off it is `Soar`, falling faster than 1.3 x `Fall` (MakeAir, loops). The dash on the ground is MakeDive over his boots (`plus`).
+
+## What the game leaves out (draw_reach, 2026-12-23)
+- Fixed pieces stand in columns of 6 x 6 m (`[level+0x1CC3C0..C4]`: pointers; column +0x04 first piece, +0x08 / +0x0C x and z as ints cut
+  towards 0, +0x10 box min, +0x1C box max). `0x4330D0` makes the list again whenever a piece is added; its box is 12 m round the column's
+  corner and round each piece's height. Creatures are in the list `+0x1CC3B8`, movers in `+0x1CC3BC`: both are always drawn.
+- `0x4333C0` (called at 0x423050, after SetCamera) takes the columns whose box is in the view, then each piece whose middle is nearer than
+  1.02 x the far plane (`DepthRanges 0.05 120`: 122 m). The fog is closed at 119 m. `Hill_01_Large` sticks out of its box by 8 m,
+  `Hill_Vulcan_01_Large` by 17 m: 1482 of 32144 placed pieces do. They went while in view.
+- The renderer then tests each mesh by its own box (0x494390) and by the far plane + 20 m.
+- `0x436A20` draws the second model (`Resource ... 1`) beyond `DetailRange` (object +0x6C, distance +0xBC): creatures, 20 to 60 m.
+- `rendering/draw_reach` widens the columns' boxes from the level's plan (`plan::Columns`), puts 1.5 for 1.02 and 60 m for 20 m (the operands
+  at 0x42301D and 0x455DF8) and always takes the fine model (0x436A4E `jbe` -> `jmp`). In 12 levels, 36 views from each of about 12 places:
+  931 pieces in view and left out before, none now.
+- Bases and trunk copies no longer go with their prop's draw: the prop's box could be out of the view with its pillar still in it.
+- `Smoke` (and Rosso's `*_dummy`, `wall_blockade`) are markers: a model of one or two faces that look down, never seen from above. Drawn from
+  both sides they lay in the grass as a blue triangle beside every campfire. `IsMarker()` leaves them as the game draws them.
+
+### Walls and hills down to the ground (`world_feet`, Grounded Scenery: Full)
+
+- The game fades the feet of houses and walls (`overlays_01_c`, `overlays_03_c`) and of hills (`hills_01_c`) to black, for its black abyss. In front
+  of a snowy valley that is a black box. For those draws only, `PutSoft` puts in copies without the black.
+- `MeshFoot` (levelwalk) finds the lowest edges of each wall's mesh; `WallDown` goes on from them in the wall's own picture. The outside of an edge is
+  known, so a wall seen from behind is lit from its real side, as the game does (`VFACE` in scenery.hlsl).
+- `Ways` draws lines over every floor and across each jump. A wall that would cut one stays as it is, with its straight row (`OpenRuns`): without
+  this the pillared hall of 5-1 was walled up. 26 of about 2,700 walls did; none now. A wall with a floor on both sides stands in it and stays too.
+- The houses keep most of that dark (`HouseFade`: 85 % at night, 70 % by day), and the stone under them is as dark (`HouseFoot`). Walls get darker the
+  deeper they go (`Darker`, `WallDeep`). The dark is the game's own look; only pure black with an edge looked like a box on the snow.
+- `OpenArches`: a straight row of walls between two that go 3 m deeper is a gateway or a bridge and stays open (4-4, 1-3).
+- `DirectionalLightAngles` (yaw, pitch): the light goes along (cos yaw cos pitch, sin pitch, sin yaw cos pitch) (0x489070, called from
+  `Environment::Apply`), NOT with the camera's sine and cosine. With them swapped the added walls were lit a quarter turn off: grey under blue (`ToSun`).
+- Light on a piece = picture x (ambient by normal.y x lightmap + sun x N.L x min(lightmap, shadow)), every light being TWICE its setting (0x4BA330, 0x4BA570).
+  The lightmap where walls end runs from 0.2 to 1 (median 0.78): `MeshFoot` keeps where each foot edge lies in it, `LightFeet` reads it, and the wall
+  goes on as light as it ended. With one fixed value there was a step under most walls.
+- `world_feet = false` (Partial) gives the same plan and bases as before, corner for corner, in all 41 levels.

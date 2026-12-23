@@ -1,9 +1,10 @@
 // See hud_icons.hpp.
 #include "rendering/hud_icons.hpp"
-#include "rendering/level_pictures.hpp"
 
+#include "core/config.hpp"
 #include "diagnostics/logger.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/collectibles.hpp"
 #include "gameplay/heroes.hpp"
 
 #include <algorithm>
@@ -18,9 +19,9 @@ template <class... A> void Log(const char* f, A... a) { diagnostics::Logger::Ins
 
 IDirect3DBaseTexture9* g_sheet = nullptr;            // the game's (not held: only compared)
 std::unordered_set<IDirect3DBaseTexture9*> g_other;  // looked at, not it
-IDirect3DTexture9* g_copy[4]{};
-bool g_tried[4]{};
-int g_want = 0;                                      // 1 his head, 2 his vegetables, 3 both
+IDirect3DTexture9* g_copy[6]{};
+bool g_tried[6]{};
+int g_want = 0;                                      // 1 his head; 2 his vegetables or 4 his eggs; 3 and 5: with his head
 std::string g_sample;                                // 16 blocks of the picture's row at y = 300, to know it by
 D3DFORMAT g_format = D3DFMT_UNKNOWN;
 bool g_sampleTried = false;
@@ -79,7 +80,7 @@ IDirect3DTexture9* Load(IDirect3DDevice9* dev, int kind) {
 
 void OnFrame() {
     using namespace gameplay;
-    g_want = !game::LevelShown() ? 0 : (heroes::Playing() >= heroes::kRosso ? 1 : 0) | (heroes::RossoLevel() ? 2 : 0);
+    g_want = !game::LevelShown() ? 0 : (heroes::Playing() >= heroes::kRosso ? 1 : 0) | (collectibles::Now() == collectibles::kVegetables ? 2 : collectibles::Now() == collectibles::kEggs ? 4 : 0);
 }
 
 IDirect3DBaseTexture9* For(IDirect3DDevice9* dev, IDirect3DBaseTexture9* asked) {
@@ -91,12 +92,15 @@ IDirect3DBaseTexture9* For(IDirect3DDevice9* dev, IDirect3DBaseTexture9* asked) 
         g_other.clear();
         Log("the game's interface picture is known");
     }
-    level_pictures::OnHud(dev);   // the level is drawn, the counters come now
     if (!g_want) return asked;
     if (!g_tried[g_want]) {
         g_tried[g_want] = true;
         g_copy[g_want] = Load(dev, g_want);
         Log(g_copy[g_want] ? "Rosso's icons are on the counters (%d)" : "Rosso's icons are missing (%d): the game's stay", g_want);
+    }
+    if (!g_copy[g_want] && g_want > 3) {   // imported before there were eggs: the vegetables, as then
+        g_want -= 2;
+        return For(dev, asked);
     }
     return g_copy[g_want] ? g_copy[g_want] : asked;
 }

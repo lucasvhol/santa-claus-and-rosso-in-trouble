@@ -137,11 +137,14 @@ void LoadThread(float hue) {
         g_tex.state = -1;
         return;
     }
-    const size_t n = sk::RecolourSuit(rgba, w, h, hue);
+    const auto cloth = sk::FindCloth(rgba, w, h);
+    uint8_t rgb[3];
+    if (hue == 120.f) sk::DyeColour(1, rgb); else sk::HueColour(hue, rgb);
+    sk::DyeCloth(rgba, cloth, rgb, rgba);
     g_tex.img = overlay::skin::BuildMips(rgba, w, h);
     g_tex.w = w;
     g_tex.h = h;
-    Log("partner suit ready: %ux%u, %zu pixels turned by %.0f degrees", w, h, n, double(hue));
+    Log("partner suit ready: %ux%u, %zu pixels of cloth, %.0f degrees", w, h, cloth.pixels, double(hue));
     g_tex.state = 2;
 }
 
@@ -311,7 +314,7 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
     if (!g_show || (!other && g_plocal.size() < nb)) return;
     if (other && (part != partner_hero::Part::Body || !partner_hero::Ready(dev, g_phero) || int(g_plocal.size()) != partner_hero::Bones(g_phero))) return;
     const UINT pb = other ? UINT(g_plocal.size()) : nb;           // his bones may be more or fewer than mine
-    const UINT count = std::max(g_big.count, pb * UINT(per));
+    const UINT count = std::max(g_big.count, (pb + (pb == 47 ? 1u : 0u)) * UINT(per));   // (47: Santa without the tip of his right boot, see below)
     if (g_big.start + count > 239) return;                       // the shader's lights begin there
     UploadTexture(dev);
     const int stage = other || (core::kDefinitive && mine != gameplay::heroes::kSanta) ? -1 : SuitStage(dev);
@@ -328,9 +331,9 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
         sk::ReadBone(wr.layout, wv, w);
         sk::WriteBone(wr.layout, sk::Apply(sk::YawMove(g_feet, g_yaw, g_ppos, g_pyaw), w), worldRegs);
     }
-    // The HD Santa's file asks for one bone more than he has (322 vertices of the left toe), so there the shader reads what lies after
-    // his: for another hero that would be one of my bones. The toe's own neighbour is in place of it.
-    if (other) {
+    // The HD Santa's file asks for one bone more than he has (322 points of the right boot's tip), so there the shader reads what lies after
+    // his: one of my bones, or something left there long ago. The toe's own neighbour is in place of it (for my own Santa: ff::ToeTip).
+    {
         const float* last = regs.data() + size_t(pb - 1) * per * 4;
         for (UINT i = pb; i < count / UINT(per); ++i) std::memcpy(regs.data() + size_t(i) * per * 4, last, size_t(per) * 16);
     }
@@ -353,7 +356,29 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
     g_drewNext |= drew;
 }
 
+const float* Constants() { return g_vs; }
 bool IsSantaDraw(UINT numVertices, UINT primCount) { return IsSanta(numVertices, primCount); }
+bool World(sk::Bone34& out) {
+    if (g_big.frame != g_frame) return false;
+    game::Vec3 f{};
+    if (!g_haveMe) {
+        if (!game::GetPos(f)) return false;
+        g_haveMe = true;
+        g_feet[0] = f.x; g_feet[1] = f.y; g_feet[2] = f.z;
+        if (uint8_t* pl = game::Player()) game::ReadF(pl + game::kPlayerYaw, g_yaw);
+    }
+    // Near the middle of the level (every first level starts there) other matrices lie as near to him as his own: the register found
+    // away from it is remembered, and until then it is the one the game's shader has had in every log, c0.
+    static WorldReg known{ 0, sk::Layout::R34 };
+    WorldReg w = known;
+    if (g_feet[0] * g_feet[0] + g_feet[1] * g_feet[1] + g_feet[2] * g_feet[2] > 9.f) {
+        w = FindWorld(g_big.start, g_big.count);
+        if (w.reg >= 0) known = w;
+    }
+    if (w.reg < 0) return false;
+    sk::ReadBone(w.layout, g_vs + size_t(w.reg) * 4, out);
+    return true;
+}
 bool Bones(BoneBlock& out) {
     if (g_big.frame != g_frame) return false;
     const float* regs = g_vs + size_t(g_big.start) * 4;

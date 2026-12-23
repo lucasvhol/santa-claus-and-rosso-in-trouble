@@ -69,6 +69,10 @@ struct ModConfig {
     float camera_smoothing = 0.0f; // 0.0 = vanilla (rigid follow), up to 1.0 = strong smoothing
     float camera_distance = 1.0f;  // x the original (0, 3, -7) offset distance
     float camera_height = 1.0f;    // x the original 3 m camera height
+    bool first_person = false;     // the original game through his own eyes (gameplay/first_person)
+    bool camera_free = false;      // third person: the mouse or the right stick turns the camera all round him, whatever the controls (gameplay/free_camera.hpp)
+    bool camera_look = false;      // the right stick / mouse also look up and down
+    float camera_follow = 0.0f;    // 3D analog: how fast the camera comes back behind him (x 90 degrees a second; 0: it stays where it was turned)
 
     // [Controls]
     bool controls_enabled = false;
@@ -119,6 +123,8 @@ struct ModConfig {
     int blizzard_weapon = 0;       // the weapon in the picture: 0 right, 1 middle, 2 not shown
     bool blizzard_bob = true;      // it sways with his steps
     bool blizzard_returns = false; // v77: creatures shot come back after a while (and at a new start from a checkpoint)
+    bool blizzard_cut = false;     // v112: the original chapters as made for this mode (more ground, cover, creatures); off: as they were (v113: the default)
+    bool blizzard_paths = true;    // v113: creatures fight from their own paths, a hard hit throws them over an edge, a kill gives the dash back; off: they hunt him
     int blizzard_extra = 0;        // v77: creatures the mod adds ahead of him: 0 off, 1 some, 2 many
     bool blizzard_reload = true;   // v62: weapons have clips that are changed (R / X); off: one store, as before
     bool blizzard_dash = true;     // v83: the dodge dash (Left Shift; pad: B twice)
@@ -138,6 +144,7 @@ struct ModConfig {
     bool world_solid = true;       // platforms, houses and mushrooms drawn from both sides (no see-through undersides)
     int world_dark_corners = 1;    // v85: a floor for the baked light (black corners): 0 off, 1 some, 2 more
     bool world_bases = true;       // v85: floating houses, trees and mushrooms stand on bases into the mist
+    bool world_feet = true;        // with world_bases: walls, hills and houses too go on down to the valley (Grounded scenery: Full)
     bool world_mist_surface = true;   // v85: soft drifting sheets where the mist begins
     bool world_hide_far = false;   // v85: floating props far from the route are hidden
     bool world_dark_mist = false;  // v88: the mist's tone: false Original, true Darker
@@ -157,14 +164,17 @@ struct ModConfig {
     // all of them, and its three groups on top (0 .. 1).
     int blizzard_effects = 0;
     int blizzard_hit_effects = 1; // 0 full, 1 reduced, 2 minimal, 3 off (enemy hit bursts & sparkles)
+    int blizzard_creature_fx = 0; // v103: the loose snow, smoke, feathers and sparks of the creatures' attacks: 0 full, 1 calm, 2 minimal
+    int blizzard_marks = 0;       // v103: the marks over a creature about to act: 0 normal, 1 small, 2 off
+    int blizzard_parry_star = 0;  // v103: the gold star "parry now": 0 normal, 1 small, 2 off
     int blizzard_traces = 1;      // 0 off, 1 launcher only (3D trails), 2 all (includes 2D bullet tracers)
     bool blizzard_bullet_holes = false; // legacy 2D wall circles (no depth check)
     struct BlizzardKeys { int v[bkeys::kCount]; BlizzardKeys() { bkeys::SetDefaults(v); } };
     BlizzardKeys blizzard_keys;   // v80: a key or mouse button for every action of Blizzard (core/blizzard_keys.hpp)
-    int blizzard_tone = 1;
     int blizzard_flourish = 0;    // v80: the knife drawn with a trick: 0 thrown or spun, 1 a short spin only, 2 none
-    int blizzard_style = 0;       // v81: the weapons' look: 0 Festive (Christmas things, round and rich), 1 Minimal (real outlines, plain)
-    bool blizzard_rim = true;     // v81: the Festive weapons' drawn dark rim
+    int blizzard_style = 2;       // the weapons' look: 2 Detailed, 3 Simple (v110: the Original ones with and without their decoration), 1 Minimal (real outlines, plain); 0 was Festive
+    bool blizzard_slide_legs = true;   // v105: his own legs before him in a slide
+    int blizzard_gloves = 0;      // v104: his gloves in every weapon style: 0 red, 1 brown, 2 green, 3 blue, 4 black, 5 white
     int blizzard_finder = 1;      // v80: the present finder in Blizzard: 0 off, 1 hidden presents first, 2 the nearest
     int blizzard_parry_key = 0;   // v68: 0 E, 1 Q, 2 V, 3 middle mouse, 4 mouse 4, 5 mouse 5 (the pad: B)
     float blizzard_snd_all = 1.f, blizzard_snd_weapons = 1.f, blizzard_snd_hits = 0.8f, blizzard_snd_pickups = 0.9f;
@@ -187,16 +197,23 @@ struct ModConfig {
     // The Definitive edition (kDefinitive): who one plays as and how they look. The rest of what it lets one set is above.
     int hero = 0;                  // 0 each game's own hero, 1 Santa everywhere, 2 Rosso everywhere
     int santa_look = 2;            // 0 Classic (2002), 1 HD, 2 Enhanced
+    int last_set = 0, last_chapter = -1, last_level = 0;   // Continue: the game (as chapter_levels), the chapter and the level played last, from 0
+    bool hd_levels = true;         // Graphics: every level in HD, or as its game came (gameplay/looks.hpp)
     int rosso_look = 1;            // 0 Original (2004), 1 Enhanced
     bool rosso_sky = true;         // Rosso's levels under a day sky, without the snowfall
     bool santa_sky = false;        // v98: and Santa's
-    int santa_anims = 0;           // Santa's own run, jump, idle...: 0 the game's, 1 Enhanced, 2 Enhanced as in v20 (before the new steps)
+    int santa_anims = 0;           // Santa's own run, jump, idle...: 0 the game's, 1 Smooth, 3 Expressive (2: Smooth as in v20, no longer offered)
     bool feet_ground = false;      // v22.1: his boots fit slopes and steps (looks only)
-    int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow
+    int suit_colour = 0;           // v17.1 Fun: 0 original, 1 green, 2 blue, 3 gold, 4 rainbow, 5 purple, 6 pink, 7 white, 8 black
     bool present_combo = false;    // v17.1 Fun: presents in quick succession count up, with sparkles and jingles
     // Game mode (Quick setup): 0 Original Game, 1 Creature Hunt, 2 Full Hunt, 3 Time Attack,
     // 4 Adventure (v17.1).
     int game_mode = 0;
+    // The four choices before a level (core/choices.hpp). bells: 0 none, 1 some to find, 2 one at the start as well.
+    int bells = 0;
+    bool choices_made = false;     // the settings have been put into the four choices (once, see choices::Translate)
+    bool classic_row = false;      // Classic Mode all in a row, as the game has it; false: any of its levels
+    bool extra_levels = true;      // the mod's own levels are installed (the installer asks): false: they are neither shown nor made
     // v64: which of the two mods is installed. 0 the platform mod and Blizzard, 1 the platform mod alone, 2 Blizzard alone: the
     // original game with the fixes, and none of the platform mod's changes or menus. v65: not in the file: each mod has
     // its own installer, and the game sees which is there by their lists (core/plugin_main.cpp).
@@ -204,9 +221,8 @@ struct ModConfig {
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
-    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward, 5 Machinations
-    bool chapter_tone = true;      // v29: Hard and Remix chapters have their own light, sky, fog and snowfall (false: the original level's)
-    bool hard_new = true;          // v27: the Hard list shows the new levels (false: Remix, the original levels made longer)
+    int  chapter_levels = 0;       // which levels the chapters are: 0 original, 4 The Long Way Home, 6 Rosso Rabbit, 8 the Advent calendar; 1, 2, 3 and 5 are no more (the Definitive edition: 7 Classic, 8 the second game)
+    bool chapter_tone = true;      // v29: The Long Way Home has its own light, sky, fog and snowfall (false: the original level's)
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
     bool menu_tour = false;        // v16: photograph every Mod Options screen once (developer check)
     bool coop_open = true;         // v16: friends may join me through Steam while I play alone
@@ -238,6 +254,8 @@ struct ModConfig {
     float interface_volume = -1.0f;
     float ambient_volume = -1.0f;
     float voices_volume = -1.0f;
+    int sound_source = 0;          // the Definitive edition's sound effects: 0 each game's own, 1 the HD game, 2 Rosso's, 3 the game of 2002
+    int collectibles = 0;          // what lies about in its levels: 0 each level's own, 1 presents, 2 vegetables, 3 Easter eggs
     int music_source = 0;          // 0 Original OST, 1 Classic 2002, 2 Classic+Original, 3 MIDI, 4 Everything, 5 Custom, 6 Starlight, 7 Nocturne, 8 Fireside
                                    // the Definitive edition: 0 each game's own, 1 Santa 2002, 5 Custom, 9 Rosso, 10 Santa HD everywhere
     bool music_shuffle = true;     // random order (never the same track twice in a row)
@@ -284,7 +302,7 @@ inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
 // v90: the World look's details (world_enabled is a part of the play styles: see CopySharedFile).
 inline void CopyWorldLook(ModConfig& to, const ModConfig& from) {
     to.world_sky = from.world_sky; to.world_mist = from.world_mist; to.world_solid = from.world_solid; to.world_dark_corners = from.world_dark_corners;
-    to.world_bases = from.world_bases; to.world_mist_surface = from.world_mist_surface; to.world_hide_far = from.world_hide_far;
+    to.world_bases = from.world_bases; to.world_feet = from.world_feet; to.world_mist_surface = from.world_mist_surface; to.world_hide_far = from.world_hide_far;
     to.world_dark_mist = from.world_dark_mist; to.world_valley = from.world_valley;
 }
 // v90: aim and sticks, the same in every mode and menu.
@@ -338,14 +356,14 @@ inline void CopyBlizzard(ModConfig& to, const ModConfig& from) {
     to.swayAmount=from.swayAmount; to.damageArrows=from.damageArrows; to.hitMarkers=from.hitMarkers;
     to.blizzard_balance = from.blizzard_balance;
     to.blizzard_level = from.blizzard_level; to.blizzard_weapon = from.blizzard_weapon; to.blizzard_bob = from.blizzard_bob;
-    to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
+    to.blizzard_cut = from.blizzard_cut; to.blizzard_paths = from.blizzard_paths; to.blizzard_returns = from.blizzard_returns; to.blizzard_extra = from.blizzard_extra;
     to.blizzard_reload = from.blizzard_reload; to.blizzard_hop = from.blizzard_hop; to.blizzard_dash = from.blizzard_dash; to.blizzard_slide = from.blizzard_slide; to.blizzard_ledge = from.blizzard_ledge; to.blizzard_fov = from.blizzard_fov;
     to.blizzard_gun_fov = from.blizzard_gun_fov; to.blizzard_gun_light = from.blizzard_gun_light; to.blizzard_in_world = from.blizzard_in_world; to.blizzard_gun_x = from.blizzard_gun_x; to.blizzard_gun_y = from.blizzard_gun_y;
     to.blizzard_gun_z = from.blizzard_gun_z; to.blizzard_left = from.blizzard_left;
     to.blizzard_cross_style = from.blizzard_cross_style; to.blizzard_cross_dynamic = from.blizzard_cross_dynamic;
     to.blizzard_cross_size = from.blizzard_cross_size; to.blizzard_cross_thick = from.blizzard_cross_thick; to.blizzard_cross_gap = from.blizzard_cross_gap;
-    to.blizzard_parry_key = from.blizzard_parry_key; to.blizzard_keys = from.blizzard_keys; to.blizzard_finder = from.blizzard_finder; to.blizzard_tone = from.blizzard_tone; to.blizzard_flourish = from.blizzard_flourish; to.blizzard_style = from.blizzard_style; to.blizzard_rim = from.blizzard_rim;
-    to.blizzard_effects = from.blizzard_effects; to.blizzard_hit_effects = from.blizzard_hit_effects; to.blizzard_traces = from.blizzard_traces; to.blizzard_bullet_holes = from.blizzard_bullet_holes;
+    to.blizzard_parry_key = from.blizzard_parry_key; to.blizzard_keys = from.blizzard_keys; to.blizzard_finder = from.blizzard_finder; to.blizzard_flourish = from.blizzard_flourish; to.blizzard_style = from.blizzard_style; to.blizzard_gloves = from.blizzard_gloves; to.blizzard_slide_legs = from.blizzard_slide_legs;
+    to.blizzard_effects = from.blizzard_effects; to.blizzard_hit_effects = from.blizzard_hit_effects; to.blizzard_creature_fx = from.blizzard_creature_fx; to.blizzard_marks = from.blizzard_marks; to.blizzard_parry_star = from.blizzard_parry_star; to.blizzard_traces = from.blizzard_traces; to.blizzard_bullet_holes = from.blizzard_bullet_holes;
     to.blizzard_snd_all = from.blizzard_snd_all; to.blizzard_snd_weapons = from.blizzard_snd_weapons;
     to.blizzard_snd_hits = from.blizzard_snd_hits; to.blizzard_snd_pickups = from.blizzard_snd_pickups;
     to.blizzard_cross_outline = from.blizzard_cross_outline; to.blizzard_cross_colour = from.blizzard_cross_colour; to.blizzard_cross_alpha = from.blizzard_cross_alpha;
@@ -368,6 +386,7 @@ struct ConfigLoadResult {
     ModConfig config;
     bool loaded_from_file = false;
     bool world_seen = false;      // v90: the file has the [World] section (the shared file before v90 has none)
+    bool camera_free_seen = false;
     bool controls_seen = false;   // v90: ... and the [Controls] one (shared since v90)
     bool had_parse_errors = false;
     std::vector<std::string> warnings;

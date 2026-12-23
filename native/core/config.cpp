@@ -211,17 +211,37 @@ bool LaterKey(const std::string& key, const std::string& val, ModConfig& cfg, bo
     else if (key == "blizzard_dash") cfg.blizzard_dash = ParseBool(val, ok);
     else if (key == "blizzard_slide") cfg.blizzard_slide = ParseBool(val, ok);
     else if (key == "blizzard_ledge") cfg.blizzard_ledge = ParseBool(val, ok);
-    else if (key == "blizzard_style") cfg.blizzard_style = std::clamp(ParseInt(val, ok), 0, 1);
-    else if (key == "blizzard_rim") cfg.blizzard_rim = ParseBool(val, ok);
+    else if (key == "blizzard_style") { const int s = ParseInt(val, ok); cfg.blizzard_style = s == 1 || s == 3 ? s : 2; }   // v110: 0 was Festive
+    else if (key == "blizzard_slide_legs") cfg.blizzard_slide_legs = ParseBool(val, ok);
+    else if (key == "blizzard_gloves") cfg.blizzard_gloves = std::clamp(ParseInt(val, ok), 0, 5);
     else if (key == "blizzard_hit_effects") cfg.blizzard_hit_effects = std::clamp(ParseInt(val, ok), 0, 3);
+    else if (key == "blizzard_creature_fx") cfg.blizzard_creature_fx = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_marks") cfg.blizzard_marks = std::clamp(ParseInt(val, ok), 0, 2);
+    else if (key == "blizzard_parry_star") cfg.blizzard_parry_star = std::clamp(ParseInt(val, ok), 0, 2);
     else if (key == "blizzard_traces") cfg.blizzard_traces = std::clamp(ParseInt(val, ok), 0, 2);
     else if (key == "blizzard_bullet_holes") cfg.blizzard_bullet_holes = ParseBool(val, ok);
+    else if (key == "blizzard_cut") cfg.blizzard_cut = ParseBool(val, ok);
+    else if (key == "blizzard_paths") cfg.blizzard_paths = ParseBool(val, ok);
     else return false;
     return true;
 }
 
 
 } // namespace
+
+// The four choices and Continue. Of its own: the list of keys below is as long as the compiler lets it be.
+static bool ReadChoice(ModConfig& c, const std::string& key, const std::string& val, bool& ok) {
+    if (key == "bells") c.bells = std::clamp(ParseInt(val, &ok), 0, 2);
+    else if (key == "choices_made") c.choices_made = ParseBool(val, &ok);
+    else if (key == "classic_row") c.classic_row = ParseBool(val, &ok);
+    else if (key == "extra_levels") c.extra_levels = ParseBool(val, &ok);
+    else if (key == "last_set") c.last_set = std::clamp(ParseInt(val, &ok), 0, 8);
+    else if (key == "last_chapter") c.last_chapter = std::clamp(ParseInt(val, &ok), -1, 6);
+    else if (key == "last_level") c.last_level = std::clamp(ParseInt(val, &ok), 0, 3);
+    else if (key == "pit_rescue") c.pit_rescue = ParseBool(val, &ok);
+    else return false;
+    return true;
+}
 
 ConfigLoadResult ParseConfigToml(const std::string& text) {
     ConfigLoadResult res;
@@ -231,6 +251,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
     int lineNo = 0;
     bool sawFeet = false, sawAnims = false, sawPreset = false, sawMoves = false, sawRanks = false;
     OldMoves old;
+    res.config.blizzard_creature_fx = -1;             // not in the file: as Effects, which had a say over them before v103
 
     while (std::getline(iss, line)) {
         ++lineNo;
@@ -258,6 +279,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             if(key=="plus_suit") res.config.plusSuit=ParseBool(val,&ok);
             else if (key == "hero") res.config.hero = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "santa_look") res.config.santa_look = std::clamp(ParseInt(val, &ok), 0, 2);
+            else if (key == "last_set") res.config.last_set = std::clamp(ParseInt(val, &ok), 0, 8);
+            else if (key == "last_chapter") res.config.last_chapter = std::clamp(ParseInt(val, &ok), -1, 6);
+            else if (key == "last_level") res.config.last_level = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "hd_levels") res.config.hd_levels = ParseBool(val, &ok);
             else if (key == "rosso_look") res.config.rosso_look = std::clamp(ParseInt(val, &ok), 0, 1);
             else if (key == "rosso_sky") res.config.rosso_sky = ParseBool(val, &ok);
             else if (key == "santa_sky") res.config.santa_sky = ParseBool(val, &ok);
@@ -302,6 +327,10 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "camera_recenter_key") res.config.camera_recenter_key = uval;
             else if (key == "camera_smoothing") res.config.camera_smoothing = std::clamp(ParseFloat(val, &ok), 0.0f, 1.0f);
             else if (key == "camera_distance") res.config.camera_distance = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
+            else if (key == "first_person") res.config.first_person = ParseBool(val, &ok);
+            else if (key == "camera_free") { res.config.camera_free = ParseBool(val, &ok); res.camera_free_seen = true; }
+            else if (key == "camera_look") res.config.camera_look = ParseBool(val, &ok);
+            else if (key == "camera_follow") res.config.camera_follow = std::clamp(ParseFloat(val, &ok), 0.0f, 3.0f);
             else if (key == "camera_height") res.config.camera_height = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else res.warnings.push_back("Unknown key [Camera]." + key);
         } else if (section == "Controls") {
@@ -380,7 +409,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
                 res.config.blizzard_parry_key = std::clamp(ParseInt(val, &ok), 0, 5);
                 res.config.blizzard_keys.v[bkeys::kParry] = bkeys::FromOldParry(res.config.blizzard_parry_key);
             }
-            else if (key == "blizzard_tone") res.config.blizzard_tone = std::clamp(ParseInt(val, &ok), 0, 1);
+            else if (key == "blizzard_tone" || key == "blizzard_rim") {}   // gone: v108, the weapons have one set of sounds; v110, the Festive ones are not offered
             else if (key == "blizzard_flourish") res.config.blizzard_flourish = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key == "blizzard_finder") res.config.blizzard_finder = std::clamp(ParseInt(val, &ok), 0, 2);
             else if (key.rfind("blizzard_key_", 0) == 0) {
@@ -417,16 +446,15 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "move_anims") ParseBool(val, &ok);   // gone in v21: the moves always have their animations
             else if (key == "exp_sack_attack") { old.exp_sack_attack = ParseBool(val, &ok); old.seen = true; }
             else if (key == "game_mode") res.config.game_mode = std::clamp(ParseInt(val, &ok), 0, 5);
-            else if (key == "pit_rescue") res.config.pit_rescue = ParseBool(val, &ok);
-            else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 3); sawAnims = true; }
+            else if (ReadChoice(res.config, key, val, ok)) {}
+            else if (key == "santa_anims") { res.config.santa_anims = uval == "true" ? 1 : uval == "false" ? 0 : std::clamp(ParseInt(val, &ok), 0, 3); if (res.config.santa_anims == 2) res.config.santa_anims = 1; sawAnims = true; }   // 2: the earlier Enhanced, gone from the menus
             else if (key == "feet_ground") { res.config.feet_ground = ParseBool(val, &ok); sawFeet = true; }
-            else if (key == "suit_colour") res.config.suit_colour = std::clamp(ParseInt(val, &ok), 0, 4);
+            else if (key == "suit_colour") res.config.suit_colour = std::clamp(ParseInt(val, &ok), 0, 8);
             else if (key == "present_combo") res.config.present_combo = ParseBool(val, &ok);
             else if (key == "ta_target_factor") res.config.ta_target_factor = std::clamp(ParseFloat(val, &ok), 0.5f, 2.0f);
             else if (key == "random_replay") res.config.random_replay = ParseBool(val, &ok);
-            else if (key == "chapter_levels") res.config.chapter_levels = std::clamp(ParseInt(val, &ok), 0, kDefinitive ? 7 : 5);
+            else if (key == "chapter_levels") { res.config.chapter_levels = std::clamp(ParseInt(val, &ok), 0, 8); if (!kDefinitive && res.config.chapter_levels == 7) res.config.chapter_levels = 0; if (!kDefinitive && (res.config.chapter_levels == 1 || res.config.chapter_levels == 3 || res.config.chapter_levels == 5)) res.config.chapter_levels = 8; if (!kDefinitive && res.config.chapter_levels == 2) res.config.chapter_levels = 4; }   // Towers, Journeys and Machinations gave way to the calendar, the Remixes to The Long Way Home
             else if (key == "chapter_tone") res.config.chapter_tone = ParseBool(val, &ok);
-            else if (key == "hard_new") res.config.hard_new = ParseBool(val, &ok);
             else if (key == "ta_ghost") res.config.ta_ghost = ParseBool(val, &ok);
             else if (key == "coop_loopback") res.config.coop_loopback = ParseBool(val, &ok);
             else if (key == "menu_tour") res.config.menu_tour = ParseBool(val, &ok);
@@ -454,6 +482,8 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "interface_volume") res.config.interface_volume = ParseFloat(val, &ok);
             else if (key == "ambient_volume") res.config.ambient_volume = ParseFloat(val, &ok);
             else if (key == "voices_volume") res.config.voices_volume = ParseFloat(val, &ok);
+            else if (key == "sound_source") res.config.sound_source = std::clamp(ParseInt(val, &ok), 0, 3);
+            else if (key == "collectibles") res.config.collectibles = std::clamp(ParseInt(val, &ok), 0, 3);
             else if (key == "music_source") res.config.music_source = std::clamp(ParseInt(val, &ok), 0, kDefinitive ? 10 : 8);
             else if (key == "music_shuffle") res.config.music_shuffle = ParseBool(val, &ok);
             else if (key == "music_mute") res.config.music_mute = ParseBool(val, &ok);
@@ -468,6 +498,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
             else if (key == "world_mist_surface") res.config.world_mist_surface = ParseBool(val, &ok);
             else if (key == "world_valley") res.config.world_valley = ParseBool(val, &ok);
             else if (key == "world_bases") res.config.world_bases = ParseBool(val, &ok);
+            else if (key == "world_feet") res.config.world_feet = ParseBool(val, &ok);
             else if (key == "world_far_props") res.config.world_hide_far = ParseInt(val, &ok) == 1;
             else if (key == "world_solid") res.config.world_solid = ParseBool(val, &ok);
             else if (key == "world_dark_corners") res.config.world_dark_corners = std::clamp(ParseInt(val, &ok), 0, 2);
@@ -519,6 +550,7 @@ ConfigLoadResult ParseConfigToml(const std::string& text) {
         const int base = presets::Find(res.config.preset);
         res.config.world_enabled = base > presets::kClassicPlus ? 2 : 1;
     }
+    if (res.config.blizzard_creature_fx < 0) res.config.blizzard_creature_fx = res.config.blizzard_effects;
     res.config.schema_version = std::max(res.config.schema_version, 4);
     return res;
 }
@@ -539,11 +571,12 @@ ConfigLoadResult LoadConfigFile(const std::wstring& path) {
 
 std::string SerializeConfigToml(const ModConfig& cfg) {
     std::ostringstream out;
-    out << "# SCIT HD Enhanced Configuration\n\n";
+    out << "# Santa Claus in Trouble: Rewrapped (SCIT HD Enhanced), settings\n\n";
     out << "[General]\n";
     out << "plus_suit = " << (cfg.plusSuit?"true":"false") << "\n";
-    if (kDefinitive) out << "hero = " << cfg.hero << "\nsanta_look = " << cfg.santa_look << "\nrosso_look = " << cfg.rosso_look
+    if (kDefinitive) out << "hero = " << cfg.hero << "\nsanta_look = " << cfg.santa_look << "\nrosso_look = " << cfg.rosso_look << "\nlast_set = " << cfg.last_set << "\nlast_chapter = " << cfg.last_chapter << "\nlast_level = " << cfg.last_level << "\nhd_levels = " << (cfg.hd_levels ? "true" : "false")
                          << "\nrosso_sky = " << (cfg.rosso_sky ? "true" : "false") << "\nsanta_sky = " << (cfg.santa_sky ? "true" : "false") << "\n";
+    else out << "santa_sky = " << (cfg.santa_sky ? "true" : "false") << "\n";
     out << "combined_menu = " << (cfg.combinedMenu?"true":"false") << "\nunified_audio = " << (cfg.unifiedAudio?"true":"false") << "\n";
     out << "hud_size = " << cfg.hudSize << "\nhud_alpha = " << cfg.hudAlpha << "\nbar_time = " << cfg.barTime
         << "\nweapon_sway = " << cfg.swayAmount << "\ndamage_arrows = " << (cfg.damageArrows?"true":"false")
@@ -579,7 +612,11 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "camera_recenter_key = \"" << cfg.camera_recenter_key << "\"\n";
     out << "camera_smoothing = " << cfg.camera_smoothing << "\n";
     out << "camera_distance = " << cfg.camera_distance << "\n";
-    out << "camera_height = " << cfg.camera_height << "\n\n";
+    out << "camera_height = " << cfg.camera_height << "\n";
+    out << "first_person = " << (cfg.first_person ? "true" : "false") << "\n";
+    out << "camera_free = " << (cfg.camera_free ? "true" : "false") << "\n";
+    out << "camera_look = " << (cfg.camera_look ? "true" : "false") << "\n";
+    out << "camera_follow = " << cfg.camera_follow << "\n\n";
 
     out << "[Controls]\n";
     out << "enabled = " << (cfg.controls_enabled ? "true" : "false") << "\n";
@@ -628,6 +665,8 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_weapon = " << cfg.blizzard_weapon << "\n";
     out << "blizzard_bob = " << (cfg.blizzard_bob ? "true" : "false") << "\n";
     out << "blizzard_returns = " << (cfg.blizzard_returns ? "true" : "false") << "\n";
+    out << "blizzard_cut = " << (cfg.blizzard_cut ? "true" : "false") << "\n";
+    out << "blizzard_paths = " << (cfg.blizzard_paths ? "true" : "false") << "\n";
     out << "blizzard_extra = " << cfg.blizzard_extra << "\n";
     out << "blizzard_hop = " << (cfg.blizzard_hop ? "true" : "false") << "\n";
     out << "blizzard_reload = " << (cfg.blizzard_reload ? "true" : "false") << "\n";
@@ -645,13 +684,16 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "blizzard_left = " << (cfg.blizzard_left ? "true" : "false") << "\n";
     out << "blizzard_effects = " << cfg.blizzard_effects << "\n";
     out << "blizzard_hit_effects = " << cfg.blizzard_hit_effects << "\n";
+    out << "blizzard_creature_fx = " << cfg.blizzard_creature_fx << "\n";
+    out << "blizzard_marks = " << cfg.blizzard_marks << "\n";
+    out << "blizzard_parry_star = " << cfg.blizzard_parry_star << "\n";
     out << "blizzard_traces = " << cfg.blizzard_traces << "\n";
     out << "blizzard_bullet_holes = " << (cfg.blizzard_bullet_holes ? "true" : "false") << "\n";
     out << "blizzard_parry_key = " << cfg.blizzard_parry_key << "\n";
     out << "blizzard_finder = " << cfg.blizzard_finder << "\n";
     out << "blizzard_style = " << cfg.blizzard_style << "\n";
-    out << "blizzard_rim = " << (cfg.blizzard_rim ? "true" : "false") << "\n";
-    out << "blizzard_tone = " << cfg.blizzard_tone << "\n";
+    out << "blizzard_gloves = " << cfg.blizzard_gloves << "\n";
+    out << "blizzard_slide_legs = " << (cfg.blizzard_slide_legs ? "true" : "false") << "\n";
     out << "blizzard_flourish = " << cfg.blizzard_flourish << "\n";
     for (int i = 0; i < bkeys::kCount; ++i) out << "blizzard_key_" << bkeys::kFile[i] << " = " << cfg.blizzard_keys.v[i] << "\n";   // Windows key codes, 0 = none
     out << "blizzard_snd_all = " << cfg.blizzard_snd_all << "\n";
@@ -678,6 +720,15 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "exp_slide = " << (cfg.exp_slide ? "true" : "false") << "\n";
     out << "exp_wall_run = " << (cfg.exp_wall_run ? "true" : "false") << "\n";
     out << "game_mode = " << cfg.game_mode << "\n";
+    if (!kDefinitive) {
+        out << "bells = " << cfg.bells << "\n";
+        out << "choices_made = " << (cfg.choices_made ? "true" : "false") << "\n";
+        out << "classic_row = " << (cfg.classic_row ? "true" : "false") << "\n";
+        out << "extra_levels = " << (cfg.extra_levels ? "true" : "false") << "\n";
+        out << "last_set = " << cfg.last_set << "\n";
+        out << "last_chapter = " << cfg.last_chapter << "\n";
+        out << "last_level = " << cfg.last_level << "\n";
+    }
     out << "pit_rescue = " << (cfg.pit_rescue ? "true" : "false") << "\n";
     out << "santa_anims = " << cfg.santa_anims << "\n";
     out << "feet_ground = " << (cfg.feet_ground ? "true" : "false") << "\n";
@@ -687,7 +738,6 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "random_replay = " << (cfg.random_replay ? "true" : "false") << "\n";
     out << "chapter_levels = " << cfg.chapter_levels << "\n";
     out << "chapter_tone = " << (cfg.chapter_tone ? "true" : "false") << "\n";
-    out << "hard_new = " << (cfg.hard_new ? "true" : "false") << "\n";
     out << "ta_ghost = " << (cfg.ta_ghost ? "true" : "false") << "\n";
     if (cfg.coop_loopback) out << "coop_loopback = true\n";
     out << "coop_open = " << (cfg.coop_open ? "true" : "false") << "\n";
@@ -715,6 +765,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "interface_volume = " << cfg.interface_volume << "\n";
     out << "ambient_volume = " << cfg.ambient_volume << "\n";
     out << "voices_volume = " << cfg.voices_volume << "\n";
+    if (kDefinitive) out << "sound_source = " << cfg.sound_source << "\ncollectibles = " << cfg.collectibles << "\n";
     out << "music_source = " << cfg.music_source << "\n";
     out << "music_shuffle = " << (cfg.music_shuffle ? "true" : "false") << "\n";
     out << "music_mute = " << (cfg.music_mute ? "true" : "false") << "\n";
@@ -728,6 +779,7 @@ std::string SerializeConfigToml(const ModConfig& cfg) {
     out << "world_mist_surface = " << (cfg.world_mist_surface ? "true" : "false") << "\n";
     out << "world_valley = " << (cfg.world_valley ? "true" : "false") << "\n";
     out << "world_bases = " << (cfg.world_bases ? "true" : "false") << "\n";
+    out << "world_feet = " << (cfg.world_feet ? "true" : "false") << "\n";
     out << "world_far_props = " << (cfg.world_hide_far ? 1 : 0) << "\n";
     out << "world_solid = " << (cfg.world_solid ? "true" : "false") << "\n";
     out << "world_dark_corners = " << cfg.world_dark_corners << "\n\n";

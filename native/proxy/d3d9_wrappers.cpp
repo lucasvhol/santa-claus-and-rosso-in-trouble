@@ -1,11 +1,15 @@
 #include "rendering/world_camera.hpp"
+#include "gameplay/first_person.hpp"
 #include "rendering/partner_santa.hpp"
 #include "rendering/foot_fit.hpp"
+#include "rendering/creature_skin.hpp"
 #include "rendering/suit.hpp"
 #include "rendering/backdrop.hpp"
 #include "menu/menu_tour.hpp"
 #include "rendering/hud_icons.hpp"
-#include "rendering/level_pictures.hpp"
+#include "rendering/banners.hpp"
+#include "rendering/logos.hpp"
+#include "gameplay/collectibles.hpp"
 #include "gameplay/heroes.hpp"
 #include "proxy/d3d9_wrappers.hpp"
 #include "core/plugin_main.hpp"
@@ -195,7 +199,7 @@ WrappedD3D9Device::WrappedD3D9Device(IDirect3DDevice9* real, WrappedD3D9* parent
 // behind it any more, lay over the desktop: the last picture could stay there. So the window goes first. Its messages go to
 // Windows alone meanwhile: the game would answer the lost focus with parts of itself that are being taken down.
 static void LeaveScreen(HWND w) {
-    if (!core::kDefinitive || !w || !IsWindow(w) || !IsWindowVisible(w)) return;
+    if (!w || !IsWindow(w) || !IsWindowVisible(w)) return;
     if (GetWindowThreadProcessId(w, nullptr) != GetCurrentThreadId()) { ShowWindowAsync(w, SW_HIDE); return; }
     const ULONGLONG from = GetTickCount64();
     const LONG_PTR own = SetWindowLongPtrA(w, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&DefWindowProcA));
@@ -218,9 +222,12 @@ WrappedD3D9Device::~WrappedD3D9Device() {
     input::InputManager::Instance().DetachWindow();
     LeaveScreen(focus_hwnd_);
     rendering::hud_icons::Release();
-    rendering::level_pictures::Release();
+    rendering::banners::Release();
+    rendering::logos::Release();
     rendering::suit::OnDeviceGone();
     rendering::partner_santa::OnDeviceGone();
+    rendering::foot_fit::OnDeviceGone();
+    gameplay::first_person::OnDeviceGone();
     shooter::view::OnDeviceGone();
     rendering::backdrop::OnDeviceGone();
     rendering::shader_ahead::Release();
@@ -294,7 +301,8 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Reset(D3DPRESENT_PARAMETERS* pPrese
     shooter::view::OnDeviceLost();   // v54
     rendering::backdrop::OnReset();  // v85
     rendering::hud_icons::Release();
-    rendering::level_pictures::Release();
+    rendering::banners::Release();
+    rendering::logos::Release();
 
     D3DPRESENT_PARAMETERS localPP{};
     if (pPresentationParameters) {
@@ -327,7 +335,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         s_logged_present = true;
         diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "d3d9", "First Present() reached");
     }
-    static const bool s_watched = core::kDefinitive && (performance::watchdog::Start(focus_hwnd_, core::PluginMain::Instance().GetBaseDirectory()), true);
+    static const bool s_watched = (performance::watchdog::Start(focus_hwnd_, core::PluginMain::Instance().GetBaseDirectory()), true);
     (void)s_watched;
     performance::watchdog::Beat();
     performance::watchdog::Mark("the mod's part of the picture");
@@ -340,16 +348,20 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::Present(CONST RECT* pSourceRect, CO
         const bool open = input::InputManager::Instance().IsOverlayOpen();
         rendering::world_camera::OnFrameEnd();   // v10: the camera of the frame just drawn (ghost marker)
         rendering::partner_santa::OnFrameEnd(cfg);  // v14: my pose of this frame, for co-op
+        rendering::foot_fit::OnFrameEnd();
         auto& overlayR = overlay::OverlayRenderer::Instance();
         if (real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Preload(real_);   // v17: the art before it is needed
             rendering::suit::OnFrame(real_, cfg);
-            if (core::kDefinitive) { gameplay::heroes::Frame(); rendering::hud_icons::OnFrame(); rendering::level_pictures::OnFrame(real_); }
+            if (core::kDefinitive) { gameplay::heroes::Frame(); gameplay::collectibles::Frame(); }
+            rendering::hud_icons::OnFrame();
         }
-        if (real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);   // v54 Blizzard: the weapon, under the HUD
+        const bool inPage = menu::WeaponInPage();   // Blizzard's Settings show it on their page: after the page
+        if (!inPage && real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);   // v54 Blizzard: the weapon, under the HUD
         if (overlayR.WantsToDraw(cfg, open) && real_->TestCooperativeLevel() == D3D_OK) {
             overlayR.Render(real_, cfg, open);
         }
+        if (inPage && real_->TestCooperativeLevel() == D3D_OK) shooter::view::Draw(real_);
         menu::tour::Capture(real_);   // v16: a requested menu screenshot (menu_tour)
     }
 
@@ -484,7 +496,7 @@ HRESULT STDMETHODCALLTYPE WrappedD3D9Device::EndStateBlock(IDirect3DStateBlock9*
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetClipStatus(CONST D3DCLIPSTATUS9* pClipStatus) { return real_->SetClipStatus(pClipStatus); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetClipStatus(D3DCLIPSTATUS9* pClipStatus) { return real_->GetClipStatus(pClipStatus); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture) { return real_->GetTexture(Stage, ppTexture); }
-HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) { if (core::kDefinitive) pTexture = rendering::hud_icons::For(real_, pTexture); return real_->SetTexture(Stage, pTexture); }
+HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) { pTexture = rendering::hud_icons::For(real_, pTexture); return real_->SetTexture(Stage, pTexture); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue) { return real_->GetTextureStageState(Stage, Type, pValue); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value) { return real_->SetTextureStageState(Stage, Type, Value); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue) { return real_->GetSamplerState(Sampler, Type, pValue); }
@@ -515,14 +527,23 @@ float STDMETHODCALLTYPE WrappedD3D9Device::GetNPatchMode() { return real_->GetNP
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) { rendering::backdrop::BeforeAnyDraw(real_); return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount); }
 HRESULT STDMETHODCALLTYPE WrappedD3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) {
     if (shooter::view::HideDraw(real_, NumVertices, primCount)) return D3D_OK;   // v54 Blizzard: first person, no body of his own
+    if (gameplay::first_person::Hides(real_, NumVertices, primCount)) {   // the original game through his eyes: his hands in place of his body
+        rendering::suit::BeforeDraw(real_, NumVertices, primCount);
+        gameplay::first_person::Hands(real_, BaseVertexIndex, MinVertexIndex, NumVertices, primCount);
+        rendering::suit::AfterDraw(real_);
+        rendering::partner_santa::AfterDraw(real_, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+        return D3D_OK;
+    }
     rendering::backdrop::BeforeAnyDraw(real_);   // v85: bases and mist sheets, before the interface
     if (rendering::backdrop::DrawSky(real_)) return D3D_OK;   // the whole sky in place of the game's ring
     if (rendering::backdrop::SkipDraw()) return D3D_OK;      // v85: a far floating prop, hidden
     rendering::backdrop::NoteDraw(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);   // v94
     const bool bothSides = rendering::backdrop::BeforeDraw(real_);
     rendering::suit::BeforeDraw(real_, NumVertices, primCount);   // v17.1: your own suit colour
-    rendering::foot_fit::BeforeDraw(real_, NumVertices, primCount);   // v22.1
+    rendering::foot_fit::BeforeDraw(real_, BaseVertexIndex, NumVertices, primCount);   // v22.1
+    rendering::creature_skin::BeforeDraw(real_, NumVertices, primCount);   // v117
     const HRESULT hr = real_->DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+    rendering::creature_skin::AfterDraw(real_);
     rendering::foot_fit::AfterDraw(real_);
     rendering::suit::AfterDraw(real_);
     if (bothSides) rendering::backdrop::AfterDraw(real_);

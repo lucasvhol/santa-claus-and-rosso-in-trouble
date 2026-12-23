@@ -42,11 +42,17 @@ struct WriteOptions {
     std::function<std::string(const std::string&)> colour, shine;   // texture names in the HD folder
     uint32_t surface = 0x14;                                        // material flag (0x14 for scenery, 0 for creatures)
     float rim[3] = { 0.2f, 0.23f, 0.3f };
+    bool hero = false;                                              // its box also covers where he stands once his bones move him (see WriteCrf)
 };
 std::string WriteCrf(const Model& m, const WriteOptions& o);
+constexpr size_t kTreeNode = 72;                     // a node of a .crf's search tree: turn and size (9 floats), middle (3), six numbers
+void Lift(std::string& crf, float dy);               // a static model up or down, in all its parts (looks.cpp)
+bool TreeOk(const std::string& crf);                 // the game follows a wrong number in the tree out of its memory while it starts
 
 // One clip per block of the .ani. The scales some old bones carry move into the model's bind matrices (call it before WriteCrf).
 bool BuildClips(const XNode& x, const std::vector<AniClip>& ani, float scale, Model& m, std::vector<santa_anim::Clip>& out, std::string& err);
+// A thing that rolls along its way: one bone at `pivot` for all of m, and a clip of one turn (the way creatures look is -z).
+void Rolling(Model& m, V3 pivot, int keys, float seconds, santa_anim::Clip& out);
 uint32_t BoneHash(const std::string& name);          // CRC-32 from 0
 std::string BoneName(const std::string& old);        // "Bip01_R_Hand" -> "Bip01RHand"
 } // namespace scit::importer

@@ -23,6 +23,7 @@ namespace scit::core { struct ModConfig; }
 namespace scit::rendering::partner_santa {
 
 void OnSetVertexShaderConstantF(UINT start, const float* data, UINT count);
+const float* Constants();             // v117: all 256 registers as the game set them last, 4 floats each
 // Called right after the game's DrawIndexedPrimitive (real device).
 void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT numVertices, UINT startIndex, UINT primCount);
 // Once per frame, before Present.
@@ -48,6 +49,7 @@ struct BoneBlock {
     float facing = 180.f;                // degrees from his yaw to the model's turn, read from the world matrix
 };
 bool IsSantaDraw(UINT numVertices, UINT primCount);
+bool World(anim::skin::Bone34& out);     // the matrix that puts his model in the world, of this draw
 bool Bones(BoneBlock& out);              // false: none this frame, or not understood
 
 } // namespace scit::rendering::partner_santa

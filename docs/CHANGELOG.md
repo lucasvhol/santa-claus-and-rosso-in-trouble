@@ -1,5 +1,98 @@
 # Changelog
 
+## 0.2.0-beta.1: Double Trouble Deluxe
+
+- **Three new soundtracks** (Settings > Sound), composed for the mod with a piece for every level: *Starlight* (wonder and hope), *Nocturne* (longing and
+  mystery) and *Fireside* (comfort and memories). *Default* is still each game's own music. The installer has **Add my music** for your own files.
+- **Nine colours for Santa's suit** (Settings > Characters).
+- **A level timer and what is left to find** (Settings > Display > On-Screen Info), both off at first. In Rosso's levels the counter shows his vegetables or
+  eggs. A level with the timer on is not sent to the leaderboards.
+- **The mod is called Double Trouble Deluxe now.** The names in the menus follow: *Default* is as the games were made, *Classic* the old way,
+  *Deluxe* what the mod adds (it was "Remake" and "Expressive").
+- **New screens before a level**, in the same large frame as Settings: Choose a Game, its chapters and levels with three medals each (finished,
+  everything found, a fast time), and Before You Go with the hero, Graphics, Camera, Speed and Collectibles. *All Default* sets that page as the
+  games were released.
+- **New main menu**: Continue goes straight to the level played last; Extras holds the leaderboards, help, credits and Add Your Old Games.
+- **New pause menu**: Back to Checkpoint (costs a life, as a fall does; not in co-op), Restart Level, Settings, what you have found so far, and your time.
+- **Works with the Steam game alone.** What needs one of the old games is not shown until it is there. **Extras, Add Your Old Games** brings each one in
+  from your own copy, one at a time; the installer can still do it too.
+- In co-op, the one who leads only sees the games that both have.
+- **Checkpoint Travel** (Settings > Gameplay > Along the Way, off at first): the checkpoints you have reached glow; stand on one and press Y or E to go to
+  another, or to the start, for what you missed. The list shows what is left near each. No leaderboard scores while it is on.
+- **The Finder has a new look**: a small compass with the thing itself in it, and below it how far, whether higher or lower, and how many are left, in
+  the menus' small, smooth letters.
+- **The Deluxe heroes are livelier.** Rosso has painted fur, softer joints, a proper stance and a bouncier run, exactly as fast as before, and his paws no
+  longer slide. Santa has a burlap sack with a patch, white fur and stitched boots. Ears, hat, sack, basket and beard follow each movement; Rosso blinks, both
+  look at what is near, and wave their arms at a ledge. Default and Classic are as they were.
+- **More of Deluxe's movements.** On a jump pad and in a long fall they no longer stand still in the air: up with an arm waving, down with the arm going round
+  and the boots running. In a dash the sack (or basket) flies behind. A landing takes the fall with it, a stop rocks over the boots, and Santa looks ahead in
+  all of them. Speeds and jumps are the same.
+- **Three small ones on top (Deluxe).** Landing on something that moves, he sways and finds his balance; when the last present of a level is found he cheers
+  (with one arm if he is running or jumping); and left standing for a while Santa hugs himself against the cold or stamps his boots, and Rosso thumps a
+  paw. Running or jumping ends each of them at once.
+- **Grounded Scenery has a third choice** (Settings > Graphics > Deluxe Scenery): *Off*, *Partial* (as it was) and *Full*. In Full the walls, houses and
+  hills reach the ground in their own stones and snow; the houses still fade into the dark, as the game means them to, but no longer end as black boxes. Looks only: nothing you can stand on or bump into has changed.
+- Fixed: a level could keep the height below which the hero dies from the level played before it.
+- Fixed: a grey patch over Santa's right boot seen from the front (the game never told the graphics card where the tip of that boot is); two heroes running in the menu were slow and uneven; with a coloured suit his cheeks and nose took
+  the colour too.
+
+- **New Settings**, in one large page over the whole screen: Gameplay, Characters, Graphics, Camera, Controls, Display and Sound, every setting in one
+  place. Graphics is chosen by three pictures of the same place; Characters shows the hero, his versions and the suit's colours. The game's own
+  resolution, shadows, controller and language are in it too, and a list of all buttons. One line says whether your setup counts for the
+  leaderboards, and what stands in the way. Over a paused level, hold Tab or Y to see the level behind. While Rosso's game is the one chosen, the frame is his: carrots, eggs and flowers.
+- **The screen no longer stays stuck on the game's last picture after it closes**, most likely: the frame rate now always has a limit (144, or lower if
+  you choose so). Without one, Windows' desktop at times all but stopped being drawn.
+- **Graphics: Original, HD or Remake** (before a level, and Settings > General), for all four games. *Remake* is HD with everything the mod adds: remade
+  heroes and animations, the whole sky, mist and scenery; *HD* now leaves all of that out and is what a new installation starts with. The heroes'
+  versions have the same three names. *Original* shows Santa's levels with the simple models of 2002 and
+  2005: floors, houses, trees, creatures, presents, the old sky and the black depths. *HD* shows Rosso's levels with the HD game's floors,
+  walls and trees in spring colours, its hedgehogs and ravens, and rounder flowers, vegetables and creatures of his own. Jumps, places and
+  creatures' ways are the same in both. Rosso's giant leaves, grass blades and earth walls have no HD model and keep their own.
+  *Original* also gives Rosso's days the sky and the dark green depths of his game. It takes effect with the next level you start, and needs
+  definitive-import.exe (or the installer's update) once more. Without a copy of the second Santa game, those of 2002 are used where they fit.
+- **Graphics: Remake: a new night, and richer days.** Santa's nights have a deep blue mist well below the path instead of a grey violet one as bright as
+  the path, dark moonlit snow, stars all over the sky, and small villages with lit windows down in the valley. By day and by night the hills,
+  the tall trees' trunks and the stones under Rosso's walls wear the HD game's own grass, snow, bark and rock.
+- **The main menu shows both games**: the titles of Santa's and Rosso's games side by side, Rosso and his vegetables beside Santa in the
+  village.
+- **New Game leads step by step**: the four games (*Santa Claus in Trouble (HD)*, *(Classic)*, *... Again*, *Rosso Rabbit in Trouble*), then
+  the chapters and levels, then who you play as, with running speed, camera, what lies about and graphics, and Start.
+- **New Game shows each game's own title** in place of the running heroes. The titles of 2002 and of "Again" are cut from your own copies by
+  definitive-import (any copy of the second game's .xpk file will do; without it the banner has the name only).
+- **Names in one word, all written the same way.** "Enhanced" is now "Remake"; the speeds are Original, Sport, Turbo and Nitro; the camera is
+  Original, Smooth, Free, Wide or Immersive (first person). Every name in the menus has its capitals as in the games' own ("Look Up and Down"), and
+  the few lines where the HD game itself did otherwise ("Continue playing") follow; sentences stay sentences.
+- **The step before a level has one hero in one large square.** Click it (or left / right) and Santa turns into Rosso; which version of him goes,
+  Original, HD or Remake, is a switch below. The four settings look alike, and a box beside the hero says what each of them does, or tells what
+  waits in the level.
+- **Every level has a name and a story.** The HD game's levels were only numbered; now all four games are built up the same way: chapters with a
+  place's name, levels with a name of their own, numbers that run through the game. Under the levels stands a line of the story in place of
+  "finished" and the time, which the banners show already. The names also show in the levels and in the windows after them. Levels that are the same
+  place in the 2002 and the HD game (the Prologue and Snowy Roofs) have the same name in both.
+- **Co-op starts from a lobby** (new button *Co-op* in the main menu): two places, yours and your friend's, each with the hero they play as.
+  One button always says what comes next: *Invite a friend* (Steam's own friends list), *Choose a level* once you are both there, or that you
+  wait for the one who leads. When the level starts, the friend's game follows from wherever it is in the menus; before, it stayed behind
+  while the mod's menu was open. The lobby opens by itself when a friend joins. The list of online friends is gone.
+- A friend you invite through Steam can always join, also with *Friends can join* off.
+- **Painted banners** in place of the pictures of the levels. The mod no longer photographs a level the first time you play it, which cost
+  a short stutter each time. The folder `santa-rosso-pictures` is not used any more.
+- *Santa Claus in Trouble... Again* has the second game's twelve levels as the HD game has them (its chapters 2, 3 and 5), one after the
+  other. They share their best times with the HD game's.
+- **Sound effects** (Settings > Sound): each game's own, or those of the HD game, of Rosso's or of 2002 everywhere. Rosso's levels now sound
+  like his game. The old games had no voice for the hero, no steps and no sound at the end of a level: there you hear nothing, the HD
+  game's steps, and the checkpoint's chime.
+- **Collectibles** (before a level, and Settings > General): each level's own, or presents, vegetables or Easter eggs in every level. Only the
+  look changes; they count the same. The counters, the finder and the window after a level follow.
+- **Camera styles** in Settings > Camera & Controls: Original, Smooth (the same view, gliding), Free and Free, far (all round the hero with
+  the right stick or the mouse). New: *Look up and down* and *Swing back*, how soon the camera goes behind a running hero again.
+- **First person**: Settings > General > View. The games with their own rules, seen through the hero's eyes; his two hands run, jump and
+  fall with him (Santa's mittens, Rosso's paws).
+- Rosso and the Santa of 2002 no longer vanish at the edge of the picture: the game took them for smaller than they are.
+- To get the new menu scene, the old games' sound effects, the egg counters and the last fix, run definitive-import.exe (or the installer's update) once more.
+- **Mountains, trees and pillars no longer pop in and out** as you turn the camera or walk on: what is in view is drawn, and far things come out of the
+  fog. Creatures keep their detailed model at any distance.
+- **The blue triangle beside campfires is gone.** It was the invisible marker the smoke hangs on.
+
 ## Santa & Rosso Definitive 0.1.0-beta.1
 
 The first version of this edition. It has grown out of SCIT HD Enhanced, whose changelog follows below.

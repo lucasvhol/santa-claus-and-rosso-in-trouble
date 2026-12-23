@@ -1,3 +1,4 @@
+#include "random/own_pieces.hpp"
 #include "gameplay/snow_fx.hpp"
 #include "gameplay/moves.hpp"
 #include "night/night.hpp"
@@ -5,6 +6,7 @@
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
+#include "gameplay/camera_control.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/analog_move.hpp"
 #include "gameplay/exp_math.hpp"
@@ -12,6 +14,7 @@
 #include "anim/anim_data.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/adventure.hpp"
+#include "gameplay/bells.hpp"
 #include "gameplay/creature_ai.hpp"
 #include "gameplay/creature_brain.hpp"
 #include "gameplay/adventure_math.hpp"
@@ -20,6 +23,7 @@
 #include "gameplay/strafe.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/lock_math.hpp"
+#include "gameplay/collectibles.hpp"
 #include "gameplay/heroes.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/ledge.hpp"
@@ -499,7 +503,7 @@ void FinderUpdate() {
         return;
     }
     v.fade = float(std::fmin(1.0, std::fmin((g_finderUntil - now) / 0.4, 1.0)));
-    v.garden = heroes::RossoLevel();
+    v.garden = collectibles::Now();
     if (g_finderNone) {
         v.visible = true;
         v.none_left = true;
@@ -518,7 +522,7 @@ void FinderUpdate() {
     // Forward = (sin yaw, cos yaw); turning right raises the yaw, so right = (cos yaw, -sin yaw).
     float yaw = 0.f;
     uint8_t* pl = game::Player();
-    if (!(!shooter::On() && analog::CameraYaw(yaw)) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw))) yaw = 0.f;   // v80: in Blizzard he looks where he faces
+    if (!(!shooter::On() && analog::CameraYaw(yaw)) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw) && ((yaw += CameraTurn()), true))) yaw = 0.f;   // v80: in Blizzard he looks where he faces
     const float fx = std::sin(yaw * kDeg), fz = std::cos(yaw * kDeg);
     const float dx = e.pos.x - feet.x, dz = e.pos.z - feet.z;
     const float fwd = dx * fx + dz * fz;
@@ -1475,8 +1479,7 @@ extern "C" void* g_scitOrigHitTest = nullptr;
 
 static int StompDecide(uint8_t* type, const float* enemyPos) {
     if (!StompOn() || !Playing()) return 0;
-    uint32_t tflags = 0;
-    if (!game::ReadU32(type + game::kTypeFlags, tflags) || !(tflags & (1u << 28))) return 0;   // hazards still hurt
+    if (!game::IsCreatureType(type)) return 0;   // hazards still hurt
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
     if (elem == g_graceElem && Now() < g_graceUntil) return 1;   // just bounced off it
     if (g_dodge) return 0;                                        // v17.2: a dodge isn't a stomp (Adventure lets it through)
@@ -1542,18 +1545,18 @@ static int StompDecide(uint8_t* type, const float* enemyPos) {
 
 // After a real hit: 1 = nothing happened to Santa (a stomp, or v17.1 Adventure took a heart instead), 0 lets the
 // game hurt him. Creatures, traps and shots all come through here.
-extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+static int TouchDecide(uint8_t* type, const float* enemyPos) {
     if (shooter::Active()) return shooter::Touch(type, enemyPos);   // v54
+    if (uint32_t id = 0; game::ReadU32(type + game::kTypeId, id) && scit::random::own::IsGuest(id)) return 1;   // who waits at Santa's house hurts nobody
     if (night::Active()) return night::Touch(type, enemyPos);       // v60
     if (team::Down()) return 1;   // v18
     if (StompDecide(type, enemyPos)) return 1;
     if (team::Protected()) return 1;
     uint8_t* elem = reinterpret_cast<uint8_t*>(const_cast<float*>(enemyPos)) - game::kElemPos;
     if (creature_ai::Sheltered()) {   // v40: creatures and their snowballs (17), never fire, spikes or a pit
-        uint32_t tf = 0, how = 0;
-        game::ReadU32(type + game::kTypeFlags, tf);
+        uint32_t how = 0;
         game::ReadU32(type + game::kTypeBehaviour, how);
-        if ((tf & (1u << 28)) || how == 17) return 1;
+        if (game::IsCreatureType(type) || how == 17) return 1;
     }
     if (IsBall(elem)) {   // v26
         game::Vec3 me{};
@@ -1567,6 +1570,7 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     if (creature_ai::Preparing(elem) || (adventure::On() && creature_ai::Walled(elem))) return 1;
     // v19.3: he strikes first. The creature a swing is aimed at can't hurt him until the swing is through.
     if (g_aimElem && !creature_ai::Unmoved(elem) && (g_atk == 1 || g_atk == 2 || g_atk == 4) && SwingTime() <= adv::HitTo(g_atk) && elem == g_aimElem) return 1;
+    if (bells::Absorb()) return 1;   // creatures, traps and shots alike: a bell for the hit, and he goes on as he was
     game::Vec3 feet{};
     if (team::BubbleAllowed() && Playing() && game::GetPos(feet)) {
         game::Vec3 safe = feet;
@@ -1585,10 +1589,9 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
     const game::Vec3 away = rushed ? game::Vec3{ feet.x - rushX, feet.y, feet.z - rushZ } : from;
     // v17.2 guard: the sack stops what comes from the front, a small push back.
     float gx = 0.f, gz = 1.f;
-    uint32_t tflags = 0, behaviour = 0;
-    game::ReadU32(type + game::kTypeFlags, tflags);
+    uint32_t behaviour = 0;
     game::ReadU32(type + game::kTypeBehaviour, behaviour);
-    const bool blockable = (tflags & (1u << 28)) || behaviour == 17;   // creatures and their snowballs (17 Bullet), not fire or spikes
+    const bool blockable = game::IsCreatureType(type) || behaviour == 17;   // creatures and their snowballs (17 Bullet), not fire or spikes
     const adv::Knock how = adv::KnockOf(blockable ? thrown : 0, creature_ai::Charging(elem));
     if (!adventure::On()) {   // v37: without hearts the throw takes the place of the lost life; the fall costs one
         if (!blockable) return 0;
@@ -1618,6 +1621,12 @@ extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
                            blockable ? rules.damage : 1)) return 0;
     if (knock) { StartKnock(feet, away, how); creature_ai::HurtSanta(elem); if (off) ExpLog("a snowball pushes him off his high place"); }
     return 1;
+}
+
+extern "C" int __stdcall ScitStompDecide(uint8_t* type, const float* enemyPos) {
+    const int unhurt = TouchDecide(type, enemyPos);
+    if (!unhurt) pit::Touched(type, enemyPos);
+    return unhurt;
 }
 
 extern "C" __declspec(naked) void ScitStompThunk() {
@@ -1939,6 +1948,7 @@ void OnSchemeInput(uint32_t* out) {
     // 3D analog movement rewrites the game's tank input first (dash and dash-jump then read its "forward").
     analog::Frame();
     analog::FixOutput(out);
+    CameraFixOutput(out);
     travel::Update();
     if (!g_forceForward) g_forwardHeld = (out[0] & 2) != 0;
 
@@ -1947,6 +1957,7 @@ void OnSchemeInput(uint32_t* out) {
     const float dt = float(std::fmin(0.1, std::fmax(0.0, now - lastStep)));
     lastStep = now;
 
+    if (game::InLevel()) { pit::Watch(); pit::Step(); }
     if (!Playing()) {
         ResetMoves();
         g_poundHeldPrev = poundHeld;
@@ -2260,7 +2271,7 @@ int Noise() {
 }
 Motion GetMotion() {
     if (night::Active()) return night::Motion();   // v60
-    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
+    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k, g_board.actor != nullptr };
 }
 bool LedgeWall(float& x, float& z) {
     if (!OnLedge() || !AdvLedge()) return false;
@@ -2275,6 +2286,17 @@ void FinderAsk(bool hiddenFirst) {
     g_finderForShooter = true;
     g_finderHiddenFirst = hiddenFirst;
     FinderPress();
+}
+bool NearThing(const float from[3], float reach, float at[3]) {
+    float best = reach;
+    game::ForEachElement([&](const game::Element& e) {
+        const bool creature = game::IsCreatureBehaviour(e.behaviour);
+        if (!creature && !PresentLive(e)) return true;
+        const float dx = e.pos.x - from[0], dy = e.pos.y - from[1], dz = e.pos.z - from[2], d = std::sqrt(dx * dx + dy * dy + dz * dz) * (creature ? 0.7f : 1.f);
+        if (std::fabs(dy) < 2.6f && d < best) { best = d; at[0] = e.pos.x; at[1] = e.pos.y; at[2] = e.pos.z; }
+        return true;
+    });
+    return best < reach;
 }
 FinderView Finder() {
     // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=finder shows a sample finder, finder0 .. finder2 one of Rosso's vegetables.
@@ -2292,7 +2314,7 @@ FinderView Finder() {
         v.hidden = true;
         v.left = 9;
         v.variant = preview > 1 ? std::min(preview - 2, 2) : 2;
-        v.garden = preview > 1;
+        v.garden = preview > 1 ? 1 : 0;
         return v;
     }
     return g_view;
@@ -2323,6 +2345,7 @@ bool HazardHit(float fromX, float fromY, float fromZ) {
     const core::CreatureSet rules = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active());
     const adv::Knock how = adv::KnockOf(rules.knock, false);
     if (!adventure::On()) {
+        if (bells::Absorb()) return true;
         if (Now() < g_knockSafeUntil) return false;
         g_knockSafeUntil = Now() + adv::kProtect;
         StartKnock(feet, from, how);

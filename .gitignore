@@ -10,6 +10,7 @@ target/
 *.bin
 *.xpk
 *.dds
+!native/resources/pictures/*.dds
 *.png
 *.ogg
 *.wav
@@ -46,4 +47,6 @@ music/
 *.bak
 *.zip
 !assets/carols/*.mid
+# v100: our own models and painted surfaces (no game data)
+!native/resources/original_weapons.bin
 !assets/branding/*.png

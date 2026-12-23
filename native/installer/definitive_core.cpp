@@ -1,5 +1,6 @@
 // See definitive_core.hpp.
 #include "installer/definitive_core.hpp"
+#include "audio/carol_places.hpp"
 #include "core/version_detect.hpp"
 #include "importer/importer.hpp"
 
@@ -13,7 +14,7 @@
 namespace scit::setup::definitive {
 namespace {
 
-constexpr wchar_t kExe[] = L"SantaClausInTrouble.exe", kProxy[] = L"d3d9.dll", kManifest[] = L"santa-rosso-manifest.txt", kNew[] = L".santa-rosso-new";
+constexpr wchar_t kExe[] = L"SantaClausInTrouble.exe", kProxy[] = L"d3d9.dll", kManifest[] = L"santa-rosso-manifest.txt", kNew[] = L".santa-rosso-new", kImport[] = L"definitive-import.exe";
 // The game's own files, for a copy of it. Everything else in its folder is somebody else's, or made while playing.
 const wchar_t* const kGame[] = { kExe, L"config.txt", L"data_assets_win32.pak", L"data_audio_win32.pak", L"data_textures_win32.pak", L"data_win32.pak",
                                  L"fmod.dll", L"fmodstudio.dll", L"PhysX_32.dll", L"PhysXCommon_32.dll", L"PhysXCooking_32.dll", L"PhysXDevice.dll", L"PhysXFoundation_32.dll",
@@ -37,8 +38,9 @@ std::wstring Wide(const std::string& s) {
 bool Ours(const fs::path& dll) {   // by what Windows shows as its product, so that the mod it grew from isn't taken for it
     std::ifstream in(dll, std::ios::binary);
     const std::string all{ std::istreambuf_iterator<char>(in), {} };
-    const std::wstring name = L"Santa & Rosso Definitive";
-    return all.find(std::string(reinterpret_cast<const char*>(name.data()), name.size() * 2)) != std::string::npos;
+    for (const std::wstring name : { L"Double Trouble Deluxe", L"Santa & Rosso Definitive" })   // (its name before 0.2)
+        if (all.find(std::string(reinterpret_cast<const char*>(name.data()), name.size() * 2)) != std::string::npos) return true;
+    return false;
 }
 bool Write(const fs::path& p, const void* data, size_t size, std::wstring& error) {
     std::error_code ec;
@@ -52,7 +54,7 @@ bool Write(const fs::path& p, const void* data, size_t size, std::wstring& error
     return ok;
 }
 
-// The list: "Santa & Rosso Definitive <version>", "copy" or "in place", then a file a line, from the game's folder on.
+// The list: "Double Trouble Deluxe <version>" (before 0.2 "Santa & Rosso Definitive"), "copy" or "in place", then a file a line, from the game's folder on.
 struct List { bool there = false, copy = false; std::set<std::wstring> files; };
 bool Safe(const std::wstring& f) {   // only below the folder, whatever the list says
     const fs::path p = f;
@@ -64,7 +66,7 @@ List ReadList(const fs::path& dir) {
     std::string line;
     for (int n = 0; std::getline(in, line); ++n) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-        if (n == 0) l.there = line.rfind("Santa & Rosso Definitive", 0) == 0;
+        if (n == 0) l.there = line.rfind("Double Trouble Deluxe", 0) == 0 || line.rfind("Santa & Rosso Definitive", 0) == 0;
         else if (n == 1) l.copy = line == "copy";
         else if (l.there) if (const std::wstring f = Wide(line); Safe(f)) l.files.insert(f);
     }
@@ -72,7 +74,7 @@ List ReadList(const fs::path& dir) {
     return l;
 }
 bool WriteList(const fs::path& dir, const List& l, std::wstring& error) {
-    std::string s = std::string("Santa & Rosso Definitive ") + SCIT_ENHANCED_VERSION + "\r\n" + (l.copy ? "copy" : "in place") + "\r\n";
+    std::string s = std::string("Double Trouble Deluxe ") + SCIT_ENHANCED_VERSION + "\r\n" + (l.copy ? "copy" : "in place") + "\r\n";
     for (const std::wstring& f : l.files) s += Utf8(f) + "\r\n";
     return Write(dir / kManifest, s.data(), s.size(), error);
 }
@@ -111,7 +113,7 @@ std::set<std::wstring> Made(const fs::path& dir, bool mine) {
         if (saved ? mine : (starts(L"santa-rosso") && l != kManifest) || starts(L"scit-shaders.bin") || ends(L".bin.check") || ends(kNew)) out.insert(n);
     }
     ec.clear();
-    tree(L"santa-rosso-pictures");
+    tree(L"santa-rosso-pictures");   // (of the versions before the painted banners)
     if (mine) tree(L"scit-shots");
     for (const wchar_t* n : { L"bin_win32\\ui\\interface.cui", L"bin_win32\\ui\\main.ctx", L"bin_win32\\levels\\random_chapter.txt" }) if (Exists(dir / n)) out.insert(n);
     for (const wchar_t* folder : { L"bin_win32\\levels", L"bin_win32\\textures" }) {   // Rosso's chapter in the playing slot: 601-604
@@ -145,9 +147,17 @@ Look Inspect(const fs::path& dir) {
     l.settings = Exists(dir / L"santa-rosso.toml");
     l.rosso = Exists(dir / L"bin_win32\\assets\\rosso_01.crf") && Exists(dir / L"bin_win32\\hard\\71\\chapter.txt");
     l.classic = Exists(dir / L"bin_win32\\assets\\classicsanta_01.crf");
+    l.again = Exists(dir / L"bin_win32\\textures\\ui\\ag_title.dds");
     l.otherMod = !l.installed && !list.there && (proxy || Exists(dir / L"scit-enhanced-manifest.txt") || Exists(dir / L"scit-blizzard-manifest.txt") ||
                                                 Exists(dir / L"bin_win32\\hard") || Exists(dir / L"bin_win32\\settings\\elements.txt"));
     return l;
+}
+
+std::vector<std::pair<int, std::wstring>> Music() {
+    std::vector<std::pair<int, std::wstring>> out;
+    const auto all = setup::Music();
+    for (int i = 0; i < int(all.size()); ++i) if (audio::music::ForTheOldGames(all[size_t(i)].substr(all[size_t(i)].find_last_of(L'\\') + 1))) out.push_back({ i, all[size_t(i)] });
+    return out;
 }
 
 unsigned long long CopyBytes(const fs::path& game) {
@@ -191,7 +201,7 @@ Result Install(const Job& job, const std::atomic<bool>& cancel, const Progress& 
         return false;
     };
     const bool import = !job.old.empty();
-    if (!free((copying && !at.game ? CopyBytes(job.game) : 0) + (import ? 260ull << 20 : 0) + (100ull << 20))) return Result::Failed;
+    if (!free((copying && !at.game ? CopyBytes(job.game) : 0) + (import ? 420ull << 20 : 0) + (100ull << 20))) return Result::Failed;
     double base = 0.0;
     try {
         if (copying && !at.game) {
@@ -218,8 +228,10 @@ Result Install(const Job& job, const std::atomic<bool>& cancel, const Progress& 
             base = part;
         }
         if (import) {
-            const importer::OldGames old = importer::FindOldGames(job.old.wstring());
-            if (old.rosso.empty() && old.classic.empty()) { error = L"Neither Rosso Rabbit in Trouble (bb.xpk) nor Santa Claus in Trouble of 2002 (xmas.xpk) is in the folder of the old games."; return undo(Result::Failed); }
+            const importer::OldGames found = importer::FindOldGames(job.old.wstring());
+            importer::OldGames old = importer::ReadOldGames(to.wstring());   // with those that joined in before
+            importer::MergeOldGames(old, found);
+            if (found.rosso.empty() && found.classic.empty() && found.again.empty()) { error = L"None of the old games is in the folder you chose (Setup looks for bb.xpk, xmas.xpk and the .xpk file of Again)."; return undo(Result::Failed); }
             importer::Files files;
             std::string last;
             double now = base;
@@ -228,7 +240,7 @@ Result Install(const Job& job, const std::atomic<bool>& cancel, const Progress& 
                 last = s;
                 now += (0.85 - now) * 0.035;   // about thirty messages of very different lengths
                 progress(now, L"Converting your old games...");
-            });
+            }, {}, true);
             if (!ok || files.empty()) { error = L"The old games couldn't be converted (" + Wide(last) + L")."; return undo(Result::Failed); }
             size_t n = 0;
             std::set<std::wstring> fresh;
@@ -248,10 +260,11 @@ Result Install(const Job& job, const std::atomic<bool>& cancel, const Progress& 
             if (!old.rosso.empty() && !old.classic.empty()) {
                 std::set<std::wstring> gone;
                 for (const std::wstring& f : before)
-                    if (!fresh.contains(f) && (f.rfind(L"bin_win32\\", 0) == 0 || f.rfind(L"scit-music\\", 0) == 0)) gone.insert(f);
+                    if (!fresh.contains(f) && f.rfind(L"scit-music\\carols\\", 0) != 0 && (f.rfind(L"bin_win32\\", 0) == 0 || f.rfind(L"scit-music\\", 0) == 0 || f.rfind(L"scit-sounds\\", 0) == 0)) gone.insert(f);
                 std::wstring ignored;
                 if (Remove(to, gone, ignored)) for (const std::wstring& f : gone) list.files.erase(f);
             }
+            importer::NoteOldGames(to.wstring(), old);
             DeleteFileW((to / L"bin_win32\\levels\\random_chapter.txt").c_str());   // the chapter in the playing slot is put there again
         }
         if (cancel) throw Stopped{};
@@ -260,6 +273,14 @@ Result Install(const Job& job, const std::atomic<bool>& cancel, const Progress& 
 
     // The mod itself last: until now the game starts as before.
     progress(0.97, L"Installing the mod...");
+    if (job.import && job.importSize) {
+        if (!Write(to / kImport, job.import, job.importSize, error)) return undo(Result::Failed);
+        if (!before.contains(kImport)) wrote.insert(kImport);
+    }
+    for (const Job::Piece& p : job.music) {
+        if (!Safe(p.name) || !Write(to / p.name, p.data, p.size, error)) return undo(Result::Failed);
+        if (!before.contains(p.name)) wrote.insert(p.name);
+    }
     const fs::path next = to / (std::wstring(kProxy) + kNew);
     if (!Write(next, job.dll, job.dllSize, error)) return undo(Result::Failed);
     list.files.insert(wrote.begin(), wrote.end());

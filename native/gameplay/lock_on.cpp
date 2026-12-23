@@ -5,6 +5,7 @@
 #include "diagnostics/logger.hpp"
 #include "game/scene_ray.hpp"
 #include "gameplay/adventure.hpp"
+#include "gameplay/camera_control.hpp"
 #include "gameplay/analog_move.hpp"
 #include "gameplay/creature_ai.hpp"
 #include "gameplay/lock_math.hpp"
@@ -97,7 +98,7 @@ int FirstSeen(void* controller, const game::Vec3& feet, const std::vector<int>& 
 std::vector<int> PickOrder(const std::vector<lockm::Cand>& cands) {
     float yaw = g_heading;
     if (!analog::CameraYaw(yaw))
-        if (uint8_t* pl = game::Player()) game::ReadF(pl + game::kPlayerYaw, yaw);
+        if (uint8_t* pl = game::Player(); pl && game::ReadF(pl + game::kPlayerYaw, yaw)) yaw += CameraTurn();
     return lockm::Order(cands, std::sin(yaw * lockm::kDeg), std::cos(yaw * lockm::kDeg), lockm::kRange, lockm::kConeCos);
 }
 // v19.1: the marked creature's head, and whether it is coming at Santa.
@@ -130,8 +131,7 @@ void Watch(const game::Vec3& feet, uint8_t* elem) {
 
 bool IsTarget(const game::Element& e) {
     if ((e.flags & 3) || !(game::IsCreatureBehaviour(e.behaviour) || (e.behaviour == 12 && adventure::On()))) return false;
-    uint32_t tf = 0;
-    return game::ReadU32(e.type + game::kTypeFlags, tf) && (tf & (1u << 28));   // animated: a creature, not a trap
+    return game::IsCreatureType(e.type);   // animated: a creature, not a trap
 }
 game::Vec3 AimPoint(const game::Element& e) {
     float yoff = 0.f;

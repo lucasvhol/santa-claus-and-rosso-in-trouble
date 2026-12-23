@@ -6,15 +6,18 @@
 #include "core/presets.hpp"
 #include "anim/anim_player.hpp"
 #include "game/game_api.hpp"
+#include "gameplay/looks.hpp"
 #include "gameplay/camera_control.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/heroes.hpp"
 #include "gameplay/moves.hpp"
+#include "gameplay/pit_rescue.hpp"
 #include "gameplay/ride.hpp"
 #include "gameplay/strafe.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/random_chapter.hpp"
 #include "menu/menu_files.hpp"
+#include "importer/own_models.hpp"
 #include "menu/native_menu.hpp"
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
@@ -27,6 +30,7 @@
 #include "rendering/world_camera.hpp"
 #include "rendering/backdrop.hpp"
 
+#include "core/choices.hpp"
 #include <sstream>
 
 namespace scit::core {
@@ -74,6 +78,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
     config_ = cfgRes.config;
     if (edition == 0 && blizzardHere && there(L"scit-blizzard.toml")) CopyBlizzard(config_, LoadConfigFile(blizzard_path_).config);
     config_.edition = edition;
+    if (!kDefinitive && edition != 2 && !cfgRes.camera_free_seen) config_.camera_free = true;   // new, and on for everyone once
 
     instance::Detect();   // v15: a second copy beside the first (local co-op) gets its own log and saves
     const auto shared=base_dir_+L"\\scit-shared.toml";
@@ -109,35 +114,28 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
 #endif
                                          ), logLevel,
                                          config_.max_log_bytes);
+    if (!kDefinitive && edition == 1 && !config_.fpsShell && !config_.choices_made) {   // the four choices, for the first time
+        if (cfgRes.loaded_from_file) {
+            CopyFileW(config_path_.c_str(), (config_path_ + L".before-choices").c_str(), TRUE);   // how it was set before: kept beside it
+            choices::Translate(config_);
+        } else choices::SetDefaults(config_);
+        presets::NormalizeMasters(config_);
+        std::string now;
+        for (int i = 0; i < choices::kCount; ++i) now += " " + std::to_string(choices::Get(config_, i));
+        diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "core", "The four choices, set for the first time:%s", now.c_str());
+    }
+    if (!kDefinitive && edition == 1 && !config_.fpsShell) {
+        choices::KeepFixes(config_);   // its menus have no rows for them
+        game::CountClassicLevels(true);
+    }
     if (kDefinitive) {
-        if (!cfgRes.loaded_from_file) {   // the first start: the enhanced looks, all of them one row away from the original ones
-            config_.world_enabled = 2;
-            config_.santa_anims = 3;
-            config_.feet_ground = true;
-        }
+        game::CountClassicLevels(true);
+        if (!cfgRes.loaded_from_file) presets::SetGraphics(config_, 1);   // the first start: the HD game as it came; Classic and Deluxe are one row away
+        if (!cfgRes.camera_free_seen && config_.camera_follow < 0.01f) config_.camera_follow = 1.f;   // Free: behind him again when he runs on
         presets::Definitive(config_);
     }
     if (BlizzardOnly(config_)) {   // v64: the platform game is the original one here, with the fixes and nothing else
-        const auto before=config_;
-        const auto music = config_.music_source;
-        presets::Apply(config_, 0);
-        CopyShared(config_,before);
-        CopyBlizzard(config_,before);
-        config_.world_enabled = before.world_enabled;   // v90: the World look is the player's choice here too
-        config_.fpsShell=before.fpsShell;
-        config_.edition=2;
-        config_.mouse_sensitivity=before.mouse_sensitivity;
-        config_.right_stick_sensitivity=before.right_stick_sensitivity;
-        config_.left_stick_deadzone=before.left_stick_deadzone;
-        config_.right_stick_deadzone=before.right_stick_deadzone;
-        config_.invert_camera_y=before.invert_camera_y;
-        config_.invert_camera_x=before.invert_camera_x;
-        config_.music_source = music;
-        config_.game_mode = 0;
-        config_.chapter_levels = 0;
-        config_.chapter_tone = false;
-        config_.practice_mode = config_.present_tracker = config_.quick_restart_enabled = config_.ranks = false;
-        presets::NormalizeMasters(config_);
+        presets::BlizzardAlone(config_);
         diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "core", "Blizzard only: the platform game plays as the original");
     }
     auto& log = diagnostics::Logger::Instance();
@@ -195,11 +193,19 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
                 if (slash != std::wstring::npos) gameDir = e.substr(0, slash);
             }
         }
-        const auto menuFiles = menu::EnsureMenuFiles(gameDir, config_.fpsShell?3:config_.edition==1?4:5);
+        if (!kDefinitive) {   // the pieces of our own, before the game reads its lists. Without the extra levels nothing needs them.
+            std::string note;
+            const bool wanted = config_.extra_levels, there = wanted && importer::EnsureOwnPieces(gameDir, note);
+            if (!wanted) importer::RemoveOwnPieces(gameDir);
+            else log.Log(there ? diagnostics::LogLevel::Info : diagnostics::LogLevel::Warn, "pieces", "Pieces of our own: %s", note.c_str());
+            gameplay::random_chapter::OwnPieces(there);
+        }
+        const auto menuFiles = menu::EnsureMenuFiles(gameDir, config_.fpsShell?7:config_.edition==1?(kDefinitive?4:6):5);
         menu::Install(menuFiles.ok && menuFiles.native_window);
         gameplay::GameplayQol::Instance().InstallHooks();
         gameplay::CameraControl::Instance().InstallHook();
         gameplay::moves::Install();
+        gameplay::pit::Install();
         gameplay::ride::Install();
         gameplay::strafe::Install();
         rendering::world_camera::Install();
@@ -207,6 +213,7 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         anim::Install();
         gameplay::travel::Install();
         gameplay::random_chapter::Install();
+        gameplay::looks::Install();
         gameplay::heroes::Install();
     } else {
         pass_through_ = true;

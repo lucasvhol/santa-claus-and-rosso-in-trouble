@@ -1,7 +1,8 @@
 #include "overlay/overlay_renderer.hpp"
 #include "rendering/santa_preview.hpp"
 #include "rendering/portraits.hpp"
-#include "rendering/level_pictures.hpp"
+#include "rendering/banners.hpp"
+#include "rendering/logos.hpp"
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
@@ -14,9 +15,16 @@
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
 #include "gameplay/adventure.hpp"
+#include "gameplay/bells.hpp"
+#include "menu/front.hpp"
+#include "rendering/portraits.hpp"
+#include "menu/definitive_flow.hpp"
+#include "gameplay/collectibles.hpp"
+#include "overlay/garden_frame.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/fun.hpp"
 #include "gameplay/hazards.hpp"
+#include "shooter/attack_art.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/team.hpp"
 #include "gameplay/pit_rescue.hpp"
@@ -273,6 +281,8 @@ void OverlayRenderer::Shutdown() {
         font_tex_ = nullptr;
     }
     if(preview_tex_){preview_tex_->Release();preview_tex_=nullptr;}
+    clean_.Release();
+    garden::Release();
     rendering::portraits::Release();
     if (hud_tex_) {
         hud_tex_->Release();
@@ -710,196 +720,6 @@ constexpr D3DCOLOR kSnow = Argb(255, 250, 250, 255);
 constexpr float kTau = 6.2831853f;
 } // namespace
 
-// A ring of alternating red / white stripes (candy cane), turning slowly.
-void OverlayRenderer::CandyRing(float cx, float cy, float r0, float r1, int segments, float phase) {
-    for (int i = 0; i < segments; ++i) {
-        const float a0 = phase + kTau * float(i) / float(segments), a1 = phase + kTau * float(i + 1) / float(segments);
-        const D3DCOLOR c = (i & 1) ? kSnow : kXmasRed;
-        const float x00 = cx + std::cos(a0) * r0, y00 = cy + std::sin(a0) * r0, x01 = cx + std::cos(a0) * r1, y01 = cy + std::sin(a0) * r1;
-        const float x10 = cx + std::cos(a1) * r0, y10 = cy + std::sin(a1) * r0, x11 = cx + std::cos(a1) * r1, y11 = cy + std::sin(a1) * r1;
-        Tri(x00, y00, x01, y01, x11, y11, c);
-        Tri(x00, y00, x11, y11, x10, y10, c);
-    }
-}
-
-// A wrapped present: red box, gold ribbon and bow. (x, y) = top left of the box, size = box width.
-void OverlayRenderer::GiftIcon(float x, float y, float size, D3DCOLOR box, D3DCOLOR ribbon) {
-    const float bowH = size * 0.28f;
-    const float by = y + bowH;
-    RoundRect(x, by, size, size * 0.78f, size * 0.12f, box);
-    Rect(x, by + size * 0.18f, size, size * 0.13f, ribbon);                        // lid line
-    Rect(x + size * 0.43f, by, size * 0.14f, size * 0.78f, ribbon);               // ribbon down
-    const float cx = x + size * 0.5f;
-    Tri(cx, by, cx - size * 0.36f, y, cx - size * 0.30f, by, ribbon);             // bow loops
-    Tri(cx, by, cx + size * 0.36f, y, cx + size * 0.30f, by, ribbon);
-}
-
-// Gift finder: a candy-cane badge at the top centre with a gold arrow toward the present (up = ahead on
-// screen), then a red pill with the distance, ABOVE / BELOW, and whether it is a hidden one.
-void OverlayRenderer::DrawGiftFinder(float W) {
-    const auto v = gameplay::moves::Finder();
-    if (!v.visible || SkinPending()) return;
-    if (skin_tex_) {
-        DrawGiftFinderSkin(W);
-        return;
-    }
-    alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
-    const float top = S(16);
-    const float t = static_cast<float>(Now());
-    if (v.none_left) {
-        const char* msg = "ALL PRESENTS FOUND!";
-        const float ic = S(18);
-        const float w = S(16) + ic + S(10) + Measure(FontId::Body, msg) + S(16), h = S(36);
-        const float x = std::round((W - w) * 0.5f);
-        Shadow(x, top, w, h, S(12), S(6), 70);
-        RoundRect(x - S(2), top - S(2), w + S(4), h + S(4), S(14), kGold);
-        RoundRect(x, top, w, h, S(12), kXmasRed, kXmasRedDark);
-        GiftIcon(x + S(16), top + (h - ic * 1.06f) * 0.5f, ic, kXmasGreen, kGold);
-        Text(FontId::Body, x + S(16) + ic + S(10), top + (h - FontH(FontId::Body)) * 0.5f, msg, kSnow);
-        alpha_mul_ = 1.0f;
-        return;
-    }
-    const float rad = S(30);
-    const float cx = std::round(W * 0.5f), cy = top + rad + S(6);
-    Circle(cx, cy + S(3), rad + S(10), Argb(80, 0, 0, 0));
-    CandyRing(cx, cy, rad, rad + S(7), 20, t * 0.6f);
-    Circle(cx, cy, rad + S(0.5f), kGold);
-    Circle(cx, cy, rad - S(2), kXmasGreenDark);
-    Circle(cx, cy - S(3), rad - S(8), Argb(70, 60, 160, 90));   // a soft highlight
-    // Arrow: dark outline, then gold.
-    const float a = v.angle_deg * 0.017453292f;
-    const float sx = std::sin(a), sy = -std::cos(a);
-    const float px = -sy, py = sx;
-    auto arrow = [&](float grow, D3DCOLOR col) {
-        const float tip = rad * 0.74f + grow, back = rad * 0.52f + grow * 0.6f, wing = rad * 0.44f + grow, neck = rad * 0.04f;
-        const float tw = rad * 0.16f + grow * 0.6f;
-        Tri(cx + sx * tip, cy + sy * tip, cx + sx * neck + px * wing, cy + sy * neck + py * wing,
-            cx + sx * neck - px * wing, cy + sy * neck - py * wing, col);
-        Tri(cx + sx * neck + px * tw, cy + sy * neck + py * tw, cx - sx * back + px * tw, cy - sy * back + py * tw,
-            cx - sx * back - px * tw, cy - sy * back - py * tw, col);
-        Tri(cx + sx * neck + px * tw, cy + sy * neck + py * tw, cx - sx * back - px * tw, cy - sy * back - py * tw,
-            cx + sx * neck - px * tw, cy + sy * neck - py * tw, col);
-    };
-    arrow(S(2.5f), kXmasRedDark);
-    arrow(0.f, kGold);
-
-    // Distance pill.
-    std::string txt = Fmt("%.0f m", static_cast<double>(v.distance));
-    if (v.height > 2.5f) txt += "  ABOVE";
-    else if (v.height < -2.5f) txt += "  BELOW";
-    const float ic = S(16);
-    const float pw = S(12) + ic + S(8) + Measure(FontId::Body, txt) + S(14), ph = S(28);
-    const float px0 = std::round(cx - pw * 0.5f), py0 = cy + rad + S(12);
-    Shadow(px0, py0, pw, ph, S(10), S(5), 60);
-    RoundRect(px0 - S(2), py0 - S(2), pw + S(4), ph + S(4), S(12), kGold);
-    RoundRect(px0, py0, pw, ph, S(10), kXmasRed, kXmasRedDark);
-    GiftIcon(px0 + S(12), py0 + (ph - ic * 1.06f) * 0.5f, ic, kXmasGreen, kGold);
-    Text(FontId::Body, px0 + S(12) + ic + S(8), py0 + (ph - FontH(FontId::Body)) * 0.5f, txt, kSnow);
-    // Tag line.
-    const std::string tag = Fmt("%s  -  %d LEFT", v.hidden ? "HIDDEN GIFT" : "GIFT", v.left);
-    const float tw = Measure(FontId::Small, tag);
-    Text(FontId::Small, std::round(cx - tw * 0.5f) + S(1), py0 + ph + S(6) + S(1), tag, Argb(160, 0, 0, 0));
-    Text(FontId::Small, std::round(cx - tw * 0.5f), py0 + ph + S(6), tag, v.hidden ? kGold : kSnow);
-    alpha_mul_ = 1.0f;
-}
-
-// Checkpoint travel: the prompt at a point, the list (the game is paused), and the fade around a travel.
-void OverlayRenderer::DrawTravel(float W, float H) {
-    if (SkinPending()) return;
-    if (skin_tex_) {
-        DrawTravelSkin(W, H);
-        return;
-    }
-    const auto& v = gameplay::travel::Get();
-    const float t = static_cast<float>(Now());
-    if (v.prompt && !v.open) {
-        const float pulse = 0.85f + 0.15f * std::sin(t * 4.0f);
-        const char* msg = "Travel to a checkpoint";
-        const float kw = S(28), h = S(38);
-        const float w = S(14) + kw + S(6) + Measure(FontId::Small, "/") + S(6) + kw + S(12) + Measure(FontId::Body, msg) + S(16);
-        const float x = std::round((W - w) * 0.5f), y = std::round(H * 0.74f);
-        Shadow(x, y, w, h, S(12), S(6), 70);
-        RoundRect(x - S(2), y - S(2), w + S(4), h + S(4), S(14), WithAlpha(kGold, pulse));
-        RoundRect(x, y, w, h, S(12), kXmasGreen, kXmasGreenDark);
-        float cx = x + S(14);
-        auto key = [&](const char* k) {
-            RoundRect(cx, y + S(5), kw, h - S(10), S(6), kGold);
-            const float kwid = Measure(FontId::Body, k);
-            Text(FontId::Body, cx + (kw - kwid) * 0.5f, y + (h - FontH(FontId::Body)) * 0.5f, k, Argb(255, 60, 30, 6));
-            cx += kw;
-        };
-        key("Y");
-        cx += S(6);
-        cx += Text(FontId::Small, cx, y + (h - FontH(FontId::Small)) * 0.5f, "/", kSnow) + S(6);
-        key("E");
-        Text(FontId::Body, cx + S(12), y + (h - FontH(FontId::Body)) * 0.5f, msg, kSnow);
-    }
-
-    if (v.open) {
-        const float k = std::clamp(v.open_anim, 0.0f, 1.0f);
-        alpha_mul_ = k;
-        Rect(0, 0, W, H, Argb(150, 4, 8, 14));
-        const float rowH = S(44), headH = S(70), footH = S(66);
-        const int n = static_cast<int>(v.rows.size());
-        const float pw = S(520), ph = headH + rowH * n + footH + S(16);
-        const float px = std::round((W - pw) * 0.5f), py = std::round((H - ph) * 0.5f + (1.0f - k) * S(16));
-        Shadow(px, py, pw, ph, S(16), S(14), 120);
-        RoundRect(px - S(3), py - S(3), pw + S(6), ph + S(6), S(18), kGold);
-        RoundRect(px, py, pw, ph, S(16), kXmasGreen, kXmasGreenDark);
-        // Header: red band with a candy-cane stripe under it.
-        RoundRect(px, py, pw, headH, S(16), kXmasRed, kXmasRedDark);
-        Rect(px, py + headH - S(16), pw, S(16), kXmasRedDark);
-        const float stripeY = py + headH, stripeH = S(8), sw = S(14);
-        for (float sx = 0; sx < pw; sx += sw) Rect(px + sx, stripeY, std::min(sw, pw - sx), stripeH, (int(sx / sw) & 1) ? kXmasRed : kSnow);
-        GiftIcon(px + S(22), py + S(18), S(30), kXmasGreen, kGold);
-        Text(FontId::Title, px + S(66), py + (headH - FontH(FontId::Title)) * 0.5f, "CHECKPOINT TRAVEL", kGold);
-        // Falling snow over the panel.
-        for (int i = 0; i < 26; ++i) {
-            const float sxp = std::fmod(float(i) * 97.31f + std::sin(t * 0.7f + float(i)) * 9.0f, pw - S(10));
-            const float syp = std::fmod(float(i) * 53.7f + t * (14.0f + float(i % 5) * 5.0f) * scale_, ph - S(8));
-            Circle(px + S(5) + std::fabs(sxp), py + S(4) + syp, S(1.2f + float(i % 3) * 0.6f), Argb(120, 255, 255, 255));
-        }
-        // Rows.
-        float ry = py + headH + stripeH + S(8);
-        for (int i = 0; i < n; ++i) {
-            const auto& row = v.rows[static_cast<size_t>(i)];
-            const bool sel = i == v.sel;
-            if (sel) {
-                RoundRect(px + S(12), ry + S(2), pw - S(24), rowH - S(4), S(10), Argb(70, 236, 190, 96));
-                Rect(px + S(12), ry + S(8), S(5), rowH - S(16), kXmasRed);
-            }
-            const float ty = ry + (rowH - FontH(FontId::Heading)) * 0.5f;
-            const float nw = Text(FontId::Heading, px + S(30), ty, row.name, sel ? kSnow : Argb(255, 214, 232, 218));
-            if (row.here) {
-                const char* here = "YOU ARE HERE";
-                const float hw = Measure(FontId::Small, here) + S(14);
-                const float hx = px + S(30) + nw + S(12), hy = ry + (rowH - S(22)) * 0.5f;
-                RoundRect(hx, hy, hw, S(22), S(11), kGold);
-                Text(FontId::Small, hx + S(7), hy + (S(22) - FontH(FontId::Small)) * 0.5f, here, Argb(255, 60, 30, 6));
-            }
-            // Presents still hidden nearest to this point.
-            const float ic = S(18);
-            const std::string cnt = row.presents > 0 ? Fmt("%d", row.presents) : std::string("ALL FOUND");
-            const FontId cf = row.presents > 0 ? FontId::Heading : FontId::Small;
-            const float cw = Measure(cf, cnt);
-            const float cx = px + pw - S(28) - cw;
-            Text(cf, cx, ry + (rowH - FontH(cf)) * 0.5f, cnt, row.presents > 0 ? kGold : kGreen);
-            if (row.presents > 0) GiftIcon(cx - S(8) - ic, ry + (rowH - ic * 1.06f) * 0.5f, ic, kXmasRed, kGold);
-            ry += rowH;
-        }
-        // Footer.
-        const float fy = ry + S(10);
-        Rect(px + S(20), fy, pw - S(40), std::max(1.0f, S(1)), Argb(90, 236, 190, 96));
-        std::string info = Fmt("%d presents left in this level", v.left);
-        if (v.ahead > 0) info += Fmt("  -  %d near checkpoints ahead", v.ahead);
-        Text(FontId::Small, px + S(24), fy + S(10), info, Argb(255, 214, 232, 218));
-        Text(FontId::Small, px + S(24), fy + S(32), "A / Enter: travel      B / Esc: back      Up / Down: choose", kGold);
-        alpha_mul_ = 1.0f;
-    }
-
-    if (v.fade > 0.001f) Rect(0, 0, W, H, Argb(static_cast<int>(std::clamp(v.fade, 0.0f, 1.0f) * 255.0f), 0, 0, 0));
-}
-
 // ---- The game's menu art ---------------------------------------------------------------------------------
 namespace {
 // interface.cui text colours.
@@ -1092,138 +912,6 @@ void OverlayRenderer::Parchment(float x, float y, float w, float h, float border
     quarter(cx, cy, x + w, y + h, true, false);
 }
 
-// Gift finder in the game's style: a parchment medallion with holly, the game's arrow pointing at the
-// present (up = ahead on screen), and a parchment plaque with the present's kind, distance and height.
-// The gift finder in the style of the game's present counter (top right): no panel, just the game's art and
-// outlined text. The candy-cane arrow, then the present of the target's kind beside the distance, then one
-// small line.
-void OverlayRenderer::DrawGiftFinderSkin(float W) {
-    const float kBig = S(34), kGS = S(16);
-    const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
-    const auto v = gameplay::moves::Finder();
-    alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
-    const float top = std::max(S(16), ModeHudBottom() + S(8)), cx = std::round(W * 0.5f);   // v19.2: under the mode's line
-    if (v.none_left) {
-        const char* msg = v.garden ? "All vegetables found!" : "All presents found!";
-        const float ic = S(40), w = ic + S(10) + GameMeasure(kBig, msg);
-        const float x = std::round(cx - w * 0.5f);
-        SkinSpriteOutlined(skin::kCheck, x, top, ic, ic, kLine);
-        GameTextOutlined(kBig, x + ic + S(10), top + (ic - GameH(kBig)) * 0.5f, msg, kFill, kLine);
-        alpha_mul_ = 1.0f;
-        return;
-    }
-    // Arrow: the game's arrow points right; the finder's angle is clockwise from "ahead" (up).
-    const float aw = S(70), ah = S(50), acy = top + S(34);
-    const float a = v.angle_deg * 0.017453292f - 1.5707963f;
-    const float o = std::max(1.5f, S(2.5f));
-    for (int i = 0; i < 8; ++i) {
-        const float t = float(i) * 0.785398f;
-        SkinSpriteRot(skin::kArrow, cx + std::cos(t) * o, acy + std::sin(t) * o, aw, ah, a, kLine);
-    }
-    SkinSpriteRot(skin::kArrow, cx, acy, aw, ah, a);
-
-    // Present + distance, like the counter's sprite and number.
-    const std::string dist = Fmt("%.0f m", static_cast<double>(v.distance));
-    const float ic = S(44), gap = S(8);
-    const float rowW = ic + gap + GameMeasure(kBig, dist);
-    const float rx = std::round(cx - rowW * 0.5f), ry = acy + S(36);
-    const int kind = std::clamp(v.variant, 0, 2);
-    SkinSpriteOutlined(v.garden && skin::HaveVegetables() ? skin::kCarrot + kind : kPresentIcon[kind], rx, ry, ic, ic, kLine);
-    GameTextOutlined(kBig, rx + ic + gap, ry + (ic - GameH(kBig)) * 0.5f, dist, kFill, kLine);
-
-    // One small line: above / below, hidden, presents left.
-    std::string tag;
-    if (v.height > 2.5f) tag = "above  -  ";
-    else if (v.height < -2.5f) tag = "below  -  ";
-    static const char* const vegetable[] = { "carrot", "turnip", "cabbage" };
-    tag += v.hidden ? Fmt("hidden %s  -  %d left", v.garden ? vegetable[kind] : "gift", v.left) : Fmt("%d left", v.left);
-    const float tw = GameMeasure(kGS, tag);
-    GameTextOutlined(kGS, std::round(cx - tw * 0.5f), ry + ic + S(2), tag, v.hidden ? kTagGold : kFill, kLine);
-    alpha_mul_ = 1.0f;
-}
-
-// Checkpoint travel in the game's style: the parchment message panel with holly, Inika text in the menus'
-// red, the focused row green with the game's arrow, present icons and the check mark.
-void OverlayRenderer::DrawTravelSkin(float W, float H) {
-    const float kGT = S(32), kGB = S(22), kGS = S(15);
-    const auto& v = gameplay::travel::Get();
-    const float t = static_cast<float>(Now());
-    if (v.prompt && !v.open) {
-        const float pulse = 0.8f + 0.2f * std::sin(t * 4.0f);
-        const char* msg = "Travel";
-        const float b = S(14), pad = S(12), kw = S(30), kh = S(28), holly = S(26);
-        const float w = (b + pad) * 2 + holly + S(6) + kw + S(6) + GameMeasure(kGS, "/") + S(6) + kw + S(12) + GameMeasure(kGB, msg);
-        const float h = S(60);
-        const float x = std::round((W - w) * 0.5f), y = std::round(H * 0.74f);
-        Parchment(x, y, w, h, b);
-        float cx = x + b + pad;
-        cx += SkinSpriteH(skin::kHolly, cx, y + (h - holly) * 0.5f, holly) + S(6);
-        auto key = [&](const char* k) {
-            RoundRect(cx, y + (h - kh) * 0.5f, kw, kh, S(6), WithAlpha(kGameGreen, pulse));
-            const float kwid = GameMeasure(kGB, k);
-            GameText(kGB, cx + (kw - kwid) * 0.5f, y + (h - GameH(kGB)) * 0.5f, k, Argb(255, 255, 248, 232));
-            cx += kw;
-        };
-        key("Y");
-        cx += S(6);
-        cx += GameText(kGS, cx, y + (h - GameH(kGS)) * 0.5f, "/", kGameGrey) + S(6);
-        key("E");
-        GameText(kGB, cx + S(12), y + (h - GameH(kGB)) * 0.5f, msg, kGameRed);
-    }
-
-    if (v.open) {
-        const float k = std::clamp(v.open_anim, 0.0f, 1.0f);
-        alpha_mul_ = k;
-        Rect(0, 0, W, H, Argb(110, 0, 0, 0));
-        const int n = static_cast<int>(v.rows.size());
-        const float b = S(40), rowH = S(40), titleH = S(52), footH = S(58);
-        std::string info = Fmt("%d presents still hidden", v.left);
-        if (v.ahead > 0) info += Fmt("  -  %d near checkpoints ahead", v.ahead);
-        const float pw = std::max(S(500), GameMeasure(kGS, info) + 2 * b + S(40));
-        const float ph = 2 * b + titleH + rowH * n + footH;
-        const float px = std::round((W - pw) * 0.5f), py = std::round((H - ph) * 0.5f + (1.0f - k) * S(14));
-        Parchment(px, py, pw, ph, b);
-        SkinSpriteH(skin::kHolly, px + b * 0.55f, py + b * 0.45f, S(46));
-        const char* title = "Checkpoint Travel";
-        GameText(kGT, std::round(px + (pw - GameMeasure(kGT, title)) * 0.5f),
-             py + b + (titleH - GameH(kGT)) * 0.4f, title, kGameRed);
-        float ry = py + b + titleH;
-        for (int i = 0; i < n; ++i) {
-            const auto& row = v.rows[static_cast<size_t>(i)];
-            const bool sel = i == v.sel;
-            const float cy = ry + rowH * 0.5f;
-            if (sel) {
-                RoundRect(px + b + S(12), ry + S(2), pw - 2 * b - S(24), rowH - S(4), S(8), Argb(120, 255, 248, 225));
-                SkinSpriteH(skin::kArrow, px + b + S(18), cy - S(11), S(22));
-            }
-            const D3DCOLOR col = sel ? kGameGreen : kGameRed;
-            const float nx = px + b + S(54);
-            const float nw = GameText(kGB, nx, cy - GameH(kGB) * 0.5f, row.name, col);
-            if (row.here) GameText(kGS, nx + nw + S(10), cy - GameH(kGS) * 0.5f + S(1), "you are here", kGameGrey);
-            const float right = px + pw - b - S(20);
-            if (row.presents > 0) {
-                const std::string cnt = Fmt("%d", row.presents);
-                const float cw = GameMeasure(kGB, cnt);
-                GameText(kGB, right - cw, cy - GameH(kGB) * 0.5f, cnt, col);
-                const float ih = S(26);
-                skin::UvRect r{};
-                skin::SpriteUv(skin::kPresentRainbow, r);
-                SkinSpriteH(skin::kPresentRainbow, right - cw - S(6) - r.w * ih / r.h, cy - ih * 0.5f, ih);
-            } else {
-                SkinSpriteH(skin::kCheck, right - S(26), cy - S(13), S(26));
-            }
-            ry += rowH;
-        }
-        const float fy = py + ph - b - footH;
-        GameText(kGS, std::round(px + (pw - GameMeasure(kGS, info)) * 0.5f), fy + S(12), info, kGameRed);
-        const char* hint = "A / Enter  Travel        B / Esc  Back";
-        GameText(kGS, std::round(px + (pw - GameMeasure(kGS, hint)) * 0.5f), fy + S(36), hint, kGameGrey);
-        alpha_mul_ = 1.0f;
-    }
-
-    if (v.fade > 0.001f) Rect(0, 0, W, H, Argb(static_cast<int>(std::clamp(v.fade, 0.0f, 1.0f) * 255.0f), 0, 0, 0));
-}
-
 void OverlayRenderer::Flush(IDirect3DDevice9* device) {
     constexpr size_t kMaxVertsPerCall = 6 * 10000;
     auto draw = [&](size_t from, size_t to, IDirect3DTexture9* tex) {
@@ -1341,13 +1029,25 @@ static bool OnTitleScreen() {
            game::WindowVisible(game::kDeskMainMenu) && !menu::IsOpen() && !game::InLevel();
 }
 
+// The Definitive edition: one of the mod's windows is open over the main menu. The titles stay behind it.
+static bool TitleBehind() {
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    uint32_t mode = 0;
+    return core::kDefinitive && menu::IsOpen() && !game::InLevel() && desk && game::ReadU32(desk + game::kDeskMode, mode) && mode == 1;
+}
+
+// The platform mod's own title: the game's menu shows, and what it had there is hidden (menu::OwnTitle).
+static bool OwnTitleShows() {
+    return menu::OwnTitle() && !game::InLevel() && (OnTitleScreen() || game::WindowVisible(game::kDeskMainMenu));
+}
+
 bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
     menu::ViewTracks tracks;
     menu::SantaView preview;
     menu::ListDraw list;
-    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || menu::ListWidgets(list) || OnTitleScreen()) return true;
+    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || menu::ListWidgets(list) || OnTitleScreen() || TitleBehind() || OwnTitleShows()) return true;
     menu::PlayDraw play;
-    if (menu::PlayScreen(play)) return true;
+    if (menu::PlayScreen(play) || menu::FrontScreen() || menu::BookScreen() || gameplay::bells::Get().show) return true;
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
@@ -1491,7 +1191,7 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
         }
         was_open_ = overlay_open;
 
-        DrawHud(cfg, W, H, overlay_open);
+        DrawHud(device, cfg, W, H, overlay_open);
         menu::ViewTracks tracks;
         if (!overlay_open && menu::WeaponTracks(tracks)) {
             const float x=W*tracks.left, width=W*(tracks.right-tracks.left), scale=H*tracks.pitch/44.f;
@@ -1510,12 +1210,16 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
                 Circle(x+fill-2*scale,y-3*scale,2.3f*scale,0xfffff8d7);
             }
         }
+        if (core::kDefinitive && !overlay_open) { if (TitleBehind()) DrawGames(W, H, true); else if (OnTitleScreen()) DrawGames(W, H, false); }
+        if (!overlay_open && OwnTitleShows()) DrawOwnTitle(device, H);
         menu::PlayDraw play;
         if (!overlay_open && menu::PlayScreen(play)) { play_w_ = W; play_h_ = H; DrawPlay(device, play, cfg); UseTex(atlas_); }
         menu::ListDraw list;
         if (!overlay_open && menu::ListWidgets(list)) DrawList(list, W, H);
+        if (!overlay_open) if (const auto* b = menu::BookScreen()) { DrawBook(device, *b, cfg, W, H); UseTex(atlas_); }
         menu::SantaView preview;
-        if(menu::IsOpen() && !core::kDefinitive) rendering::WarmPreview();   // v97: read while the player finds his way to it
+        if (!overlay_open) if (const auto* front = menu::FrontScreen()) { DrawFront(device, *front, cfg, W, H); UseTex(atlas_); }
+        if(menu::IsOpen() && !menu::FrontScreen() && !core::kDefinitive) rendering::WarmPreview();   // v97: read while the player finds his way to it
         if(!overlay_open && menu::PreviewSanta(preview)){
             float h=H*preview.height, x=W*.5f-h*.5f, y=H*.5f-h*.12f;
             if(preview.left>=0.f){   // v91: beside the window, larger, as far as the screen has room
@@ -1632,14 +1336,17 @@ void OverlayRenderer::DrawList(const menu::ListDraw& d, float W, float H) {
 }
 
 #include "overlay/overlay_play.inc"
+#include "overlay/overlay_front.inc"
+#include "overlay/overlay_front_definitive.inc"
+#include "overlay/overlay_guides.inc"
 
 // ============================================================================
 // HUD (visible while playing)
 // ============================================================================
 
-void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open) {
+void OverlayRenderer::DrawHud(IDirect3DDevice9* device, core::ModConfig& cfg, float W, float H, bool overlay_open) {
     const D3DCOLOR kHudFill = Argb(255, 255, 246, 230), kHudLine = Argb(235, 74, 14, 6), kHudGold = Argb(255, 255, 214, 96), kHudDone = Argb(255, 170, 240, 140);
-    if (!overlay_open) DrawGiftFinder(W);
+    if (!overlay_open) DrawCompass(device, W, H);
     const auto& telem = performance::FrameLimiter::Instance().GetTelemetry();
     const float m = S(14);
     float y = m;
@@ -1702,19 +1409,25 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
     }
 
     if (cfg.gameplay_enabled && cfg.present_tracker) {
-        const auto& qst = gameplay::GameplayQol::Instance().GetState();
+        auto qst = gameplay::GameplayQol::Instance().GetState();
+        int family = gameplay::collectibles::Now();
+        // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=counters<0 presents, 1 vegetables, 2 eggs>.
+        static const int shot = [] { char b[16]{}; return GetEnvironmentVariableA("SCIT_UI_PREVIEW", b, sizeof b) && !std::strncmp(b, "counters", 8) ? std::clamp(b[8] - '0', 0, 2) : -1; }();
+        if (shot >= 0) { qst.presents_valid = true; qst.presents_total = 117; qst.presents_collected = 80; family = shot; }
         if (qst.presents_valid) {
+            family = family == 1 && skin::HaveVegetables() ? 1 : family == 2 && skin::HaveEggs() ? 2 : 0;   // Rosso's levels: what lies about there
+            static const char* const kinds[3] = { "presents", "vegetables", "eggs" };
             const int left = qst.presents_total - qst.presents_collected;
             const std::string big = Fmt("%d", left);
             const std::string sub = left == 0 ? "ALL PRESENTS FOUND" : Fmt("OF %d PRESENTS LEFT", qst.presents_total);
             if (skin_tex_) {   // v19.2: as the game's own counters
                 const float ic = S(26), kN = S(24), kT = S(16);
-                const std::string t = left == 0 ? std::string("all presents found") : std::string("presents left");
+                const std::string t = left == 0 ? std::string("all ") + kinds[family] + " found" : std::string(kinds[family]) + " left";
                 const std::string num = left == 0 ? std::string() : big;
                 const float nw = left == 0 ? 0.f : GameMeasure(kN, num) + S(7);
                 float gx = 0.f, gy = 0.f;
                 Place(ic + S(7) + nw + GameMeasure(kT, t), ic, gx, gy);
-                SkinSpriteOutlined(skin::kPresentRainbow, gx, gy, ic, ic, kHudLine);
+                SkinSpriteOutlined(family == 1 ? skin::kCarrot : family == 2 ? skin::kEggs : skin::kPresentRainbow, gx, gy, ic, ic, kHudLine);
                 if (left != 0) GameTextOutlined(kN, gx + ic + S(7), gy + (ic - GameH(kN)) * 0.5f, num, kHudFill, kHudLine);
                 GameTextOutlined(kT, gx + ic + S(7) + nw, gy + (ic - GameH(kT)) * 0.5f, t, left == 0 ? kHudDone : kHudFill, kHudLine);
             } else {
@@ -1763,7 +1476,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         if (fade > 0.0f) {
             alpha_mul_ = fade;
             const char* key = input::InputManager::HotkeyDisplayName(input::InputManager::Instance().GetHotkeyVk());
-            const char* msg = "Enhanced settings";
+            const char* msg = core::kDefinitive ? "Settings" : core::PluginMain::Instance().UserConfig().fpsShell ? "Blizzard settings" : "Rewrapped settings";
             const float kw = Measure(FontId::Small, key) + S(12);
             const float w = pad + kw + S(8) + Measure(FontId::Body, msg) + pad;
             const float h = S(32);
@@ -1775,12 +1488,13 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
             alpha_mul_ = 1.0f;
         }
     }
-    if (!overlay_open) DrawTravel(W, H);
+    if (!overlay_open) DrawCheckpoints(device, cfg, W, H);
     if (const float f = gameplay::pit::Fade(); f > 0.f) Rect(0, 0, W, H, Argb(int(f * 255.f), 0, 0, 0));   // v17.1
     if (!overlay_open && skin_tex_) {
         DrawHazards(W, H);   // v73
         DrawLockOn(W, H);
         DrawHearts(W, H);
+        DrawBells(W, H);
         DrawCombo(W, H);
         DrawGhost(W, H);
         DrawPartner(W, H);
@@ -1794,6 +1508,47 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
     if (!overlay_open) DrawNight(W, H);     // v60
 }
 
+// v66: the crosshair as Settings have it, its middle at x, y. Sizes are pixels of a 1080-line picture; cone: how far it is open now.
+void OverlayRenderer::DrawCross(const core::ModConfig& c, float x, float y, float cone, float H) {
+    static constexpr int kRgb[6][3] = { { 255, 246, 230 }, { 255, 255, 255 }, { 255, 214, 96 }, { 120, 235, 110 }, { 245, 70, 60 }, { 110, 195, 255 } };
+    const int* rgb = kRgb[std::clamp(c.blizzard_cross_colour, 0, 5)];
+    const float alpha = std::clamp(c.blizzard_cross_alpha, 20.f, 100.f) / 100.f;
+    const D3DCOLOR col = Argb(int(255.f * alpha), rgb[0], rgb[1], rgb[2]), dark = Argb(int(170.f * alpha), 30, 12, 8);
+    const float k = H / 1080.f;
+    const float th = std::max(1.f, std::round(c.blizzard_cross_thick * k)), len = std::max(2.f, std::round(c.blizzard_cross_size * k));
+    const float still = c.blizzard_cross_gap * k;
+    const float gap = std::round(c.blizzard_cross_dynamic ? std::max(still, cone + 2.f * k) : still);
+    const bool edge = c.blizzard_cross_outline;
+    const auto bar = [&](float bx, float by, float w2, float h2) {
+        if (edge) Rect(bx - 1.f, by - 1.f, w2 + 2.f, h2 + 2.f, dark);
+        Rect(bx, by, w2, h2, col);
+    };
+    const auto ring = [&](float r, float w, D3DCOLOR cc) {
+        constexpr int kN = 40;
+        for (int i = 0; i < kN; ++i) {
+            const float a0 = float(i) / float(kN) * 6.2831853f, a1 = float(i + 1) / float(kN) * 6.2831853f;
+            const float x0 = std::cos(a0), y0 = std::sin(a0), x1 = std::cos(a1), y1 = std::sin(a1);
+            Tri(x + x0 * r, y + y0 * r, x + x1 * r, y + y1 * r, x + x1 * (r + w), y + y1 * (r + w), cc);
+            Tri(x + x0 * r, y + y0 * r, x + x1 * (r + w), y + y1 * (r + w), x + x0 * (r + w), y + y0 * (r + w), cc);
+        }
+    };
+    const int style = std::clamp(c.blizzard_cross_style, 0, 4);
+    if (style <= 1) {
+        bar(x - gap - len, y - th * 0.5f, len, th);
+        bar(x + gap, y - th * 0.5f, len, th);
+        bar(x - th * 0.5f, y - gap - len, th, len);
+        bar(x - th * 0.5f, y + gap, th, len);
+        if (style == 1) bar(x - th * 0.5f, y - th * 0.5f, th, th);
+    } else if (style == 2) {
+        const float d = std::max(2.f, std::round(len * 0.5f));
+        bar(x - d * 0.5f, y - d * 0.5f, d, d);
+    } else if (style == 3) {
+        const float r = c.blizzard_cross_dynamic ? std::max(len, cone + 2.f * k) : len;
+        if (edge) ring(r - 1.f, th + 2.f, dark);
+        ring(r, th, col);
+    }
+}
+
 // v54 Blizzard: the crosshair with its hit mark, the lines of the shots, health bottom left, weapon and ammo bottom right,
 // in the game's own digits and lettering.
 void OverlayRenderer::DrawShooter(float W, float H) {
@@ -1802,54 +1557,14 @@ void OverlayRenderer::DrawShooter(float W, float H) {
     const float hk = game::HudScale(H)*ui.hudSize, cx = std::round(W * 0.5f), cy = std::round(H * 0.5f);
     if (const shooter::Summary s = shooter::GetSummary(); s.show) {   // the level is over: its count, along the bottom
         const auto clock = [](float t) { return Fmt("%d:%02d.%d", int(t) / 60, int(t) % 60, int(t * 10.f) % 10); };
-        const std::string a = Fmt("Creatures %d of %d     Hits %d in 100     Time %s", s.down, s.creatures, s.accuracy, clock(s.time).c_str());   // only letters, digits, : and . (every language's font has them)
+        const std::string a = !s.creatures ? "Time " + clock(s.time) : Fmt("Creatures %d of %d     Hits %d in 100     Time %s", s.down, s.creatures, s.accuracy, clock(s.time).c_str());   // only letters, digits, : and . (every language's font has them)
         const std::string b = s.record ? (s.best > 0.f ? "A new best. Before " + clock(s.best) : std::string("A first best time")) : "Best " + clock(s.best);
         const float px = 28.f * hk;
         GameTextOutlined(px, cx - GameMeasure(px, a) * 0.5f, H - 96.f * hk, a, kCream, kLine);
         GameTextOutlined(px, cx - GameMeasure(px, b) * 0.5f, H - 58.f * hk, b, s.record ? kGoldC : kCream, kLine);
         return;
     }
-    // v66: the crosshair as Mod Options > Blizzard > Crosshair has it. Sizes are pixels of a 1080-line picture.
-    const auto cross = [&](float x, float y, float cone) {
-        const core::ModConfig& c = core::PluginMain::Instance().GetConfig();
-        static constexpr int kRgb[6][3] = { { 255, 246, 230 }, { 255, 255, 255 }, { 255, 214, 96 }, { 120, 235, 110 }, { 245, 70, 60 }, { 110, 195, 255 } };
-        const int* rgb = kRgb[std::clamp(c.blizzard_cross_colour, 0, 5)];
-        const float alpha = std::clamp(c.blizzard_cross_alpha, 20.f, 100.f) / 100.f;
-        const D3DCOLOR col = Argb(int(255.f * alpha), rgb[0], rgb[1], rgb[2]), dark = Argb(int(170.f * alpha), 30, 12, 8);
-        const float k = H / 1080.f;
-        const float th = std::max(1.f, std::round(c.blizzard_cross_thick * k)), len = std::max(2.f, std::round(c.blizzard_cross_size * k));
-        const float still = c.blizzard_cross_gap * k;
-        const float gap = std::round(c.blizzard_cross_dynamic ? std::max(still, cone + 2.f * k) : still);
-        const bool edge = c.blizzard_cross_outline;
-        const auto bar = [&](float bx, float by, float w2, float h2) {
-            if (edge) Rect(bx - 1.f, by - 1.f, w2 + 2.f, h2 + 2.f, dark);
-            Rect(bx, by, w2, h2, col);
-        };
-        const auto ring = [&](float r, float w, D3DCOLOR cc) {
-            constexpr int kN = 40;
-            for (int i = 0; i < kN; ++i) {
-                const float a0 = float(i) / float(kN) * 6.2831853f, a1 = float(i + 1) / float(kN) * 6.2831853f;
-                const float x0 = std::cos(a0), y0 = std::sin(a0), x1 = std::cos(a1), y1 = std::sin(a1);
-                Tri(x + x0 * r, y + y0 * r, x + x1 * r, y + y1 * r, x + x1 * (r + w), y + y1 * (r + w), cc);
-                Tri(x + x0 * r, y + y0 * r, x + x1 * (r + w), y + y1 * (r + w), x + x0 * (r + w), y + y0 * (r + w), cc);
-            }
-        };
-        const int style = std::clamp(c.blizzard_cross_style, 0, 4);
-        if (style <= 1) {
-            bar(x - gap - len, y - th * 0.5f, len, th);
-            bar(x + gap, y - th * 0.5f, len, th);
-            bar(x - th * 0.5f, y - gap - len, th, len);
-            bar(x - th * 0.5f, y + gap, th, len);
-            if (style == 1) bar(x - th * 0.5f, y - th * 0.5f, th, th);
-        } else if (style == 2) {
-            const float d = std::max(2.f, std::round(len * 0.5f));
-            bar(x - d * 0.5f, y - d * 0.5f, d, d);
-        } else if (style == 3) {
-            const float r = c.blizzard_cross_dynamic ? std::max(len, cone + 2.f * k) : len;
-            if (edge) ring(r - 1.f, th + 2.f, dark);
-            ring(r, th, col);
-        }
-    };
+    const auto cross = [&](float x, float y, float cone) { DrawCross(ui, x, y, cone, H); };
     // "Try it" is running: how long is left.
     if (const float left = menu::TryLeft(); left > 0.f) {
         const std::string t = Fmt("Back to the settings in %d", int(std::ceil(left)));
@@ -2128,6 +1843,18 @@ void OverlayRenderer::DrawShooter(float W, float H) {
                 const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
                 Tri(cx + sx * a - sy * w, cy + sy * a + sx * w, cx + sx * a + sy * w, cy + sy * a - sx * w, cx + sx * b, cy + sy * b, c);
                 if (h.head) Tri(cx + sx * a * 0.45f - sy * w, cy + sy * a * 0.45f + sx * w, cx + sx * a * 0.45f + sy * w, cy + sy * a * 0.45f - sx * w, cx + sx * a * 0.8f, cy + sy * a * 0.8f, Argb(int(255.f * h.hit), 235, 50, 40));
+            }
+        }
+        // v113: the dash: two short strokes left and right under the crosshair, filling while it rests; gold and wider for
+        // a moment when a kill gives it back. Nothing while it is ready.
+        if (h.dash >= 0.f) {
+            const float grow = 1.f + 0.5f * h.dashBack, sw = 17.f * hk * grow, sh = std::max(2.f, 2.6f * hk * grow), sy = cy + 32.f * hk, gap = 3.f * hk;
+            const D3DCOLOR full = h.dashBack > 0.f ? Argb(int(235.f * std::min(1.f, h.dashBack * 1.6f)), 255, 214, 96) : Argb(190, 236, 240, 246);
+            for (const float side : { -1.f, 1.f }) {
+                const float x = side < 0.f ? cx - gap - sw : cx + gap;
+                if (h.dashBack <= 0.f) Rect(x - 1.f, sy - 1.f, sw + 2.f, sh + 2.f, Argb(110, 20, 14, 12));
+                const float w = sw * std::clamp(h.dash, 0.f, 1.f);
+                Rect(side < 0.f ? x + sw - w : x, sy, w, sh, full);
             }
         }
         // The clip being changed: a thin bar that fills under the crosshair.
@@ -2646,7 +2373,7 @@ void OverlayRenderer::DrawHearts(float, float H) {
 void OverlayRenderer::DrawHazards(float W, float H) {
     shooter::ZoneView zs[24];
     const int n = gameplay::hazards::Views(zs, 24);
-    if (n <= 0) return;
+    if (n <= 0 || (gameplay::hazards::rendered && shooter::afx::Ready())) return;   // (its pictures have their marks with them)
     const float hk = game::HudScale(H);
     const auto size = [&](const shooter::math::V3& at, float metres, float& x, float& y, float& px) {
         float tx = 0.f, ty = 0.f;
@@ -2978,9 +2705,23 @@ void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz,
     alpha_mul_ = 1.0f;
 }
 
+// The Definitive edition is two games in one: Rosso's title at the right, as large as the HD game's own at the left, and an "&" between.
+void OverlayRenderer::DrawGames(float W, float H, bool behind) {
+    if (!skin_tex_ || !skin::HaveRossoTitle()) return;
+    const float u = H / 1080.f, w = 640.f * u, h = 240.f * u, x = W - w - 14.f * u, y = 2.f * u;
+    const D3DCOLOR tint = behind ? 0xffb4b0b0 : 0xffffffff;   // as the game dims its own behind a window
+    SkinSprite(skin::kRossoTitle, std::round(x), std::round(y), std::round(w), std::round(h), tint);
+    const float px = 118.f * u, left = 680.f * u, tw = GameMeasure(px, "&");
+    if (x - left > tw + 40.f * u) {
+        const float cx = std::round((left + x - tw) * 0.5f), cy = std::round(108.f * u - GameH(px) * 0.5f);
+        GameTextOutlined(px, cx, cy, "&", behind ? 0xffb39548 : 0xffffd66e, behind ? 0xff3a1009 : 0xff5a1408);
+    }
+    UseTex(atlas_);
+}
+
 // v34: bottom right, away from the game's buttons (left) and logo (top); v37: above the player's Steam name.
 void OverlayRenderer::DrawVersion(float W, float H) {
-    static const std::string text = core::kDefinitive ? std::string("Santa & Rosso Definitive 0.1") : "HD Enhanced " + core::VersionText();
+    static const std::string text = core::kDefinitive ? std::string("Double Trouble Deluxe 0.2") : (core::PluginMain::Instance().UserConfig().fpsShell ? "Blizzard " : "Rewrapped ") + core::VersionText();
     const float px = S(20), m = S(16);
     static bool logged = false;
     if (!logged) { logged = true; diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "hud", "title screen: %s", text.c_str()); }
@@ -3446,7 +3187,7 @@ void OverlayRenderer::DrawMenu(core::ModConfig& cfg, float W, float H) {
     Rect(px, py + headerH - S(2), pw, S(2), kGold);
 
     const float titleX = px + S(24);
-    Text(FontId::Title, titleX, py + S(9), core::kDefinitive ? "Santa & Rosso" : "HD Enhanced", kText);
+    Text(FontId::Title, titleX, py + S(9), core::kDefinitive ? "Double Trouble" : "Rewrapped", kText);
     Text(FontId::Small, titleX, py + S(9) + FontH(FontId::Title) - S(2),
          "Santa Claus in Trouble  \xC2\xB7  v" SCIT_ENHANCED_VERSION, Argb(255, 246, 206, 196));
 

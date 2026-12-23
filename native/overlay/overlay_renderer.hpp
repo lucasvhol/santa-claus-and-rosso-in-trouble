@@ -3,6 +3,7 @@
 
 #include "core/config.hpp"
 
+#include "overlay/clean_text.hpp"
 #include <d3d9.h>
 #include <cstdint>
 #include <string>
@@ -50,7 +51,7 @@ struct FontData {
 
 struct UiRow; // defined in the .cpp
 }
-namespace scit::menu { struct ListDraw; struct PlayDraw; }
+namespace scit::menu { struct ListDraw; struct PlayDraw; namespace front { struct View; } namespace book { struct View; } }
 namespace scit::overlay {
 
 class OverlayRenderer {
@@ -87,6 +88,8 @@ private:
     // --- the game's menu art (overlay/game_skin.hpp); only when skin_tex_ is loaded
     void Heart(float cx, float cy, float size, bool full, D3DCOLOR line);
     void DrawHearts(float W, float H);
+    void DrawBells(float W, float H);
+    void DrawOwnTitle(IDirect3DDevice9* device, float H);
     // v25: the game's own counter style (overlay/hud_art.hpp); `hk` = pixels per HUD unit
     void HudIcon(hudart::Icon icon, float cx, float cy, float w, float h);
     void HudNumber(hudart::Style style, std::string_view s, float x, float y, float hk);
@@ -112,14 +115,13 @@ private:
     float GameMeasure(float px, std::string_view s) const;
     float GameH(float px) const;
     FontId GameFallback(float px) const;
-    void DrawGiftFinderSkin(float W);
-    void DrawTravelSkin(float W, float H);
     void DrawModeHud(float W, float H);
     void DrawShooter(float W, float H);   // v54 Blizzard
     void DrawNight(float W, float H);     // v60 Long Night
     void DrawNightBag(float W, float H, const struct NightHudRef& ref);
     float ModeHudBottom() const;       // v8 game modes: creatures left / Time Attack timer
     void DrawModeResults(float W, float H);   // v8: the rank card at the exit
+    void DrawGames(float W, float H, bool behind);   // the Definitive edition's title screen: the other game's title
     void DrawVersion(float W, float H);       // v34: the mod's version on the title screen
     void DrawRandomNotice(float W, float H);  // v9: Random chapter notices
     void DrawGhost(float W, float H);
@@ -134,10 +136,13 @@ private:
     void Shadow(float x, float y, float w, float h, float r, float blur, uint8_t alpha);
     void Circle(float cx, float cy, float radius, D3DCOLOR c);
     void Tri(float x0, float y0, float x1, float y1, float x2, float y2, D3DCOLOR c);
-    void DrawGiftFinder(float W);
-    void DrawTravel(float W, float H);
-    void CandyRing(float cx, float cy, float r0, float r1, int segments, float phase);
-    void GiftIcon(float x, float y, float size, D3DCOLOR box, D3DCOLOR ribbon);
+    void DrawCross(const core::ModConfig& c, float x, float y, float cone, float H);
+    void CleanLine(float px, float x, float cy, const std::string& s, D3DCOLOR c);   // overlay_guides.inc: the Definitive edition's guides in a level
+    void PaperTag(float x, float y, float w, float h, float u, bool garden);
+    void SmoothTri(float x0, float y0, float x1, float y1, float x2, float y2, D3DCOLOR c);
+    void CollectIcon(int family, int kind, float cx, float cy, float h);
+    void DrawCompass(IDirect3DDevice9* device, float W, float H);
+    void DrawCheckpoints(IDirect3DDevice9* device, const core::ModConfig& cfg, float W, float H);
     void Flush(IDirect3DDevice9* device);
 
     // --- text
@@ -149,9 +154,11 @@ private:
 
     // --- UI
     float S(float units) const;
-    void DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open);
+    void DrawHud(IDirect3DDevice9* device, core::ModConfig& cfg, float W, float H, bool overlay_open);
     void DrawList(const menu::ListDraw& list, float W, float H);   // v91: switches, pills, headers, scroll bar, pointer
     void DrawPlay(IDirect3DDevice9* device, const menu::PlayDraw& d, const core::ModConfig& cfg);   // the Definitive edition's Play and Levels
+    void DrawFront(IDirect3DDevice9* device, const menu::front::View& v, const core::ModConfig& cfg, float W, float H);   // the way into a level (menu/front.hpp)
+    void DrawBook(IDirect3DDevice9* device, const menu::book::View& v, const core::ModConfig& cfg, float W, float H);   // the Definitive edition's Settings
     float play_w_ = 0.f, play_h_ = 0.f;
     void DrawMenu(core::ModConfig& cfg, float W, float H);
     void BuildRows(core::ModConfig& cfg, std::vector<UiRow>& rows);
@@ -163,6 +170,7 @@ private:
     IDirect3DTexture9* skin_tex_ = nullptr;   // the game's menu atlas (managed pool)
     IDirect3DTexture9* font_tex_ = nullptr;   // the game's menu font, repacked (managed pool)
     IDirect3DTexture9* preview_tex_ = nullptr;
+    CleanText clean_;                         // the drawn menus' letters
     IDirect3DTexture9* hud_tex_ = nullptr;
     bool skin_upload_failed_ = false;
     IDirect3DTexture9* cur_tex_ = nullptr;
