@@ -276,6 +276,9 @@ SuitMask BuildSuitMask(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h)
         if (hh > 180.f) hh -= 360.f;
         if (hh < -180.f) hh += 360.f;
         hue[p] = hh;
+        // His nose is painted right beside the hat, and as red at its edge: it stays as it is.
+        const float u = float(p % w) / float(w), v = float(p / w) / float(h);
+        if (w == h && w >= 512 && u > 0.225f && u < 0.383f && v > 0.6f && v < (u < 0.352f ? 0.784f : 0.768f)) continue;
         k[p] = ramp(d / mx, 0.5f, 0.62f) * (1.f - ramp(std::fabs(hh), 20.f, 24.f));
     }
     // Connected areas of k > 0.5 (4-neighbours); small ones (cheeks, specks) are left alone.
@@ -316,6 +319,14 @@ SuitMask BuildSuitMask(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h)
         if (ok) mask.pixels.push_back({ uint32_t(p), k[p], hue[p] });
     }
     return mask;
+}
+
+SuitMask FinishedSuitMask(const std::vector<uint8_t>& plain, const std::vector<uint8_t>& finished, uint32_t w, uint32_t h) {
+    SuitMask m = BuildSuitMask(finished, w, h);
+    std::vector<uint8_t> suit(size_t(w) * h, 0);
+    for (const auto& p : BuildSuitMask(plain, w, h).pixels) suit[p.index] = 1;
+    std::erase_if(m.pixels, [&](const SuitMask::Pixel& p) { return !suit[p.index]; });
+    return m;
 }
 
 size_t RecolourWithMask(std::vector<uint8_t>& rgba, const SuitMask& mask, float hueShift) {

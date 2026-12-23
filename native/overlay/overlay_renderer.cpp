@@ -1,7 +1,8 @@
 #include "overlay/overlay_renderer.hpp"
 #include "rendering/santa_preview.hpp"
 #include "rendering/portraits.hpp"
-#include "rendering/level_pictures.hpp"
+#include "rendering/banners.hpp"
+#include "rendering/logos.hpp"
 #include "menu/menu_files.hpp"
 #include "overlay/game_skin.hpp"
 #include "overlay/game_font.hpp"
@@ -14,6 +15,9 @@
 #include "diagnostics/logger.hpp"
 #include "display/display_manager.hpp"
 #include "gameplay/adventure.hpp"
+#include "menu/definitive_flow.hpp"
+#include "gameplay/collectibles.hpp"
+#include "overlay/garden_frame.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/fun.hpp"
 #include "gameplay/hazards.hpp"
@@ -273,6 +277,8 @@ void OverlayRenderer::Shutdown() {
         font_tex_ = nullptr;
     }
     if(preview_tex_){preview_tex_->Release();preview_tex_=nullptr;}
+    clean_.Release();
+    garden::Release();
     rendering::portraits::Release();
     if (hud_tex_) {
         hud_tex_->Release();
@@ -1104,7 +1110,7 @@ void OverlayRenderer::DrawGiftFinderSkin(float W) {
     alpha_mul_ = std::clamp(v.fade, 0.0f, 1.0f);
     const float top = std::max(S(16), ModeHudBottom() + S(8)), cx = std::round(W * 0.5f);   // v19.2: under the mode's line
     if (v.none_left) {
-        const char* msg = v.garden ? "All vegetables found!" : "All presents found!";
+        const char* msg = v.garden == 2 ? "All eggs found!" : v.garden ? "All vegetables found!" : "All presents found!";
         const float ic = S(40), w = ic + S(10) + GameMeasure(kBig, msg);
         const float x = std::round(cx - w * 0.5f);
         SkinSpriteOutlined(skin::kCheck, x, top, ic, ic, kLine);
@@ -1128,15 +1134,15 @@ void OverlayRenderer::DrawGiftFinderSkin(float W) {
     const float rowW = ic + gap + GameMeasure(kBig, dist);
     const float rx = std::round(cx - rowW * 0.5f), ry = acy + S(36);
     const int kind = std::clamp(v.variant, 0, 2);
-    SkinSpriteOutlined(v.garden && skin::HaveVegetables() ? skin::kCarrot + kind : kPresentIcon[kind], rx, ry, ic, ic, kLine);
+    SkinSpriteOutlined(v.garden == 2 && skin::HaveEggs() ? skin::kEggs + kind : v.garden == 1 && skin::HaveVegetables() ? skin::kCarrot + kind : kPresentIcon[kind], rx, ry, ic, ic, kLine);
     GameTextOutlined(kBig, rx + ic + gap, ry + (ic - GameH(kBig)) * 0.5f, dist, kFill, kLine);
 
     // One small line: above / below, hidden, presents left.
     std::string tag;
     if (v.height > 2.5f) tag = "above  -  ";
     else if (v.height < -2.5f) tag = "below  -  ";
-    static const char* const vegetable[] = { "carrot", "turnip", "cabbage" };
-    tag += v.hidden ? Fmt("hidden %s  -  %d left", v.garden ? vegetable[kind] : "gift", v.left) : Fmt("%d left", v.left);
+    static const char* const vegetable[] = { "carrot", "turnip", "cabbage", "blue egg", "yellow egg", "red egg" };
+    tag += v.hidden ? Fmt("hidden %s  -  %d left", v.garden ? vegetable[kind + (v.garden == 2 ? 3 : 0)] : "gift", v.left) : Fmt("%d left", v.left);
     const float tw = GameMeasure(kGS, tag);
     GameTextOutlined(kGS, std::round(cx - tw * 0.5f), ry + ic + S(2), tag, v.hidden ? kTagGold : kFill, kLine);
     alpha_mul_ = 1.0f;
@@ -1341,13 +1347,20 @@ static bool OnTitleScreen() {
            game::WindowVisible(game::kDeskMainMenu) && !menu::IsOpen() && !game::InLevel();
 }
 
+// The Definitive edition: one of the mod's windows is open over the main menu. The titles stay behind it.
+static bool TitleBehind() {
+    auto* desk = static_cast<uint8_t*>(game::Desk());
+    uint32_t mode = 0;
+    return core::kDefinitive && menu::IsOpen() && !game::InLevel() && desk && game::ReadU32(desk + game::kDeskMode, mode) && mode == 1;
+}
+
 bool OverlayRenderer::WantsToDraw(const core::ModConfig& cfg, bool overlay_open) const {
     menu::ViewTracks tracks;
     menu::SantaView preview;
     menu::ListDraw list;
-    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || menu::ListWidgets(list) || OnTitleScreen()) return true;
+    if (menu::PreviewSanta(preview) || menu::WeaponTracks(tracks) || menu::ListWidgets(list) || OnTitleScreen() || TitleBehind()) return true;
     menu::PlayDraw play;
-    if (menu::PlayScreen(play)) return true;
+    if (menu::PlayScreen(play) || menu::BookScreen()) return true;
     if (overlay_open || cfg.show_fps_counter || cfg.show_frametime_graph) return true;
     if (cfg.gameplay_enabled && (cfg.practice_mode || cfg.present_tracker)) return true;
     if (gameplay::moves::Finder().visible) return true;
@@ -1491,7 +1504,7 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
         }
         was_open_ = overlay_open;
 
-        DrawHud(cfg, W, H, overlay_open);
+        DrawHud(device, cfg, W, H, overlay_open);
         menu::ViewTracks tracks;
         if (!overlay_open && menu::WeaponTracks(tracks)) {
             const float x=W*tracks.left, width=W*(tracks.right-tracks.left), scale=H*tracks.pitch/44.f;
@@ -1510,10 +1523,12 @@ void OverlayRenderer::Render(IDirect3DDevice9* device, core::ModConfig& cfg, boo
                 Circle(x+fill-2*scale,y-3*scale,2.3f*scale,0xfffff8d7);
             }
         }
+        if (core::kDefinitive && !overlay_open) { if (TitleBehind()) DrawGames(W, H, true); else if (OnTitleScreen()) DrawGames(W, H, false); }
         menu::PlayDraw play;
         if (!overlay_open && menu::PlayScreen(play)) { play_w_ = W; play_h_ = H; DrawPlay(device, play, cfg); UseTex(atlas_); }
         menu::ListDraw list;
         if (!overlay_open && menu::ListWidgets(list)) DrawList(list, W, H);
+        if (!overlay_open) if (const auto* b = menu::BookScreen()) { DrawBook(device, *b, cfg, W, H); UseTex(atlas_); }
         menu::SantaView preview;
         if(menu::IsOpen() && !core::kDefinitive) rendering::WarmPreview();   // v97: read while the player finds his way to it
         if(!overlay_open && menu::PreviewSanta(preview)){
@@ -1632,14 +1647,16 @@ void OverlayRenderer::DrawList(const menu::ListDraw& d, float W, float H) {
 }
 
 #include "overlay/overlay_play.inc"
+#include "overlay/overlay_front_definitive.inc"
+#include "overlay/overlay_guides.inc"
 
 // ============================================================================
 // HUD (visible while playing)
 // ============================================================================
 
-void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overlay_open) {
+void OverlayRenderer::DrawHud(IDirect3DDevice9* device, core::ModConfig& cfg, float W, float H, bool overlay_open) {
     const D3DCOLOR kHudFill = Argb(255, 255, 246, 230), kHudLine = Argb(235, 74, 14, 6), kHudGold = Argb(255, 255, 214, 96), kHudDone = Argb(255, 170, 240, 140);
-    if (!overlay_open) DrawGiftFinder(W);
+    if (!overlay_open) { if (core::kDefinitive) DrawCompass(device, W, H); else DrawGiftFinder(W); }
     const auto& telem = performance::FrameLimiter::Instance().GetTelemetry();
     const float m = S(14);
     float y = m;
@@ -1763,7 +1780,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
         if (fade > 0.0f) {
             alpha_mul_ = fade;
             const char* key = input::InputManager::HotkeyDisplayName(input::InputManager::Instance().GetHotkeyVk());
-            const char* msg = "Enhanced settings";
+            const char* msg = core::kDefinitive ? "Settings" : "Enhanced settings";
             const float kw = Measure(FontId::Small, key) + S(12);
             const float w = pad + kw + S(8) + Measure(FontId::Body, msg) + pad;
             const float h = S(32);
@@ -1775,7 +1792,7 @@ void OverlayRenderer::DrawHud(core::ModConfig& cfg, float W, float H, bool overl
             alpha_mul_ = 1.0f;
         }
     }
-    if (!overlay_open) DrawTravel(W, H);
+    if (!overlay_open) { if (core::kDefinitive) DrawCheckpoints(device, cfg, W, H); else DrawTravel(W, H); }
     if (const float f = gameplay::pit::Fade(); f > 0.f) Rect(0, 0, W, H, Argb(int(f * 255.f), 0, 0, 0));   // v17.1
     if (!overlay_open && skin_tex_) {
         DrawHazards(W, H);   // v73
@@ -2978,9 +2995,23 @@ void OverlayRenderer::DrawMarker(float W, float H, float wx, float wy, float wz,
     alpha_mul_ = 1.0f;
 }
 
+// The Definitive edition is two games in one: Rosso's title at the right, as large as the HD game's own at the left, and an "&" between.
+void OverlayRenderer::DrawGames(float W, float H, bool behind) {
+    if (!skin_tex_ || !skin::HaveRossoTitle()) return;
+    const float u = H / 1080.f, w = 640.f * u, h = 240.f * u, x = W - w - 14.f * u, y = 2.f * u;
+    const D3DCOLOR tint = behind ? 0xffb4b0b0 : 0xffffffff;   // as the game dims its own behind a window
+    SkinSprite(skin::kRossoTitle, std::round(x), std::round(y), std::round(w), std::round(h), tint);
+    const float px = 118.f * u, left = 680.f * u, tw = GameMeasure(px, "&");
+    if (x - left > tw + 40.f * u) {
+        const float cx = std::round((left + x - tw) * 0.5f), cy = std::round(108.f * u - GameH(px) * 0.5f);
+        GameTextOutlined(px, cx, cy, "&", behind ? 0xffb39548 : 0xffffd66e, behind ? 0xff3a1009 : 0xff5a1408);
+    }
+    UseTex(atlas_);
+}
+
 // v34: bottom right, away from the game's buttons (left) and logo (top); v37: above the player's Steam name.
 void OverlayRenderer::DrawVersion(float W, float H) {
-    static const std::string text = core::kDefinitive ? std::string("Santa & Rosso Definitive 0.1") : "HD Enhanced " + core::VersionText();
+    static const std::string text = core::kDefinitive ? std::string("Double Trouble Deluxe 0.2") : "HD Enhanced " + core::VersionText();
     const float px = S(20), m = S(16);
     static bool logged = false;
     if (!logged) { logged = true; diagnostics::Logger::Instance().Log(diagnostics::LogLevel::Info, "hud", "title screen: %s", text.c_str()); }
@@ -3446,7 +3477,7 @@ void OverlayRenderer::DrawMenu(core::ModConfig& cfg, float W, float H) {
     Rect(px, py + headerH - S(2), pw, S(2), kGold);
 
     const float titleX = px + S(24);
-    Text(FontId::Title, titleX, py + S(9), core::kDefinitive ? "Santa & Rosso" : "HD Enhanced", kText);
+    Text(FontId::Title, titleX, py + S(9), core::kDefinitive ? "Double Trouble" : "HD Enhanced", kText);
     Text(FontId::Small, titleX, py + S(9) + FontH(FontId::Title) - S(2),
          "Santa Claus in Trouble  \xC2\xB7  v" SCIT_ENHANCED_VERSION, Argb(255, 246, 206, 196));
 

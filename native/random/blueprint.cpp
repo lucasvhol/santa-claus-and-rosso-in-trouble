@@ -1578,9 +1578,9 @@ std::string HardChapterTitle(int id) {
 std::string HardLevelNames(int id) {
     std::string names;
     if (IsRosso(id)) {   // by the four places of a chapter; "-": none there (FirstLevelOf)
-        static const char* const rosso[6] = { "First Carrots, Stone Gate, Thorn Path, Log Ramps", "Into the Pines, Thistle Field, Floating Stumps, Timber Trail",
-                                              "Between Giants, Up the Trunk, Bare Branches, Toadstool Hill", "Crumbling Steps, Under the Wall, Stony Pass, First Vines",
-                                              "-, -, Climbing Vines, Flower Crowns", "-, Egg Hunt, Egg Bridge, Mushroom Meadow" };
+        static const char* const rosso[6] = { "First Carrots, The Spiky Path, Fallen Logs, Hedgehog Hill", "Into the Pines, The Stake Field, The Giant Carrots, Timber Trail",
+                                              "Between Giants, Up the Trunk, The Forest Wall, Toadstool Hill", "Crumbling Steps, Under the Wall, The Snowy Pass, First Vines",
+                                              "-, -, Climbing Vines, Flower Crowns", "-, Egg Hunt, Egg Bridges, Mushroom Meadow" };
         return rosso[std::clamp(id - kRosso - 1, 0, 5)];
     }
     std::istringstream in(IsNewHard(id) ? BlueprintOf(id) : std::string());

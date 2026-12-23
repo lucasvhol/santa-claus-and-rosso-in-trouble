@@ -69,6 +69,10 @@ struct ModConfig {
     float camera_smoothing = 0.0f; // 0.0 = vanilla (rigid follow), up to 1.0 = strong smoothing
     float camera_distance = 1.0f;  // x the original (0, 3, -7) offset distance
     float camera_height = 1.0f;    // x the original 3 m camera height
+    bool first_person = false;     // the original game through his own eyes (gameplay/first_person)
+    bool camera_free = false;      // third person: the mouse or the right stick turns the camera all round him, whatever the controls (gameplay/free_camera.hpp)
+    bool camera_look = false;      // the right stick / mouse also look up and down
+    float camera_follow = 0.0f;    // 3D analog: how fast the camera comes back behind him (x 90 degrees a second; 0: it stays where it was turned)
 
     // [Controls]
     bool controls_enabled = false;
@@ -138,6 +142,7 @@ struct ModConfig {
     bool world_solid = true;       // platforms, houses and mushrooms drawn from both sides (no see-through undersides)
     int world_dark_corners = 1;    // v85: a floor for the baked light (black corners): 0 off, 1 some, 2 more
     bool world_bases = true;       // v85: floating houses, trees and mushrooms stand on bases into the mist
+    bool world_feet = true;        // with world_bases: walls, hills and houses too go on down to the valley (Grounded scenery: Full)
     bool world_mist_surface = true;   // v85: soft drifting sheets where the mist begins
     bool world_hide_far = false;   // v85: floating props far from the route are hidden
     bool world_dark_mist = false;  // v88: the mist's tone: false Original, true Darker
@@ -187,6 +192,8 @@ struct ModConfig {
     // The Definitive edition (kDefinitive): who one plays as and how they look. The rest of what it lets one set is above.
     int hero = 0;                  // 0 each game's own hero, 1 Santa everywhere, 2 Rosso everywhere
     int santa_look = 2;            // 0 Classic (2002), 1 HD, 2 Enhanced
+    int last_set = 0, last_chapter = -1, last_level = 0;   // Continue: the game (as chapter_levels), the chapter and the level played last, from 0
+    bool hd_levels = true;         // Graphics: every level in HD, or as its game came (gameplay/looks.hpp)
     int rosso_look = 1;            // 0 Original (2004), 1 Enhanced
     bool rosso_sky = true;         // Rosso's levels under a day sky, without the snowfall
     bool santa_sky = false;        // v98: and Santa's
@@ -204,7 +211,7 @@ struct ModConfig {
     float ta_target_factor = 1.0f; // Time Attack: x the computed target times
     // v9 Random chapter: what "Random" in the chapter select plays (false: a new chapter, true: the last one again).
     bool random_replay = false;
-    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward, 5 Machinations
+    int  chapter_levels = 0;       // v28: what the chapter selection starts: 0 original, 1 Hard, 2 Remix, 3 Hard 2 (v30), 4 Homeward, 5 Machinations, 6 Rosso Rabbit
     bool chapter_tone = true;      // v29: Hard and Remix chapters have their own light, sky, fog and snowfall (false: the original level's)
     bool hard_new = true;          // v27: the Hard list shows the new levels (false: Remix, the original levels made longer)
     bool coop_loopback = false;    // v11: co-op with your own echo (developer test, not in the menu)
@@ -238,6 +245,8 @@ struct ModConfig {
     float interface_volume = -1.0f;
     float ambient_volume = -1.0f;
     float voices_volume = -1.0f;
+    int sound_source = 0;          // the Definitive edition's sound effects: 0 each game's own, 1 the HD game, 2 Rosso's, 3 the game of 2002
+    int collectibles = 0;          // what lies about in its levels: 0 each level's own, 1 presents, 2 vegetables, 3 Easter eggs
     int music_source = 0;          // 0 Original OST, 1 Classic 2002, 2 Classic+Original, 3 MIDI, 4 Everything, 5 Custom, 6 Starlight, 7 Nocturne, 8 Fireside
                                    // the Definitive edition: 0 each game's own, 1 Santa 2002, 5 Custom, 9 Rosso, 10 Santa HD everywhere
     bool music_shuffle = true;     // random order (never the same track twice in a row)
@@ -284,7 +293,7 @@ inline bool Nightmare(const ModConfig& c) { return c.game_mode == 5; }
 // v90: the World look's details (world_enabled is a part of the play styles: see CopySharedFile).
 inline void CopyWorldLook(ModConfig& to, const ModConfig& from) {
     to.world_sky = from.world_sky; to.world_mist = from.world_mist; to.world_solid = from.world_solid; to.world_dark_corners = from.world_dark_corners;
-    to.world_bases = from.world_bases; to.world_mist_surface = from.world_mist_surface; to.world_hide_far = from.world_hide_far;
+    to.world_bases = from.world_bases; to.world_feet = from.world_feet; to.world_mist_surface = from.world_mist_surface; to.world_hide_far = from.world_hide_far;
     to.world_dark_mist = from.world_dark_mist; to.world_valley = from.world_valley;
 }
 // v90: aim and sticks, the same in every mode and menu.
@@ -368,6 +377,7 @@ struct ConfigLoadResult {
     ModConfig config;
     bool loaded_from_file = false;
     bool world_seen = false;      // v90: the file has the [World] section (the shared file before v90 has none)
+    bool camera_free_seen = false;
     bool controls_seen = false;   // v90: ... and the [Controls] one (shared since v90)
     bool had_parse_errors = false;
     std::vector<std::string> warnings;

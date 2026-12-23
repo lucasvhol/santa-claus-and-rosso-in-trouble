@@ -52,7 +52,7 @@ std::unique_ptr<Studio> OpenStudio(){
     s->actor.tw = sw;
     s->actor.th = sh;
     s->sourceMask = anim::skin::BuildSuitMask(s->source, sw, sh);
-    s->finishedMask = anim::skin::BuildSuitMask(s->finished, fw, fh);
+    s->finishedMask = anim::skin::FinishedSuitMask(s->source, s->finished, fw, fh);
     return s;
 }
 std::future<std::unique_ptr<Studio>>& Loading(){

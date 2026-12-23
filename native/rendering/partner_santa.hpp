@@ -48,6 +48,7 @@ struct BoneBlock {
     float facing = 180.f;                // degrees from his yaw to the model's turn, read from the world matrix
 };
 bool IsSantaDraw(UINT numVertices, UINT primCount);
+bool World(anim::skin::Bone34& out);     // the matrix that puts his model in the world, of this draw
 bool Bones(BoneBlock& out);              // false: none this frame, or not understood
 
 } // namespace scit::rendering::partner_santa

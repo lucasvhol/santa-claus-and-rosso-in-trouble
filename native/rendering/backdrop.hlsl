@@ -63,14 +63,30 @@ float3 Day(float3 d, float3 haze, float snow) {
     colour = lerp(colour, lerp(haze, lerp(float3(0.30, 0.50, 0.22), float3(0.88, 0.93, 1.00), snow), 0.62), smoothstep(-0.003, 0.003, near - rise));
     return lerp(colour, haze, smoothstep(0.02, -0.16, rise));
 }
+// Graphics: Original: the old games' own sky, a drum 131 m across round the eye from 5.7 m below it to 20.3 m above, its picture
+// nine times round (2002; Rosso's six times). Above it goes on in the colour of its upper edge, below lies the fog's colour.
+float3 Old(float3 d, float turn, float3 depths, float rosso) {
+    float v = 0.781 - 2.527 * d.y / max(length(d.xz), 1e-4);
+    float u = lerp(turn * 9 + 1.683, turn * 6 + 3, rosso);
+    float3 colour = tex2D(picture, float2(u, clamp(v, 0.03, 0.996))).rgb;   // (Rosso's has a dark edge at the top)
+    float3 above = tex2Dlod(picture, float4(0.5, 0.08, 0, 4)).rgb;
+    // Santa's stars go on overhead: the picture's upper part laid flat over the top, its bright points only.
+    float2 over = d.xz / (abs(d.y) + 0.35);
+    above += saturate(tex2D(picture, float2(over.x * 1.6, 0.05 + 0.3 * abs(frac(over.y * 1.1) * 2 - 1))).rgb - 0.25) * (1 - rosso);
+    colour = lerp(colour, above, smoothstep(0.12, -0.25, v));
+    return lerp(colour, depths, smoothstep(0.86, 1.0, v));
+}
 float4 main(Sky s) : COLOR0 {
     float3 d = normalize(s.dir);
+    if (s.around.y > 2.5) return float4(Old(d, (s.around.x - 0.5) / 4, s.mist.rgb, step(3.5, s.around.y)), 1);
     if (s.around.y > 0.5) return float4(Day(d, s.mist.rgb, step(1.5, s.around.y)), 1);
     float flat = max(length(d.xz), 1e-4);
     // The game's ring: its top edge is 0, its bottom edge 1 (0.2 up and down at 1 away).
     float v = 0.5 - 2.5 * d.y / flat;
     float vIn = clamp(v, 0.004, 0.996);
     float3 base = tex2D(picture, float2(s.around.x, vIn)).rgb;
+    // v99: above the ring the picture's top row stood as streaks: its mean colour takes over there.
+    base = lerp(base, tex2Dlod(picture, float4(s.around.x, 0.12, 0, 7)).rgb, smoothstep(0.10, -0.12, v));
     float facing = saturate(dot(toSun.xyz, d));
     float3 glow = glowNear.rgb * pow(facing, glowNear.w) + glowWide.rgb * pow(facing, glowWide.w);
     float3 colour = base * (lerp(high.rgb, low.rgb, vIn) + glow);
@@ -80,6 +96,14 @@ float4 main(Sky s) : COLOR0 {
     float2 starUv = float2(over.x * 0.41, 0.05 + 0.6 * abs(frac(over.y * 2.2) * 2 - 1));
     float star = saturate((tex2D(picture, starUv).g - 0.24) * 1.7);
     colour += star * saturate(-v * 4) * step(0, d.y) * (low.rgb * 0.22 + 0.05);
+
+    // v99: a few bright stars of its own, all over the sky, fewer and fainter by the horizon.
+    float2 cell = float2(s.around.x * 26, asin(d.y) * 17), at = floor(cell);
+    cell.x = s.around.x * floor(26 * max(cos(at.y / 17), 0.15)); at = floor(cell);
+    float3 own = frac(sin(float3(dot(at, float2(127.1, 311.7)), dot(at, float2(269.5, 183.3)), dot(at, float2(419.2, 371.9)))) * 43758.5453);
+    float2 off = (cell - at - 0.2 - 0.6 * own.xy) * float2(cos(asin(d.y)), 1);
+    float spark = saturate(1 - length(off) / (0.030 + 0.040 * own.z * own.z));
+    colour += spark * spark * step(0.35, own.x) * (0.25 + 0.75 * own.z) * float3(0.80, 0.88, 1.0) * smoothstep(0.42, 0.05, v);
 
     // Below: the mist. It rises over the mountains' feet and is the fog's own colour from the ring's bottom edge down.
     float misty = smoothstep(0.8, 1.0, v) * s.mist.a;

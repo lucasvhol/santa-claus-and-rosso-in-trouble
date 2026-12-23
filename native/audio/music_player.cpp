@@ -1,4 +1,5 @@
 #include "audio/music_player.hpp"
+#include "audio/old_sounds.hpp"
 
 #include "audio/audio_config.hpp"
 #include "audio/playlist.hpp"
@@ -74,7 +75,7 @@ struct ExInfo {
 static_assert(sizeof(ExInfo) == 148);
 constexpr size_t kExIgnoreSetFileSystem = 128;
 
-uintptr_t g_origPlay = 0, g_origStop = 0, g_origUpdate = 0, g_origCreateStream = 0;
+uintptr_t g_origPlay = 0, g_origStop = 0, g_origUpdate = 0, g_origCreateStream = 0, g_origCreateSound = 0;
 PFN_CreateStream g_createStream = nullptr, g_createSound = nullptr;
 PFN_IsPlaying g_isPlaying = nullptr;
 PFN_SetMode g_setMode = nullptr;
@@ -223,7 +224,7 @@ Library& Lib() {
         lib.midi = Scan(L"midi");
         if (lib.midi.empty()) lib.midi = Scan(L"carols");   // v35: the mod's own, for players without MIDI files
         lib.custom = Scan(L"custom");
-        if (core::kDefinitive) lib.rosso = Scan(L"rosso");
+        lib.rosso = Scan(L"rosso");
         lib.scanned = Now();
     }
     return lib;
@@ -232,7 +233,7 @@ Library& Lib() {
 // The soundtrack that plays: the setting. In the Definitive edition kGame goes by the level's own game.
 int SourceNow() {
     const int s = core::PluginMain::Instance().GetConfig().music_source;
-    if (!core::kDefinitive) return std::clamp(s, 0, kSourceCount - 1);
+    if (!core::kDefinitive) return s == kGame && gameplay::heroes::RossoLevel() && !Lib().rosso.empty() ? int(kRosso) : std::clamp(s, 0, kSourceCount - 1);   // the game's own music: Rosso's in his levels
     if (s == kHdGame) return kGame;
     if (s != kGame || !game::LevelShown()) return std::clamp(s, 0, int(kRosso));
     if (gameplay::heroes::RossoLevel()) return Lib().rosso.empty() ? kGame : kRosso;
@@ -253,6 +254,7 @@ CarolPlace PlaceNow(bool inLevel) {
     if (!inLevel || !game::SessionLevel(e, l)) return p;
     p.level = l;
     p.chapter = e;
+    if (!e) { p.chapter = 1 + (l - 1) / 4; p.level = 1 + (l - 1) % 4; }   // Classic Mode
     if (e == gameplay::random_chapter::kEpisode) {
         const int id = gameplay::random_chapter::CurrentHard();
         p.chapter = id % 10;
@@ -572,6 +574,14 @@ int __stdcall HookCreateStream(void* system, const char* name, unsigned mode, vo
     return r;
 }
 
+// The sound effects are made here, a file each, in the background.
+int __stdcall HookCreateSound(void* system, const char* name, unsigned mode, void* exinfo, void** sound) {
+    const auto create = reinterpret_cast<PFN_CreateStream>(g_origCreateSound);
+    const int r = create(system, name, mode, exinfo, sound);
+    if (r == 0 && sound && *sound && !exinfo) old_sounds::OnCreate(system, name, mode, *sound, create);
+    return r;
+}
+
 int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, void** channel) {
     void* playlist = AudioMixer::Instance().PlaylistGroup();
     // Music: one of the game's music streams (in-level music, 0x514170: played straight into the music category
@@ -579,7 +589,9 @@ int __stdcall HookPlaySound(void* system, void* sound, void* group, int paused, 
     const bool music = sound && !g_inPlayHook && sound != g_ourSound &&
                        (g_musicStreams.count(sound) || (playlist && group == playlist));
     if (!music) {
-        const int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);
+        void* mine = core::kDefinitive && sound ? old_sounds::For(sound) : sound;
+        int r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, mine, group, paused, channel);
+        if (r != 0 && mine != sound) r = reinterpret_cast<PFN_PlaySound>(g_origPlay)(system, sound, group, paused, channel);   // still being read
         if (g_armedPitch > 0.f && r == 0 && channel && *channel && g_setPitch) g_pitched |= g_setPitch(*channel, g_armedPitch) == 0;
         return r;
     }
@@ -889,6 +901,8 @@ void InstallEarly() {
                            reinterpret_cast<uintptr_t>(&HookPlaySound), &g_origPlay)) return;
     if (!hm.InstallIatHook("fmod_studio_update", "music", exe, kStudioDll, kStudioUpdate,
                            reinterpret_cast<uintptr_t>(&HookUpdate), &g_origUpdate)) return;
+    if (core::kDefinitive && ImportBound(kFmodDll, kCreateSound))
+        hm.InstallIatHook("fmod_create_sound", "music", exe, kFmodDll, kCreateSound, reinterpret_cast<uintptr_t>(&HookCreateSound), &g_origCreateSound);
     g_installed = true;
 }
 

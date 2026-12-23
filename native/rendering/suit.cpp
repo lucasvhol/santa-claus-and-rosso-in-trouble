@@ -79,7 +79,7 @@ void LoadThread(int colour) {
             g_cache.finished = g_cache.source;
             FinishSuit(g_cache.finished, g_cache.w, g_cache.h);
             g_cache.sourceMask = anim::skin::BuildSuitMask(g_cache.source, g_cache.w, g_cache.h);
-            g_cache.finishedMask = anim::skin::BuildSuitMask(g_cache.finished, g_cache.w, g_cache.h);
+            g_cache.finishedMask = anim::skin::FinishedSuitMask(g_cache.source, g_cache.finished, g_cache.w, g_cache.h);
             g_cache.source512 = g_cache.source;
             g_cache.w512 = g_cache.w;
             g_cache.h512 = g_cache.h;
@@ -88,7 +88,7 @@ void LoadThread(int colour) {
             uint32_t fw = g_cache.w, fh = g_cache.h;
             DownscaleTo512(g_cache.finished512, fw, fh);
             g_cache.sourceMask512 = anim::skin::BuildSuitMask(g_cache.source512, g_cache.w512, g_cache.h512);
-            g_cache.finishedMask512 = anim::skin::BuildSuitMask(g_cache.finished512, fw, fh);
+            g_cache.finishedMask512 = anim::skin::FinishedSuitMask(g_cache.source512, g_cache.finished512, fw, fh);
             g_cache.ok = true;
         }
     }

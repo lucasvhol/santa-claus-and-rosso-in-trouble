@@ -1,4 +1,10 @@
 #include "importer/texture.hpp"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -67,6 +73,31 @@ bool DecodeTga(const std::string& f, Picture& o) {
         }
     }
     return true;
+}
+
+// The second Santa game has photographs' format for its pictures: Windows reads it.
+bool DecodeJpeg(const std::string& f, Picture& o) {
+    using Microsoft::WRL::ComPtr;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool ok = false;
+    {
+        ComPtr<IWICImagingFactory> make;
+        ComPtr<IWICStream> in;
+        ComPtr<IWICBitmapDecoder> d;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICBitmapSource> px;
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&make))) && SUCCEEDED(make->CreateStream(&in)) &&
+            SUCCEEDED(in->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<char*>(f.data())), DWORD(f.size()))) &&
+            SUCCEEDED(make->CreateDecoderFromStream(in.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &d)) && SUCCEEDED(d->GetFrame(0, &frame)) &&
+            SUCCEEDED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, frame.Get(), &px)) && SUCCEEDED(px->GetSize(&w, &h)) && w && h && w <= 4096 && h <= 4096) {
+            o.w = int(w); o.h = int(h);
+            o.px.resize(size_t(w) * h * 4);
+            ok = SUCCEEDED(px->CopyPixels(nullptr, w * 4, UINT(o.px.size()), o.px.data()));
+        }
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    return ok;
 }
 
 uint16_t To565(const float c[3]) {
@@ -155,6 +186,46 @@ Picture Half(const Picture& a) {
 
 bool DecodePicture(const std::string& f, Picture& o, std::string& err) {
     o = {};
+    if (f.size() > 128 && memcmp(f.data(), "DDS ", 4) == 0 && (f.compare(84, 4, "DXT1") == 0 || f.compare(84, 4, "DXT5") == 0)) {   // the HD game's own
+        o.h = int(U32(f, 12)); o.w = int(U32(f, 16));
+        const bool five = f[87] == '5';
+        const size_t bw = size_t(o.w + 3) / 4, bh = size_t(o.h + 3) / 4, step = five ? 16 : 8;
+        if (o.w <= 0 || o.h <= 0 || o.w > 4096 || o.h > 4096 || f.size() < 128 + bw * bh * step) { err = "short DDS"; return false; }
+        o.px.resize(size_t(o.w) * o.h * 4);
+        for (size_t b = 0; b < bw * bh; ++b) {
+            const auto* s = reinterpret_cast<const uint8_t*>(f.data()) + 128 + b * step;
+            uint8_t al[8] = { 255, 255, 255, 255, 255, 255, 255, 255 };
+            uint64_t ab = 0;
+            if (five) {
+                al[0] = s[0]; al[1] = s[1];
+                for (int i = 2; i < 8; ++i) al[i] = uint8_t(al[0] > al[1] ? ((8 - i) * al[0] + (i - 1) * al[1]) / 7 : i < 6 ? ((6 - i) * al[0] + (i - 1) * al[1]) / 5 : i == 6 ? 0 : 255);
+                for (int i = 0; i < 6; ++i) ab |= uint64_t(s[2 + i]) << (8 * i);
+                s += 8;
+            }
+            const uint16_t c0 = uint16_t(s[0] | s[1] << 8), c1 = uint16_t(s[2] | s[3] << 8);
+            float p[4][3];
+            From565(c0, p[0]); From565(c1, p[1]);
+            const bool three = !five && c0 <= c1;
+            for (int k = 0; k < 3; ++k) { p[2][k] = three ? (p[0][k] + p[1][k]) / 2 : (2 * p[0][k] + p[1][k]) / 3; p[3][k] = three ? 0 : (p[0][k] + 2 * p[1][k]) / 3; }
+            const uint32_t ix = uint32_t(s[4]) | uint32_t(s[5]) << 8 | uint32_t(s[6]) << 16 | uint32_t(s[7]) << 24;
+            for (int i = 0; i < 16; ++i) {
+                const int x = int(b % bw) * 4 + i % 4, y = int(b / bw) * 4 + i / 4, q = int(ix >> (2 * i) & 3);
+                if (x >= o.w || y >= o.h) continue;
+                uint8_t* t = o.At(x, y);
+                for (int k = 0; k < 3; ++k) t[k] = uint8_t(p[q][k]);
+                t[3] = five ? al[ab >> (3 * i) & 7] : three && q == 3 ? 0 : 255;
+                o.alpha |= t[3] < 250;
+            }
+        }
+        return true;
+    }
+    if (f.size() > 128 + 1024 && memcmp(f.data(), "DDS ", 4) == 0 && (U32(f, 80) & 0x20) && U32(f, 88) == 8) {   // 256 colours
+        o.h = int(U32(f, 12)); o.w = int(U32(f, 16));
+        if (o.w <= 0 || o.h <= 0 || o.w > 4096 || o.h > 4096 || f.size() < 1152 + size_t(o.w) * o.h) { err = "short DDS"; return false; }
+        o.px.resize(size_t(o.w) * o.h * 4);
+        for (size_t i = 0; i < size_t(o.w) * o.h; ++i) { memcpy(&o.px[i * 4], f.data() + 128 + size_t(uint8_t(f[1152 + i])) * 4, 3); o.px[i * 4 + 3] = 255; }
+        return true;
+    }
     if (f.size() > 128 && memcmp(f.data(), "DDS ", 4) == 0) {
         o.h = int(U32(f, 12)); o.w = int(U32(f, 16));
         const uint32_t bits = U32(f, 88), four = U32(f, 84);
@@ -168,6 +239,8 @@ bool DecodePicture(const std::string& f, Picture& o, std::string& err) {
             memcpy(&v, f.data() + 128 + i * b, b);
             for (int k = 0; k < 4; ++k) o.px[i * 4 + k] = Channel(v, m[k]);
         }
+    } else if (f.size() > 3 && uint8_t(f[0]) == 0xFF && uint8_t(f[1]) == 0xD8) {
+        if (!DecodeJpeg(f, o)) { err = "unreadable JPEG"; return false; }
     } else if (!DecodeTga(f, o)) { err = "unknown picture format"; return false; }
     Finish(o);
     return true;

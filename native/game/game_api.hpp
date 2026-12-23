@@ -125,6 +125,8 @@ bool PatchPointer(void** slot, void* value);   // VirtualProtect + write
 bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk);   // an E8 call to targetRva goes to thunk; false if it differs
 
 // Captured by hooks.
+bool CommandsCount();                 // a command that starts a level is heard now; if not, it has to wait for ...
+void AfterDeskUpdate(void (*f)());    // ... f, called at the end of every update of the desktop
 bool WatchDesk();   // v37: knows the desktop from the first frame
 void  SetDesk(void* desk);       // CDesktop::OnCommand hook
 void* Desk();
@@ -142,6 +144,7 @@ bool LevelShown();   // InLevel, and still in the window after a level (the desk
 bool WindowVisible(uint32_t desk_offset);   // a desk window (main / pause / game over) is shown
 bool Paused();                   // pause menu or game over on screen
 bool SessionLevel(int& episode, int& level);
+void CountClassicLevels(bool on);   // Classic Mode's ten (episode 0) are levels like any other then: Rewrapped, the Definitive edition
 
 // Presents in the current level: total and collected (false outside a level).
 bool CountPresents(int& total, int& collected);

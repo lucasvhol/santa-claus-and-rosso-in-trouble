@@ -79,13 +79,30 @@ bool Icons(const Sources& s, Files& out, const LogFn& log) {
     // The HD game's places for Santa and the presents A, B, C (native/overlay/game_skin.cpp).
     static const int head[4] = { 966, 210, 1166, 488 }, veg[3][4] = { { 902, 554, 1076, 734 }, { 888, 746, 1078, 884 }, { 886, 894, 1100, 1062 } };
     const int part[4][4] = { { 0, 0, w, h }, { 0, h, w, pic.h }, { w, 0, pic.w, h }, { w, h, pic.w, pic.h } };   // his head, carrot, turnip, cabbage
-    for (int kind = 1; kind <= 3; ++kind) {   // 1 the head, 2 the vegetables, 3 both
+    Picture egg[3];
+    const bool eggs = EggIcons(s, egg, log);
+    static const int whole[4] = { 0, 0, 200, 200 };
+    for (int kind = 1; kind <= (eggs ? 5 : 3); ++kind) {   // 1 the head, 2 the vegetables, 3 both, 4 the eggs, 5 the head and the eggs
         Picture p = hd;
         p.alpha = true;
         if (kind & 1) Put(p, head, pic, part[0]);
         if (kind & 2) for (int i = 0; i < 3; ++i) Put(p, veg[i], pic, part[1 + i]);
+        if (kind & 4) for (int i = 0; i < 3; ++i) Put(p, veg[i], egg[i], whole);
         out["textures/ui/rr_ui_main_" + std::to_string(kind) + ".dds"] = EncodeDds(p);
     }
+    return true;
+}
+// The title of Rosso's own game, from its first screen: for the main menu, beside the HD game's.
+// x0 ...: its place on that sheet; high: the height of the picture it goes into (512 wide).
+bool Title(const Xpk& game, const char* to, int x0, int y0, int w, int h, int high, Files& out, const LogFn& log) {
+    std::string file, err;
+    Picture raw;
+    if (!game.Read("maps/sc.dds", file) || !DecodePicture(file, raw, err) || raw.w != 512 || raw.h != 512) { log(std::string("title: ") + to + " can't be read " + err); return false; }
+    Picture cut;
+    cut.w = 512; cut.h = high; cut.alpha = true;
+    cut.px.assign(size_t(cut.w) * cut.h * 4, 0);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) memcpy(cut.At(x + (512 - w) / 2, y + (high - h) / 2), raw.At(x0 + x, y0 + y), 4);
+    out[std::string("textures/ui/") + to] = EncodeDds(Enhance(cut, 1));
     return true;
 }
 } // namespace
@@ -144,6 +161,96 @@ bool PlainWav(const std::string& in, std::string& out) {
     return true;
 }
 
+namespace {
+// ---- the sound effects ----
+struct Pcm { int channels = 0; uint32_t rate = 0; std::vector<int16_t> v; };
+bool ReadPcm(const std::string& wav, Pcm& p) {
+    std::string in;
+    if (!PlainWav(wav, in)) return false;
+    size_t fmt = 0;
+    for (size_t at = 12; at + 8 <= in.size();) {
+        const uint32_t n = At<uint32_t>(in, at + 4);
+        if (!in.compare(at, 4, "fmt ")) fmt = at + 8;
+        if (!in.compare(at, 4, "data")) {
+            const int bits = fmt ? At<uint16_t>(in, fmt + 14) : 0;
+            const size_t size = std::min<size_t>(n, in.size() - at - 8);
+            if (bits != 8 && bits != 16) return false;
+            p.channels = At<uint16_t>(in, fmt + 2);
+            p.rate = At<uint32_t>(in, fmt + 4);
+            for (size_t i = 0; i + size_t(bits / 8) <= size; i += size_t(bits / 8)) p.v.push_back(bits == 8 ? int16_t((int(uint8_t(in[at + 8 + i])) - 128) * 256) : At<int16_t>(in, at + 8 + i));
+            return p.channels >= 1 && p.channels <= 2 && p.rate >= 4000 && !p.v.empty();
+        }
+        if (n > in.size() - at - 8) break;
+        at += 8 + n + (n & 1);
+    }
+    return false;
+}
+std::string Wav(const Pcm& p) {
+    std::string o;
+    const uint32_t bytes = uint32_t(p.v.size() * 2);
+    const auto u32 = [&](uint32_t v) { o.append(reinterpret_cast<const char*>(&v), 4); };
+    const auto u16 = [&](uint32_t v) { o.append(reinterpret_cast<const char*>(&v), 2); };
+    o = "RIFF"; u32(36 + bytes); o += "WAVEfmt "; u32(16); u16(1); u16(uint32_t(p.channels)); u32(p.rate); u32(p.rate * uint32_t(p.channels) * 2); u16(uint32_t(p.channels) * 2); u16(16);
+    o += "data"; u32(bytes);
+    o.append(reinterpret_cast<const char*>(p.v.data()), bytes);
+    return o;
+}
+float Loudest(const Pcm& p) {   // the loudest tenth of a second
+    const size_t step = std::max<size_t>(1, size_t(p.rate / 20) * size_t(p.channels));
+    double best = 0;
+    for (size_t at = 0; at < p.v.size(); at += step) {
+        double sum = 0;
+        const size_t end = std::min(p.v.size(), at + step * 2);
+        for (size_t i = at; i < end; ++i) sum += double(p.v[i]) * p.v[i];
+        best = std::max(best, sum / double(step * 2));
+    }
+    return float(std::sqrt(best));
+}
+// Which of the old games' effects is heard for the HD game's (names with their number, 01 and up). `n`: how many the HD game has, `of`: how many
+// different ones there are to take in turn (0: one, without a number). By the old games' own lists (sfx.txt) and what their programs play when:
+// the same cry for a hit and a fall, no voice while he stands or comes back, and nothing at the end of a level, where the HD game has a fanfare:
+// there the checkpoint's chime is heard. What they had no sound for (steps, penguins, trolls, gears) stays the HD game's.
+struct Voice { const char* hd; int n; const char* rosso; int rossoOf; const char* old; int oldOf; };
+constexpr const char* kNone = "";
+constexpr Voice kVoices[] = {
+    { "santa_jump_", 3, "jump01", 0, "jump01", 0 }, { "santa_jump_2nd_", 3, "jump01", 0, "jump01", 0 }, { "santa_dying_", 2, "dying01", 0, "dying01", 0 }, { "santa_hurt_", 2, "dying01", 0, "dying01", 0 },
+    { "santa_idle_", 5, kNone, 0, kNone, 0 }, { "santa_idle_misc_", 1, kNone, 0, kNone, 0 }, { "santa_respawn_", 1, kNone, 0, kNone, 0 }, { "santa_level_complete_", 2, "waypoint", 0, "waypoint", 0 },
+    { "extralife_", 2, "extralife", 0, "extralife", 0 }, { "waypoint_", 1, "waypoint", 0, "waypoint", 0 }, { "jumper_", 1, "jumper01", 0, "jumper01", 0 }, { "present_", 3, "present_0", 3, "present", 0 },
+    { "score_", 1, "score", 0, "score", 0 }, { "click_", 1, "klick", 0, "klick", 0 }, { "crow_", 3, "crow0", 3, "crow0", 3 }, { "hedgehog_", 10, "hedgehog_0", 3, nullptr, 0 },
+    { "fire_", 1, "fire", 0, nullptr, 0 }, { "fx_torch_", 1, "fire", 0, nullptr, 0 }, { "carrot_", 1, "carrot", 0, nullptr, 0 }, { "goblin_", 6, nullptr, 0, "goblin0", 3 },
+};
+void Effects(const Sources& s, Files& out, const LogFn& log) {
+    for (int game = 0; game < 2; ++game) {
+        const Xpk* x = game ? s.classic : s.rosso;
+        if (!x) continue;
+        int made = 0;
+        for (const Voice& v : kVoices) {
+            const char* name = game ? v.old : v.rosso;
+            const int of = game ? v.oldOf : v.rossoOf;
+            if (!name) continue;
+            for (int i = 1; i <= v.n; ++i) {
+                char hd[64];
+                std::snprintf(hd, sizeof hd, "%s%02d.wav", v.hd, i);
+                Pcm p, own;
+                std::string f;
+                if (!*name) { p.channels = 1; p.rate = 22050; p.v.assign(1100, 0); }   // silence, 50 ms
+                else if (!x->Read(std::string("sfx/") + name + (of ? std::to_string((i - 1) % of + 1) : std::string()) + ".wav", f) || !ReadPcm(f, p)) { log(std::string("sounds: ") + name + " can't be read"); continue; }
+                else if (s.hd->Read(std::string("audio/sounds/") + hd, f) && ReadPcm(f, own)) {   // as loud as the one it stands for: the game's volumes are made for that
+                    const float mine = Loudest(p), theirs = Loudest(own);
+                    int peak = 1;
+                    for (int16_t a : p.v) peak = std::max(peak, std::abs(int(a)));
+                    const float k = mine > 1.f ? std::clamp(theirs / mine, 0.25f, std::min(4.f, 32000.f / float(peak))) : 1.f;
+                    for (int16_t& a : p.v) a = int16_t(std::clamp(float(a) * k, -32768.f, 32767.f));
+                }
+                out[std::string("../scit-sounds/") + (game ? "classic/" : "rosso/") + hd] = Wav(p);
+                ++made;
+            }
+        }
+        log(std::string(game ? "sounds of 2002: " : "Rosso's sounds: ") + std::to_string(made));
+    }
+}
+} // namespace
+
 bool ImportExtras(const Sources& s, const std::wstring& classicMusic, const std::wstring& rossoMusic, Files& out, const LogFn& log) {
     const auto music = [&](const std::wstring& file, const char* to) {
         if (file.empty()) return;
@@ -154,6 +261,10 @@ bool ImportExtras(const Sources& s, const std::wstring& classicMusic, const std:
     };
     music(classicMusic, "classic/Santa Claus 2002 (main).wav");
     music(rossoMusic, "rosso/Rosso Rabbit.wav");
-    return !s.rosso || Icons(s, out, log);
+    Effects(s, out, log);
+    // For New Game's banners. Those two may be missing: the banner then has the game's name only.
+    if (s.classic) Title(*s.classic, "ct_title.dds", 0, 90, 464, 166, 176, out, log);
+    if (s.again) Title(*s.again, "ag_title.dds", 2, 102, 506, 206, 208, out, log);
+    return !s.rosso || (Icons(s, out, log) & Title(*s.rosso, "rr_title.dds", 0, 98, 508, 188, 192, out, log));
 }
 } // namespace scit::importer

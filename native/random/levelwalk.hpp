@@ -21,6 +21,11 @@ enum Kind { kOther, kFloor, kSolid, kDeco, kPresentA, kPresentB, kPresentC, kLif
 // One collision shape of an element, in the element's own frame (before the record's rotation).
 struct Box { float ox = 0, oz = 0, hx = 0, hz = 0, y0 = 0, y1 = 0; };
 
+// An edge at a mesh's lowest end, in metres in the element's own frame; seen from above, the outside lies to its left (-dz, dx).
+// (Of a mesh, MeshFoot: `part`, and where in the part's square of the lightmap its ends lie, a little above them. `la`, `lb`: how light
+// the game's own piece is there, once rendering/backdrop_plan.hpp LightFeet has read it.)
+struct Edge { float ax = 0, az = 0, bx = 0, bz = 0; int part = -1; float au = 0, av = 0, bu = 0, bv = 0, la = 0.78f, lb = 0.78f; };
+
 struct ElementInfo {
     Kind kind = kOther;
     std::string name, cls, resource;
@@ -29,6 +34,7 @@ struct ElementInfo {
     std::vector<Box> boxes;      // physics.txt shapes (empty: no collision)
     Box visual;                  // mesh bounds (resource .crf x scaling); valid if hasVisual
     bool hasVisual = false;
+    std::vector<Edge> foot;      // walls, houses and chimneys: where they end below (rendering/backdrop_plan.hpp goes on from there)
     bool randomRotation = false;
     bool oneWay = false;         // v77: DisableLooping: a mover that waits at its first end and travels once to the other
     bool meshCollision = false;  // no physics body: boxes come from Radius / the mesh bounds

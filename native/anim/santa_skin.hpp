@@ -58,6 +58,8 @@ struct SuitMask {
     std::vector<Pixel> pixels;
 };
 SuitMask BuildSuitMask(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h);
+// The same for the finished picture: only what is suit in the plain one too (the finish makes his cheeks and the sack's rim as red as the suit).
+SuitMask FinishedSuitMask(const std::vector<uint8_t>& plain, const std::vector<uint8_t>& finished, uint32_t w, uint32_t h);
 size_t RecolourWithMask(std::vector<uint8_t>& rgba, const SuitMask& mask, float hueShift);
 // Saturated reds turn by `hueShift` degrees (skin, white fur, the black belt and gold stay). RGBA8.
 // Returns how many pixels changed.

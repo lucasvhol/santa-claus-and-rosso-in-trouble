@@ -5,6 +5,7 @@
 #include "audio/music_player.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
+#include "gameplay/camera_control.hpp"
 #include "game/game_api.hpp"
 #include "gameplay/analog_move.hpp"
 #include "gameplay/exp_math.hpp"
@@ -20,6 +21,7 @@
 #include "gameplay/strafe.hpp"
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/lock_math.hpp"
+#include "gameplay/collectibles.hpp"
 #include "gameplay/heroes.hpp"
 #include "gameplay/lock_on.hpp"
 #include "gameplay/ledge.hpp"
@@ -499,7 +501,7 @@ void FinderUpdate() {
         return;
     }
     v.fade = float(std::fmin(1.0, std::fmin((g_finderUntil - now) / 0.4, 1.0)));
-    v.garden = heroes::RossoLevel();
+    v.garden = collectibles::Now();
     if (g_finderNone) {
         v.visible = true;
         v.none_left = true;
@@ -518,7 +520,7 @@ void FinderUpdate() {
     // Forward = (sin yaw, cos yaw); turning right raises the yaw, so right = (cos yaw, -sin yaw).
     float yaw = 0.f;
     uint8_t* pl = game::Player();
-    if (!(!shooter::On() && analog::CameraYaw(yaw)) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw))) yaw = 0.f;   // v80: in Blizzard he looks where he faces
+    if (!(!shooter::On() && analog::CameraYaw(yaw)) && !(pl && game::ReadF(pl + game::kPlayerYaw, yaw) && ((yaw += CameraTurn()), true))) yaw = 0.f;   // v80: in Blizzard he looks where he faces
     const float fx = std::sin(yaw * kDeg), fz = std::cos(yaw * kDeg);
     const float dx = e.pos.x - feet.x, dz = e.pos.z - feet.z;
     const float fwd = dx * fx + dz * fz;
@@ -1939,6 +1941,7 @@ void OnSchemeInput(uint32_t* out) {
     // 3D analog movement rewrites the game's tank input first (dash and dash-jump then read its "forward").
     analog::Frame();
     analog::FixOutput(out);
+    CameraFixOutput(out);
     travel::Update();
     if (!g_forceForward) g_forwardHeld = (out[0] & 2) != 0;
 
@@ -1947,6 +1950,7 @@ void OnSchemeInput(uint32_t* out) {
     const float dt = float(std::fmin(0.1, std::fmax(0.0, now - lastStep)));
     lastStep = now;
 
+    if (game::InLevel()) pit::Step();
     if (!Playing()) {
         ResetMoves();
         g_poundHeldPrev = poundHeld;
@@ -2260,7 +2264,7 @@ int Noise() {
 }
 Motion GetMotion() {
     if (night::Active()) return night::Motion();   // v60
-    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k };
+    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k, g_board.actor != nullptr };
 }
 bool LedgeWall(float& x, float& z) {
     if (!OnLedge() || !AdvLedge()) return false;
@@ -2275,6 +2279,17 @@ void FinderAsk(bool hiddenFirst) {
     g_finderForShooter = true;
     g_finderHiddenFirst = hiddenFirst;
     FinderPress();
+}
+bool NearThing(const float from[3], float reach, float at[3]) {
+    float best = reach;
+    game::ForEachElement([&](const game::Element& e) {
+        const bool creature = game::IsCreatureBehaviour(e.behaviour);
+        if (!creature && !PresentLive(e)) return true;
+        const float dx = e.pos.x - from[0], dy = e.pos.y - from[1], dz = e.pos.z - from[2], d = std::sqrt(dx * dx + dy * dy + dz * dz) * (creature ? 0.7f : 1.f);
+        if (std::fabs(dy) < 2.6f && d < best) { best = d; at[0] = e.pos.x; at[1] = e.pos.y; at[2] = e.pos.z; }
+        return true;
+    });
+    return best < reach;
 }
 FinderView Finder() {
     // Developer preview (d3d9_harness --ui-shot): SCIT_UI_PREVIEW=finder shows a sample finder, finder0 .. finder2 one of Rosso's vegetables.
@@ -2292,7 +2307,7 @@ FinderView Finder() {
         v.hidden = true;
         v.left = 9;
         v.variant = preview > 1 ? std::min(preview - 2, 2) : 2;
-        v.garden = preview > 1;
+        v.garden = preview > 1 ? 1 : 0;
         return v;
     }
     return g_view;

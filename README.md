@@ -1,4 +1,6 @@
-# Santa & Rosso Definitive
+# Double Trouble Deluxe
+
+*The Santa Claus and Rosso Rabbit Collection* (before 0.2: Santa & Rosso Definitive)
 
 An unofficial mod for **Santa Claus in Trouble (HD)** on Steam that brings Joymania's older games into it. Not affiliated with
 Joymania Development. This is a beta.
@@ -6,9 +8,9 @@ Joymania Development. This is a beta.
 - **Rosso's levels**: the 18 levels of *Rosso Rabbit in Trouble* and its three Easter levels, with his creatures, carrots, song
   and a spring sky.
 - **Santa's two games**: the levels of the HD game, and the ten of 2002 (its hidden Classic Mode), each one to be picked by itself.
-- **Pick a game, then a level**: Play shows the three games; behind each are its chapters and pictures of their levels, with your best
-  times. Every level is open from the start. A picture is taken the first time you play a level
-  (once more after an update).
+- **Santa Claus in Trouble... Again**: the second game's twelve levels, as the HD game has them.
+- **New Game**: pick one of the four games, then a level (with your best times; every level is open from the start), then who you play as
+  and how.
 - **Play as Santa or Rosso**, in either one's levels. Santa as he was in 2002, in HD, or enhanced; Rosso as he was in 2004, or enhanced.
 - **The games play as they did.** What you can change is how they look (sky, mist, valley, scenery, animations; each has its own
   switch) and how fast the hero runs.
@@ -16,10 +18,14 @@ Joymania Development. This is a beta.
   attack (Santa swings his sack, Rosso his basket), bouncing on creatures, and a finder that points to presents, or to
   vegetables in Rosso's levels.
 - **Soundtrack** (Sound): each game's own music, or that of the HD game, of 2002 or of Rosso everywhere, or your own folder.
-- **Characters** shows all five heroes moving: Santa of 2002, HD and Enhanced, Rosso of 2004 and Enhanced.
+- **Sound effects** (Sound): each game's own, or one game's everywhere.
+- **Collectibles**: presents, carrots and cabbages, or Easter eggs, in any level.
+- **Camera**: as the games came, or gliding, or free all round the hero; or **first person**, with the hero's own hands in the picture (General > View).
+- **Graphics: Original, HD or Remake**: every level as its game looked when it was new, in plain HD (Rosso's levels too), or in HD with remade heroes, sky, mist and scenery.
+- **Characters** shows all five heroes moving: Santa of 2002, HD and Remake, Rosso of 2004 and Remake.
 - **Time of day** (World): night or day, for Santa's levels and for Rosso's, each on its own.
 - If the game ever hangs, the mod gives mouse and screen back, ends it, and writes where it stood to `santa-rosso.freeze.txt`.
-- Everything is in the game's own menu: **Play**, **Characters** and **Settings**.
+- Everything is in the game's own menu: **New Game**, **Characters** and **Settings**.
 
 ## Install
 
@@ -40,7 +46,8 @@ Windows may warn about an unknown publisher, because the installer isn't signed.
 
 ## Co-op (beta)
 
-Two Steam friends play any level of the three games together, each as the hero they like: **Settings, Co-op**, then *Invite through Steam*.
+Two Steam friends play any level of the three games together, each as the hero they like: **Co-op** in the main menu, then
+*Invite a friend*. Your friend accepts in Steam, both of you see the lobby, and *Choose a level* takes both games there.
 Presents, vegetables, checkpoints, defeated creatures and lives are shared. *Co-op style* has a Team variant with a bubble in place of a
 lost life, a bounce off your partner's head and presents for two. Both players need this mod in the same version, and Rosso's levels
 imported to play those. It doesn't connect to SCIT HD Enhanced. Best times and leaderboard scores aren't kept while you play together.

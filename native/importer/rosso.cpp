@@ -5,6 +5,7 @@
 // should, the levels have invisible pieces beside it. Each used element of Rosso's list becomes a new element (500 + its
 // place in Rosso's list) of the HD class that behaves the same.
 #include "importer/bake_level.hpp"
+#include "importer/element_list.hpp"
 #include "importer/importer.hpp"
 #include "importer/model.hpp"
 #include "importer/texture.hpp"
@@ -20,6 +21,7 @@
 namespace scit::importer {
 namespace {
 constexpr uint32_t kFirstId = 500, kStillId = 850;   // kStillId: movers whose two ends are the same place
+constexpr uint32_t kMenuRosso = 499;   // he himself, beside Santa in the menu
 constexpr float kUnit = 0.01f;
 
 std::string F(float v) { char b[32]; std::snprintf(b, sizeof b, "%.4g", double(v)); return b; }
@@ -29,46 +31,6 @@ std::string Stem(const std::string& path) {   // "gfx/creeper_big.x" -> "creeper
     if (s.size() > 4 && s.compare(s.size() - 4, 4, "_000") == 0) s.resize(s.size() - 4);
     for (char& c : s) if (!isalnum(uint8_t(c))) c = '_';
     return s;
-}
-// The two lists' names for one piece: "Stump_Singel_Board" / "Stump_Single_Board", "Mover LARGE" / "Mover_Large".
-std::string Norm(std::string n) {
-    n = Key(n);
-    for (char& c : n) if (c == ' ') c = '_';
-    if (const auto i = n.find("singel"); i != std::string::npos) n.replace(i, 6, "single");
-    if (n.size() > 2 && n.compare(n.size() - 2, 2, ".x") == 0) n.resize(n.size() - 2);
-    return n;
-}
-bool Starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
-
-struct HdElement { std::string cls; std::vector<std::string> lines; };
-struct HdList {
-    std::map<std::string, HdElement> byName;
-    std::map<uint32_t, HdElement> byId;
-};
-HdList ParseHd(const std::string& text) {
-    HdList out;
-    std::istringstream in(text);
-    HdElement e;
-    std::string name;
-    uint32_t id = 0;
-    bool body = false;
-    for (std::string l; std::getline(in, l);) {
-        if (const auto c = l.find("//"); c != std::string::npos) l.resize(c);
-        const auto a = l.find_first_not_of(" \t\r");
-        if (a == std::string::npos) continue;
-        l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a);
-        if (Starts(l, "Element")) {
-            const auto p = l.find('('), q1 = l.find('"'), q2 = l.find('"', q1 + 1), c = l.find(',', q2), z = l.find(')', c);
-            if (p == std::string::npos || z == std::string::npos) continue;
-            id = uint32_t(atoi(l.c_str() + p + 1));
-            name = Norm(l.substr(q1 + 1, q2 - q1 - 1));
-            e = {};
-            for (char ch : l.substr(c + 1, z - c - 1)) if (isalpha(uint8_t(ch))) e.cls += ch;
-        } else if (l[0] == '{') body = true;
-        else if (l[0] == '}') { if (body) out.byName[name] = out.byId[id] = e; body = false; }
-        else if (body) e.lines.push_back(l);
-    }
-    return out;
 }
 // What a new element takes over from the HD game's own of its kind: effects, sounds, glow, behaviour, not size or model.
 bool Inherits(const std::string& line) {
@@ -81,6 +43,7 @@ bool Inherits(const std::string& line) {
     return !Starts(line, "RadiusYOffset");
 }
 
+size_t Corners(const Model& m) { size_t n = 0; for (auto& p : m.parts) n += p.index.size(); return n; }
 struct Piece {
     std::string resource;
     random::Mesh mesh;             // as the game will read it (static ones)
@@ -112,6 +75,7 @@ public:
         if (still.empty() && used.empty()) return false;
         for (int e : used) if (!Element(e, false)) return false;
         for (int e : still) if (!Element(e, true)) return false;
+        MenuScene();
         Pictures();
         out["settings/elements.txt"] = elements + "\n\n// Rosso Rabbit in Trouble (made by definitive-import from the player's own copy)\n" + newElements;
         out["settings/physics.txt"] = physics + "\n\n" + newPhysics;
@@ -193,6 +157,8 @@ private:
         const std::string path = e.file.substr(0, e.file.find_last_of('.')) + ".x";
         if (!src.rosso->Read(path, file) || !ParseX(file, root, err) || !BuildModel(root, kUnit, m, err)) { log("rosso: " + path + ": " + (err.empty() ? "missing" : err)); return nullptr; }
         const bool creature = animated && !m.bones.empty();
+        const bool round = e.type == "DECO" || Starts(e.type, "ENEMY") || e.type == "ELEVATORENEMY" || e.type == "BONUS" || e.type == "EXTRALIFE" || e.type == "BULLET";
+        Model m2;
         if (creature) {
             std::string a;
             std::vector<AniClip> clips;
@@ -215,6 +181,13 @@ private:
         w.surface = creature ? 0 : 0x14;
         p.resource = "rr_" + stem + ".crf";
         const std::string crf = WriteCrf(m, w);
+        if (round && Corners(m) < 20000) {   // the same with rounder forms, for Graphics: HD (looks.cpp)
+            if (creature) m2 = m; else BuildModel(root, kUnit, m2, err), m2.bones.clear();
+            Smooth(m2, 60.f);
+            Refine(m2);
+            if (!creature) Unwrap(m2);
+            out["assets/rh_" + stem + ".crf"] = WriteCrf(m2, w);
+        }
         if (!creature && !random::ParseMesh(crf, p.mesh, err)) { log("rosso: " + stem + ": " + err); return nullptr; }
         out["assets/" + p.resource] = crf;
         p.ok = true;
@@ -359,6 +332,35 @@ private:
         return t;
     }
 
+    // The village behind the main menu is a level of the game's, and Santa stands in it as the player's character. Beside him now
+    // stands Rosso with the vegetables of his game, and one of his carrots and an egg go about there.
+    void MenuScene() {
+        std::string file, raw, err;
+        level::Level lv;
+        if (!src.hd->Read("levels/main_menu.dat", file) || !level::Unpack(file, raw, &lv, err) || lv.records.size() < 60) { log("menu scene: " + (err.empty() ? std::string("not as expected") : err)); return; }
+        const auto id = [this](const char* name) -> uint32_t { for (size_t i = 0; i < old.size(); ++i) if (used.count(int(i)) && Norm(old[i].name) == name) return kFirstId + uint32_t(i); return 0; };
+        newElements += "Element (" + std::to_string(kMenuRosso) + ", \"RR_Rosso_Menu\", EnemyElevator)\n{\n\tResource \"rossoplus_01.crf\"\n\tRadius 0.1 0\n\tScaling 1.5\n\tSpeed 1\n"
+                       "\tAnimation Walk \"rossoplus_idle_loop_01.caf\" 0.5\n\tRimLight 0.5 1.0\t\t0.2 0.23 0.30\n}\n";
+        const auto add = [&](uint32_t element, level::Vec3 a, int turns, int32_t path = -1) {
+            if (!element) return;
+            level::Record r;
+            r.element = element;
+            r.a = r.b = a;
+            r.rotation = uint8_t(turns);
+            r.path = path;
+            lv.records.push_back(r);
+        };
+        const auto walk = [&](int32_t no, std::initializer_list<level::Vec3> way) { level::Path p; p.id = no; p.points = way; lv.paths.push_back(std::move(p)); return no; };
+        add(kMenuRosso, { 0.15f, 15.0f, 1.25f }, 3);
+        // Two of the presents on Rosso's side become vegetables (nothing in the level's light map belongs to a present).
+        int veg = 0;
+        for (auto& r : lv.records) if ((r.element == 343 || r.element == 344) && r.a.z > 1.f && veg < 2) { if (const uint32_t v = id(veg ? "present_b" : "present_a")) r.element = v; if (!veg) r.a.z += 0.35f; ++veg; }
+        if (const uint32_t v = id("carrot")) add(v, { -6.5f, 14.0f, -4.6f }, 0, walk(40, { { -6.5f, 14.0f, -4.6f }, { -4.2f, 14.0f, -4.6f }, { -1.9f, 14.0f, -4.6f }, { -4.2f, 14.0f, -4.6f } }));
+        if (const uint32_t v = id("egg")) add(v, { -4.3f, 14.0f, 10.0f }, 2, walk(41, { { -4.3f, 14.0f, 10.0f }, { -4.3f, 14.0f, 2.0f } }));
+        out["levels/main_menu.dat"] = level::Pack(lv);
+        log("menu scene: " + std::to_string(lv.records.size()) + " pieces");
+    }
+
     static std::string Sky(float floor, int i) {
         // A spring day: clear in the morning of each chapter, warmer towards its end. The fog keeps to the depths.
         static const char* const sun[4] = { "1.00 0.93 0.76\t0.62", "1.00 0.90 0.68\t0.64", "1.00 0.86 0.60\t0.66", "1.00 0.78 0.50\t0.68" };
@@ -448,4 +450,77 @@ private:
 } // namespace
 
 bool ImportRosso(const Sources& s, Files& out, const LogFn& log) { return s.rosso && Importer(s, out, log).Run(); }
+
+// The interface of his game has no picture of the eggs (its counters showed vegetables), so they are drawn from their models: seen a little
+// from above, with the light over the left shoulder. There is one triangle after another and a depth for each point.
+bool EggIcons(const Sources& s, Picture out[3], const LogFn& log) {
+    static const char* const kEgg[3] = { "easter_egg_a", "easter_egg_c", "easter_egg_b" };
+    constexpr int kSide = 200, kFine = 3, kBig = kSide * kFine;
+    for (int e = 0; e < 3; ++e) {
+        std::string file, err;
+        XNode root;
+        Model m;
+        if (!s.rosso->Read(std::string("gfx/") + kEgg[e] + ".x", file) || !ParseX(file, root, err) || !BuildModel(root, 0.01f, m, err)) { log(std::string("counters: ") + kEgg[e] + ": " + (err.empty() ? "missing" : err)); return false; }
+        Smooth(m, 80.f);
+        Refine(m);
+        Refine(m);
+        V3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
+        const float cy = std::cos(0.5f), sy = std::sin(0.5f), cx = std::cos(0.3f), sx = std::sin(0.3f);
+        const auto turn = [&](const V3& p) { const float x = p.x * cy + p.z * sy, z = -p.x * sy + p.z * cy; return V3{ x, p.y * cx - z * sx, p.y * sx + z * cx }; };
+        for (auto& q : m.parts) for (auto& v : q.v) {
+            v.p = turn(v.p); v.n = turn(v.n);
+            lo = { std::min(lo.x, v.p.x), std::min(lo.y, v.p.y), std::min(lo.z, v.p.z) }; hi = { std::max(hi.x, v.p.x), std::max(hi.y, v.p.y), std::max(hi.z, v.p.z) };
+        }
+        const float scale = (kBig - 12.f) / std::max({ hi.x - lo.x, hi.y - lo.y, 1e-6f }), ox = kBig * .5f - (lo.x + hi.x) * .5f * scale, oy = kBig * .5f + (lo.y + hi.y) * .5f * scale;
+        std::vector<float> depth(size_t(kBig) * kBig, 1e9f), rgb(size_t(kBig) * kBig * 3, 0.f);
+        for (auto& q : m.parts) {
+            Picture t;
+            bool ok = false;
+            for (const char* pre : { "maps/", "maps/#" }) for (const char* end : { ".dds", ".tga" }) if (!ok && s.rosso->Read(pre + q.texture + end, file)) ok = DecodePicture(file, t, err);
+            for (size_t i = 0; i + 2 < q.index.size(); i += 3) {
+                const ModelVertex* v[3] = { &q.v[q.index[i]], &q.v[q.index[i + 1]], &q.v[q.index[i + 2]] };
+                float x[3], y[3];
+                for (int k = 0; k < 3; ++k) { x[k] = v[k]->p.x * scale + ox; y[k] = oy - v[k]->p.y * scale; }
+                const float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+                if (std::fabs(area) < 1e-6f) continue;
+                const int x0 = std::max(0, int(std::min({ x[0], x[1], x[2] }))), x1 = std::min(kBig - 1, int(std::max({ x[0], x[1], x[2] })) + 1), y0 = std::max(0, int(std::min({ y[0], y[1], y[2] }))), y1 = std::min(kBig - 1, int(std::max({ y[0], y[1], y[2] })) + 1);
+                for (int py = y0; py <= y1; ++py) for (int px = x0; px <= x1; ++px) {
+                    const float fx = float(px) + .5f, fy = float(py) + .5f;
+                    const float b = ((fx - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (fy - y[0])) / area, c = ((x[1] - x[0]) * (fy - y[0]) - (fx - x[0]) * (y[1] - y[0])) / area, a = 1.f - b - c;
+                    if (a < -1e-4f || b < -1e-4f || c < -1e-4f) continue;
+                    const float z = a * v[0]->p.z + b * v[1]->p.z + c * v[2]->p.z;
+                    const size_t at = size_t(py) * kBig + size_t(px);
+                    if (z >= depth[at]) continue;
+                    depth[at] = z;
+                    float n[3] = { a * v[0]->n.x + b * v[1]->n.x + c * v[2]->n.x, a * v[0]->n.y + b * v[1]->n.y + c * v[2]->n.y, a * v[0]->n.z + b * v[1]->n.z + c * v[2]->n.z };
+                    const float l = std::max(1e-6f, std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])), way = n[2] > 0.f ? -1.f : 1.f;
+                    const float light = std::max(0.f, (-.42f * n[0] + .68f * n[1] - .60f * n[2]) / l * way), shine = std::pow(light, 24.f) * 70.f;
+                    float u = a * v[0]->u + b * v[1]->u + c * v[2]->u, w = a * v[0]->v + b * v[1]->v + c * v[2]->v;
+                    u -= std::floor(u); w -= std::floor(w);
+                    static const uint8_t plain[4] = { 200, 200, 200, 255 };
+                    const uint8_t* p = ok && t.w ? t.At(std::min(t.w - 1, int(u * float(t.w))), std::min(t.h - 1, int(w * float(t.h)))) : plain;
+                    for (int k = 0; k < 3; ++k) rgb[at * 3 + size_t(k)] = std::min(255.f, float(p[k]) * (.55f + .75f * light) + shine);
+                }
+            }
+        }
+        Picture& o = out[e];
+        o.w = o.h = kSide; o.alpha = true;
+        o.px.assign(size_t(kSide) * kSide * 4, 0);
+        for (int y = 0; y < kSide; ++y) for (int x = 0; x < kSide; ++x) {
+            float sum[3]{};
+            int n = 0;
+            for (int j = 0; j < kFine; ++j) for (int i = 0; i < kFine; ++i) {
+                const size_t at = size_t(y * kFine + j) * kBig + size_t(x * kFine + i);
+                if (depth[at] > 1e8f) continue;
+                ++n;
+                for (int k = 0; k < 3; ++k) sum[k] += rgb[at * 3 + size_t(k)];
+            }
+            if (!n) continue;
+            uint8_t* p = o.At(x, y);
+            for (int k = 0; k < 3; ++k) p[k] = uint8_t(sum[k] / float(n));
+            p[3] = uint8_t(n * 255 / (kFine * kFine));
+        }
+    }
+    return true;
+}
 } // namespace scit::importer

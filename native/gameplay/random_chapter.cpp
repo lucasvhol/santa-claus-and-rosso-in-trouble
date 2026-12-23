@@ -1,5 +1,6 @@
 // v9 Random chapter, the game side. See random_chapter.hpp.
 #include "gameplay/random_chapter.hpp"
+#include "gameplay/looks.hpp"
 #include "core/config.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
@@ -126,6 +127,8 @@ const std::vector<int>& HardIds() {
     }();
     return ids;
 }
+// Rosso's chapters come from the importer (scit-rosso.exe), never from scit-levels.exe: only looked for.
+void LookForRosso() { for (int id = scit::random::kRosso + 1; scit::random::IsRosso(id); ++id) g_hardReady[id] = HardOk(id); }
 std::string HardName(int id) {
     if (scit::random::IsRosso(id)) return scit::random::HardChapterTitle(id);
     return std::string(scit::random::IsMachinations(id) ? "Machinations" : scit::random::IsNight(id) ? "Long Night" : scit::random::IsHome(id) ? "Homeward" : scit::random::IsHard2(id) ? "Journeys" : scit::random::IsNewHard(id) ? "Towers" : "Remixes") + " chapter " + std::to_string(scit::random::HardChapterOf(id));
@@ -159,6 +162,13 @@ bool IsRandomPage(const char* n, uint32_t len) {
 
 uint32_t __fastcall CreateByNameHook(void* self, void* edx, MsvcString* name, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,
                                      uint32_t a6, uint32_t a7, uint32_t a8) {
+    if (char other[16]; core::kDefinitive && name && looks::Page(name->c_str(), name->size, other)) {
+        MsvcString page{};
+        page.size = uint32_t(strlen(other));
+        page.cap = 15;
+        memcpy(page.buf, other, page.size + 1);
+        return g_realCreate(self, edx, &page, a2, a3, a4, a5, a6, a7, a8);
+    }
     if (name && g_tag[0] && name->size == 12 && IsRandomPage(name->c_str(), name->size)) {
         MsvcString tagged{};
         memcpy(tagged.buf, name->c_str(), 12);
@@ -486,6 +496,7 @@ void Frame(double now) {
             int ready = 0;
             const int all = int(HardIds().size());
             for (int c : HardIds()) ready += g_hardReady[c] = HardOk(c);
+            if (!core::kDefinitive) LookForRosso();
             Log("Hard chapters ready: %d of %d%s", ready, all, ready < all ? " (the rest are built in the background)" : "");
         }
     }
@@ -545,9 +556,15 @@ bool StartHard(int c) {
         Notify(HardName(c) + " could not be put in place (see scit-enhanced.log)", 6.0);
         return false;
     }
+    if (scit::random::IsRosso(c)) {
+        LookForRosso();   // put there while the game runs?
+        if (g_hardReady[c] && !core::kDefinitive) Notify(HardName(c) + " is there now: start the game again to play it", 8.0);   // (its pieces are read when the game starts)
+        else Notify(HardName(c) + (core::kDefinitive ? " is not here yet: Extras, Add Your Old Games" : " is not here yet: run scit-rosso.exe with your copy of Rosso Rabbit in Trouble"), 8.0);
+        g_hardReady[c] = false;
+        return false;
+    }
     g_want = c;
-    if (core::kDefinitive) Notify(HardName(c) + " is not here yet: run definitive-import.exe with your copy of Rosso Rabbit in Trouble", 8.0);
-    else if (g_noBuilder) Notify("The extra chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
+    if (g_noBuilder) Notify("The extra chapters: scit-levels.exe is missing (reinstall the mod)", 6.0);
     else if (g_fails >= 3) Notify(HardName(c) + " could not be built (see scit-enhanced.log)", 6.0);
     else if (g_building == c) Notify("Preparing " + HardName(c) + "... about a minute", 6.0);
     else Notify(HardName(c) + " is next to be prepared, then pick it again", 6.0);
@@ -557,7 +574,7 @@ bool StartHard(int c) {
 std::wstring HardStatus(int c) {
     if (!scit::random::HardExists(c)) return L"";
     if (g_hardReady[c]) return L"Ready";
-    if (core::kDefinitive) return L"Not imported";
+    if (scit::random::IsRosso(c)) return L"Not imported";
     if (g_noBuilder) return L"Builder missing";
     if (g_building == c && g_proc) {
         wchar_t b[48];
@@ -591,7 +608,8 @@ std::wstring HardStageName(int id, int level) {
 }
 
 int HardId(int c) {
-    if (core::kDefinitive) return core::PluginMain::Instance().GetConfig().chapter_levels == 6 ? scit::random::kRosso + c : 0;
+    if (core::PluginMain::Instance().GetConfig().chapter_levels == 6) return scit::random::IsRosso(scit::random::kRosso + c) ? scit::random::kRosso + c : 0;
+    if (core::kDefinitive) return 0;
     if (core::PluginMain::Instance().GetConfig().chapter_levels == 5) return scit::random::HardExists(scit::random::kMachinations + c) ? scit::random::kMachinations + c : 0;
     if (core::PluginMain::Instance().GetConfig().chapter_levels == 4) return scit::random::HardExists(scit::random::kHome + c) ? scit::random::kHome + c : 0;
     if (core::PluginMain::Instance().GetConfig().chapter_levels == 3) return scit::random::HardExists(scit::random::kHard2 + c) ? scit::random::kHard2 + c : 0;

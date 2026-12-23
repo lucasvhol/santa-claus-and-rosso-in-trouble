@@ -1,8 +1,8 @@
-// The Definitive edition's Play, Levels and Characters screens (included in overlay_renderer.cpp): what definitive_play.inc says, drawn over
+// The Definitive edition's New Game, Levels, Play and Characters screens (included in overlay_renderer.cpp): what definitive_play.inc says, drawn over
 // the window's empty buttons in the game's font and the window's colours.
 namespace {
 struct PlayLook { D3DCOLOR top, bottom, bar; };
-// By card: the snowy night of the HD game, the red of the first box, Rosso's spring day.
+// Characters' cards: the snowy night of the HD game, the red of the first box, Rosso's spring day.
 constexpr PlayLook kPlayLooks[3] = { { 0xff3568ab, 0xff0d2147, 0xff3f74b8 }, { 0xffb4483a, 0xff4b1613, 0xffb23a2c }, { 0xff63b9ec, 0xffc5ecf6, 0xff5d9a2f } };
 }
 
@@ -26,11 +26,6 @@ void OverlayRenderer::DrawPlay(IDirect3DDevice9* device, const menu::PlayDraw& d
             RoundRect(b.x - 2.f * u, b.y - 2.f * u, b.w + 4.f * u, b.h + 4.f * u, r + 2.f * u, kRim);
         }
     };
-    const auto bar = [&](float x, float y, float w, float h, int done, int total, D3DCOLOR c) {
-        RoundRect(x, y, w, h, h * 0.5f, 0xffd8c7ad);
-        if (done > 0 && total > 0) RoundRect(x, y, std::max(h, w * float(std::min(done, total)) / float(total)), h, h * 0.5f, c);
-    };
-
     // A card's painted place: a day in spring (look 2), else a snowy night in the look's colours. floor: where he stands.
     const auto scene = [&](const menu::UnitBox& b, int i, float floor, float r) {
             const PlayLook& look = kPlayLooks[i];
@@ -84,40 +79,163 @@ void OverlayRenderer::DrawPlay(IDirect3DDevice9* device, const menu::PlayDraw& d
         }
         return;
     }
-    if (d.screen == 1) {
+    // A painted banner behind its edge (the plain colour of its sky until it is made, a frame or two), and words that read on it.
+    const auto banner = [&](const menu::UnitBox& b, int kind, int seed, bool day, bool on, bool here, float r) {
+        edge(b, on, r);
+        IDirect3DTexture9* t = rendering::banners::Get(device, kind, seed, day, int(b.w), int(b.h), r);
+        if (!t) { RoundRect(b.x, b.y, b.w, b.h, r, 0xff17284e, 0xff35507e); return; }
+        const D3DCOLOR c = !here ? 0xff707070 : on ? 0xffffffff : 0xffe2e2e2;
+        UseTex(t);
+        QuadRaw(b.x, b.y, b.x + b.w, b.y + b.h, 0, 0, 1, 1, c, c);
+        UseTex(atlas_);
+    };
+    const auto words = [&](float px, float x, float cy, const std::string& s, D3DCOLOR c) { GameTextOutlined(px, x, cy - GameH(px) * 0.5f, s, c, 0xc80b1022); };
+
+    if (d.screen == 1) {   // New Game: a banner for each game, with its title
         for (int i = 0; i < menu::kCards; ++i) {
             const auto& k = d.card[i];
             const auto b = place(menu::CardBox(i));
-            const PlayLook& look = kPlayLooks[i];
-            const float foot = 66.f * u, r = 12.f * u, floor = b.y + b.h - foot;
-            edge(b, k.focused, r);
-            // A picture of one of its levels; until there is one, its hero standing on a painted card.
-            IDirect3DTexture9* t = k.picture.empty() ? nullptr : rendering::level_pictures::Get(device, k.picture);
-            if (t) {
-                const float cut = (1.f - (b.w / (floor - b.y)) * (9.f / 16.f)) * 0.5f;
-                const D3DCOLOR c = k.focused ? 0xffffffff : 0xffe4e4e4;
-                UseTex(t);
-                const float high = floor + r - b.y, wide = 1.f - 2.f * cut;
-                const int round = int(r);
-                for (int y = 0; y < round; ++y) {   // the card's round corners, a line at a time
-                    const float up = r - float(y) - 0.5f, in = r - std::sqrt(std::max(0.f, r * r - up * up)), v = float(y) / high;
-                    QuadRaw(b.x + in, b.y + float(y), b.x + b.w - in, b.y + float(y + 1), cut + wide * in / b.w, v, 1.f - cut - wide * in / b.w, v + 1.f / high, c, c);
+            banner(b, k.scene, k.seed, k.day, k.focused, k.here, 12.f * u);
+            {   // the title of the game itself, from the player's own copy
+                const float cx = b.x + b.w - 176.f * u, cy = b.y + b.h * 0.5f, most = 70.f * u, wide = 196.f * u;
+                const D3DCOLOR c = !k.here ? 0x66ffffff : k.focused ? 0xffffffff : 0xffe8e8e8;
+                const auto put = [&](float aspect, const auto& draw) { const float h = std::min(most, wide / aspect), w = h * aspect; draw(std::round(cx - w * 0.5f), std::round(cy - h * 0.5f), std::round(w), std::round(h)); };
+                if (i == 0 || i == 3) {
+                    if (skin_tex_ && (i == 0 || skin::HaveRossoTitle())) put(i == 0 ? 1392.f / 510.f : 640.f / 240.f, [&](float x, float y, float w, float h) { SkinSprite(i == 0 ? skin::kLogo : skin::kRossoTitle, x, y, w, h, c); });
+                } else {
+                    float aspect = 1.f;
+                    if (IDirect3DTexture9* t = rendering::logos::Get(device, i - 1, aspect)) put(aspect, [&](float x, float y, float w, float h) { UseTex(t); QuadRaw(x, y, x + w, y + h, 0, 0, 1, 1, c, c); });
                 }
-                QuadRaw(b.x, b.y + float(round), b.x + b.w, floor + r, cut, float(round) / high, 1.f - cut, 1, c, c);
                 UseTex(atlas_);
-            } else {
-                scene(b, i, floor, r);
-                if (k.picture.empty()) hero(b, i == 1 ? rendering::portraits::kSanta2002 : i == 2 ? rendering::portraits::kRosso + std::clamp(cfg.rosso_look, 0, 1) : cfg.santa_look == 2 ? rendering::portraits::kSantaPlus : rendering::portraits::kSantaHD,
-                                            floor, 208.f * u, false, k.here);
             }
-            RoundRect(b.x, floor, b.w, foot, r, 0xfffffaec, 0xffeddcc2);
-            Rect(b.x, floor, b.w, r, 0xfffffaec);
-            Rect(b.x, floor, b.w, 3.f * u, k.focused ? kRed : look.bar);
-            const float mid = b.x + b.w * 0.5f, room = b.w - 24.f * u;
-            middle(fit(26.f * u, room, k.name), mid, floor + 20.f * u, k.name, k.focused ? 0xff8e2a20 : kInk);
-            middle(fit(16.f * u, room, k.line), mid, floor + 41.f * u, k.line, kSoft);
-            if (k.here) bar(b.x + 24.f * u, b.y + b.h - 13.f * u, b.w - 48.f * u, 6.f * u, k.done, k.total, look.bar);
+            const float x = b.x + 26.f * u, room = b.w * 0.60f;
+            words(fit(31.f * u, room, k.name), x, b.y + 29.f * u, k.name, k.focused ? 0xffffe49a : kCream);
+            words(17.f * u, x, b.y + 57.f * u, k.line, 0xffcfdcf2);
+            if (k.here && k.total) {
+                const float bx = x + 210.f * u, bw = 190.f * u, bh = 8.f * u, by = b.y + 57.f * u - bh * 0.5f;
+                RoundRect(bx - 1.5f * u, by - 1.5f * u, bw + 3.f * u, bh + 3.f * u, bh * 0.5f + 1.5f * u, 0xb00b1022);
+                if (k.done > 0) RoundRect(bx, by, std::max(bh, bw * float(std::min(k.done, k.total)) / float(k.total)), bh, bh * 0.5f, 0xffffe08a, 0xffe0a53c);
+            }
+            if (k.here && k.total && k.done >= k.total) SkinSpriteH(skin::kCheck, b.x + b.w - 46.f * u, b.y + b.h * 0.5f - 15.f * u, 30.f * u);
+            UseTex(atlas_);
         }
+        return;
+    }
+    const auto button = [&](const std::string& text, bool on, bool off) {
+        const auto b = place(menu::kGoBox);
+        edge(b, on, 14.f * u);
+        RoundRect(b.x, b.y, b.w, b.h, 14.f * u, off ? 0xffb9ad9d : on ? 0xffa9ba3a : kOlive, off ? 0xff94887a : kOliveDeep);
+        const float px = fit(30.f * u, b.w - (off ? 30.f : 78.f) * u, text), tw = GameMeasure(px, text), cx = b.x + b.w * 0.5f + (off ? 0.f : 12.f * u), cy = b.y + b.h * 0.5f;
+        if (!off) Tri(cx - tw * 0.5f - 30.f * u, cy - 11.f * u, cx - tw * 0.5f - 12.f * u, cy, cx - tw * 0.5f - 30.f * u, cy + 11.f * u, kCream);
+        middle(px, cx, cy, text, kCream);
+        UseTex(atlas_);
+    };
+    if (d.screen == 5) {   // Co-op's lobby: two places
+        for (int i = 0; i < 2; ++i) {
+            const auto& k = d.seat[i];
+            const auto b = place(menu::SeatBox(i));
+            const bool here = k.who >= 0, garden = k.who >= 3;
+            banner(b, garden ? rendering::banners::kMeadow : i ? rendering::banners::kWoods : rendering::banners::kVillage, 5 + i, garden, false, here, 12.f * u);
+            const float hx = b.x + 14.f * u, side = 156.f * u, floor = b.y + b.h - 8.f * u;
+            if (here) hero({ hx, b.y, 150.f * u, b.h }, k.who, floor, side, false, true);
+            else {   // an empty place
+                Circle(hx + 75.f * u, b.y + b.h * 0.5f, 46.f * u, 0x90ffffff);
+                Circle(hx + 75.f * u, b.y + b.h * 0.5f, 43.f * u, 0xff2a3550);
+                middle(58.f * u, hx + 75.f * u, b.y + b.h * 0.5f, "?", 0xffcfdcf2);
+            }
+            const float x = b.x + 172.f * u, room = b.x + b.w - 14.f * u - x;
+            words(fit(30.f * u, room, k.name), x, b.y + b.h * 0.40f, k.name, here ? kCream : 0xffcfdcf2);
+            words(fit(18.f * u, room, k.line), x, b.y + b.h * 0.62f, k.line, here ? 0xffcfdcf2 : 0xffb4c0d6);
+            if (k.lead) SkinSpriteH(skin::kHolly, x, b.y + 12.f * u, 30.f * u);
+            else if (here) SkinSpriteH(skin::kCheck, b.x + b.w - 40.f * u, b.y + 12.f * u, 26.f * u);
+            UseTex(atlas_);
+        }
+        button(d.goText, d.go, d.goOff);
+        return;
+    }
+    if (d.screen == 4) {   // Play: the hero in one square, his versions below, the settings and a box of words beside him
+        const auto& l = d.level[0];
+        const auto& h = d.hero;
+        // A chosen value's arrow heads: dir -1 left, 1 right.
+        const auto arrow = [&](float x, float cy, int dir, float size, D3DCOLOR c) { const float a = size * 0.45f * float(dir), v = size * 0.7f * float(dir); Tri(x - a, cy - v, x + a, cy, x - a, cy + v, c); };
+        {
+            const auto b = place(menu::PickBox(0));
+            const float foot = 46.f * u, floor = b.y + b.h - foot, r = 12.f * u;
+            edge(b, h.focused, r);
+            IDirect3DTexture9* t = rendering::banners::Get(device, l.scene, -l.seed, l.day, int(b.w), int(b.h), r);   // (not darkened)
+            if (t) { UseTex(t); QuadRaw(b.x, b.y, b.x + b.w, b.y + b.h, 0, 0, 1, 1, 0xffffffff, 0xffffffff); UseTex(atlas_); }
+            else RoundRect(b.x, b.y, b.w, b.h, r, 0xff17284e, 0xff35507e);
+            // Another one was chosen: he turns round once, with a small hop, and the new one is there.
+            static int shown = -1, before = -1;
+            static ULONGLONG since = 0;
+            const ULONGLONG now = GetTickCount64();
+            if (shown != h.who) { before = shown; shown = h.who; since = before < 0 ? 0 : now; }
+            const float k = std::min(1.f, float(now - since) / 380.f), turn = std::fabs(std::cos(k * 3.14159f)), hop = std::sin(k * 3.14159f) * 16.f * u;
+            const int who = k < 0.5f && before >= 0 ? before : h.who;
+            const float side = 288.f * u, wide = side * std::max(0.04f, turn), cx = b.x + b.w * 0.5f, py = floor - side + 34.f * u - hop;
+            RoundRect(cx - side * 0.2f, floor - 14.f * u, side * 0.4f, 13.f * u, 6.f * u, 0x44202028);
+            if (IDirect3DTexture9* p = rendering::portraits::Get(device, who, h.focused || h.versionFocused || d.go || k < 1.f, cfg)) {
+                UseTex(p);
+                QuadRaw(cx - wide * 0.5f, py, cx + wide * 0.5f, py + side, 0, 0, 1, 1, 0xffffffff, 0xffffffff);
+                UseTex(atlas_);
+            }
+            RoundRect(b.x, floor, b.w, foot, r, h.focused ? 0xffa9ba3a : kOlive, kOliveDeep);
+            Rect(b.x, floor, b.w, r, h.focused ? 0xffa9ba3a : kOlive);
+            Rect(b.x, floor, b.w, 3.f * u, h.focused ? kRed : kOliveDeep);
+            const float cy = floor + foot * 0.54f;
+            middle(29.f * u, cx, cy, h.name, kCream);
+            arrow(b.x + 28.f * u, cy, -1, 15.f * u, kCream);
+            arrow(b.x + b.w - 28.f * u, cy, 1, 15.f * u, kCream);
+        }
+        if (const int n = int(h.versions.size())) {   // his versions: one of them is on
+            const auto b = place(menu::PickBox(1));
+            const float r = b.h * 0.5f, cy = b.y + b.h * 0.5f;
+            const auto at = [&](int i) { return b.x + b.w * menu::VersionEdge(n, i); };
+            edge(b, h.versionFocused, r);
+            RoundRect(b.x, b.y, b.w, b.h, r, 0xfffffaec, 0xffeddcc2);
+            for (int i = 1; i < n; ++i) if (i != h.version && i - 1 != h.version) Rect(at(i) - 0.75f * u, b.y + 9.f * u, 1.5f * u, b.h - 18.f * u, 0x88806a58);
+            for (int i = 0; i < n; ++i) {
+                const bool on = i == h.version, have = h.have[size_t(i)];
+                const float x = at(i), cell = at(i + 1) - x, px = 20.f * u, mark = on ? 22.f * u : 0.f, tw = GameMeasure(px, h.versions[size_t(i)]);
+                if (on) RoundRect(x + 3.f * u, b.y + 3.f * u, cell - 6.f * u, b.h - 6.f * u, r - 3.f * u, kOlive, kOliveDeep);
+                const float tx = x + (cell - tw - mark) * 0.5f;
+                if (on) { Circle(tx + 7.f * u, cy, 9.5f * u, 0xfffffaec); SkinSpriteH(skin::kCheck, tx - 0.5f * u, cy - 7.5f * u, 15.f * u); UseTex(atlas_); }
+                left(px, tx + mark, cy, h.versions[size_t(i)], on ? kCream : have ? kInk : 0x885c4d45);
+            }
+        }
+        for (int i = 0; i < menu::kPlayRows; ++i) {   // the settings, all four alike: a name, and its value between two arrows
+            const auto& k = d.option[i];
+            const auto b = place(menu::OptBox(i));
+            const float r = 14.f * u, cy = b.y + b.h * 0.5f, v0 = ox + menu::kOptValue * W, v1 = b.x + b.w;
+            edge(b, k.focused, r);
+            RoundRect(b.x, b.y, b.w, b.h, r, 0xfffffaec, 0xffeddcc2);
+            left(fit(23.f * u, v0 - b.x - 28.f * u, k.label), b.x + 18.f * u, cy, k.label, k.focused ? 0xff8e2a20 : kInk);
+            const float px = fit(23.f * u, v1 - v0 - 76.f * u, k.value);
+            middle(px, (v0 + v1) * 0.5f, cy, k.value, kOliveDeep);
+            arrow(v0 + 18.f * u, cy, -1, 13.f * u, k.focused ? kRed : 0xffb7a58e);
+            arrow(v1 - 18.f * u, cy, 1, 13.f * u, k.focused ? kRed : 0xffb7a58e);
+        }
+        {   // what it does, or what waits in the level
+            const auto b = place(menu::kStoryBox);
+            RoundRect(b.x - 1.5f * u, b.y - 1.5f * u, b.w + 3.f * u, b.h + 3.f * u, 12.f * u, 0x808f7a66);
+            RoundRect(b.x, b.y, b.w, b.h, 11.f * u, 0xc8fffaec, 0xc8f3e6d0);
+            const float x = b.x + 18.f * u, room = b.w - 36.f * u;
+            left(fit(23.f * u, room, d.storyTitle), x, b.y + 23.f * u, d.storyTitle, 0xff8e2a20);
+            std::vector<std::string> lines;
+            float px = 20.f * u;
+            for (;; px *= 0.94f) {   // as large as three lines let it be
+                lines.assign(1, {});
+                for (size_t at = 0; at < d.story.size();) {
+                    const size_t end = std::min(d.story.find(' ', at), d.story.size());
+                    const std::string word = d.story.substr(at, end - at), with = lines.back().empty() ? word : lines.back() + " " + word;
+                    if (GameMeasure(px, with) <= room || lines.back().empty()) lines.back() = with; else lines.push_back(word);
+                    at = end + 1;
+                }
+                if (lines.size() <= 3 || px < 12.f * u) break;
+            }
+            for (size_t i = 0; i < lines.size(); ++i) left(px, x, b.y + 56.f * u + float(i) * 27.f * u, lines[i], kInk);
+        }
+        button(d.goText, d.go, d.goOff);
         return;
     }
 
@@ -140,34 +258,25 @@ void OverlayRenderer::DrawPlay(IDirect3DDevice9* device, const menu::PlayDraw& d
         left(fit(23.f * u, room, k.name), x, cy, k.name, k.chosen ? kCream : k.focused ? 0xff8e2a20 : kInk);
         UseTex(atlas_);
     }
-    const PlayLook& look = kPlayLooks[std::clamp(d.game, 0, 2)];
     for (int i = 0; i < d.levels; ++i) {
         const auto& k = d.level[i];
         const auto b = place(menu::LevelBox(i));
-        const float strip = 34.f * u, cy = b.y + b.h - strip * 0.5f;
-        edge(b, k.focused, 5.f * u);
-        if (IDirect3DTexture9* t = rendering::level_pictures::Get(device, k.picture)) {
-            const float cut = (1.f - (b.w / b.h) * (9.f / 16.f)) * 0.5f;   // the picture is a little wider than the card
-            UseTex(t);
-            const D3DCOLOR c = k.focused ? 0xffffffff : 0xffe4e4e4;
-            QuadRaw(b.x, b.y, b.x + b.w, b.y + b.h, cut, 0, 1.f - cut, 1, c, c);
-            UseTex(atlas_);
-        } else {   // not played yet: the game's colours and the level's number
-            RectV(b.x, b.y, b.w, b.h, look.top, look.bottom);
-            middle(84.f * u, b.x + b.w * 0.5f, b.y + (b.h - strip) * 0.5f, std::to_string(k.number), 0x55ffffff);
-        }
-        RectV(b.x, b.y + b.h - strip - 22.f * u, b.w, 22.f * u, 0x00140c08, 0xb0140c08);
-        Rect(b.x, b.y + b.h - strip, b.w, strip, 0xb0140c08);
-        float right = b.x + b.w - 10.f * u;
+        const float cy = b.y + b.h * 0.5f, cx = b.x + 40.f * u;
+        banner(b, k.scene, k.seed, k.day, k.focused, true, 12.f * u);
+        Circle(cx, cy, 24.f * u, 0xc80b1022);   // its number in the game
+        Circle(cx, cy, 21.5f * u, k.focused ? 0xffffe08a : k.done ? 0xffe0a53c : 0xfff2e8d2);
+        const std::string n = std::to_string(k.number);
+        middle(25.f * u, cx, cy, n, 0xff5a2a14);
+        float right = b.x + b.w - 18.f * u;
         if (k.done) {
-            SkinSpriteH(skin::kCheck, right - 20.f * u, cy - 10.f * u, 20.f * u);
-            right -= 26.f * u;
-            const float px = 17.f * u, w = GameMeasure(px, k.line);
-            left(px, right - w, cy, k.line, kGold);
-            right -= w + 8.f * u;
+            SkinSpriteH(skin::kCheck, right - 26.f * u, cy - 13.f * u, 26.f * u);
+            right -= 34.f * u;
+            const float px = 20.f * u, w = GameMeasure(px, k.line);
+            words(px, right - w, cy, k.line, kGold);
+            right -= w + 10.f * u;
         }
-        const float x = b.x + 12.f * u;
-        left(fit(22.f * u, right - x, k.name), x, cy, k.name, k.focused ? 0xffffe9a6 : kCream);
+        const float x = b.x + 80.f * u;
+        words(fit(28.f * u, right - x, k.name), x, cy, k.name, k.focused ? 0xffffe49a : kCream);
         UseTex(atlas_);
     }
 }

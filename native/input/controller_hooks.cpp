@@ -9,6 +9,7 @@
 #include "gameplay/gameplay_qol.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/analog_move.hpp"
+#include "gameplay/camera_control.hpp"
 #include "gameplay/travel.hpp"
 #include "gameplay/adventure.hpp"
 #include "menu/native_menu.hpp"
@@ -74,18 +75,18 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         if (dwUserIndex != 0 || !pState || !menu::TestPad(test)) return ERROR_DEVICE_NOT_CONNECTED;
         static DWORD packet = 0;
         static WORD was = 0;
-        if (test != was || menu::TestAhead()) { was = test; ++packet; }
+        if (test != was || menu::TestStick()) { was = test; ++packet; }
         *pState = {};
         pState->dwPacketNumber = packet;
-        pState->Gamepad.wButtons = test; if (menu::TestAhead()) pState->Gamepad.sThumbLY = 32767;
+        pState->Gamepad.wButtons = test; pState->Gamepad.sThumbLY = menu::TestStick();
         res = ERROR_SUCCESS;
     } else {
         res = ReadPad(orig, real, pState);
         if (dwUserIndex == 0 && pState && menu::TestPad(test)) {   // v17: the menu tour's controller check
             const DWORD packet = pState->dwPacketNumber;
             *pState = {};
-            pState->dwPacketNumber = packet + 1 + test + (menu::TestAhead() ? GetTickCount() : 0);
-            pState->Gamepad.wButtons = test; if (menu::TestAhead()) pState->Gamepad.sThumbLY = 32767;
+            pState->dwPacketNumber = packet + 1 + test + (menu::TestStick() ? GetTickCount() : 0);
+            pState->Gamepad.wButtons = test; pState->Gamepad.sThumbLY = menu::TestStick();
             res = ERROR_SUCCESS;
         }
     }
@@ -107,6 +108,7 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             // v17.2 Adventure: LT is lock-on and RT guard; the game would walk back / run forward with them.
             if (dwUserIndex == 0 && (gameplay::adventure::On() || shooter::HidesTriggers() || night::HidesTriggers())) pState->Gamepad.bLeftTrigger = pState->Gamepad.bRightTrigger = 0;
         }
+        if (dwUserIndex == 0 && menu::OwnsInput()) pState->Gamepad = {};   // the way into a level has it all
     }
     return res;
 }
@@ -158,6 +160,7 @@ HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceData(void* self, DWORD cbObj, vo
         DWORD ofs = 0;
         std::memcpy(&ofs, e, 4);
         if ((ofs == kDikEscape || ofs == kDikPause) && menu::SwallowKeys()) continue;
+        if (menu::OwnsInput()) continue;
         if (ofs < 256 && gameplay::travel::KeyHidden(static_cast<uint8_t>(ofs))) continue;
         if (w != r) std::memmove(base + size_t(w) * cbObj, e, cbObj);
         ++w;
@@ -183,15 +186,15 @@ HRESULT STDMETHODCALLTYPE Hooked_DIDev_GetDeviceState(void* self, DWORD cbData, 
             gameplay::travel::FeedKeys(static_cast<uint8_t*>(lpvData));
             ControllerHooks::ProcessKeyboardState(static_cast<uint8_t*>(lpvData), cfg, overlayOpen);
             if (menu::SwallowKeys()) static_cast<uint8_t*>(lpvData)[kDikEscape] = static_cast<uint8_t*>(lpvData)[kDikPause] = 0;
+            if (menu::OwnsInput()) std::memset(lpvData, 0, cbData);
             for (int k = 1; k < 256; ++k)
                 if (gameplay::travel::KeyHidden(static_cast<uint8_t>(k))) static_cast<uint8_t*>(lpvData)[k] = 0;
         } else if (cbData == 16 || cbData == 20) {
             // DIMOUSESTATE / DIMOUSESTATE2 begin with LONG lX, lY, lZ
             auto* axes = static_cast<LONG*>(lpvData);
-            if (!overlayOpen) gameplay::analog::AddMouse(axes[0]);
             if (overlayOpen) {
                 std::memset(lpvData, 0, cbData);
-            } else if (cfg.controls_enabled && !shooter::Active() && std::fabs(cfg.mouse_sensitivity - 1.0f) > 0.01f) {
+            } else if (cfg.controls_enabled && !shooter::Active() && !gameplay::CameraHasMouse() && std::fabs(cfg.mouse_sensitivity - 1.0f) > 0.01f) {
                 axes[0] = static_cast<LONG>(static_cast<float>(axes[0]) * cfg.mouse_sensitivity);
                 axes[1] = static_cast<LONG>(static_cast<float>(axes[1]) * cfg.mouse_sensitivity);
             }
