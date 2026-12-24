@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-beta.3: Double Trouble Deluxe
+
+- **The sign at the start of a level is always there** (Checkpoint Travel). In levels where Santa falls in from some height the mod could take a place in the
+  air for the start, and you could not travel from there.
+
 ## 0.2.0-beta.2: Double Trouble Deluxe
 
 - **Restart works again** (pause menu). It had done nothing for a long time: the game undid the start of the level at once. The level time starts
