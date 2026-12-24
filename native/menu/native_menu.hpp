@@ -13,6 +13,9 @@ bool OwnTitle();                    // the main menu has the mod's title: the ov
 const front::View* FrontScreen();   // the way into a level (front.hpp), while it shows; the overlay draws it whole
 namespace book { struct View; }
 std::vector<std::wstring> SettingsNotKept(int& seen);   // for the tests: settings that a save and a new start of the game would lose
+struct Listed { std::wstring category, section, label, options, now, words; };   // options: "Off, On"; "slider"; "" for a value of its own
+std::vector<Listed> SettingsList();                     // for the tests: every row of Settings as it is read there, in its order
+std::vector<std::wstring> SettingsNotReached();          // for the tests: Blizzard: settings that a change over a paused level would not bring into it
 std::vector<std::wstring> SettingsWithoutPlace();   // for the tests: the old pages' rows the Definitive edition's Settings do not have
 const book::View* BookScreen();     // the Definitive edition's Settings (definitive_front.hpp), while it shows; the overlay draws it whole
 bool UsingPad();                    // the pad was used last, not the keys or the mouse: which button a hint shows
@@ -61,7 +64,6 @@ struct PlayDraw {
     bool go = false;   // the focus is on Start
     std::string goText = "Start";
     bool goOff = false;   // it says what is waited for
-    struct Seat { std::string name, line; int who = -1; bool lead = false; } seat[2];   // Co-op's lobby (screen 5): you, and your friend (who -1: nobody yet)
 };
 bool PlayScreen(PlayDraw& out);
 // v66 Blizzard: the open page is one of Blizzard's while a level is behind it: 1 the weapon stays up and shows every
@@ -96,7 +98,8 @@ bool SwallowPad();
 
 // Gameplay: ask the game to restart the current level (quick-restart key, "Restart level" row).
 // Runs on the next OnFrame; false if no level is being played.
-bool RequestRestartLevel();
+bool RequestRestartLevel();        // together with a partner the leader's game starts it again, and both follow
+void RestartForPartner();          // v122: the partner chose it: as soon as no page of Settings is open here
 // v11 co-op: start a level from the game's menus (desk command 0xE, param episode << 8 | level).
 bool StartLevel(int episode, int level);
 int CastNow();   // the Definitive edition: the hero who goes into the next level, as portraits::Who counts
@@ -122,4 +125,6 @@ void UiSound(int id);
 // The Definitive edition: the level of 2002 being played (1-10, else 0), and a co-op partner's level started here too.
 int OldPlaying();
 bool StartShared(int episode, int level, int extra);
+// v125 Blizzard: a co-op partner's level (hard: the number of one of the mod's own chapters in the sixth place).
+bool StartSharedBlizzard(int episode, int level, int hard);
 } // namespace scit::menu

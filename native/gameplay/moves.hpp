@@ -36,18 +36,23 @@ struct AnimRequest { int clip = -1; uint32_t serial = 0; float phase = 0.f; floa
                      int ledge = -1;            // v19.1: a santa_anim::LedgeClip (clip is the older one, should it be missing)
                      float ledge_phase = 0.f;
                      bool side = false; float ground = 0.f, angle = 0.f;
+                     int wall_run = 0;          // v120: along a wall on his left (-1) or right (1), at `ground` m/s
                      bool fine = false; };      // v97: the newer clip of this move, if it has one; side: v18.1: the sidestep, `ground` m/s at `angle` from the facing (+ right)
 AnimRequest GetAnimRequest();
 // v19: how Santa really moves now (the mod's own moves included), for the Enhanced animations.
-struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; bool riding = false; };   // sprint: x the run speed
+struct Motion { float ground = 0.f, vy = 0.f; bool grounded = true, jump_pressed = false, live = false; float sprint = 1.f; bool riding = false; bool climbed = false, ahead = false; };   // sprint: x the run speed; climbed: up on a ledge right now (that is no landing), ahead: he goes on
 Motion GetMotion();
 bool HazardHit(float fromX, float fromY, float fromZ);      // v73: hit by a creature's attack on the ground: a heart, or a throw back. False: nothing happened
 struct SwingView { bool open = false; float reach = 0.f; };
 bool ParryReady(); // A new press can parry, or an eligible swing is already underway.
 SwingView Swing();                           // v74: the sack swing's hit window is open now, and how far it reaches
 void HazardReward(float x, float y, float z);   // v74: he stopped a creature's attack there: a second without harm, the air dash back
+bool BallBack(uint8_t* ball);                     // v123: it was hit back
+uint8_t* ThrowerOf(uint8_t* ball);                // whoever threw it, or the yeti it most likely came from
+void BallTurned(uint8_t* ball);                   // the partner hit it back: here it flies back too, but the hit is told
 void BallFrom(uint8_t* ball, uint8_t* thrower);   // v26: who threw this snowball
 int Noise();                                // v24: 0 stands, 1 walks slowly, 2 runs, 3 dashes, sprints, lands or swings
+bool FaceHeld(float& x, float& z);           // v120: a wall has his facing (a slide down it, a run along it, a kick off it): the stick doesn't turn him. x, z: the way "forward" means
 bool LedgeWall(float& x, float& z);          // v19.1 Adventure: on a ledge, the direction of its wall
 bool JumpHeld();
 void EndForBounce();                         // v18: a bounce off the partner ends a dash, a pound, a swing

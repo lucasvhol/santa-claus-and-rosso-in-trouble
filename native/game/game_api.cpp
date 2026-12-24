@@ -110,6 +110,7 @@ static void* g_realDeskUpdate = nullptr;
 // it, and the title screen comes back. What the mod starts of its own accord therefore waits for DeskUpdated.
 static void* g_deskBack = nullptr;
 static bool g_deskWatched = false, g_inDeskUpdate = false;
+static uint8_t* g_game = nullptr;   // v120: Game::Update holds it in ebx when it calls the desktop's (0x422C7A)
 static void (*g_afterDesk)() = nullptr;
 static void __cdecl DeskUpdated() {
     if (g_afterDesk) g_afterDesk();
@@ -126,6 +127,7 @@ static __declspec(naked) void DeskAfterThunk() {
 static __declspec(naked) void DeskUpdateThunk() {
     __asm {
         mov dword ptr [g_desk], ecx
+        mov dword ptr [g_game], ebx
         mov byte ptr [g_inDeskUpdate], 1
         mov eax, dword ptr [esp]
         mov dword ptr [g_deskBack], eax
@@ -135,6 +137,14 @@ static __declspec(naked) void DeskUpdateThunk() {
 }
 bool CommandsCount() { return g_inDeskUpdate || !g_deskWatched; }
 void AfterDeskUpdate(void (*f)()) { g_afterDesk = f; }
+// v120: a level is started by a change of what the game does (1 main menu, 2 plays, 3 level finished, 4 game over, 5 credits): asked for from
+// within a level, "plays" is no change and nothing happens (0x422536, 0x42DDDE). So for that moment the level counts as finished, as it does
+// before the next one; the loader (0x422840) then finds the same name and puts the level back as it was (0x453410), as after a game over.
+bool LevelOver() {
+    uint32_t game = 0, desk = 0;
+    if (!g_game || !g_desk || !CommandsCount() || !ReadU32(g_game + 0x230, game) || !ReadU32(static_cast<uint8_t*>(g_desk) + 0x29C, desk) || game != 2 || desk != 2) return false;
+    return WriteU32(g_game + 0x230, 3) && WriteU32(static_cast<uint8_t*>(g_desk) + 0x29C, 3);
+}
 bool WatchDesk() {
     g_realDeskUpdate = Rva<void>(kRvaDeskUpdate);
     return g_deskWatched = PatchCall(kRvaDeskUpdateCall, kRvaDeskUpdate, reinterpret_cast<void*>(&DeskUpdateThunk));
@@ -216,7 +226,27 @@ bool WindowVisible(uint32_t desk_offset) {
     return (flags & 1) == 0;   // bit 0 = hidden
 }
 
-bool Paused() { return WindowVisible(kDeskPauseMenu) || WindowVisible(kDeskGameOver); }
+bool PauseWindow() { return WindowVisible(kDeskPauseMenu) || WindowVisible(kDeskGameOver); }
+static bool g_held = false;
+void SetHeld(bool held) { g_held = held; }
+bool Held() { return g_held; }
+bool Paused() { return g_held || PauseWindow(); }
+
+// v122: the same level begun again keeps its place in memory and its number, so nothing in the mod noticed: its level time, the checkpoints to
+// travel to and the co-op's elements went on from the run before. The game puts a level back in two places (the third call is the loader's).
+static uint32_t g_levelRuns = 0;
+static void* g_realPutBack = nullptr;
+static void __fastcall HookPutBack(void* level) {
+    reinterpret_cast<void(__fastcall*)(void*)>(g_realPutBack)(level);
+    ++g_levelRuns;
+}
+bool WatchLevels() {
+    constexpr uint32_t kRvaPutBack = 0x53410, kRvaAfterGameOver = 0x2257F, kRvaSameLevel = 0x2289F;
+    g_realPutBack = Rva<void>(kRvaPutBack);
+    const bool over = PatchCall(kRvaAfterGameOver, kRvaPutBack, reinterpret_cast<void*>(&HookPutBack));
+    return PatchCall(kRvaSameLevel, kRvaPutBack, reinterpret_cast<void*>(&HookPutBack)) && over;
+}
+uint32_t LevelRuns() { return g_levelRuns; }
 
 static bool g_classicLevels = false;
 void CountClassicLevels(bool on) { g_classicLevels = on; }
@@ -381,6 +411,30 @@ uint8_t* ThrowSnowball(const Vec3& from, const Vec3& at, float speed) {
     return type ? CallThrow(lvl, type, from, at, speed) : nullptr;
 }
 
+// 0x436C70: thiscall on the animated object (clip, loop, rate), the blend time in xmm3 (the compiler's own way), ret 12.
+static bool CallSetClip(void* object, uint32_t clip, float blend) {
+    void* fn = Rva<void>(0x36C70);
+    __try {
+        __asm {
+            movss xmm3, blend
+            push 0x3F800000
+            push 1
+            push clip
+            mov ecx, object
+            call fn
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool SetClip(uint8_t* elem, uint32_t clip, float blend) {
+    static constexpr uint8_t kSig[12] = { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x56, 0x57, 0x8B, 0xF9, 0x8B, 0x9F, 0xB0 };
+    static const bool known = g_callsReady && memcmp(Rva<uint8_t>(0x36C70), kSig, sizeof kSig) == 0;
+    void* object = nullptr;
+    uint32_t now = 0;
+    if (!known || !elem || !ReadPtr(elem + kElemObject, object) || !object || !ReadU32(static_cast<uint8_t*>(object) + 0xB4, now)) return false;
+    return now == clip || (CallSetClip(object, clip, blend) && ReadU32(static_cast<uint8_t*>(object) + 0xB4, now) && now == clip);
+}
+
 bool FirstElement(void*& first) {
     first = nullptr;
     void* lvl = Level();
@@ -497,10 +551,13 @@ bool SetRespawn(const Vec3& feet, float yaw) {
            WriteF(pl + kPlayerRespawn + 8, feet.z) && WriteF(pl + kPlayerRespawnYaw, yaw);
 }
 
+// v124: what the game's call takes for his feet is a little under them: put less than 0.3 m over a floor he sank into it and fell through (measured
+// 2026-12-24, SCIT_CHECK="near": 0.30 m holds, 0.25 m does not). The rescue from a pit did that three times, and then he died.
+constexpr float kFeetUnder = 0.35f;
 bool Teleport(const Vec3& feet) {
     uint8_t* pl = Player();
     uint8_t* nx = NX();
-    return g_callsReady && pl && nx && CallTeleport(pl, nx, feet);
+    return g_callsReady && pl && nx && CallTeleport(pl, nx, Vec3{ feet.x, feet.y + kFeetUnder, feet.z });
 }
 
 bool SpawnSteadyGlow(uint8_t* type, const Vec3& pos) {

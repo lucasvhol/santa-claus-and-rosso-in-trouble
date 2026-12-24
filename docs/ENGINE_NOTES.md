@@ -249,6 +249,28 @@ Trailer: u32 (theme?), u32 time, vec3 spawn (every original: x = z = 0), f32 sta
 no lightmap entries (lit live); snow / ice platforms have one. `SantaLevelTool hazards` lists how the originals
 place every hazard and moving piece.
 
+## Moving pieces (v122)
+- All elements of a level lie in one array, level +0x13BC, 0xBC bytes each, count +0x1CC37C, in the order of the level's file. The list at +0x1CC3BC has no
+  platforms in it. `Level::Update` 0x433690 (dt in xmm1) goes through them (0x42F910) and adds to the level's clock +0x1CC3B0, by which what turns
+  steadily is drawn. All of it is state + time; nothing is random.
+- Fields: +0x18 place, +0x24 from, +0x30 to (+0x3C, +0x48 the originals), +0x58 speed, +0x60 a pusher's way out, +0x70 timer, +0x80 phase, +0x90 "somebody is on
+  it" (counts down). Type: first word bit 6 = turns back at the ends, +0x54 behaviour, +0x10C speed.
+- **Platforms (5)**, 0x42FD14: speed eases to +-type+0x10C (factor 10 x dt); phase 0 out, 1 back. With bit 6 to and fro by themselves. Without it
+  (394 to 396, `Mover_*_Auto`) out while +0x90 >= 0 and back else; the contact code at 0x454167 sets +0x90.
+- **Lifts, ravens, icicles (12)**, 0x42FAEB: steady speed, the same phases. **Turning (20)**, 0x4383F0: type+4 = 0 turns steadily by the timer, 2 hangs
+  (sine with the period type+0x14), 1 flaps in four phases (0 and 2 last type+0x18, 1 and 3 type+0x14). **Pushers (21)**, 0x4387E0: two phases of
+  type+0x2C each; at a turn the timer starts at 0, so the rest of a picture is lost and two games at different frame rates run apart (0.1 s in some 25 s).
+- After a fall 0x453EC1 puts every element that isn't taken back to its start (0x42EC40). The whole level is put back by 0x453410, called at 0x42257F (after a
+  game over) and 0x42289F (the same level again): `game::LevelRuns` counts those.
+
+## Creatures on their paths (v123)
+- Type +0x54: 9 goes from field to field (at each one to the neighbour within 4 m that its yaw +0x5C points at best), 13 along a list of points (+0x68), 16 stands and throws at
+  the player in range (+0x11C; timers +0x70, +0x74), 18 is 13 but slides (speed type+0x120, clip 2) while the player is in line with it. 12 with animations: ravens, and the trolls and
+  snowmen that stand or glide.
+- They go by (to - from) x speed and snap onto the next point; only on the very same numbers do they take the one after it, and their speed from the type again. The rest of a picture
+  is lost there: some 4 ms at each point, so two games run apart by 0.1 s in about a minute.
+- After a fall 0x42EC40 puts each one that isn't beaten back to its start, with the yaw +0x94.
+
 ## Moving boards (v9.2, v42)
 Swings (`CCTBehaviour RideOn`, kinematic pendulums), movers and rotating trunks are dynamic actors (concrete
 type 5). PhysX's ride (Controller::move 0x56AE90 calls 0x56A8D0) carries a standing controller by the motion
@@ -369,6 +391,11 @@ is put back right after the call. Start (0x4897C0) blends exactly two clips, so 
 - EnemyRollOver (18), 0x433E04: within `Range` and when its way (target - place) and the line to Santa agree (dot > 0.8) its speed
   becomes type +0x120 and clip 2 runs, else type +0x10C and clip 0. At exactly +0x120 it is left alone until its next waypoint.
   The waypoints go by a type flag (bit 18), not by the behaviour: with 13 written at type +0x54 it walks on as number 11 does.
+- v121, the platform game with creatures that come for him (`g_measured`): `OwnThrows` holds a yeti's +0x70 at 0.35 until `measure::Turns::MayThrow`;
+  `Penguins` does for the converted number 12 what 0x433E04 did, and starts its clips with `game::SetClip` (0x436C70: this = [element +0x0C]; clip, loop,
+  rate on the stack, blend time in xmm3; it does nothing when that clip runs already, and returns false when the creature has none such).
+  Behaviour 12 (`EnemyElevator`) has no brain: hazards.cpp gives its trolls their slam. Rays only find what is static, so on a moving platform there is no
+  floor for them and no ring.
 - Types: vector at level +0x13A8, index = number in elements.txt, the snowball is 0 (behaviour 17). Every type and its model are
   loaded at start (0x4318B0), so it works in every level.
 - `game::ThrowSnowball` does the same. Returned balls are steered in `moves.cpp` (BallsFrame).
@@ -427,6 +454,10 @@ its volume on the channel itself (0x5134BE, squared); tracks the mod starts get 
   height difference is below the constant at 0x69513C. `Game::Update` (0x4228F0) reads it at 0x422BC1 and changes the game's state
   (`game+0x230`) to 3. Cleared at 0x452344 / 0x4534EB when a level starts. The level can be gone by the next Present, so
   `modes::Frame` also looks at it right after leaving one.
+- **Starting a level from within a level** (v120, Restart): what the game does is `game+0x230` (1 main menu, 2 plays, 3 level finished, 4 game over, 5 credits),
+  the desktop's own copy is `desk+0x29C`. Desk command 0xE ends in a change of that to 2, and both 0x42DDDE and 0x422536 do nothing when it is 2 already.
+  `game::LevelOver()` sets both to 3 for that moment, as before the next level; the loader 0x422840 then finds the name of the level that is there and resets
+  it (0x453410), as the game does after a game over. The game object is in ebx when `Game::Update` calls the desktop's update.
 - **The desktop from the first frame**: `Game::Update` calls `CDesktop::Update` (0x42D690, ecx = `[game+0x220]`, dt in **xmm1**) once, at
   0x422C87. `WatchDesk` puts a plain jump there. `OnCommand` runs only at the first click, too late for the title screen.
 - **Keyboard state**: the input manager (`[scheme+4]`) reads 256 bytes into `mgr+0x4C0`. The mod's hook on the device's vtable was not

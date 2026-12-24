@@ -19,6 +19,7 @@
 #include "gameplay/creature_brain.hpp"
 #include "gameplay/adventure_math.hpp"
 #include "gameplay/pit_rescue.hpp"
+#include "gameplay/hazards.hpp"
 #include "gameplay/ride.hpp"
 #include "gameplay/strafe.hpp"
 #include "gameplay/gameplay_qol.hpp"
@@ -28,6 +29,7 @@
 #include "gameplay/lock_on.hpp"
 #include "gameplay/ledge.hpp"
 #include "gameplay/coop.hpp"
+#include "gameplay/herd.hpp"
 #include "gameplay/team.hpp"
 #include "menu/native_menu.hpp"
 #include "rendering/foot_fit.hpp"
@@ -206,6 +208,13 @@ uint32_t g_rayStep = 0;
 // v7: wall run
 float g_runNX = 0.f, g_runNZ = 0.f, g_runTX = 0.f, g_runTZ = 0.f, g_runSpeed = 0.f;
 double g_wallRunCooldownUntil = 0.0;
+float g_ranNX = 0.f, g_ranNZ = 0.f;   // v120: the wall he ran along since the ground
+int g_runSide = 0;
+exp::WallHold g_wallHold;             // v120
+bool g_wallHigh = false;
+double g_faceUntil = -1.0;            // he keeps turned away after a kick
+float g_faceYaw = 0.f;
+double g_climbedAt = -1.0;
 // v7: belly slide and its long jump
 float g_slideDirX = 0.f, g_slideDirZ = 1.f, g_slideSpeed = 0.f, g_slopeAccel = 0.f;
 bool g_slideHeld = false;
@@ -302,6 +311,9 @@ void ResetExp() {
     g_shimmyWay = 0;
     g_wallAt = -1.0;
     g_wallJumps = 0;
+    g_ranNX = g_ranNZ = 0.f;
+    g_wallHold.Let();
+    g_faceUntil = -1.0;
     g_hopActive = false;
     g_hopChain = 0;
     g_landAt = -1.0;
@@ -325,6 +337,8 @@ void ResetMoves() {
     ResetAttack();
 }
 
+// v120: he turns away from a wall in a moment and stays so: the stick still points at the wall (analog_move.cpp asks FaceHeld).
+void KeepFacing(float yaw) { g_faceYaw = yaw; g_faceUntil = Now() + exp::kFaceKick; }
 void SetVy(float vy) {
     if (uint8_t* nx = game::NX()) game::WriteF(nx + game::kNXVelocity + 4, vy);
 }
@@ -612,6 +626,13 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
                              game::ReadU32(static_cast<uint8_t*>(st.touchedActor) + 4, actorType) && uint16_t(actorType) == kPxRigidDynamic;
         creature_ai::Probe(self);   // v58: the creatures' eyes and their ways; without it none ever leaves its path
         shooter::StepBefore(self, &sd.x, sdt, (st.collisionFlags & eCOLLISION_DOWN) != 0);
+        if (game::Vec3 at{}; coop::Active() && game::GetPos(at)) {   // v125
+            const bool ground = (st.collisionFlags & eCOLLISION_DOWN) != 0;
+            coop::WatchPartner(self);
+            if (ground && !onBoard) pit::GroundStep(self, at);
+            if (team::Down()) team::BubbleStep(at, sdt, sd.x, sd.y, sd.z);   // frozen where he is
+            else team::GateStep(at, sd.x, sd.z);
+        }
         if (onBoard && !(st.isMovingUp || sd.y > 0.f)) sd.y -= kRideSnap;   // keeps contact with a board that goes down
         CollisionFlags* sr = h->orig(self, edx, ret, &sd, minDist, elapsedTime, filters, obstacles);
         const bool blocked = sr && (sr->bits & eCOLLISION_SIDES) != 0;
@@ -765,7 +786,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             game::ray::Hit w;
             if (game::ray::Cast(self, feet.x, feet.y + 0.9f, feet.z, sx, 0.f, sz, 0.7f, w) != 1 || std::fabs(w.ny) > 0.3f) continue;
             const float nl = std::sqrt(w.nx * w.nx + w.nz * w.nz);
-            if (nl < 0.01f || !exp::WallRunOk(mx, mz, w.nx, w.nz)) continue;
+            if (nl < 0.01f || !exp::WallRunOk(mx, mz, w.nx, w.nz) || exp::SameWall(w.nx / nl, w.nz / nl, g_ranNX, g_ranNZ)) continue;
             g_runNX = w.nx / nl;
             g_runNZ = w.nz / nl;
             const float dot = mx * g_runNX + mz * g_runNZ;
@@ -777,6 +798,8 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             g_runSpeed = std::clamp(g_lastAirSpeed, run, 2.2f * run);
             g_hopActive = false;
             g_longJump = false;
+            g_ranNX = g_runNX; g_ranNZ = g_runNZ;
+            g_runSide = side;
             SetExp(Exp::WallRun);
             ExpLog("wall run (%s side, %.1f m/s)", side > 0 ? "right" : "left", double(g_runSpeed));
             break;
@@ -940,7 +963,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             g_climbStuck = feet.y <= g_lastClimbY + 0.001f ? g_climbStuck + 1 : 0;
             g_lastClimbY = feet.y;
         }
-        if (t >= total) { g_exp = Exp::None; ExpLog("ledge: up"); }
+        if (t >= total) { g_exp = Exp::None; g_climbedAt = Now(); ExpLog("ledge: up"); }
         else if (g_climbStuck > 6 && t > 0.1f) { g_exp = Exp::None; g_ledgeCooldownUntil = Now() + 0.5; ExpLog("ledge: climb blocked"); }
     } else if (Pounding()) {
         // Ground pound: a short hover, then straight down.
@@ -1187,8 +1210,11 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
                 g_wallAt = Now();
                 g_wallNX = nx;
                 g_wallNZ = nz;
+                g_wallHigh = !rays || game::ray::Cast(self, feet.x, feet.y + 1.3f, feet.z, -nx, 0.f, -nz, 0.9f, w) == 1;   // v120: not the side of a present or a step
             }
         }
+        g_wallHold.Step(xc.exp_wall_jump && !ground && g_wallHigh && g_forwardHeld && g_exp == Exp::None && g_atk == 0 && g_dash == DashState::None && g_knockLeft <= 0.f &&
+                            g_wallAt >= 0.0 && Now() - g_wallAt < 0.05 && vyBefore < -0.5f, dt);
         if (!ground) g_lastAirSpeed = horiz;
         if (ground && !g_prevGround) {
             g_landAt = Now();
@@ -1196,6 +1222,9 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
             g_hopActive = false;
             g_wallJumps = 0;
             g_wallAt = -1.0;
+            g_ranNX = g_ranNZ = 0.f;
+            g_wallHold.Let();
+            g_faceUntil = -1.0;
             g_longJump = false;
             if (g_exp == Exp::WallKick || g_exp == Exp::WallRun || g_exp == Exp::Hang) g_exp = Exp::None;
             if (Pounding()) {
@@ -1243,6 +1272,7 @@ CollisionFlags* __fastcall HookMove(void* self, void* edx, CollisionFlags* ret, 
     }
     g_prevGround = ground;
     if (g_dodge && ((ground && g_dodgeT > 0.08f) || g_dodgeT > 1.2f)) { g_dodge = 0; SetVy(-1.f); }
+    coop::WatchPartner(self);   // v124
     if (ground && !board && haveFeet) pit::GroundStep(self, feet);   // v17.1
     {   // v22.1: the floor under each boot
         game::Vec3 at{};
@@ -1320,7 +1350,13 @@ std::vector<uint8_t*> g_headHits;   // v49: jumped on since he last stood on the
 // A creature is hit: marked defeated, as the game marks a collected present. The ones that take more hits (Adventure,
 // v20 Toughness) are only stunned until then. False = its memory couldn't be written.
 bool HitCreature(uint8_t* elem, uint32_t flags, const game::Vec3& at, int damage) {
-    if (!adventure::Strike(elem, at, damage, creature_ai::TakeOpen(elem), !creature_ai::Fierce(elem))) {
+    const bool twice = creature_ai::TakeOpen(elem), stuns = !creature_ai::Fierce(elem);
+    if (!adventure::Strike(elem, at, damage, twice, stuns)) {
+        if (herd::Shared()) {   // v123: it counts in both games, and the one that thinks for it staggers it
+            game::Vec3 feet = at;
+            game::GetPos(feet);
+            herd::Tell(herd::kHit, elem, &feet.x, float(adventure::Worth(damage, twice)), stuns ? 1.f : 0.f);
+        }
         snow::Emit(at, damage>=2 && adventure::On() ? snow::Event::Finisher : snow::Event::Hit, GetTickCount64());
         creature_ai::Hit(elem);   // v20: a walker staggers back
         return true;
@@ -1374,7 +1410,7 @@ bool TrySwingParry(uint8_t* elem, float dx, float dz) {   // from Santa to the c
 }
 
 // v26: snowballs, the creatures' and the yetis'. A well-timed swing sends one back to whoever threw it.
-struct Ball { uint8_t* ball; uint8_t* thrower; bool back; double at; };
+struct Ball { uint8_t* ball; uint8_t* thrower; bool back; double at; bool told = false; };   // told: v123, the partner hit it back
 std::vector<Ball> g_balls;
 bool IsBall(uint8_t* elem) {
     void* type = nullptr;
@@ -1386,37 +1422,44 @@ Ball* FindBall(uint8_t* elem) {
     for (Ball& b : g_balls) if (b.ball == elem) return &b;
     return nullptr;
 }
-bool BallBack(uint8_t* elem) { const Ball* b = FindBall(elem); return b && b->back; }
+bool IsBack(uint8_t* elem) { const Ball* b = FindBall(elem); return b && b->back; }
+// Who threw it, when nobody said so: a yeti, the nearest one that throws on the side it came from.
+uint8_t* NearestThrower(uint8_t* ball) {
+    game::Vec3 prev{};
+    for (int i = 0; i < 3; ++i) game::ReadF(ball + game::kElemPrev + 4 * i, (&prev.x)[i]);
+    uint8_t* who = nullptr;
+    float best = 6.f * 6.f;
+    game::ForEachElement([&](const game::Element& e) {
+        if (e.behaviour != 16 || (e.flags & 3)) return true;
+        const float ex = e.pos.x - prev.x, ey = e.pos.y - prev.y, ez = e.pos.z - prev.z, d = ex * ex + ey * ey + ez * ez;
+        if (d < best) { best = d; who = e.elem; }
+        return true;
+    });
+    return who;
+}
+void SendBack(Ball& b, const game::Vec3& at, float cx, float cz) {   // from the one who hits it, at (cx, cz)
+    b.back = true;
+    b.at = Now();
+    game::WriteF(b.ball + game::kElemLife, 3.f);
+    game::WriteF(b.ball + game::kElemSpeed, 17.f);
+    for (int i = 0; i < 3; ++i) {   // until BallsFrame steers it: back the way it came
+        const float p = (&at.x)[i], c = i == 0 ? cx : i == 1 ? at.y : cz;
+        game::WriteF(b.ball + game::kElemPrev + 4 * i, p);
+        game::WriteF(b.ball + game::kElemTarget + 4 * i, p + (p - c) * 50.f);
+    }
+}
 bool TryReturnBall(uint8_t* elem, const game::Vec3& at, const game::Vec3& feet) {
-    if (g_atk < 1 || g_atk > 4 || BallBack(elem) || !brain::Parries(Now(), g_swingPress, g_swingBefore, ParryWindow())) return false;
+    if (g_atk < 1 || g_atk > 4 || IsBack(elem) || !brain::Parries(Now(), g_swingPress, g_swingBefore, ParryWindow())) return false;
     const float dx = at.x - feet.x, dz = at.z - feet.z, l = std::sqrt(dx * dx + dz * dz);
     float fx = 0.f, fz = 1.f;
     if (g_atk < 3 && l > 0.5f && Facing(fx, fz) && (dx * fx + dz * fz) / l < 0.2f) return false;
     Ball* b = FindBall(elem);
-    if (!b) {   // a yeti's: the nearest one that throws, on the side it came from
-        game::Vec3 prev{};
-        for (int i = 0; i < 3; ++i) game::ReadF(elem + game::kElemPrev + 4 * i, (&prev.x)[i]);
-        uint8_t* who = nullptr;
-        float best = 6.f * 6.f;
-        game::ForEachElement([&](const game::Element& e) {
-            if (e.behaviour != 16 || (e.flags & 3)) return true;
-            const float ex = e.pos.x - prev.x, ey = e.pos.y - prev.y, ez = e.pos.z - prev.z, d = ex * ex + ey * ey + ez * ez;
-            if (d < best) { best = d; who = e.elem; }
-            return true;
-        });
-        g_balls.push_back({ elem, who, false, Now() });
+    if (!b) {   // a yeti's
+        g_balls.push_back({ elem, NearestThrower(elem), false, Now() });
         b = &g_balls.back();
     }
     if (adventure::On()) snow::Emit(at,snow::Event::Parry,GetTickCount64());
-    b->back = true;
-    b->at = Now();
-    game::WriteF(elem + game::kElemLife, 3.f);
-    game::WriteF(elem + game::kElemSpeed, 17.f);
-    for (int i = 0; i < 3; ++i) {   // until BallsFrame steers it: back the way it came
-        const float p = (&at.x)[i], c = i == 0 ? feet.x : i == 1 ? at.y : feet.z;
-        game::WriteF(elem + game::kElemPrev + 4 * i, p);
-        game::WriteF(elem + game::kElemTarget + 4 * i, p + (p - c) * 50.f);
-    }
+    SendBack(*b, at, feet.x, feet.z);
     game::SpawnPresentSparkle(at, 0);
     game::SpawnPresentSparkle(at, 1);
     audio::music::ArmPitch(1.7f);
@@ -1442,8 +1485,10 @@ void BallsFrame() {
         const float dx = to.x - p.x, dy = to.y - p.y, dz = to.z - p.z;
         if (dx * dx + dy * dy + dz * dz < 1.3f * 1.3f) {
             uint8_t* who = b.thrower;
+            const bool told = b.told;
             game::WriteF(b.ball + game::kElemLife, 0.f);   // the game takes it away
             drop();
+            if (told) { Impact(to, true); continue; }      // v123: what it does the partner's game says
             HitCreature(who, e.flags, to, 1);
             creature_ai::Dizzy(who, brain::kSwingStagger);
             Impact(to, true);
@@ -1560,9 +1605,9 @@ static int TouchDecide(uint8_t* type, const float* enemyPos) {
     }
     if (IsBall(elem)) {   // v26
         game::Vec3 me{};
-        if (BallBack(elem) || (game::GetPos(me) && TryReturnBall(elem, { enemyPos[0], enemyPos[1], enemyPos[2] }, me))) return 1;
+        if (IsBack(elem) || (game::GetPos(me) && TryReturnBall(elem, { enemyPos[0], enemyPos[1], enemyPos[2] }, me))) return 1;
     }
-    if (creature_ai::Harmless(elem) || (!adventure::On() && adventure::Stunned(elem))) return 1;   // v20: staggered, or open after its strike
+    if (creature_ai::Harmless(elem) || hazards::Diving(elem) || (!adventure::On() && adventure::Stunned(elem))) return 1;   // v20: staggered, or open after its strike
     {   // v24
         game::Vec3 me{};
         if (game::GetPos(me) && TrySwingParry(elem, enemyPos[0] - me.x, enemyPos[2] - me.z)) return 1;
@@ -1570,7 +1615,18 @@ static int TouchDecide(uint8_t* type, const float* enemyPos) {
     if (creature_ai::Preparing(elem) || (adventure::On() && creature_ai::Walled(elem))) return 1;
     // v19.3: he strikes first. The creature a swing is aimed at can't hurt him until the swing is through.
     if (g_aimElem && !creature_ai::Unmoved(elem) && (g_atk == 1 || g_atk == 2 || g_atk == 4) && SwingTime() <= adv::HitTo(g_atk) && elem == g_aimElem) return 1;
-    if (bells::Absorb()) return 1;   // creatures, traps and shots alike: a bell for the hit, and he goes on as he was
+    // v120: the creature that cost him a bell and still stands in him doesn't take the next one for that: it goes back first (creature_ai::Breathe).
+    static uint8_t* inside = nullptr;
+    static double insideAt = 0.0, insideSince = 0.0;
+    const double touchedAt = Now();
+    if (elem == inside && touchedAt - insideAt < 0.25 && touchedAt - insideSince < 3.0) { insideAt = touchedAt; return 1; }
+    static double saidAt = 0.0;
+    if (creature_ai::Measured() && game::IsCreatureType(type) && touchedAt - saidAt > 0.5) { saidAt = touchedAt; Log(LogLevel::Info, "its touch counts: %s", creature_ai::Doing(elem).c_str()); }
+    if (bells::Absorb()) {   // creatures, traps and shots alike: a bell for the hit, and he goes on as he was
+        if (elem != inside || touchedAt - insideAt >= 0.25 || touchedAt - insideSince >= 3.0) insideSince = touchedAt;
+        if (game::IsCreatureType(type)) { inside = elem; insideAt = touchedAt; }
+        return 1;
+    }
     game::Vec3 feet{};
     if (team::BubbleAllowed() && Playing() && game::GetPos(feet)) {
         game::Vec3 safe = feet;
@@ -1578,8 +1634,7 @@ static int TouchDecide(uint8_t* type, const float* enemyPos) {
         if (AirTime() > 0.f) pit::LastSafe(safe, yaw);   // hit in the air: come out on solid ground
         if (team::Fell(safe, false, "a hit")) return 1;
     }
-    const auto& cfg = core::PluginMain::Instance().GetConfig();
-    const core::CreatureSet rules = core::ResolveCreatures(cfg, coop::Active());
+    const core::CreatureSet rules = herd::Rules();
     float rushX = 0.f, rushZ = 0.f;
     const bool rushed = creature_ai::Rushing(elem, &rushX, &rushZ);   // v38: always thrown far, the way it ran
     const bool off = adventure::On() && !rushed && rules.knock == 0 && IsBall(elem) && creature_ai::Perched();   // v49: off his safe place
@@ -1916,10 +1971,23 @@ bool CanStrafe() {
 
 void OnSchemeInput(uint32_t* out) {
     if (!out) return;
+    if (game::Held()) {   // v122: the partner is in a menu, and this game waits: no press may pile up for afterwards
+        ResetMoves();
+        out[0] = out[1] = 0;
+        return;
+    }
     if (shooter::On()) {   // v54 Blizzard: none of these moves, its own input
         ResetMoves();
         shooter::Input(out);
         FinderUpdate();   // v80: its finder
+        if (coop::Active() && game::InLevel()) {   // v125
+            pit::Watch();
+            pit::Step();
+            if (shooter::Playing()) {
+                if (!team::Down()) pit::Frame(AirTime() > 0.f);   // over a pit: frozen on the last solid ground
+                team::Frame(AirTime() > 0.f);
+            }
+        }
         return;
     }
     if (night::On()) {   // v60 Long Night: the same
@@ -1945,6 +2013,20 @@ void OnSchemeInput(uint32_t* out) {
     else if (focused && (KeyDown('W') || KeyDown('A') || KeyDown('S') || KeyDown('D') || KeyDown(VK_UP) || KeyDown(VK_SPACE) || KeyDown(VK_RBUTTON))) padLast = false;
     const bool guardHeld = raw.bRightTrigger > 60 || (focused && KeyDown('Q'));
     lock::Input((raw.bLeftTrigger > 60 || (focused && KeyDown(VK_RBUTTON))) && !OnLedge(), Playing(), padLast);
+    {   // v120: turned by a wall
+        static double turnedAt = 0.0;
+        const float past = float(std::clamp(Now() - turnedAt, 0.0, 0.05));
+        turnedAt = Now();
+        float x = 0.f, z = 0.f, yaw = 0.f;
+        uint8_t* pl = game::Player();
+        if (pl && FaceHeld(x, z)) {
+            const bool kick = x == 0.f && z == 0.f;
+            if ((kick || g_exp == Exp::WallRun || analog::Active()) && game::ReadF(pl + game::kPlayerYaw, yaw)) {
+                game::WriteF(pl + game::kPlayerYaw, exp::FaceStep(yaw, kick ? g_faceYaw : exp::YawFacing(x, z), past, kick ? exp::kFaceTurn : 540.f));
+                game::WriteF(pl + game::kPlayerYawVel, 0.f);
+            }
+        }
+    }
     // 3D analog movement rewrites the game's tank input first (dash and dash-jump then read its "forward").
     analog::Frame();
     analog::FixOutput(out);
@@ -2078,7 +2160,7 @@ bool OnJumpPress() {
             g_kickZ = -g_toWallZ;
             game::SetVelocity(game::Vec3{ g_kickX * kKickOut, game::JumpForce(), g_kickZ * kKickOut });
             if (uint8_t* pl = game::Player()) {
-                game::WriteF(pl + game::kPlayerYaw, exp::YawFacing(g_kickX, g_kickZ));
+                KeepFacing(exp::YawFacing(g_kickX, g_kickZ));
                 game::WriteF(pl + game::kPlayerYawVel, 0.f);
             }
             game::AllowDoubleJumpAgain();
@@ -2111,8 +2193,10 @@ bool OnJumpPress() {
     g_hopActive = false;
     const game::Vec3 v{ g_wallNX * kKickOut, game::JumpForce() * 0.95f, g_wallNZ * kKickOut };
     if (!game::SetVelocity(v)) return false;
-    game::WriteF(pl + game::kPlayerYaw, exp::YawFacing(g_wallNX, g_wallNZ));
+    KeepFacing(exp::YawFacing(g_wallNX, g_wallNZ));
     game::WriteF(pl + game::kPlayerYawVel, 0.f);
+    g_ranNX = g_ranNZ = 0.f;
+    g_wallHold.Let();
     game::AllowDoubleJumpAgain();
     SetExp(Exp::WallKick);
     g_kickAnimAt = Now();
@@ -2180,7 +2264,7 @@ AnimRequest GetAnimRequest() {
     // v44: the dash in the air is a dive; after it the clip brings him back into the fall, unless he does something else.
     if (santa_anim::IsDive(g_dashClip) && (Cfg().santa_anims == 1 || Cfg().santa_anims == 3)) {
         const bool out = g_dash == DashState::None && g_diveEnd >= 0.0 && now - g_diveEnd < santa_anim::kDiveOut && AirTime() > 0.f &&
-                         g_exp == Exp::None && g_atk == 0 && !g_guard && g_jumpPressAt < g_dashAt;
+                         g_exp == Exp::None && g_atk == 0 && !g_guard && !g_wallHold.held && g_jumpPressAt < g_dashAt;
         if (g_dash == DashState::Air || out) {
             AnimRequest r = make(g_dashClip, g_dashAt, g_dashLimit / santa_anim::kDiveHold, true);
             r.phase = out ? santa_anim::kDiveHold + (1.f - santa_anim::kDiveHold) * float((now - g_diveEnd) / santa_anim::kDiveOut)
@@ -2240,7 +2324,7 @@ AnimRequest GetAnimRequest() {
     case Exp::Slide:
         if (fine) return stance(santa_anim::kMvSlide, uint32_t(g_stateAt * 1000.0));
         return make(santa_anim::kMvSlide, g_stateAt, 0.15f, true);
-    case Exp::WallRun: { AnimRequest r; r.stock_state = 1; return r; }   // the game's own run, in the air
+    case Exp::WallRun: { AnimRequest r; r.stock_state = 1; r.wall_run = g_runSide; r.ground = g_runSpeed; return r; }   // the game's own run, in the air (v120: Enhanced has a run of its own)
     default: break;
     }
     if (g_leapAt >= 0.0 && now - g_leapAt < 0.4) {
@@ -2250,6 +2334,7 @@ AnimRequest GetAnimRequest() {
         return r;
     }
     if (g_kickAnimAt >= 0.0 && now - g_kickAnimAt < 0.4) return make(santa_anim::kMvKick, g_kickAnimAt, 0.4f, false);
+    if (g_wallHold.held && g_exp == Exp::None) return stance(santa_anim::kMvWall, 3);   // v120
     if (g_poundLandAt >= 0.0 && now - g_poundLandAt < 0.3) return make(santa_anim::kMvPoundLand, g_poundLandAt, 0.3f, false);
     if (g_longJump && fine) {   // v97: the long jump is the air dash's dive, held while he flies
         AnimRequest r = make(santa_anim::kMvDive, g_longAt, 0.5f / santa_anim::kDiveHold, true);
@@ -2261,6 +2346,18 @@ AnimRequest GetAnimRequest() {
 }
 
 void BallFrom(uint8_t* ball, uint8_t* thrower) { if (g_balls.size() < 64) g_balls.push_back({ ball, thrower, false, Now() }); }
+bool BallBack(uint8_t* ball) { return IsBack(ball); }
+uint8_t* ThrowerOf(uint8_t* ball) { const Ball* b = FindBall(ball); return b && b->thrower ? b->thrower : NearestThrower(ball); }
+void BallTurned(uint8_t* ball) {
+    if (!IsBall(ball)) return;
+    if (!FindBall(ball)) { if (g_balls.size() >= 64) return; g_balls.push_back({ ball, NearestThrower(ball), false, Now() }); }
+    Ball& b = *FindBall(ball);
+    game::Vec3 at{}, to{};
+    for (int i = 0; i < 3; ++i) { game::ReadF(ball + game::kElemPos + 4 * i, (&at.x)[i]); game::ReadF(ball + game::kElemTarget + 4 * i, (&to.x)[i]); }
+    const float dx = to.x - at.x, dz = to.z - at.z, l = std::max(0.01f, std::sqrt(dx * dx + dz * dz));
+    b.told = true;
+    SendBack(b, at, at.x + dx / l, at.z + dz / l);
+}
 int Noise() {
     if (shooter::Active()) return shooter::Noise();   // v56: a shot is heard far
     if (night::Active()) return night::Noise();
@@ -2271,7 +2368,15 @@ int Noise() {
 }
 Motion GetMotion() {
     if (night::Active()) return night::Motion();   // v60
-    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k, g_board.actor != nullptr };
+    return { g_groundSpeed, GetVy(), g_prevGround, g_jumpPressAt >= 0.0 && Now() - g_jumpPressAt < 0.25, g_steps.load() > 0, g_sprint.k, g_board.actor != nullptr,
+             g_exp == Exp::Climb || (g_climbedAt >= 0.0 && Now() - g_climbedAt < 0.12), g_forwardHeld };
+}
+bool FaceHeld(float& x, float& z) {
+    if (!Playing() || !ExpOn() || g_atk || g_dodge || g_knockLeft > 0.f || lock::Held()) return false;
+    if (g_faceUntil >= 0.0 && Now() < g_faceUntil && AirTime() > 0.f) { x = z = 0.f; return true; }
+    if (g_exp == Exp::WallRun) { x = g_runTX; z = g_runTZ; return true; }
+    if (g_wallHold.held && g_exp == Exp::None) { x = -g_wallNX; z = -g_wallNZ; return true; }
+    return false;
 }
 bool LedgeWall(float& x, float& z) {
     if (!OnLedge() || !AdvLedge()) return false;
@@ -2342,11 +2447,17 @@ bool HazardHit(float fromX, float fromY, float fromZ) {
     const game::Vec3 from{ fromX, fromY, fromZ };
     game::Vec3 feet{};
     if (!Playing() || !game::GetPos(feet) || Now() < g_hazardSafeUntil) return false;
-    const core::CreatureSet rules = core::ResolveCreatures(core::PluginMain::Instance().GetConfig(), coop::Active());
+    const core::CreatureSet rules = herd::Rules();
     const adv::Knock how = adv::KnockOf(rules.knock, false);
     if (!adventure::On()) {
+        if (team::Protected() || creature_ai::Sheltered()) return false;
         if (bells::Absorb()) return true;
         if (Now() < g_knockSafeUntil) return false;
+        if (!rules.knock) {   // v120: as a creature's touch. It only threw him back, whatever the Bells said
+            pit::Struck("an attack on the ground");
+            team::OnDie();
+            return true;
+        }
         g_knockSafeUntil = Now() + adv::kProtect;
         StartKnock(feet, from, how);
         game::PlaySound("Player_Hurt", &feet, 1.0f);

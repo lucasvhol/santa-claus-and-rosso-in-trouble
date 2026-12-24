@@ -179,6 +179,8 @@ struct Rules {
     float past = kChargePast;                // m a charge runs on past where he stood
     bool askFloor = false;                   // one that had no floor under it when it was asked is asked again
     float weave = 0.f;                       // radians it goes to and fro on its way to him
+    float clear = 0.f;                       // v120: m out of reach it leaves free (he comes off a moving platform there)
+    float crouch = kCrouch, landOff = 1.f;   // v121: s before a leap; m from him at which it comes down at least
     bool Clash(float in) const { for (int i = 0; i < dues; ++i) if (std::fabs(due[i] - in) < apart) return true; return false; }
     bool Behind(float in) const { for (int i = 0; i < dues; ++i) if (due[i] <= in && in - due[i] < apart * 0.8f) return true; return false; }   // somebody is there just before
     bool again = false;                      // v114: he shoots at it, or is near: no rest at home, and no way home while it sees him
@@ -682,8 +684,9 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
         const float turnFrom = std::max(reach + 2.6f, rush ? r.rushFrom : r.fierce ? kChargeFrom : 0.f);
         if (!b.token && !r.waits && (!tries || b.cant <= 0.3f) && d < turnFrom && (r.attackers <= 0 || active < r.attackers)) { b.token = true; ++active; }
         else if (b.token && d > std::max(reach + 4.f, rush ? r.rushFrom + 2.f : r.fierce ? kChargeFrom + 2.f : 0.f)) { b.token = false; --active; }
-        if (r.deferAttack && b.token && close) { hold(to,.3f); break; }
-        if (b.token && close && !tooSoon(strikeTime) && (!uneven || (b.wayOk && b.wayAge > 0.f && b.noWay <= 0.f))) {
+        if (r.clear > 0.f && d < reach + r.clear) back = true;   // v120
+        if (r.deferAttack && b.token && close && !back) { hold(to,.3f); break; }
+        if (b.token && close && !(r.deferAttack && back) && !tooSoon(strikeTime) && (!uneven || (b.wayOk && b.wayAge > 0.f && b.noWay <= 0.f))) {
             Set(b, St::Windup, active);
             hold(to, 2.2f);
             o.cue = Cue::Warn;
@@ -896,7 +899,7 @@ inline Out Tick(Body& b, const Rules& r, V santa, float reach, float walk, V pre
             break;
         }
         hold(HDir(b.pos, b.leapTo), 0.2f);
-        if (b.t < kCrouch) break;
+        if (b.t < r.crouch) break;
         b.hops[b.nCrumbs] = false;           // the way back: here, then the landing place
         b.crumbs[b.nCrumbs++] = b.pos;
         b.hops[b.nCrumbs] = true;
@@ -1002,7 +1005,7 @@ template <class Ray> void TryLanding(Body& b, V santa, const Rules& rules, float
     const V landing{ at.x, y0 + b.floorOff, at.z };
     if (std::fabs(rise) < kUneven && std::fabs(santa.y - landing.y) >= kUneven && HDist(landing, santa) < 3.f) return;   // v49: only past him, still below
     const float was = d + 2.f * std::fabs(santa.y - b.pos.y), now = HDist(landing, santa) + 2.f * std::fabs(santa.y - landing.y);
-    if (now > was - 0.5f || HDist(landing, santa) < 1.f) return;                       // no closer, or right on top of him
+    if (now > was - 0.5f || HDist(landing, santa) < rules.landOff) return;                       // no closer, or right on top of him
     b.leapTo = landing;
     b.leapOk = true;
     b.noLanding = b.leapAsk = false;

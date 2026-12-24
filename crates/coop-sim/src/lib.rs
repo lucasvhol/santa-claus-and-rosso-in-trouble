@@ -2,7 +2,7 @@
 //! does with the commands (collect, mark, respawn, teleport, set lives, start a level). Deterministic:
 //! the network's randomness comes from a seeded xorshift.
 
-use scit_coop::{Cmd, Core, ElemKind, FrameIn, State, Where};
+use scit_coop::{Beast, Cmd, Core, ElemKind, FrameIn, Piece, State, Tell, Walk, Where};
 
 pub const DT: f64 = 1.0 / 60.0;
 
@@ -126,6 +126,18 @@ pub fn team_level(at: Where) -> LevelDef {
     d
 }
 
+/// v123: a creature as the game walks it: along +z at its speed, unless this player's game thinks for it (then it is where the test puts it).
+#[derive(Clone, Copy, Debug)]
+pub struct Creature {
+    pub index: u16,
+    pub pos: [f32; 3],
+    pub speed: f32,
+    /// This game thinks for it: it is after this player.
+    pub after_me: bool,
+    /// Shown as the other game says.
+    pub puppet: bool,
+}
+
 pub struct Player {
     pub id: u64,
     pub name: String,
@@ -159,6 +171,15 @@ pub struct Player {
     pub dying: f64,
     pub deaths: u32,
     pub bounced: u32,
+    /// v122: in a menu; on a moving piece; how the level's moving pieces stand here; starts of a level.
+    pub paused: bool,
+    pub board: Option<(u16, [f32; 3])>,
+    pub pieces: Vec<Piece>,
+    pub restarts: u32,
+    pub quiet: u32,
+    /// v123
+    pub creatures: Vec<Creature>,
+    pub tells: Vec<Tell>,
 }
 
 impl Player {
@@ -191,6 +212,13 @@ impl Player {
             dying: 0.0,
             deaths: 0,
             bounced: 0,
+            paused: false,
+            board: None,
+            pieces: Vec::new(),
+            restarts: 0,
+            quiet: 0,
+            creatures: Vec::new(),
+            tells: Vec::new(),
         }
     }
 
@@ -202,6 +230,22 @@ impl Player {
         let elems: Vec<_> = def.elems.iter().map(|&(i, k, p)| (i, k, p, false)).collect();
         self.core.set_level(def.at, def.start, &elems);
         self.level = Some(def);
+    }
+
+    /// The level from its start (what the game does for Restart).
+    pub fn restart(&mut self) {
+        self.restarts += 1;
+        self.presents = 0;
+        if let Some(def) = self.level.clone() {
+            self.load(def);
+        }
+    }
+
+    /// Restart in the pause menu, as the proxy handles it.
+    pub fn press_restart(&mut self) {
+        if !self.core.restart_asked() {
+            self.restart();
+        }
     }
 
     pub fn quit_to_menu(&mut self) {
@@ -277,6 +321,8 @@ impl Player {
             hard_version: self.hard_version,
             loopback: self.loopback,
             pose: self.pose.clone(),
+            paused: self.paused,
+            board: self.board,
         }
     }
 
@@ -285,7 +331,8 @@ impl Player {
             Cmd::Send { reliable, data, .. } => net.push(now, 1 - me, data, reliable),
             Cmd::SetPresence(s) => self.presence = s,
             Cmd::Accept(_) | Cmd::Close(_) => {}
-            Cmd::CollectPresent { index } => {
+            Cmd::CollectPresent { index, quiet } => {
+                self.quiet += quiet as u32;
                 if let Some(k) = self.slot(index) {
                     if self.flags[k] & 1 == 0 {
                         self.flags[k] |= 1;
@@ -318,6 +365,74 @@ impl Player {
             Cmd::Die => self.dying = 1.0,
             Cmd::Respawn => self.feet = self.respawn.unwrap_or([0.0; 3]),
             Cmd::Bounced => self.bounced += 1,
+            Cmd::Restart => self.restart(),
+            Cmd::ReadMoving { only } => {
+                let list: Vec<Piece> = self.pieces.iter().filter(|p| only.is_none_or(|i| i == p.index)).copied().collect();
+                self.core.moving(&list);
+            }
+            Cmd::ReadWalks { only } => {
+                let list: Vec<Walk> = self
+                    .creatures
+                    .iter()
+                    .filter(|c| only.map_or(!c.after_me && !c.puppet, |i| i == c.index) && self.alive(c.index))
+                    .map(|c| Walk { index: c.index, pos: c.pos, speed: c.speed, ..Walk::default() })
+                    .collect();
+                self.core.walks(&list, only.is_some());
+            }
+            Cmd::Walks { list, .. } => {
+                for w in list {
+                    if let Some(c) = self.creatures.iter_mut().find(|c| c.index == w.index && !c.after_me) {
+                        c.pos = w.pos;
+                        c.speed = w.speed;
+                    }
+                }
+            }
+            Cmd::Tell(t) => self.tells.push(t),
+            Cmd::Moving(list) => {
+                for p in list {
+                    if let Some(m) = self.pieces.iter_mut().find(|m| m.index == p.index) {
+                        *m = p;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A creature notices this player (only one that is nobody's yet, as the proxy does it).
+    pub fn notice(&mut self, index: u16) {
+        if let Some(c) = self.creatures.iter_mut().find(|c| c.index == index && !c.puppet) {
+            c.after_me = true;
+        }
+    }
+    pub fn give_up(&mut self, index: u16) {
+        if let Some(c) = self.creatures.iter_mut().find(|c| c.index == index) {
+            c.after_me = false;
+        }
+    }
+    pub fn creature(&self, index: u16) -> Creature { *self.creatures.iter().find(|c| c.index == index).expect("a creature of this level") }
+
+    fn alive(&self, index: u16) -> bool { self.slot(u32::from(index)).map_or(true, |k| self.flags[k] & 1 == 0) }
+
+    /// What the proxy tells the core before each frame.
+    fn herd_before(&mut self) {
+        let mine: Vec<Beast> =
+            self.creatures.iter().filter(|c| c.after_me && self.alive(c.index)).map(|c| Beast { index: c.index, pos: c.pos, yaw: 90.0, what: 1, rate: 32 }).collect();
+        self.core.set_herd(&mine);
+    }
+    /// And does with what comes back.
+    fn herd_after(&mut self) {
+        let shown = self.core.puppets();
+        let paused = self.paused || self.core.partner_paused();
+        let alive: Vec<bool> = self.creatures.iter().map(|c| self.alive(c.index)).collect();
+        for (c, alive) in self.creatures.iter_mut().zip(alive) {
+            let p = shown.iter().find(|b| b.index == c.index);
+            c.puppet = p.is_some();
+            if let Some(p) = p {
+                c.pos = p.pos;
+                c.after_me = false;
+            } else if alive && !c.after_me && !paused {
+                c.pos[2] += c.speed * DT as f32;
+            }
         }
     }
 
@@ -345,7 +460,9 @@ impl Sim {
             }
             let inp = self.p[i].frame_in(self.now);
             let flags = self.p[i].flags.clone();
+            self.p[i].herd_before();
             self.p[i].core.frame(&inp, &flags);
+            self.p[i].herd_after();
             // v18: in a bubble Santa is where the bubble is; the game's death takes a second.
             let t = self.p[i].core.team_view();
             if t.me_down {
@@ -399,7 +516,7 @@ impl Sim {
     /// Both in the same level, connected.
     pub fn together(cfg: NetCfg) -> Sim {
         let mut s = Sim::new(cfg);
-        let at = Where { episode: 1, level: 2, hard: 0 };
+        let at = Where { episode: 1, level: 2, ..Where::default() };
         s.p[0].load(test_level(at));
         s.p[1].load(test_level(at));
         assert!(s.connect(), "connects");

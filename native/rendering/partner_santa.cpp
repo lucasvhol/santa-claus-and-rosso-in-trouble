@@ -98,7 +98,7 @@ bool IsSanta(UINT numVertices, UINT primCount) {
 
 // ---- my Santa ----
 bool g_haveMe = false, g_facingKnown = false;
-float g_facing = 180.f;
+float g_facing = 180.f, g_size = 1.5f;
 float g_feet[3] = {}, g_yaw = 0.f;
 bool g_captured = false;
 std::string g_myPose, g_myPoseNext;
@@ -110,15 +110,19 @@ int g_phero = -1;
 std::vector<sk::Bone34> g_plocal;
 bool g_drew = false, g_drewNext = false;
 
-// ---- the green suit ----
+// ---- the partner's suit ----
+constexpr int kOwnHue = -2;        // the settings file asks for a hue of its own
 struct Tex {
     std::atomic<int> state{ 0 };   // 0 not started, 1 loading, 2 decoded, 3 uploaded, -1 failed
-    overlay::skin::Image img;
-    uint32_t w = 0, h = 0;
-    float hue = 120.f;
+    std::vector<overlay::skin::Image> img;   // one, or the rainbow's steps
+    int dye = -1;                  // the colour in it
 };
 Tex g_tex;
-IDirect3DTexture9* g_green = nullptr;
+int g_wantDye = 1;                 // green, until it is known what they wear
+std::vector<IDirect3DTexture9*> g_suits, g_nextSuits;   // the colour they are shown in; the next one, a texture a frame
+uint64_t g_suitFrame = ~0ull;
+IDirect3DTexture9* Suit() { return g_suits.empty() ? nullptr : g_suits[g_suits.size() > 1 ? size_t(sk::DyeNow(sk::kRainbow, GetTickCount64()) - sk::kRainbowDye) % g_suits.size() : 0]; }
+void DropSuits(std::vector<IDirect3DTexture9*>& v) { for (auto* t : v) if (t) t->Release(); v.clear(); }
 
 std::wstring GameDir() {
     wchar_t exe[MAX_PATH]{};
@@ -127,7 +131,7 @@ std::wstring GameDir() {
     return d.substr(0, d.find_last_of(L"\\/"));
 }
 
-void LoadThread(float hue) {
+void LoadThread(int dye, float hue) {
     std::string dds;
     std::vector<uint8_t> rgba;
     uint32_t w = 0, h = 0;
@@ -139,31 +143,57 @@ void LoadThread(float hue) {
     }
     const auto cloth = sk::FindCloth(rgba, w, h);
     uint8_t rgb[3];
-    if (hue == 120.f) sk::DyeColour(1, rgb); else sk::HueColour(hue, rgb);
-    sk::DyeCloth(rgba, cloth, rgb, rgba);
-    g_tex.img = overlay::skin::BuildMips(rgba, w, h);
-    g_tex.w = w;
-    g_tex.h = h;
-    Log("partner suit ready: %ux%u, %zu pixels of cloth, %.0f degrees", w, h, cloth.pixels, double(hue));
+    if (dye == sk::kRainbow) {     // a quarter of the size: there are 18 of them
+        std::vector<uint8_t> one;
+        while (w > 512 && h > 512) {
+            one.resize(size_t(w / 2) * (h / 2) * 4);
+            for (uint32_t y = 0; y < h / 2; ++y) for (uint32_t x = 0; x < w / 2; ++x) for (size_t c = 0; c < 4; ++c) {
+                const size_t p = (size_t(y) * 2 * w + size_t(x) * 2) * 4 + c;
+                one[(size_t(y) * (w / 2) + x) * 4 + c] = uint8_t((rgba[p] + rgba[p + 4] + rgba[p + size_t(w) * 4] + rgba[p + size_t(w) * 4 + 4] + 2) / 4);
+            }
+            rgba.swap(one);
+            w /= 2;
+            h /= 2;
+        }
+        const auto shrunk = sk::FindCloth(rgba, w, h);
+        for (int i = 0; i < sk::kRainbowSteps; ++i) {
+            sk::DyeColour(sk::kRainbowDye + i, rgb);
+            sk::DyeCloth(rgba, shrunk, rgb, one);
+            g_tex.img.push_back(overlay::skin::BuildMips(one, w, h));
+        }
+    } else {
+        if (dye == kOwnHue) sk::HueColour(hue, rgb); else sk::DyeColour(dye, rgb);
+        if (dye) sk::DyeCloth(rgba, cloth, rgb, rgba);
+        g_tex.img.push_back(overlay::skin::BuildMips(rgba, w, h));
+    }
+    Log("partner suit ready: colour %d, %ux%u, %zu pixels of cloth", dye, w, h, cloth.pixels);
     g_tex.state = 2;
 }
 
 void UploadTexture(IDirect3DDevice9* dev) {
-    if (g_tex.state != 2 || g_green) return;
-    const auto& img = g_tex.img;
-    if (FAILED(dev->CreateTexture(img.w, img.h, UINT(img.levels.size()), 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_green, nullptr))) {
+    if (g_tex.state != 2 || g_suitFrame == g_frame) return;
+    g_suitFrame = g_frame;
+    const auto& img = g_tex.img[g_nextSuits.size()];
+    IDirect3DTexture9* made = nullptr;
+    if (FAILED(dev->CreateTexture(img.w, img.h, UINT(img.levels.size()), 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &made, nullptr))) {
         Log("couldn't create the partner's texture");
+        DropSuits(g_nextSuits);
+        g_tex.img.clear();
         g_tex.state = -1;
         return;
     }
     for (UINT l = 0; l < img.levels.size(); ++l) {
         D3DLOCKED_RECT lr{};
-        if (FAILED(g_green->LockRect(l, &lr, nullptr, 0))) continue;
+        if (FAILED(made->LockRect(l, &lr, nullptr, 0))) continue;
         const UINT lw = std::max(1u, img.w >> l), lh = std::max(1u, img.h >> l);
         for (UINT y = 0; y < lh; ++y)
             std::memcpy(static_cast<uint8_t*>(lr.pBits) + size_t(y) * lr.Pitch, img.levels[l].data() + size_t(y) * lw * 4, size_t(lw) * 4);
-        g_green->UnlockRect(l);
+        made->UnlockRect(l);
     }
+    g_nextSuits.push_back(made);
+    if (g_nextSuits.size() < g_tex.img.size()) return;
+    DropSuits(g_suits);                // (until then they keep the colour they have)
+    g_suits.swap(g_nextSuits);
     g_tex.img = {};
     g_tex.state = 3;
 }
@@ -202,11 +232,13 @@ int SuitStage(IDirect3DDevice9* dev) {
 // A world matrix for model-space bones: three or four registers outside the bone block whose translation is
 // Santa's feet (within 1.5 m). Register index and layout, or -1.
 struct WorldReg { int reg = -1; sk::Layout layout = sk::Layout::None; };
-WorldReg FindWorld(UINT blockStart, UINT blockCount) {
+// `only`: the one found before; sized: not one of size 1 (near the level's zero point any matrix that does nothing would do).
+WorldReg FindWorld(UINT blockStart, UINT blockCount, WorldReg only = {}, bool sized = false) {
     WorldReg best;
     float bestD = 1.5f;
     for (UINT r = 0; r + 4 <= kRegs; ++r) {
         if (r + 4 > blockStart && r < blockStart + blockCount) continue;
+        if (only.reg >= 0 && r != UINT(only.reg)) continue;
         const float* v = g_vs + size_t(r) * 4;
         for (sk::Layout l : { sk::Layout::R34, sk::Layout::R44 }) {
             sk::Bone34 b{};
@@ -214,6 +246,7 @@ WorldReg FindWorld(UINT blockStart, UINT blockCount) {
             float n0 = 0, n1 = 0;
             for (int i = 0; i < 3; ++i) { n0 += b.r[i][0] * b.r[i][0]; n1 += b.r[i][1] * b.r[i][1]; }
             if (n0 < 0.25f || n0 > 16.f || std::fabs(n0 - n1) > 0.05f * n0) continue;   // not a rotation x scale
+            if (sized && std::fabs(n0 - 1.f) < 0.1f) continue;
             if (l == sk::Layout::R44 && std::fabs(v[15] - 1.f) > 1e-3f) continue;
             const float d = std::sqrt((b.r[0][3] - g_feet[0]) * (b.r[0][3] - g_feet[0]) + (b.r[1][3] - g_feet[1]) * (b.r[1][3] - g_feet[1]) +
                                       (b.r[2][3] - g_feet[2]) * (b.r[2][3] - g_feet[2]));
@@ -276,14 +309,17 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
     }
     const float dFeet = std::sqrt((c[0] - g_feet[0]) * (c[0] - g_feet[0]) + (c[1] - g_feet[1]) * (c[1] - g_feet[1]) + (c[2] - g_feet[2]) * (c[2] - g_feet[2]));
     const float dOrigin = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-    const bool worldSpace = dFeet < 3.f;
-    const bool modelSpace = !worldSpace && dOrigin < 2.5f;
+    static WorldReg known;
     WorldReg wr;
-    if (modelSpace) wr = FindWorld(g_big.start, g_big.count);
+    if (dOrigin < 2.5f) wr = dFeet >= 3.f ? FindWorld(g_big.start, g_big.count) : FindWorld(g_big.start, g_big.count, known, true);
+    if (dFeet >= 3.f && wr.reg >= 0) known = wr;
+    const sk::Space space = sk::SpaceOf(dFeet, dOrigin, wr.reg >= 0);
+    const bool worldSpace = space == sk::Space::World, modelSpace = space == sk::Space::Model;
     if (wr.reg >= 0) {   // v22.1
         sk::Bone34 w{};
         sk::ReadBone(wr.layout, g_vs + size_t(wr.reg) * 4, w);
         const float turn = std::atan2(w.r[0][2], w.r[2][2]) * 57.29578f - g_yaw;
+        if (const float size = std::sqrt(w.r[0][0] * w.r[0][0] + w.r[1][0] * w.r[1][0] + w.r[2][0] * w.r[2][0]); size > 0.2f && size < 6.f) g_size = size;
         if (std::fabs(w.r[0][0] - w.r[2][2]) < 0.05f) { g_facing = turn - 360.f * std::floor(turn / 360.f); g_facingKnown = true; }
     }
     if (!g_loggedSpace) {
@@ -339,10 +375,11 @@ void AfterDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT base, UINT minI
     }
     const UINT worldCount = wr.layout == sk::Layout::R34 ? 3u : 4u;
     IDirect3DBaseTexture9* old = nullptr;
-    const bool swap = g_green && stage >= 0 && SUCCEEDED(dev->GetTexture(DWORD(stage), &old));
+    IDirect3DTexture9* suit = Suit();
+    const bool swap = suit && stage >= 0 && SUCCEEDED(dev->GetTexture(DWORD(stage), &old));
     dev->SetVertexShaderConstantF(g_big.start, regs.data(), count);
     if (!worldSpace) dev->SetVertexShaderConstantF(UINT(wr.reg), worldRegs, worldCount);
-    if (swap) dev->SetTexture(DWORD(stage), g_green);
+    if (swap) dev->SetTexture(DWORD(stage), suit);
     bool drew = true;
     if (other) drew = partner_hero::Draw(dev, g_phero, mine);
     else dev->DrawIndexedPrimitive(type, base, minIndex, numVertices, startIndex, primCount);
@@ -387,15 +424,18 @@ bool Bones(BoneBlock& out) {
 }
 
 void OnDeviceGone() {
-    if (g_green) { g_green->Release(); g_green = nullptr; }
+    DropSuits(g_suits);
+    DropSuits(g_nextSuits);
+    if (g_tex.state == 3) g_tex.state = 0;   // made again
     partner_hero::OnDeviceGone();
 }
 
 void OnFrameEnd(const core::ModConfig& cfg) {
-    if (g_tex.state == 0) {
+    const int want = cfg.coop_partner_hue != 120.f ? kOwnHue : g_wantDye;
+    if (g_tex.state == 0 || (g_tex.state == 3 && g_tex.dye != want)) {
         g_tex.state = 1;
-        g_tex.hue = cfg.coop_partner_hue;
-        std::thread(LoadThread, cfg.coop_partner_hue).detach();
+        g_tex.dye = want;
+        std::thread(LoadThread, want, cfg.coop_partner_hue).detach();
     }
     g_myPose = g_captured ? g_myPoseNext : std::string();
     g_drew = g_drewNext;
@@ -416,6 +456,9 @@ void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim
     g_plocal = local;
 }
 
+float Facing() { return g_facing; }
+float Size() { return g_size; }
 bool DrewPartner() { return g_drew; }
+void SetSuit(int dye) { g_wantDye = dye; }
 
 } // namespace scit::rendering::partner_santa

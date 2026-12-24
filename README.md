@@ -49,7 +49,7 @@ Rosso's levels come with his creatures, carrots, song and spring sky.
 - **Soundtrack**: each game's own music, one game's music everywhere, or your own folder (*Add my music* in the setup program fills it). Or one of
   three composed for the mod, with a piece for every level: *Starlight*, *Nocturne* and *Fireside*.
 - **Sound effects**: each game's own, or one game's everywhere.
-- **On-screen info**: a level timer, and how much is left to find. Both are off until you switch them on.
+- **On-screen info**: a level timer, and how much is left to find. Both are off until you switch them on. A key of your choice can restart a level at once.
 
 ### Optional moves
 All of these are off until you switch them on:
@@ -84,10 +84,10 @@ Windows may warn about an unknown publisher, because the installer isn't signed.
 ## Co-op (beta)
 
 Two Steam friends play any level of the games together, each as the hero they like: **Co-op** in the
-main menu, then *Invite a friend*. Your friend accepts in Steam, both of you see the lobby, and *Choose a level* takes both games there.
+main menu, then *Invite a Friend*. Your friend accepts in Steam, both of you see the page *Play Together*, and the one who leads chooses the level.
 
-- **Shared**: presents, vegetables, checkpoints, defeated creatures and lives.
-- **Team style** (*Co-op style*): a bubble in place of a lost life, a bounce off your partner's head, and presents for two.
+- **Shared**: presents, vegetables, checkpoints, creatures and lives. Platforms and creatures move the same in both games.
+- **Team style**: a bubble in place of a lost life, a bounce off your partner's head, and presents for two.
 - **Both players need** this mod in the same version, and Rosso's levels imported to play those. It doesn't connect to Rewrapped.
 - Best times and leaderboard scores aren't kept while you play together.
 

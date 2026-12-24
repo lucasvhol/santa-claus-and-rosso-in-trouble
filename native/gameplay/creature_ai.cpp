@@ -16,8 +16,13 @@
 #include "night/night.hpp"
 #include "shooter/shooter.hpp"
 #include "gameplay/creature_brain.hpp"
+#include "gameplay/herd.hpp"
 #include "gameplay/safe_start.hpp"
+#include "gameplay/measure.hpp"
 #include "gameplay/moves.hpp"
+#include "gameplay/ride.hpp"
+#include "gameplay/team.hpp"
+#include "net/scit_coop.h"
 
 #include <cmath>
 #include <cstdarg>
@@ -79,14 +84,19 @@ double g_speedWait = 0.0;
 // Not the trolls and snowmen of the Elevator kind: they may stand on a platform that moves with them.
 bool Speeds(uint32_t behaviour, uint32_t id) { id = brain::KindOf(id); return behaviour == 9 || behaviour == 13 || behaviour == 18 || id == 8 || id == 10; }
 
-// v119 Blizzard: a sled that races round its track keeps the speed it has there.
-bool Racer(uint32_t own) { return shooter::Active() && core::PluginMain::Instance().GetConfig().blizzard_paths && shooter::guard::Races(own); }
+// v119 Blizzard: a sled that races round its track keeps the speed it has there. v121: in the platform game too, and it stays on it.
+bool g_measured = false;                // v120: the creatures' times are those of measure.hpp (the platform game outside the old Adventure modes)
+bool Racer(uint32_t own) {
+    return g_measured ? shooter::guard::Races(brain::KindOf(own))
+                      : shooter::Active() && core::PluginMain::Instance().GetConfig().blizzard_paths && shooter::guard::Races(own);
+}
 
 // v119 Blizzard: the game's own sliding penguin (behaviour 18, number 12) only goes faster along its path while he stands in
 // line with it. It becomes one that walks (13), as its sister number 11 is, and with that one of the brain's, which lets it
 // throw itself at him. Two steps, so that the game itself ends a slide it is in: it sees nobody any more and has its walking
 // speed; a moment later it is another kind. Put back as soon as the mode is over.
 // Looked up anew each time: nothing is kept of a level that may be gone.
+bool Managed(const uint8_t* elem);
 float g_slideRange = 50.f;                   // m, the type's own
 double g_slideWait = 0.0, g_slideEnds = 0.0;
 int g_slideLogs = 0;
@@ -100,6 +110,7 @@ void Sliders(bool want, double dt, bool newLevel) {
     game::ForEachElement([&](const game::Element& e) {
         if (e.type == done || (e.behaviour != 13 && e.behaviour != 18) || IdOf(e.type) != 12) return true;
         if (!want) {
+            if (e.behaviour == 13 && Managed(e.elem)) return false;   // v121: one is still on its way home
             if (e.behaviour == 13) { game::WriteF(e.type + game::kTypeRange, g_slideRange); game::WriteU32(e.type + game::kTypeBehaviour, 18); }
             done = e.type;
             return true;
@@ -125,7 +136,6 @@ void Sliders(bool want, double dt, bool newLevel) {
 // What it is to the brain: the sliding penguin that walks now is one as number 11.
 uint32_t KindNow(const game::Element& e) { const uint32_t own = IdOf(e.type); return own == 12 && e.behaviour == 13 ? 11u : brain::KindOf(own); }
 
-bool Managed(const uint8_t* elem);
 void ApplySpeed(float k, bool force) {
     const float was = g_speedNow;
     if (k == 1.f && was == 1.f) return;
@@ -190,11 +200,18 @@ struct Slot {
     bool checked = false, sent = false;   // does it go where it is sent? (Follows)
     V sentDir;
     float checkT = 0.f, along = 0.f;
+    float rate = 1.f;                     // v123: x its walking animation now
 };
 constexpr size_t kMax = 16;
 std::vector<Slot> g_slots;
+struct Post { uint8_t* elem; float last; bool go = false, here = true, aim = false; float age = 0.f; };   // v121: OwnThrows
+std::vector<Post> g_posts;
 int g_active = 0;                 // attacking now
 float g_platformGap = 0.f;
+struct PuppetSign { uint8_t* elem; };
+bool g_away = false;              // v123: playing together he is down, or in a bubble: nobody comes for him, and those that did go back
+std::vector<PuppetSign> g_puppetSigns;   // v123: the partner's creatures that have shown a sign lately
+measure::Turns g_turns;                 // v120: the platform game's, outside the old Adventure modes
 int g_angry = 0;                  // v114: that are coming for him now
 unsigned g_angryLogs = 0, g_strikeLogs = 0;
 shooter::enemy::PatrolPace g_patrol;
@@ -211,7 +228,7 @@ Slot* Find(const uint8_t* elem) {
     for (Slot& s : g_slots) if (s.elem == elem) return &s;
     return nullptr;
 }
-bool Managed(const uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.engaged; }
+bool Managed(const uint8_t* elem) { const Slot* s = Find(elem); return (s && s->b.engaged) || herd::Puppet(elem); }
 
 float Walk(const Slot& s) {
     float v = 0.f;
@@ -237,6 +254,17 @@ brain::Rules RulesOf(const Slot& s) {
         brain::PlatformPattern(r, s.id);
         r.deferAttack = g_platformGap > 0.f;
     }
+    if (g_measured) {                     // v120
+        r.deferAttack = !g_turns.MayStrike();
+        r.windup = measure::kWindup;
+        r.follow = measure::kFollow;
+        r.least = measure::kLeast;
+        r.chargeSign = measure::kLastSign;
+        r.crouch = measure::kCrouch;         // v121: a leap is seen for a second, and comes down beside him
+        r.landOff = s.reach + measure::kBeside;
+        if (Racer(s.own) && !s.b.engaged) r.wait = true;
+        if (g_turns.ride > 0.f) { r.clear = measure::kClear; r.roam += measure::kStepOff; if (!s.b.engaged) r.wait = true; }   // on a moving platform the level is as it was made
+    }
     if (shooter::Experimental()) {
         using shooter::enemy::Role;
         const auto role=shooter::enemy::RoleOf(s.id,false);
@@ -247,7 +275,7 @@ brain::Rules RulesOf(const Slot& s) {
     if (shooter::Active()) {
         r.deferAttack = shooter::WarningBusy();
         const auto role = shooter::enemy::RoleOf(s.id, false);
-        if (s.b.st != brain::St::Throw && shooter::ThrowsBusy()) { if (OnPaths(s)) r.hush = true; else if (role == shooter::enemy::Role::Thrower) r.deferAttack = true; }   // v117, v118: they take turns
+        if (s.b.st != brain::St::Throw && (shooter::ThrowsBusy() || (OnPaths(s) && !shooter::ThrowFits(s.elem, brain::HDist(s.b.pos, g_santa))))) { if (OnPaths(s)) r.hush = true; else if (role == shooter::enemy::Role::Thrower) r.deferAttack = true; }   // v117, v118: they take turns
         shooter::enemy::RoleRules(role, r);
         const int asked = core::PluginMain::Instance().GetConfig().blizzard_level, level = std::clamp(asked, 0, 2);
         const bool stuck = s.b.stuck > kThrowAfter, nightmare = asked >= 3;
@@ -278,6 +306,8 @@ brain::Rules RulesOf(const Slot& s) {
         if (g_angry > 0 && !s.temper.Angry() && r.attackers > 1) --r.attackers;   // the ones at his throat have the say
     }
     if (s.extra) { r.roam += 400.f; r.sight += 60.f; }   // v77: it hunts him where it was put, however far that is from its path
+    if (g_away) r.on = false;             // v123
+    if (!s.b.engaged && shooter::Theirs(s.elem, &s.b.pos.x)) r.wait = true;   // v125: nearer to the partner
     return r;
 }
 void Write(Slot& s, const brain::Out& o) {
@@ -288,12 +318,14 @@ void Write(Slot& s, const brain::Out& o) {
         game::WriteF(s.elem + game::kElemSpeed, Walk(s));
         game::WriteF(s.elem + game::kElemYawTo, brain::Yaw(brain::HDir(s.b.prev, s.b.target)));
         SetRate(s.elem, s.type, g_speedNow);
+        s.rate = 1.f;
     } else if (o.drive) {
         WriteV(s.elem + game::kElemPrev, s.b.pos);
         WriteV(s.elem + game::kElemTarget, o.target);
         game::WriteF(s.elem + game::kElemSpeed, o.speed);
         game::WriteF(s.elem + game::kElemYawTo, o.yaw);
         SetRate(s.elem, s.type, g_speedNow * o.rate);
+        s.rate = o.rate;
     }
     const game::Vec3 head{ s.b.pos.x, s.b.pos.y + std::min(2.2f, 0.8f + s.reach * 0.6f), s.b.pos.z };
     switch (o.cue) {
@@ -377,7 +409,7 @@ void Drop(size_t i) {
     g_slots[i] = g_slots.back();
     g_slots.pop_back();
 }
-void Clear() { g_perch = {}; g_patrol = {}; g_slots.clear(); g_active = 0; g_platformGap = 0.f; g_scanWait = 0.0; }
+void Clear() { g_puppetSigns.clear(); g_away = false; g_perch = {}; g_patrol = {}; g_posts.clear(); g_slots.clear(); g_active = 0; g_platformGap = 0.f; g_turns = {}; g_measured = false; g_scanWait = 0.0; }
 SafeStart g_safe;   // v40
 bool FrontView(const game::Vec3& me) {
     auto* w = static_cast<uint8_t*>(game::World());
@@ -389,7 +421,61 @@ bool FrontView(const game::Vec3& me) {
     return game::ReadF(c + 0x28, ex) && game::ReadF(c + 0x30, ez) && game::ReadF(pl + game::kPlayerYaw, yaw) && SeesFront(ex, ez, me.x, me.z, yaw);   // its eye
 }
 
-void AllHome() { for (Slot& s : g_slots) Write(s, brain::Home(s.b, g_active)); }
+// v123: playing together they are not sent home at once: the partner sees them too. They walk back (g_away).
+void AllHome() { if (!herd::Shared()) for (Slot& s : g_slots) Write(s, brain::Home(s.b, g_active)); }
+
+// v121: the yetis (and Rosso's chicks) throw by the game's own clock, whoever else is at him. Here that clock waits at a third of
+// a second until it is their turn, and what they throw counts as a turn.
+void OwnThrows(float dt, const game::Vec3& me) {
+    const auto busy = [] {
+        for (const Slot& o : g_slots)
+            if (o.b.st == brain::St::Windup || o.b.st == brain::St::Lunge || o.b.st == brain::St::Charge || o.b.st == brain::St::Throw || o.b.st == brain::St::Leap) return true;
+        return false;
+    };
+    for (Post& p : g_posts) p.here = false;
+    game::ForEachElement([&](const game::Element& e) {
+        float range = 0.f, pause = 0.f, aim = 0.f;
+        if (e.behaviour != 16 || (e.flags & 3) || !Animated(e.type) || !game::ReadF(e.type + game::kTypeRange, range) || !(range > 0.1f && range < 100.f)) return true;
+        const float dx = me.x - e.pos.x, dy = me.y - e.pos.y, dz = me.z - e.pos.z, d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > range + 3.f || !game::ReadF(e.elem + game::kElemLife, pause)) return true;
+        Post* p = nullptr;
+        for (Post& q : g_posts) if (q.elem == e.elem) p = &q;
+        if (!p) { if (g_posts.size() >= 32) return true; g_posts.push_back({ e.elem, pause }); p = &g_posts.back(); }
+        p->here = true;
+        float windup = 1.65f;
+        game::ReadF(e.type + game::kTypeMisc + 4, windup);
+        const float over = std::clamp(windup, 0.f, 4.f) + d / measure::kOwnBall;
+        if (pause > p->last + 0.5f) { if (!p->go) g_turns.Own(over); p->go = false; }   // it has begun
+        else if (p->go) { if ((p->age += dt) > 1.f) p->go = false; }
+        else if (pause < 0.3f) {
+            if (d < range && g_turns.MayThrow() && !busy()) { p->go = true; p->age = 0.f; g_turns.Own(pause + over); }
+            else if (game::WriteF(e.elem + game::kElemLife, 0.35f)) pause = 0.35f;
+        }
+        p->last = pause;
+        p->aim = game::ReadF(e.elem + game::kElemAim, aim) && aim > 0.f && aim < 5.f;
+        return true;
+    });
+    std::erase_if(g_posts, [](const Post& p) { return !p.here; });
+}
+// v121 Naughty: the sliding penguins walk (Sliders), so that they can come for him. What they did before they still do: with him
+// in line with its way one slides along it (0x433E04). And off its path it slides at him.
+void Penguins(const game::Vec3& me) {
+    game::ForEachElement([&](const game::Element& e) {
+        V to;
+        float speed = 0.f, roll = 0.f;
+        if (e.behaviour != 13 || (e.flags & 3) || IdOf(e.type) != 12 || herd::Puppet(e.elem)) return true;
+        bool slides = false;
+        if (const Slot* s = Find(e.elem); s && s->b.engaged) slides = s->b.st == brain::St::Charge || s->b.st == brain::St::Lunge;
+        else if (game::ReadF(e.elem + game::kElemSpeed, speed) && game::ReadF(e.type + game::kTypeMisc, roll) && roll > 0.5f && roll < 25.f && ReadV(e.elem + game::kElemTarget, to)) {
+            const float ax = to.x - e.pos.x, ay = to.y - e.pos.y, az = to.z - e.pos.z, bx = me.x - e.pos.x, by = me.y - e.pos.y, bz = me.z - e.pos.z;
+            const float la = std::sqrt(ax * ax + ay * ay + az * az), lb = std::sqrt(bx * bx + by * by + bz * bz);
+            slides = speed == roll || (la > 0.01f && lb > 0.01f && lb < g_slideRange && (ax * bx + ay * by + az * bz) / (la * lb) > 0.8f);
+            if (slides && speed != roll) game::WriteF(e.elem + game::kElemSpeed, roll);   // until its next waypoint, as in the game
+        }
+        game::SetClip(e.elem, slides ? 2u : 0u, 0.2f);
+        return true;
+    });
+}
 
 bool g_rouseAsk = false;
 V g_rouseAt;
@@ -401,7 +487,7 @@ void Scan() {
     if (!(body > 0.f && body < 2.f)) body = 0.4f;
     game::ForEachElement([&](const game::Element& e) {
         if (g_slots.size() >= kMax) return false;
-        if ((e.flags & 3) || (e.behaviour != 9 && e.behaviour != 13)) return true;
+        if ((e.flags & 3) || (e.behaviour != 9 && e.behaviour != 13) || herd::Puppet(e.elem)) return true;
         const uint32_t own = IdOf(e.type), id = KindNow(e);
         const V p{ e.pos.x, e.pos.y, e.pos.z };
         const bool roused = g_rouseAsk && brain::HDist(p, g_rouseAt) <= g_rouseAround && std::fabs(p.y - g_rouseAt.y) < 8.f;
@@ -451,9 +537,10 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     const bool together = coop::Active();
     if (newLevel) { Clear(); ClearSets(); g_wasDead = false; g_logs = 0; Shelter(); }   // the old creatures are gone
     g_speedWait -= dtReal;
-    const core::CreatureSet set = core::ResolveCreatures(c, together);   // v38
+    const core::CreatureSet set = herd::Rules();   // v38; v123: playing together the leader's
+    g_measured = set.fights && (together || !core::AdventureLike(c.game_mode)) && !set.nightmare && !shooter::Active() && !night::Active();
     ApplySpeed(std::clamp(set.speed, 1.f, 1.75f), newLevel);
-    Sliders(shooter::Active() && c.blizzard_paths && set.fights, dtReal, newLevel);   // v119
+    Sliders((shooter::Active() && c.blizzard_paths && set.fights) || (g_measured && set.fierce), dtReal, newLevel);   // v119, v121
 
     g_rules.on = set.fights;
     g_rules.fierce = set.fierce;
@@ -508,9 +595,17 @@ void Frame(bool newLevel, bool paused, double dtReal) {
     if (dead && !g_wasDead) { AllHome(); g_perch = {}; }
     if (!dead && g_wasDead) Shelter();   // v40: back at the checkpoint
     g_wasDead = dead;
-    if (dead || paused || dtReal <= 0.0) return;
+    g_away = herd::Shared() && (dead || team::Down());
+    if ((dead && !g_away) || paused || dtReal <= 0.0) return;
     const float dt = float(std::min(dtReal, 0.05));
     g_platformGap = std::max(0.f, g_platformGap - dt);
+    if (g_measured) {
+        const moves::Motion m = moves::GetMotion();
+        g_turns.Step(dt, m.riding || ride::Active(), m.grounded);
+        if (g_away) g_turns.own = std::max(g_turns.own, 0.5f);
+        OwnThrows(dt, me);
+        if (set.fierce) Penguins(me);
+    }
     {   // v40
         const bool on = g_safe.On(), opening = on && g_safe.Opening(true), front = on && FrontView(me);
         float air = 0.f;
@@ -552,8 +647,10 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         void* next = nullptr;
         V pos, prev, target;
         float speed = 0.f;
+        if (herd::Puppet(s.elem)) { Drop(i); continue; }   // v123
         if (!game::ReadElement(s.elem, e, next) || e.type != s.type || !ReadV(s.elem + game::kElemPos, pos) || !ReadV(s.elem + game::kElemPrev, prev) ||
             !ReadV(s.elem + game::kElemTarget, target) || !game::ReadF(s.elem + game::kElemSpeed, speed)) { Drop(i); continue; }
+        speed = herd::OwnSpeed(s.elem, speed);
         if (s.elem == g_traceElem && g_traceFor > 0.f) {
             g_traceFor -= float(dt);
             if ((g_traceNext -= float(dt)) <= 0.f || (e.flags & 3) || (s.b.engaged && brain::HDist(pos, s.last) > 3.f)) {
@@ -602,7 +699,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
                 s.winds = -1.f;
                 if (!s.b.engaged && s.b.los && !g_safe.On() && g_tossEvents.size() < 16) g_tossEvents.push_back({ s.elem, { pos.x, pos.y + 1.1f, pos.z }, { g_santa.x, g_santa.y + 0.9f, g_santa.z } });
             }
-            if (!s.b.engaged && s.winds < 0.f && !(stays && shooter::ThrowsBusy()) && (s.close > 2.5f || (under && s.b.noFloor)) && s.b.los && d > (under ? 2.f : 4.f) && d < (under ? 50.f : 30.f) && s.turret <= 0.f && !g_safe.On() && !shooter::WarningBusy() && g_tossEvents.size() < 16) {
+            if (!s.b.engaged && s.winds < 0.f && !shooter::Theirs(s.elem, &pos.x) && !(stays && shooter::ThrowsBusy()) && (s.close > 2.5f || (under && s.b.noFloor)) && s.b.los && d > (under ? 2.f : 4.f) && d < (under ? 50.f : 30.f) && s.turret <= 0.f && !g_safe.On() && !shooter::WarningBusy() && g_tossEvents.size() < 16) {
                 shooter::StartWarning();
                 s.turret = under ? shooter::guard::kTossFire[std::clamp(asked, 0, 3)] : kTossRest[level] * 1.4f;
                 s.winds = stays ? shooter::guard::kHeave[std::clamp(asked, 0, 3)] : 0.01f;
@@ -632,6 +729,7 @@ void Frame(bool newLevel, bool paused, double dtReal) {
         }
         if (before != s.b.st && (s.b.st == brain::St::Windup || s.b.st == brain::St::Throw || s.b.st == brain::St::Leap)) {
             if (g_rules.platformCombat) g_platformGap = set.nightmare ? .18f : .30f;
+            if (g_measured) g_turns.Strike();
             if (shooter::Active()) shooter::StartWarning();
             if (shooter::Active() && s.b.st == brain::St::Throw && (OnPaths(s) || shooter::enemy::RoleOf(s.id, false) == shooter::enemy::Role::Thrower)) shooter::ThrowTurn(s.elem, s.len / s.pace, shooter::enemy::RoleOf(s.id, false) == shooter::enemy::Role::Thrower);   // v117
         }
@@ -762,7 +860,7 @@ void StepSets(float dt) {
                 if (ReadV(s->elem + game::kElemPrev, prev) && ReadV(s->elem + game::kElemTarget, target) && game::ReadF(s->elem + game::kElemSpeed, speed)) {
                     if (!s->b.floorKnown) { s->b.floorOff = q.floorOff; s->b.floorKnown = true; }
                     s->b.noFloor = false;
-                    brain::Engage(s->b, prev, target, speed);
+                    brain::Engage(s->b, prev, target, herd::OwnSpeed(s->elem, speed));
                 }
             }
             if (!s->held && s->b.engaged && !s->b.flying && s->b.floorKnown && !s->b.noFloor) {
@@ -831,9 +929,10 @@ void SetShade(uint8_t* elem) { if (elem && g_shades.size() < 64 && std::find(g_s
 void ClearShades() { g_shades.clear(); }
 bool Has(const uint8_t* elem) { return Find(elem) != nullptr; }
 bool Airborne(const uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.flying; }
-bool Quiet() { return g_safe.On(); }
+bool Quiet() { return g_safe.On() || g_away; }
 bool Acting(const uint8_t* elem, int& act, float& t, float& len, bool& goes) {
     using shooter::pose::Act;
+    if (const uint32_t w = herd::State(elem)) return shooter::PuppetActs(elem, w, act, t, len, goes);   // v125
     const Slot* s = Find(elem);
     if (!s || s->held) return false;
     const auto say = [&](Act a, float since, float whole, bool now) { act = int(a); t = std::max(0.f, since); len = std::max(0.05f, whole); goes = now; return true; };
@@ -880,44 +979,187 @@ void Probe(void* controller) {
 }
 
 bool Managed(uint8_t* elem) { return Managed(static_cast<const uint8_t*>(elem)); }
-bool Harmless(uint8_t* elem) { const Slot* s = Find(elem); return s && (s->held || brain::Harmless(s->b)); }
+// ---- v123: playing together (herd.hpp) ----
+namespace {
+struct Place { float at[3]; };
+Place Him() { return { { g_santa.x, g_santa.y, g_santa.z } }; }
+}
+bool Off(const uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.engaged; }
+void Mine(std::vector<ScBeast>& out) {
+    for (const Slot& s : g_slots) {
+        V at;
+        float yaw = 0.f;
+        const uint32_t index = herd::IndexOf(s.elem);
+        if (!s.b.engaged || s.held || index == kScNone || !herd::Lives(s.elem) || !ReadV(s.elem + game::kElemPos, at) || !game::ReadF(s.elem + game::kElemYaw, yaw)) continue;
+        const bool strikes = brain::Danger(s.b), leaps = s.b.st == brain::St::Leap && !s.b.flying && !s.b.tossed, throws = s.b.st == brain::St::Throw && !s.b.tossed;
+        uint32_t w = 0;
+        if (brain::Harmless(s.b) || s.b.flying || (s.b.st == brain::St::Leap && s.b.tossed)) w |= herd::kHarmless;
+        if (strikes) w |= herd::kStrikes;
+        if (s.b.st == brain::St::Windup) w |= herd::kWindsUp;
+        if (strikes || leaps || throws) w |= herd::kSign;
+        if (strikes && g_rules.fierce) w |= herd::kGold;
+        if (strikes && brain::Parryable(s.b)) w |= herd::kNow;
+        if (s.b.st == brain::St::Charge) w |= herd::kRuns;
+        if (strikes && s.b.rushing) w |= herd::kRushes;
+        if (s.b.flying) w |= herd::kAir;
+        if (s.b.st == brain::St::Stagger && s.b.open) w |= herd::kOpen;
+        if (s.own == 12 && (s.b.st == brain::St::Charge || s.b.st == brain::St::Lunge)) w |= herd::kSlides;
+        out.push_back({ index, { at.x, at.y, at.z }, yaw, w, uint32_t(std::lround(std::clamp(s.rate, 0.f, 7.f) * herd::kRateOne)) });
+    }
+}
+bool LetGo(uint8_t* elem, herd::Path& p) {
+    for (size_t i = 0; i < g_slots.size(); ++i) {
+        const Slot& s = g_slots[i];
+        if (s.elem != elem) continue;
+        const bool off = s.b.engaged;
+        if (off) {
+            const V at = s.b.crumbs[0];
+            p = { { at.x, at.y, at.z }, { s.b.prev.x, s.b.prev.y, s.b.prev.z }, { s.b.target.x, s.b.target.y, s.b.target.z }, Walk(s), brain::Yaw(brain::HDir(s.b.prev, s.b.target)) };
+        }
+        Drop(i);
+        return off;
+    }
+    return false;
+}
+void PlayRate(uint8_t* elem, const uint8_t* type, float k) { SetRate(elem, type, g_speedNow * k); }
+void PuppetCue(uint8_t* elem, uint32_t rises) {
+    void* type = nullptr;
+    V at;
+    if (!game::ReadPtr(elem + game::kElemType, type) || !type || !ReadV(elem + game::kElemPos, at)) return;
+    const uint32_t own = IdOf(static_cast<uint8_t*>(type));
+    const game::Vec3 head{ at.x, at.y + 1.4f, at.z };
+    if (rises & herd::kSign) {
+        if (std::none_of(g_puppetSigns.begin(), g_puppetSigns.end(), [&](const PuppetSign& p) { return p.elem == elem; }) && g_puppetSigns.size() < 64) g_puppetSigns.push_back({ elem });
+        game::SpawnPresentSparkle(head, 2);
+        if (rises & herd::kRushes) audio::music::ArmPitch(0.75f);
+        game::PlaySound(brain::VoiceOf(own), &head, 0.8f);
+        audio::music::DisarmPitch();
+    }
+    if (rises & (herd::kNow | herd::kAir)) {
+        game::SpawnPresentSparkle(head, rises & herd::kNow ? 0 : 1);
+        audio::music::ArmPitch(rises & herd::kNow ? 1.6f : 1.25f);
+        game::PlaySound("Jumper_Action", &head, 0.7f);
+        audio::music::DisarmPitch();
+    }
+}
+void OthersTurn(float over) { if (g_measured) g_turns.Special(std::clamp(over, 0.f, 6.f)); }
+bool Harmless(uint8_t* elem) {
+    if (const uint32_t w = herd::State(elem)) return (w & herd::kHarmless) != 0;
+    const Slot* s = Find(elem);
+    // v121: a leap is no attack: what it does once it is down is one, with a sign of its own.
+    return s && (s->held || brain::Harmless(s->b) || (g_measured && (s->b.flying || (s->b.st == brain::St::Leap && s->b.tossed) || (g_turns.peace > 0.f && brain::Preparing(s->b)))));
+}
 bool Preparing(uint8_t* elem) {
+    if (const uint32_t w = herd::State(elem))   // v126: the partner's: it hurts here by its attack, not by running past
+        return g_rules.on && (g_measured || g_rules.platformCombat || shooter::Active()) && herd::OnlyPasses(w, shooter::Active());
     const Slot* s = Find(elem);
     return s && g_rules.on && (g_rules.platformCombat || shooter::Active()) && brain::Preparing(s->b);
 }
+void Breathe() { if (g_measured) g_turns.Hurt(); }
+bool HasHim(uint8_t* elem) { const Slot* s = Find(elem); return !g_safe.On() && !herd::Puppet(elem) && (!s || s->b.engaged || s->b.noFloor); }
+bool Fair() { return !g_measured || g_turns.ride <= 0.f; }
+bool Measured() { return g_measured; }
+bool Free() { return !g_measured || g_turns.busy <= 0.f; }
+std::string Doing(const uint8_t* elem) {
+    static constexpr const char* kName[] = { "patrol", "alert", "chase", "windup", "lunge", "recover", "stagger", "return", "charge", "leap", "throw" };
+    const Slot* s = Find(elem);
+    if (!s) return "no brain";
+    char b[140];
+    std::snprintf(b, sizeof b, "%s (%d) for %.2f s%s%s%s, he has %.1f s of peace", size_t(s->b.st) < std::size(kName) ? kName[size_t(s->b.st)] : "?", int(s->b.st), double(s->b.t),
+                  s->b.engaged ? "" : ", not engaged", s->b.flying ? ", in the air" : "", s->b.open ? ", open" : "", double(g_turns.ride));
+    return b;
+}
+void Signs(std::vector<Sign>& out) {
+    out.clear();
+    if (!g_measured) return;
+    const auto top = [](const uint8_t* elem, uint32_t own, Sign& s) {
+        V at;
+        if (!ReadV(elem + game::kElemPos, at)) return false;
+        const float high = measure::MarkHigh(own, brain::KindOf(own));
+        s.at[0] = at.x; s.at[1] = at.y + high; s.at[2] = at.z;
+        s.size = high > 4.f ? 1.6f : high > 2.5f ? 1.25f : 1.f;
+        return true;
+    };
+    for (const Slot& s : g_slots) {
+        const bool strikes = brain::Danger(s.b), leaps = s.b.st == brain::St::Leap && !s.b.flying && !s.b.tossed, throws = s.b.st == brain::St::Throw && !s.b.tossed;
+        Sign m;
+        if (!s.b.engaged || !(strikes || leaps || throws) || !top(s.elem, s.own, m)) continue;
+        m.gold = strikes && g_rules.fierce;      // blue: a swing stops it at any time; gold: only in the last moment
+        if (strikes && brain::Parryable(s.b)) m.size *= 1.35f;
+        out.push_back(m);
+    }
+    for (const PuppetSign& p : g_puppetSigns) {   // v123: the partner's
+        const uint32_t w = herd::State(p.elem);
+        void* type = nullptr;
+        Sign m;
+        if (!(w & herd::kSign) || !game::ReadPtr(p.elem + game::kElemType, type) || !type || !top(p.elem, IdOf(static_cast<uint8_t*>(type)), m)) continue;
+        m.gold = (w & herd::kGold) != 0;
+        if (w & herd::kNow) m.size *= 1.35f;
+        out.push_back(m);
+    }
+    for (const Post& p : g_posts) {
+        void* type = nullptr;
+        Sign m;
+        if (p.aim && game::ReadPtr(p.elem + game::kElemType, type) && type && top(p.elem, IdOf(static_cast<uint8_t*>(type)), m)) out.push_back(m);
+    }
+}
 bool CanSpecial(uint8_t* elem) {
     if (g_safe.On() || g_platformGap > 0.f || shooter::WarningBusy()) return false;
+    if (g_measured) {
+        if (!g_turns.MaySpecial()) return false;
+        for (const Slot& o : g_slots)     // never two things at once
+            if (o.b.st == brain::St::Windup || o.b.st == brain::St::Lunge || o.b.st == brain::St::Charge || o.b.st == brain::St::Throw || o.b.st == brain::St::Leap) return false;
+    }
     const Slot* s = Find(elem);
     if (!s) return true; // native throwers and ravens have no walker state
     return !s->held && !s->b.flying && s->b.special <= 0.f &&
            (s->b.st == brain::St::Chase || s->b.st == brain::St::Patrol);
 }
-void StartSpecial(uint8_t* elem, float hold) {
+void StartSpecial(uint8_t* elem, float hold, float over) {
+    if (g_measured) { g_turns.Special(over); hold += measure::kRest; }
     if (shooter::Active()) shooter::StartWarning();
     else if (g_rules.platformCombat) g_platformGap = g_rules.adventureTiming ? .30f : .18f;
-    if (Slot* s = Find(elem); s && s->b.st == brain::St::Chase) s->b.special = hold;
+    if (Slot* s = Find(elem); s && s->b.st == brain::St::Chase) {
+        s->b.special = hold * (g_measured ? std::max(1.f, g_rules.pace) : 1.f);
+        if (g_measured) { s->b.chargeWait = std::max(s->b.chargeWait, s->b.special + 1.f); s->b.rushWait = std::max(s->b.rushWait, s->b.special + 1.f); }
+    }
 }
 // v64: one that has left its path and has no free line to him is behind a wall or a house: its touch is nothing.
 bool Walled(uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.engaged && !s->b.los && s->b.unseen > 0.15f; }
 bool Rushing(uint8_t* elem, float* dx, float* dz) {
+    if (const uint32_t w = herd::State(elem)) {
+        float yaw = 0.f, x = 0.f, z = 1.f;
+        if (!(w & herd::kRushes) || !(w & herd::kRuns) || !game::ReadF(elem + game::kElemYaw, yaw)) return false;
+        herd::Ahead(yaw, x, z);
+        if (dx) *dx = x;
+        if (dz) *dz = z;
+        return true;
+    }
     const Slot* s = Find(elem);
     if (!s || s->b.st != brain::St::Charge || !s->b.rushing) return false;
     if (dx) *dx = s->b.dir.x;
     if (dz) *dz = s->b.dir.z;
     return true;
 }
-bool Charging(uint8_t* elem) { const Slot* s = Find(elem); return s && s->b.st == brain::St::Charge; }
-bool Danger(uint8_t* elem) { const Slot* s = Find(elem); return s && brain::Danger(s->b); }
+bool Charging(uint8_t* elem) { if (const uint32_t w = herd::State(elem)) return (w & herd::kRuns) != 0; const Slot* s = Find(elem); return s && s->b.st == brain::St::Charge; }
+bool Danger(uint8_t* elem) { if (const uint32_t w = herd::State(elem)) return (w & herd::kStrikes) != 0; const Slot* s = Find(elem); return s && brain::Danger(s->b); }
 
-bool Fierce(uint8_t* elem) { return g_rules.on && g_rules.fierce && Find(elem); }
-bool Unmoved(uint8_t* elem) { const Slot* s = Find(elem); return s && g_rules.on && (g_rules.fierce || s->b.rushing) && brain::Danger(s->b); }
+bool Fierce(uint8_t* elem) { return g_rules.on && g_rules.fierce && (Find(elem) || herd::Puppet(elem)); }
+bool Unmoved(uint8_t* elem) { if (const uint32_t w = herd::State(elem)) return (w & herd::kStrikes) != 0 && (g_rules.fierce || (w & herd::kRushes)); const Slot* s = Find(elem); return s && g_rules.on && (g_rules.fierce || s->b.rushing) && brain::Danger(s->b); }
 bool TakeOpen(uint8_t* elem) {
+    if (herd::Puppet(elem)) return herd::TakeOpen(elem);
     Slot* s = Find(elem);
     if (!s || s->b.st != brain::St::Stagger || !s->b.open) return false;
     s->b.open = false;
     return true;
 }
 bool SwingParry(uint8_t* elem) {
+    if (const uint32_t w = herd::State(elem)) {   // v123: its own game makes it dizzy; until that is heard of it is harmless here
+        if (!(w & herd::kNow) || (w & herd::kHarmless) || !(g_rules.fierce || (w & herd::kRushes))) return false;
+        herd::Quiet(elem, 0.7f);
+        herd::Tell(herd::kParried, elem, Him().at);
+        return true;
+    }
     Slot* s = Find(elem);
     if (!s || !g_rules.on || !(g_rules.fierce || s->b.rushing) || !brain::Parryable(s->b)) return false;
     const bool charge = s->b.st == brain::St::Charge, rush = s->b.rushing;
@@ -928,6 +1170,7 @@ bool SwingParry(uint8_t* elem) {
 }
 
 bool Dizzy(uint8_t* elem, float seconds) {
+    if (herd::Puppet(elem)) { herd::Quiet(elem, 0.7f); herd::Tell(herd::kDizzy, elem, Him().at, seconds); return true; }
     Slot* s = Find(elem);
     if (!s || !s->b.engaged) return false;
     brain::Stagger(s->b, g_santa, seconds, 0.6f, g_active);
@@ -935,15 +1178,32 @@ bool Dizzy(uint8_t* elem, float seconds) {
     return true;
 }
 
-bool Hit(uint8_t* elem) {
+bool Hit(uint8_t* elem, const float* from) {
+    if (herd::Puppet(elem)) {                // v123: its own game staggers it
+        if (!Unmoved(elem)) { herd::Quiet(elem, 0.5f); if (shooter::On()) shooter::TellPush(elem, 0.f, 0.f); }
+        return true;
+    }
     Slot* s = Find(elem);
     if (s && Unmoved(elem)) return true;   // v24: only a parry stops it
     V prev, target;
     float speed = 0.f;
     if (!s || !g_rules.on || !ReadV(elem + game::kElemPrev, prev) || !ReadV(elem + game::kElemTarget, target) || !game::ReadF(elem + game::kElemSpeed, speed) ||
-        !brain::Engage(s->b, prev, target, speed)) return false;
-    brain::TakeHit(s->b, g_rules.fierce, g_santa, g_active);
+        !brain::Engage(s->b, prev, target, herd::OwnSpeed(s->elem, speed))) return false;
+    brain::TakeHit(s->b, g_rules.fierce, from ? V{ from[0], from[1], from[2] } : g_santa, g_active);
     return true;
+}
+void Struck(uint8_t* elem, int how, const float from[3], float seconds) {
+    Slot* s = Find(elem);
+    if (!s || !s->b.engaged || s->held || !g_rules.on) return;
+    const V at{ from[0], from[1], from[2] };
+    if (how == 0) {
+        TakeOpen(elem);                      // (what it counted is in the hit that was told)
+        if (!Unmoved(elem)) brain::TakeHit(s->b, g_rules.fierce, at, g_active);
+        return;
+    }
+    brain::Stagger(s->b, at, how == 1 ? brain::kSwingStagger : seconds, how == 1 ? 0.8f : 0.6f, g_active);
+    if (s->b.st == brain::St::Stagger) s->b.open = how == 1 || g_rules.fierce;
+    Log("%u %s by the partner", s->id, how == 1 ? "parried" : "made dizzy");
 }
 void Rouse(uint8_t* elem, float seconds, float around) {
     V at;
@@ -958,19 +1218,26 @@ void Rouse(uint8_t* elem, float seconds, float around) {
     g_scanWait = 0.0;
     if (++g_rouses <= 12) Log("shot from %.0f m: %d already known within %.0f m of it are roused for %.0f s", double(brain::HDist(at, g_santa)), known, double(around), double(seconds));
 }
-bool Shove(uint8_t* elem, float seconds, float metres) {
+bool Shove(uint8_t* elem, float seconds, float metres, const float* from) {
+    if (herd::Puppet(elem)) { herd::Quiet(elem, std::min(seconds, 1.f)); shooter::TellPush(elem, seconds, metres); return true; }   // v125
     Slot* s = Find(elem);
     V prev, target;
     float speed = 0.f;
     if (!s || s->held || !g_rules.on || !ReadV(elem + game::kElemPrev, prev) || !ReadV(elem + game::kElemTarget, target) || !game::ReadF(elem + game::kElemSpeed, speed) ||
-        !brain::Engage(s->b, prev, target, speed)) return false;
-    brain::Stagger(s->b, g_santa, seconds, metres, g_active);
+        !brain::Engage(s->b, prev, target, herd::OwnSpeed(s->elem, speed))) return false;
+    brain::Stagger(s->b, from ? V{ from[0], from[1], from[2] } : g_santa, seconds, metres, g_active);
     return true;
 }
 void Hold(uint8_t* elem) {
     if (Slot* s = Find(elem)) s->held = true;
 }
 bool Parry(uint8_t* elem) {
+    if (const uint32_t w = herd::State(elem)) {   // v125: the partner's, in the middle of its strike
+        if (!(w & (herd::kStrikes | herd::kRuns)) || (w & herd::kHarmless)) return false;
+        herd::Quiet(elem, 1.f);
+        shooter::TellPush(elem, brain::kParryStagger, 0.8f);
+        return true;
+    }
     Slot* s = Find(elem);
     if (!s || !(s->b.st == brain::St::Lunge || s->b.st == brain::St::Charge || (s->b.st == brain::St::Windup && !s->b.charging && s->b.t > 0.35f))) return false;
     brain::Stagger(s->b, g_santa, brain::kParryStagger, 0.8f, g_active);

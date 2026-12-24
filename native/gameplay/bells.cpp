@@ -2,6 +2,7 @@
 #include "gameplay/bells.hpp"
 #include "core/plugin_main.hpp"
 #include "diagnostics/logger.hpp"
+#include "gameplay/creature_ai.hpp"
 #include "gameplay/moves.hpp"
 #include "night/night.hpp"
 #include "shooter/shooter.hpp"
@@ -100,9 +101,10 @@ bool Absorb() {
     if (!On()) return false;
     const double now = Now();
     if (now < g_safeUntil) return true;
-    if (g_bells <= 0) return false;
-    --g_bells;
+    if (g_bells <= 0 && !endless) return false;
+    if (!endless) --g_bells;
     g_safeUntil = now + kSafe;
+    creature_ai::Breathe();
     g_rangAt = now;
     game::Vec3 feet{};
     if (game::GetPos(feet)) {

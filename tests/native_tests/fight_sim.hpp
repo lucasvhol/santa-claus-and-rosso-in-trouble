@@ -52,7 +52,7 @@ struct Kind3 { scit::shooter::enemy::Role role; uint32_t id; float reach, walk; 
 static const Kind3 kReal[6] = {
     { scit::shooter::enemy::Role::Rusher, 366, 1.9f, 1.9f, "troll" }, { scit::shooter::enemy::Role::Leaper, 20, 1.6f, 1.2f, "little yeti" }, { scit::shooter::enemy::Role::Leaper, 11, 1.9f, 1.9f, "penguin" },
     { scit::shooter::enemy::Role::Brute, 400, 1.9f, 6.0f, "bear" }, { scit::shooter::enemy::Role::Roller, 1, 1.6f, 1.2f, "hedgehog" }, { scit::shooter::enemy::Role::Thrower, 368, 1.9f, 2.5f, "snowman" } };
-static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kind = { scit::shooter::enemy::Role::Rusher, 366, 1.9f, 1.9f }, scit::shooter::math::Gun gun = scit::shooter::math::Gun::Pistol, int count = 3, int chapter = 1) {
+static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kind = { scit::shooter::enemy::Role::Rusher, 366, 1.9f, 1.9f }, scit::shooter::math::Gun gun = scit::shooter::math::Gun::Pistol, int count = 3, int chapter = 1, float tough = 1.f) {
     namespace br = scit::gameplay::brain;
     namespace gd = scit::shooter::guard;
     namespace en = scit::shooter::enemy;
@@ -68,7 +68,8 @@ static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kin
     Fight3 all;
     constexpr float kSees = 0.36f;
     struct Foe : SimFoe { gd::Temper temper; int hp = 0; float pushed = -9.f, second = -1.f; bool down = false; float signAt = -9.f; bool tried = false; float soundAt = -9.f; bool been = false; br::V was{}; };
-    struct Ball { sm::V3 pos, vel; float age = 0.f; int cost = 16; };
+    struct Ball { sm::V3 pos, vel; float age = 0.f; int cost = 16; bool red = false, tried = false; };
+    unsigned thrown = 0;                 // v120
     for (int n = 0; n < fights; ++n) {
         Foe foe[3];
         for (int i = 0; i < 3; ++i) {
@@ -76,7 +77,7 @@ static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kin
             f.way[0] = { -4.f - 5.f * float(i), 0.f, 0.f }; f.way[1] = { -5.f * float(i), 0.f, 0.f };
             f.pos = { f.way[0].x + 4.f * roll(), 0.f, 0.f }; f.prev = f.way[0]; f.target = f.way[1]; f.walk = f.speed = kind.walk * (1.f + 0.125f * float(kQuick[level]));
             f.b.combo = br::ComboOf(kind.id); f.b.side = i % 2 ? 1.f : -1.f;
-            f.hp = en::HealthAt(role, chapter, level);
+            f.hp = int(float(en::HealthAt(role, chapter, level)) * tough + 0.5f);   // v125 tough: for two (duo_math.hpp)
             f.down = i >= count;
         }
         std::vector<Ball> balls;
@@ -135,7 +136,7 @@ static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kin
                     if (role == en::Role::Rusher) r.rushFrom = 14.f;
                     r.stride = r.weave = 0.f;
                     if (role == en::Role::Leaper && f.temper.Angry()) { static constexpr float kWas[4] = { 0.f, 6.f, 8.5f, 11.f }; r.rushFrom = kWas[level]; r.rushTurn = 0.8f; }
-                } else { arrive.Tell(&f, r, level); r.hush = !turns.May(); }
+                } else { arrive.Tell(&f, r, level); r.hush = !turns.May() || !arrive.Free(&f, gd::BallIn(at, level), gd::kApart[level]); }
                 if (before == 2) { r.lead = r.press = 0.f; r.fix = br::kFixTime; }
                 if (angry && !f.temper.Angry() && r.attackers > 1) --r.attackers;
                 r.deferAttack = gap > 0.f;
@@ -175,7 +176,13 @@ static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kin
                     const float dx = to.x - from.x, dz = to.z - from.z, l = std::max(0.5f, std::hypot(dx, dz)), tt = l / v;
                     for (int k = fan ? -1 : 0; k <= (fan ? 1 : 0); ++k) {
                         const float c = std::cos(float(k) * 0.227f), sn = std::sin(float(k) * 0.227f);
-                        balls.push_back({ from, { (dx * c - dz * sn) / l * v, (to.y - from.y) / tt + 1.5f * tt, (dx * sn + dz * c) / l * v }, 0.f, fan ? 12 : role == en::Role::Brute ? (before ? 30 : 22) : role == en::Role::Leaper ? 14 : 16 });
+                        balls.push_back({ from, { (dx * c - dz * sn) / l * v, (to.y - from.y) / tt + 1.5f * tt, (dx * sn + dz * c) / l * v }, 0.f,
+                            before ? (fan ? 12 : role == en::Role::Brute ? 30 : role == en::Role::Leaper ? 14 : 16)
+                                   : fan ? gd::kBallFan : role == en::Role::Brute ? gd::kBallBig : role == en::Role::Leaper ? gd::kBallSmall : gd::kBall });
+                        if (!before && k <= (fan ? -1 : 0)) {
+                            balls.back().red = role == en::Role::Brute || (!fan && gd::RedBall(level, ++thrown));
+                            if (!again) arrive.Add(reinterpret_cast<const void*>(uintptr_t(1 + (thrown & 63u))), tt);
+                        }
                     }
                 }
                 f.GameStep(dt);
@@ -200,6 +207,14 @@ static Fight3 FightThree(int level, int style, int before, int fights, Kind3 kin
                 b.vel.y -= 3.f * dt; b.age += dt;
                 b.pos = sm::Add(b.pos, sm::Mul(b.vel, dt));
                 bool gone = b.age > 5.f || b.pos.y < 0.f;
+                if (style == 2 && !before && !b.tried) {   // v120: heard half a second before it is there: he parries a blue one, two of three, and dashes out of a red one's way
+                    const gd::Pass on = gd::Passing({ b.pos.x - me.x, 0.f, b.pos.z - me.z }, { b.vel.x - vel.x, 0.f, b.vel.z - vel.z });
+                    if (on.miss < gd::kBallNear && on.in < gd::kBallHeard - 0.3f) {
+                        b.tried = true;
+                        if (!b.red) gone = roll() < 0.65f;
+                        else if (dash < 0.f && dashRest <= 0.f) { dash = 0.f; dashRest = 0.9f; safe = 0.2f; dashWay = { 0.f, 0.f, me.z > 0.f ? -1.f : 1.f }; }
+                    }
+                }
                 for (float h : { 0.45f, 1.2f }) if (!gone && sm::Len(sm::Sub(b.pos, { me.x, high + h, me.z })) < 0.64f + 0.12f) {
                     gone = true;
                     if (protect <= 0.f && safe <= 0.f) { ++all.balls; const int cost = en::TouchAt(b.cost, level); all.damage += cost; health -= float(cost); protect = sm::kProtect; }
@@ -264,4 +279,19 @@ static void FightTable(int fights) {   // each kind and level on a thread of its
         for (int level = 1; level < 4; ++level)
             for (const int old : { 3, 0 }) { const Fight3 f = FightThree(level, 0, old, fights, kKinds[0], sm::Gun::Pistol); std::printf("  why, trolls level %d %s: %.2f wound up, %.2f charges (%.2f met him), %.2f strikes from close by (%.2f met him)\n", level, old ? "v117" : "now ", f.windups, f.charges, f.chargeTouches, f.strikes - f.charges, f.touches - f.chargeTouches); }
     for (const auto& kind : line) for (const auto& l : kind) std::puts(l.c_str());
+}
+// v125: a fight for two against the same one alone. The creatures divide themselves, so each of the two has half of them on him, and those can take more.
+// How long it lasts, how much each is hurt (over the two ways to play that show it: he backs off, he stands), as a share of alone.
+struct Duo2 { double time = 0, hurt = 0; };
+static Duo2 FightForTwo(int level, float tough, int fights) {
+    namespace en = scit::shooter::enemy;
+    namespace sm = scit::shooter::math;
+    double t1 = 0, t2 = 0, d1 = 0, d2 = 0;
+    for (const Kind3& k : kReal) for (int style = 0; style < 2; ++style) {
+        const bool big = k.role == en::Role::Brute;
+        const sm::Gun gun = big ? sm::Gun::Rifle : k.role == en::Role::Roller || k.role == en::Role::Thrower ? sm::Gun::Smg : sm::Gun::Pistol;
+        const Fight3 one = FightThree(level, style, 0, fights, k, gun, 2, big ? 3 : 1), two = FightThree(level, style, 0, fights, k, gun, 1, big ? 3 : 1, tough);
+        t1 += one.seconds; t2 += two.seconds; d1 += one.damage; d2 += two.damage;
+    }
+    return { t2 / t1, d1 > 0.0 ? d2 / d1 : 1.0 };
 }

@@ -51,7 +51,8 @@ struct FontData {
 
 struct UiRow; // defined in the .cpp
 }
-namespace scit::menu { struct ListDraw; struct PlayDraw; namespace front { struct View; } namespace book { struct View; } }
+namespace scit::shooter { struct Hud; }
+namespace scit::menu { struct ListDraw; struct PlayDraw; namespace front { struct View; } namespace together { struct View; } namespace book { struct View; } }
 namespace scit::overlay {
 
 class OverlayRenderer {
@@ -116,7 +117,9 @@ private:
     float GameH(float px) const;
     FontId GameFallback(float px) const;
     void DrawModeHud(float W, float H);
-    void DrawShooter(float W, float H);   // v54 Blizzard
+    void DrawShooter(float W, float H);
+    void DrawFrost(float W, float H, float k);      // v125: the picture of one who is frozen: k 0 .. 1
+    void DrawMate(const shooter::Hud& h, float W, float H, float hk);   // v125: the friend in Blizzard   // v54 Blizzard
     void DrawNight(float W, float H);     // v60 Long Night
     void DrawNightBag(float W, float H, const struct NightHudRef& ref);
     float ModeHudBottom() const;       // v8 game modes: creatures left / Time Attack timer
@@ -159,6 +162,7 @@ private:
     void DrawPlay(IDirect3DDevice9* device, const menu::PlayDraw& d, const core::ModConfig& cfg);   // the Definitive edition's Play and Levels
     void DrawFront(IDirect3DDevice9* device, const menu::front::View& v, const core::ModConfig& cfg, float W, float H);   // the way into a level (menu/front.hpp)
     void DrawBook(IDirect3DDevice9* device, const menu::book::View& v, const core::ModConfig& cfg, float W, float H);   // the Definitive edition's Settings
+    void DrawTogether(IDirect3DDevice9* device, const menu::together::View& v, int focus, int part, const core::ModConfig& cfg, float u, float ox, float oy);   // co-op's page, in either's frame (menu/together.hpp)
     float play_w_ = 0.f, play_h_ = 0.f;
     void DrawMenu(core::ModConfig& cfg, float W, float H);
     void BuildRows(core::ModConfig& cfg, std::vector<UiRow>& rows);

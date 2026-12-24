@@ -107,6 +107,7 @@ constexpr uint32_t kBehaviourPresent = 6;
 constexpr uint32_t kBehaviourSavepoint = 10;
 constexpr uint32_t kBehaviourExit = 8;
 constexpr uint32_t kBehaviourBullet = 17;
+constexpr uint32_t kElemAim       = 0x74;    // s until a yeti's own ball leaves its hand, while its throwing clip runs
 constexpr uint32_t kElemLife      = 0x70;    // s a snowball still has; s until a yeti's next own throw
 // Animated, so a creature; not our own pieces that roll or wait (random/own_pieces.hpp).
 bool IsCreatureType(const uint8_t* type);
@@ -130,6 +131,7 @@ bool PatchPointer(void** slot, void* value);   // VirtualProtect + write
 bool PatchCall(uint32_t callRva, uint32_t targetRva, void* thunk);   // an E8 call to targetRva goes to thunk; false if it differs
 
 // Captured by hooks.
+bool LevelOver();                // v120: before a command that starts a level from within one, which does nothing otherwise
 bool CommandsCount();                 // a command that starts a level is heard now; if not, it has to wait for ...
 void AfterDeskUpdate(void (*f)());    // ... f, called at the end of every update of the desktop
 bool WatchDesk();   // v37: knows the desktop from the first frame
@@ -147,7 +149,12 @@ void*    Level();
 bool InLevel();                  // a level is being played (desk mode 2)
 bool LevelShown();   // InLevel, and still in the window after a level (the desk is back in its first mode there)
 bool WindowVisible(uint32_t desk_offset);   // a desk window (main / pause / game over) is shown
-bool Paused();                   // pause menu or game over on screen
+bool PauseWindow();              // pause menu or game over on screen
+bool Paused();                   // that, or the game is held
+void SetHeld(bool held);         // v122: the partner is in a menu, so this game waits as well (gameplay/coop.cpp)
+bool Held();
+bool WatchLevels();              // v122
+uint32_t LevelRuns();            // goes up each time the level was put back to its start (Restart, playing on after a game over)
 bool SessionLevel(int& episode, int& level);
 void CountClassicLevels(bool on);   // Classic Mode's ten (episode 0) are levels like any other then: Rewrapped, the Definitive edition
 
@@ -166,6 +173,8 @@ float MoveSpeed();                              // live MoveSpeed (fallback 6)
 float JumpForce();                              // live JumpForce (fallback 6.3)
 // v26: a snowball as the yetis throw it (0x4339D5). Null if it can't.
 bool CanThrowSnowball();
+// v121: another clip for a creature (0 walk, 1 idle, 2 attack), as the game does it for a sliding penguin (0x433FE3). False: it has none such.
+bool SetClip(uint8_t* elem, uint32_t clip, float blend);
 uint8_t* ThrowSnowball(const Vec3& from, const Vec3& at, float speed);
 bool PlaySound(const char* name, const Vec3* pos, float volume);
 bool SpawnPresentSparkle(const Vec3& pos, int variant);   // a present's pickup effect (variant 0/1/2)

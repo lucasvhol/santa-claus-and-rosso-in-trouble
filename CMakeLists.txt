@@ -3,24 +3,24 @@ cmake_policy(SET CMP0141 NEW)
 project(scit_hd_enhanced VERSION 1.0.0 LANGUAGES CXX RC)
 
 # The mod's version: the only place it is written down. A release tag must be "v" + this.
-set(SCIT_VERSION "1.0.0-beta.6")
+set(SCIT_VERSION "1.0.0-beta.7")
 # The Definitive edition counts its own versions.
 option(SCIT_DEFINITIVE "Build the Definitive edition" ON)   # this repository is that mod
 if(SCIT_DEFINITIVE)
-    set(SCIT_VERSION "0.2.0-beta.1")
+    set(SCIT_VERSION "0.2.0-beta.2")
 endif()
 # v69: ON builds Blizzard's own project: the first-person mod alone, with its own settings file and log.
 option(SCIT_BLIZZARD "Build the first-person mod alone" OFF)
 if(SCIT_BLIZZARD)   # it counts its own versions too
-    set(SCIT_VERSION "0.1.0-beta.2")
+    set(SCIT_VERSION "0.1.0-beta.3")
 endif()
 set(SCIT_VERSION_NUMS "1,0,0,1")
 set(SCIT_RC_PRODUCT "Santa Claus in Trouble: Rewrapped")
 if(SCIT_DEFINITIVE)
-    set(SCIT_VERSION_NUMS "0,2,0,1")
+    set(SCIT_VERSION_NUMS "0,2,0,2")
     set(SCIT_RC_PRODUCT "Double Trouble Deluxe")
 elseif(SCIT_BLIZZARD)
-    set(SCIT_VERSION_NUMS "0,1,0,2")
+    set(SCIT_VERSION_NUMS "0,1,0,3")
     set(SCIT_RC_PRODUCT "Santa Claus in Trouble: Blizzard")
 endif()
 
@@ -190,6 +190,8 @@ add_library(scit_core STATIC
     native/gameplay/first_person.cpp
     native/gameplay/moves.cpp
     native/gameplay/ride.cpp
+    native/gameplay/moving.cpp
+    native/gameplay/herd.cpp
     native/gameplay/ledge.cpp
     native/gameplay/modes.cpp
     native/gameplay/random_chapter.cpp

@@ -37,7 +37,11 @@ const std::string& MyPose();
 // show = false hides it.
 // hero: which (gameplay/heroes; the Definitive edition), -1 = the same as mine.
 void SetPartner(bool show, const float pos[3], float yaw, const std::vector<anim::skin::Bone34>& local, int hero = -1);
+// The colour of their suit (anim::skin::SuitColourOf). They keep the one before until it is made.
+void SetSuit(int dye);
 // The partner model was drawn in the last frame (the overlay then leaves out the arrow).
+float Facing();         // v125: degrees from a yaw of the game to the model's
+float Size();           // metres to one unit of the model
 bool DrewPartner();
 
 // v22.1: for the feet (foot_fit.cpp): is this a draw of Santa, and the bones the game just uploaded for it.

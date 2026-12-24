@@ -12,6 +12,7 @@
 #include "gameplay/heroes.hpp"
 #include "gameplay/moves.hpp"
 #include "gameplay/pit_rescue.hpp"
+#include "gameplay/moving.hpp"
 #include "gameplay/ride.hpp"
 #include "gameplay/strafe.hpp"
 #include "gameplay/travel.hpp"
@@ -98,7 +99,6 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         config_.world_enabled=previous.world_enabled;   // v90: shared
         config_.edition=2;
         config_.fpsShell=true;
-        config_.coop_local=false;
     }
     file_window_mode_ = config_.window_mode;
     if (config_.coop_local) config_.window_mode = WindowMode::Windowed;   // two windows side by side
@@ -207,6 +207,8 @@ void PluginMain::EnsureInitialized(HMODULE self_module) {
         gameplay::moves::Install();
         gameplay::pit::Install();
         gameplay::ride::Install();
+        gameplay::moving::Install();
+        if (!game::WatchLevels()) log.Log(diagnostics::LogLevel::Warn, "startup", "The way a level is put back differs: after Restart the level time goes on");
         gameplay::strafe::Install();
         rendering::world_camera::Install();
         rendering::backdrop::Install();
@@ -246,7 +248,7 @@ void PluginMain::SetShooterMode(bool on) {
         CopyWorldLook(shooter_config_, config_);
         shooter_config_.world_enabled = config_.world_enabled;
         shooter_config_.game_mode = 0;
-        shooter_config_.practice_mode = shooter_config_.present_tracker = false;   // v90: the restart key works here too (as the pause menu's Restart level)
+        if (!BlizzardOnly(config_)) shooter_config_.practice_mode = shooter_config_.present_tracker = false;   // v90: the restart key works here too (as the pause menu's Restart level); v126: so do these
         shooter_config_.infinite_lives = true;         // a death costs the way back from the checkpoint, nothing more
         // v56: its creatures are the mod's fighting ones at their hardest: they hear and see far, all come at once,
         // charge, leap up to him and throw (shooter/enemy_brain.hpp has what the shooter adds).
@@ -254,7 +256,7 @@ void PluginMain::SetShooterMode(bool on) {
         shooter_config_.creature_where = 1;
         shooter_config_.creature_reach = 3;
         shooter_config_.creature_sight = 2;
-        const int level = std::clamp(config_.blizzard_level, 0, 2);
+        const int level = std::clamp(duo_level_ >= 0 ? duo_level_ : config_.blizzard_level, 0, 2);
         shooter_config_.creature_attackers = level == 0 ? 2 : 0;
         shooter_config_.creature_quick = level;
         shooter_config_.creature_rush = level;
@@ -266,6 +268,16 @@ void PluginMain::SetShooterMode(bool on) {
     }
     shooter_ = on;
     night_ = false;
+    if (on && duo_level_ >= 0) SyncBlizzard();
+}
+
+void PluginMain::SetDuo(int level, int balance, bool paths) {
+    level = std::clamp(level, -1, 3);
+    if (level == duo_level_ && balance == duo_balance_ && paths == duo_paths_) return;
+    duo_level_ = level;
+    duo_balance_ = balance;
+    duo_paths_ = paths;
+    SyncBlizzard();
 }
 
 void PluginMain::SyncBlizzard() {
@@ -273,9 +285,19 @@ void PluginMain::SyncBlizzard() {
     CopyShared(shooter_config_,config_);   // v90: with the World look and the controls, in every menu
     shooter_config_.world_enabled = config_.world_enabled;
     shooter_config_.controls_enabled = true;
+    shooter_config_.santa_sky = config_.santa_sky; shooter_config_.rosso_sky = config_.rosso_sky;   // v126: changed over a pause, the light changes at once
+    shooter_config_.quick_restart_enabled = config_.quick_restart_enabled; shooter_config_.quick_restart_key = config_.quick_restart_key;
     if (night_) return;   // v90: Long Night keeps its own creatures (below are Blizzard's)
+    if (BlizzardOnly(config_)) { shooter_config_.practice_mode = config_.practice_mode; shooter_config_.present_tracker = config_.present_tracker; }
     CopyBlizzard(shooter_config_, config_);
-    const int level = std::clamp(config_.blizzard_level, 0, 2);
+    if (duo_level_ >= 0) {
+        shooter_config_.blizzard_level = duo_level_;
+        shooter_config_.blizzard_balance = duo_balance_;
+        shooter_config_.blizzard_paths = duo_paths_;
+        shooter_config_.blizzard_returns = false;   // the two games would each bring them back at a moment of their own
+        shooter_config_.blizzard_extra = 0;
+    }
+    const int level = std::clamp(shooter_config_.blizzard_level, 0, 2);
     shooter_config_.creature_attackers = level == 0 ? 2 : 0;
     shooter_config_.creature_quick = level;
     shooter_config_.creature_rush = level;

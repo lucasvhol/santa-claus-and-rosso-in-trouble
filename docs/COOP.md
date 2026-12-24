@@ -1,6 +1,6 @@
 # Online co-op: design
 
-> **Santa & Rosso Definitive.** The same core, with these differences. A level of 2002 travels as chapter 1-3, level 1-4 and 200 + its
+> **Double Trouble Deluxe.** The same core, with these differences. A level of 2002 travels as chapter 1-3, level 1-4 and 200 + its
 > number in the place of the extra chapter's id; Rosso's chapters are 71-76 there (`Where::label` in `proto.rs` names both). The last byte
 > of a pose is the sender's hero. A partner who is another hero than mine is drawn from the hero's own file
 > (`rendering/partner_hero`): on my body's draw its vertices, weights, indices and pictures take the place of mine, with the same shader.
@@ -19,7 +19,7 @@ The original game stays the engine. The co-op rules are a "sans-IO" Rust library
 - **Into the core, each frame** (`gameplay/coop.cpp`): the level and where Santa is, whether he's in the
   menus, his position, yaw, air time and lives (session +0x50), whether he stands in an exit
   (`modes::AtExitNow`), and bit 0 of every shared element's flags. The shared elements are presents (6),
-  checkpoints (10), creatures (9/13/16/18) and extra lives (11), keyed by element index. The game's
+  checkpoints (10), creatures (9/13/16/18, animated 12) and extra lives (11), keyed by element index. The game's
   packets go in too.
 - **Out of the core: commands.** Send bytes (reliable on channel 1, presence unreliable on 0), set the rich
   presence, accept or close a session, collect a present, mark an element, move the respawn point, start a
@@ -63,17 +63,68 @@ The original game stays the engine. The co-op rules are a "sans-IO" Rust library
   within 10 m. Coming from above puts him back on the last safe ground.
 - "Partner here" = same level and heard within 4 s. Otherwise everything is open.
 
+### In step (v122, crates/coop/src/together.rs, gameplay/moving.*)
+Tried with two copies on one PC (`SCIT_CHECK="coop <chapter> <level>"`, `native/menu/coop_check.inc`), not yet between two PCs.
+- **Protocol 6, rules version 3**: older versions can't connect.
+- **Runs**: every start of a level is a run with its own number, given by the leader; `Where` carries it, so messages of the run before count for
+  nothing. A follower in the same level takes the leader's number. When it changes, the leader has started again and the follower does too
+  (`Restart`), unless their own start is less than 6 s old (a game over sends both back). Restart at the follower's asks the leader (`AskRestart`), whose
+  game does it. The proxy knows by `game::LevelRuns` that a level was put back: neither its place in memory nor its number changes.
+- **Catching up**: when two players meet in a run, both send what is taken there (`Taken`, answered once) and the last checkpoint with where they stood.
+  Before, a present found while the other one still loaded was lost to them.
+- **Pause**: Presence says "in a menu". The other game is held then (`game::Held`): it goes on with next to no time (1e-5 s a picture), so its own pause
+  menu still opens, and it takes no input. A game that is only held never says so itself, or both would wait for ever. It ends when they are not heard
+  for 4 s.
+- **Moving pieces**: both games move them by state + time, so they stay in step once they are. Every second the leader sends how all stand (`Moving`: place
+  or timer, speed, direction; up to 200 in a message, 15 bytes each), and the one who rides a piece sends that one, which is theirs then. Mine is put right
+  when it is 0.6 s off, or 0.15 s twice the same way (`moving_math.hpp`). Measured: 0.05 to 0.3 m apart on platforms, 0.08 s for hammers and pushers.
+- **On a piece**: Presence carries the piece they stand on and where on it. They are drawn there, on the piece as it stands in this game: 0.2 m off at
+  most, for a moment, against 0.8 m. A platform that only goes under a player (`Mover_*_Auto`) goes here too while they are on it (+0x90).
+- **A fall** puts all pieces back to their start in the game of who fell (0x453EC1). Playing together that is left out for the moving ones.
+- **Blizzard** has no co-op yet and runs nothing of this. Before v122 it offered "Join Game" in Steam all the same.
+
+### Creatures (v123)
+`crates/coop/src/herd.rs`, `native/gameplay/herd.*`. Protocol 7, rules version 4.
+- **Whose it is.** A creature that is after a player (off its path, a raven in its dive, a penguin that slides at them) belongs to that player's game: only
+  there it thinks, and only there it meets the one it is after. That game tells 20 times a second where it is and what it is at (`Herd`: place, turn, a few
+  bits, the pace of its animation; unreliable, at most 32). The other game shows a **puppet**, 0.12 s in the past like the partner. When both games let it
+  notice their player at the same moment the leader's word counts: the follower's lets go of it.
+- **Given back** when it is on its path again (`Walks` with `freed`: how it goes on). Messages older than that count for nothing. Not a word for 1.5 s: its owner is gone,
+  it goes on along its path as it was here.
+- **On their paths** all creatures walk by state + time in both games. Once a second the leader sends how (`Walks`, 53 bytes each, 80 in a message). The follower's come in
+  step by their speed until the next point of the path (0.12 s off or more, twice the same way), or are put there (0.7 s off).
+- **Its touch** (v126, `herd::OnlyPasses`): one that is after the partner hurts here while it charges or strikes, not while it runs or gets ready: its sign was for them.
+  Measured with simulated players past three creatures (hits for each, watching the signs): Nosy 0.03 alone, 0.05 for two (it was 0.09, and 0.15 with one behind the
+  other); Naughty about half of what one player gets.
+- **The leader's rules** (`Rules`, 16 bytes more: `herd::Pack`): how they act, speed, health, own attacks, all for both. `herd::Rules()` is what the rest of the mod asks;
+  alone it is the player's own settings. Nightmare and the old Adventure modes stay for one.
+- **What is seen counts.** A puppet touches, warns, can be parried and be hit like any other (`creature_ai` answers for puppets by their bits). A hit is counted in both games
+  and told (`Tell`), so a creature with more health has the same left in both; its owner makes it stagger. After a hit a puppet is harmless for half a second, until its own
+  game has heard.
+- **Attacks.** What one player's creatures do to the ground (rings of snow, icicles, fire, quills, rolling snowballs) and every snowball they throw is told once and made in the other
+  game too, where it hits whom it meets. A snowball that one of them hits back flies back in both. The creature waits before it does the same in the other game, and near the
+  partner the other creatures wait their turn.
+- **A fall** no longer sends creatures home at once, in either game: those after the one who fell walk back.
+- Elements are now named by their place in the level's own array (the level file's order), not by the order in which this game lists them.
+- **Measured** with two copies on one PC (1-4, 2-2, 3-2, 3-4, 4-3, 5-1): on their paths half of the time under 0.03 m apart; one that is after somebody 0.1 to 0.3 m (0.12 s of
+  its way), a diving raven or a sliding penguin 1 to 2 m. Never tried between two PCs.
+- The check: `SCIT_CHECK="coop <chapter> <level> herd [nosy|naughty] [restart|fight [throw]]"`: they go before three creatures, alone and together; `restart`: the leader starts the
+  level again meanwhile; `fight`: both stay with the same creature, 17 s each, and lose nothing; `throw`: three that throw.
+
 ### Still open
+- Both start a level on the very same spot, one inside the other.
+- A creature that gives up on one player walks home before it notices the other.
+- Yetis turn to the player of the game they are drawn in; only what they throw is the same.
 - Not yet seen in game: whether writing lives at session +0x50 updates the HUD, whether a creature marked with
   bit 0 really stops, and level end in vanilla levels with no exit element (`modes` reads exits from the
   level file there).
 - v14: the partner is drawn as a second Santa (`rendering/partner_santa`), not built through the game's
   character code. Every Santa draw (`DrawIndexedPrimitive` of 8426 vertices / 14796 triangles or 202 / 360,
   in every pass) is issued once more with the partner's bones over the bone register block (the frame's last
-  upload of 120 or more registers; layout from `santa_skin::DetectLayout`) and the green suit at the stage
+  upload of 120 or more registers; layout from `santa_skin::DetectLayout`) and a suit of another colour at the stage
   holding the 2048 x 2048 colour texture. Afterwards the registers and the texture are put back from a mirror
   of the vertex shader constants. World-space bones are placed by a rigid move (feet + yaw). For
-  model-space bones, the world matrix beside them is moved instead. Presence carries the pose
+  model-space bones, the world matrix beside them is moved instead. (The colour: see *Play Together, the page*.) Presence carries the pose
   (`santa_skin::EncodePose`, 770 bytes); the core's trail keeps it with yaw, and the two samples around
   the draw time are blended.
 
@@ -170,3 +221,49 @@ unless the 1 MB receive buffer overflows.
 - The pose travels outside levels as well; in the Definitive edition it is then one byte, 100 + the hero as `portraits::Who` counts, which
   the core hands back as `partner_tag`. The packets are the same as before (protocol 5).
 - `CoopTick()` (native_menu.cpp) opens the lobby in the main menu when a connection is made.
+
+## Play Together, the page (2026-12-24, v124)
+The lobby is a page of its own now, in the frame of the other screens of Rewrapped and of Deluxe (the lists Co-op / Co-op style / Together are only
+left for the joined edition).
+- `menu/together.hpp`: places, focus ids from 600 on, `At` and `Step`; plain data, tested by `TestTogether`. `menu/together.inc`: `TogetherNow()` (where things
+  stand), `FillTogether`, `ChangeTogether`, `PressTogether`. `overlay/overlay_together.inc` draws it.
+- The screens: `front::kTogether` (Rewrapped) and `book::kTogether` (Deluxe). Both hand `At` / `Step` on to together.hpp. It is opened from the main menu's
+  Co-op button, by `CoopTick()`, and by the box *Playing Together* of the pause menu; Back leads to where it was opened.
+- The leader's button is *Choose a Level*: the level screens as always, with the friend on Before You Go. The follower waits there; their own Start and
+  Continue lead back to the page. While together the pause menu has *Go to <friend>* in the place of *Back to Checkpoint*.
+- **Where the friend's figure is** (v125, all editions): `skin::SpaceOf`. The bones are the model's own, placed by the matrix at c0; near the level's zero point,
+  where every level begins, they had been taken for places in the world, and the friend was drawn in pieces in the place of the one who looks.
+- **The suit's colour travels** in the pose's last byte: 10 x the colour, in Deluxe plus the hero, and 100 more in the menus.
+  `PartnerSuit()` gives another colour when both wear the same one. `partner_santa.cpp` paints the partner in it (`SetSuit`).
+- `GoToPartner()`: `WatchPartner()` looks from inside Santa's own move (rays) for solid ground beside the partner (or under their bubble) and keeps
+  the last twelve places; he is put at the newest with nothing dangerous near it (`pit::Quiet`). On a moving piece it is still where they are, and with
+  their bubble over a pit he stays: it comes to him. (`game::Teleport` itself put him through a floor when the place was less than 0.3 m above it:
+  `SCIT_CHECK="near"` measures that and the rescue from a pit.)
+- Pictures without the game: `SCIT_UI_PREVIEW=front6-612` (Deluxe `flow7-612`) with `SCIT_UI_TOGETHER=<0 alone, 1 invited, 2 leading, 3 following, 4 in a
+  level, 5 no Steam>[t for Team]`; `SCIT_UI_MATE=1` puts the friend on the other screens. In the game with two copies: `SCIT_CHECK="coop 1 3 menu"`.
+
+## Blizzard for two (2026-12-24, v125)
+The shooter with a friend. The level, the presents, the checkpoints, the lives, the moving pieces and the creatures are shared as in the platform game;
+the rest is in `shooter/duo_math.hpp` (the numbers and the messages, tested by `TestDuo`), `shooter/duo.inc` (included by shooter.cpp) and `team.rs`.
+- **Each game plays its own player**: what he shoots, what hits him, his weapons, his health. The partner is told: `ScTell` kinds 32 to 41 (`duo::Told`).
+  Both games count what a creature loses; whoever shoots it down tells it, and it goes down in both. What a creature throws at one of them, what it lays
+  on the ground and what a shot looks like is seen by both. The friend cannot be hurt. A kill refills the one who made it; what a fight or a box pays is paid in both.
+- **Whom a creature fights** (`duo::Theirs`): the nearer one; about as near to both (2 m): every second one is the leader's, so both games say the same.
+  Nobody attacks one who is in ice. Once it is after somebody it belongs to that game (herd.*), until it lets go.
+- **Ice** (`Rules.ice`, tenths of a second; 0: the bubbles of the platform game): out of health he is frozen on the last ground that held still, looks round and
+  can hold jump to give up. The friend within 2.6 m thaws him (it freezes again at half that pace); then he has 75 / 60 / 50 / 40 health by difficulty and nothing
+  hurts him for 2 s. Both frozen: the checkpoint, and a life. A fall into a pit freezes him at its edge (`pit::Step`, as it gives a bubble in Rewrapped).
+- **The leader's choices** travel in the 16 bytes that are the creatures' in the platform game (`duo::Pack`, the first byte says whose they are): difficulty,
+  creatures on their path, tougher creatures, weapons for both. They are laid over the player's own settings while the two are together (`PluginMain::SetDuo`).
+  Extra creatures and creatures that come back are off. No best times. An edition that is not the same one is told by the fingerprint (`0x0B1122A2`).
+- **Tougher creatures** (`kToughFor`): measured with whole fights (`scit_fight_lab two`: two creatures against one player, against one creature each for two).
+  As they are, a fight would last 54 to 57 % as long and each would be hurt 25 to 44 % as much; with twice the health 93 to 96 % and 102 to 120 %.
+  With 150 % on Easy and 160 % on the others: 74 to 83 % as long, 73 to 89 % as much hurt. Being thawed comes on top of that.
+- **What is seen of the friend**: the second Santa (`partner_santa`, also when his own body is not drawn), both arms on the weapon they have
+  (`anim/hold_math.hpp`: two bones each, whatever the pose they sent does; the sack hangs over their shoulder), its shots and their name; over his own health
+  theirs. He looks out of his own eyes: a friend who stands in the same place is not drawn, and where both begin or come back on one spot the one who
+  follows is put beside the other (`StepAside`). In ice: crystals round them (`afx::Is::Ice`), "Thaw <friend>" over them, a bar that fills. For him: a frosted picture.
+- The page: `FillTogether` with `ruleCount = 4`; *Free* is `coop_ice = false` (a life, as alone), *Team* the ice. Main menu, Before You Go and the pause menu as in Rewrapped.
+- Pictures without the game: `SCIT_UI_PREVIEW=blizzard2 SCIT_FRIEND=<1 beside him, 2 in ice, 3 he is>`, `blizzardend` for the count of the level; `HOLD=1 scit_anim_view .. sheet`
+  for the arms. With two copies on this PC: `SCIT_CHECK="coop <chapter> <level> blizzard"` (shots at the friend, a creature each, ice, thawing, both, the
+  level's weapon, the exit that waits, the count). Seen there on 2026-12-24; never tried between two PCs.

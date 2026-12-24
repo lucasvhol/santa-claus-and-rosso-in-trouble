@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.0-beta.2: Double Trouble Deluxe
+
+- **Restart works again** (pause menu). It had done nothing for a long time: the game undid the start of the level at once. The level time starts
+  at zero again, and the checkpoints of the try before are gone.
+- **Co-op holds together** (beta; both need this version):
+  - **Restart Level** starts the level again for both, whoever chooses it.
+  - **Pause**: while one of you is in a menu the other one's game waits, and says so.
+  - **Platforms, hammers and pushers move the same in both games**, and your friend stands on a platform, not beside it. A platform that waits for a player
+    goes for both of you. One player's fall no longer puts them back.
+  - **Creatures walk the same in both games**: the one you see is where your friend sees it. A penguin that slides at one of you does so for both, and a fall
+    no longer sends the creatures back.
+  - **Nothing found gets lost**: who comes into a level later gets what the other one had already found, and their checkpoint.
+  - **A new page, Play Together** (main menu: Co-op), like the other new menus: both of you side by side, who leads, *Free* or *Team* with its rules, and
+    one button that says what comes next. Your friend stands beside you on *Before You Go*, and the pause menu has *Go to* your friend.
+  - **Go to your friend puts you beside them, on solid ground**, also when they are in the air or in a bubble over a pit.
+  - **At the start of a level your friend is there in one piece**, and you both see the colour of the other one's suit.
+- **More in Settings**: a **Quick Restart Key** and a **Frame Time Graph**. Options that Rewrapped and Blizzard have too are called the same now.
+- **The counters keep clear of the games' own display** (frame rate, timer, left to find), in every corner.
+- **No more flicker** where snowy walls and castle pieces of the scenery lay in the same place, and where scenery stood behind smoke or glow.
+
 ## 0.2.0-beta.1: Double Trouble Deluxe
 
 - **Three new soundtracks** (Settings > Sound), composed for the mod with a piece for every level: *Starlight* (wonder and hope), *Nocturne* (longing and

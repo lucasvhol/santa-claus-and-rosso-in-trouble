@@ -1336,6 +1336,7 @@ void OverlayRenderer::DrawList(const menu::ListDraw& d, float W, float H) {
 }
 
 #include "overlay/overlay_play.inc"
+#include "overlay/overlay_together.inc"
 #include "overlay/overlay_front.inc"
 #include "overlay/overlay_front_definitive.inc"
 #include "overlay/overlay_guides.inc"
@@ -1359,6 +1360,13 @@ void OverlayRenderer::DrawHud(IDirect3DDevice9* device, core::ModConfig& cfg, fl
     const int corner = std::clamp(cfg.hud_corner, 0, 3);
     const bool onRight = corner == 1 || corner == 3, onBottom = corner >= 2;
     float cursor = onBottom ? H - m : m;
+    // v126: in a level the corners are taken: lives, clock and bells top left, the presents top right, and in Blizzard health and ammunition below. They stand clear of those.
+    if (!overlay_open && game::InLevel()) {
+        const float k = game::HudScale(H), hk = k * cfg.hudSize;
+        const auto& bell = gameplay::bells::Get();
+        if (!onBottom) cursor = k * (onRight ? 262.f : bell.show ? 240.f : 194.f);
+        else if (shooter::Active()) cursor = H - hk * (onRight ? 116.f : gameplay::coop::Active() ? 178.f : 92.f);
+    }
     auto Place = [&](float w, float h, float& x, float& yy) {
         x = onRight ? W - m - w : m;
         if (onBottom) { yy = cursor - h; cursor -= h + S(6); }
@@ -1445,7 +1453,8 @@ void OverlayRenderer::DrawHud(IDirect3DDevice9* device, core::ModConfig& cfg, fl
     if (cfg.gameplay_enabled && cfg.practice_mode && (!core::PluginMain::Instance().GetBuildInfo().is_known_game_build ||
                                                        gameplay::GameplayQol::Instance().GetState().in_level)) {
         const auto& qst = gameplay::GameplayQol::Instance().GetState();
-        const double t = qst.practice_elapsed_sec;
+        int down = 0, all = 0;
+        const double t = shooter::Active() ? double(shooter::LevelTime(down, all)) : qst.practice_elapsed_sec;   // v126: Blizzard: the time that counts for its best
         const int mins = static_cast<int>(t / 60.0);
         const double secs = t - mins * 60.0;
         const std::string tm = Fmt("%02d:%05.2f", mins, secs);
@@ -1551,6 +1560,77 @@ void OverlayRenderer::DrawCross(const core::ModConfig& c, float x, float y, floa
 
 // v54 Blizzard: the crosshair with its hit mark, the lines of the shots, health bottom left, weapon and ammo bottom right,
 // in the game's own digits and lettering.
+void OverlayRenderer::DrawFrost(float W, float H, float k) {
+    if (k <= 0.f) return;
+    const auto corner = [&](float x, float y, D3DCOLOR c) {
+        verts_.push_back(Vertex{ x - 0.5f, y - 0.5f, 0.0f, 1.0f, c, (white_.u0 + white_.u1) * 0.5f, (white_.v0 + white_.v1) * 0.5f });
+    };
+    const auto tri = [&](float ax, float ay, float bx, float by, float px, float py, D3DCOLOR a, D3DCOLOR b, D3DCOLOR c) {
+        UseTex(atlas_);
+        corner(ax, ay, a); corner(bx, by, b); corner(px, py, c);
+    };
+    const float cx = W * 0.5f, cy = H * 0.5f;
+    const D3DCOLOR out = Argb(int(236.f * k), 198, 230, 255), mid = Argb(int(120.f * k), 176, 218, 252), in = Argb(0, 170, 214, 255);
+    constexpr int kN = 48;
+    for (int i = 0; i < kN; ++i) {                    // white from the edges in
+        const float a0 = 6.2831853f * float(i) / kN, a1 = 6.2831853f * float(i + 1) / kN;
+        const auto at = [&](float a, float r, float& x, float& y) { x = cx + std::cos(a) * r * W * 0.5f; y = cy + std::sin(a) * r * H * 0.5f; };
+        float x[6], y[6];
+        at(a0, 1.5f, x[0], y[0]); at(a1, 1.5f, x[1], y[1]); at(a0, 1.04f, x[2], y[2]); at(a1, 1.04f, x[3], y[3]); at(a0, 0.66f, x[4], y[4]); at(a1, 0.66f, x[5], y[5]);
+        tri(x[0], y[0], x[1], y[1], x[2], y[2], out, out, mid); tri(x[1], y[1], x[3], y[3], x[2], y[2], out, mid, mid);
+        tri(x[2], y[2], x[3], y[3], x[4], y[4], mid, mid, in); tri(x[3], y[3], x[5], y[5], x[4], y[4], mid, in, in);
+    }
+    for (int i = 0; i < 64; ++i) {                    // crystals that have grown in from the edges, each half lit
+        const float r1 = std::fabs(std::fmod(std::sin(float(i) * 12.9898f) * 43758.547f, 1.f)), r2 = std::fabs(std::fmod(std::sin(float(i) * 78.233f) * 24634.63f, 1.f)), r3 = std::fabs(std::fmod(std::sin(float(i) * 39.425f) * 9173.31f, 1.f));
+        const float a = 6.2831853f * (float(i) + 0.8f * r1) / 64.f, c = std::cos(a), s = std::sin(a), edge = 1.f / std::max(std::fabs(c), std::fabs(s));
+        const float x = cx + c * edge * W * 0.5f, y = cy + s * edge * H * 0.5f, len = H * (0.07f + 0.20f * r2 * r2) * (0.4f + 0.6f * k), half = H * (0.012f + 0.016f * r3);
+        const float to = std::atan2(cy - y, cx - x) + (r3 - 0.5f) * 1.2f, dx = std::cos(to), dy = std::sin(to), px = x + dx * len, py = y + dy * len;
+        const D3DCOLOR lit = Argb(int(210.f * k), 240, 250, 255), dim = Argb(int(190.f * k), 150, 200, 242), tip = Argb(int(70.f * k), 226, 244, 255);
+        const float bx = x - dx * H * 0.02f, by = y - dy * H * 0.02f;
+        tri(bx - dy * half, by + dx * half, bx, by, px, py, dim, dim, tip);
+        tri(bx, by, bx + dy * half, by - dx * half, px, py, lit, lit, tip);
+    }
+}
+void OverlayRenderer::DrawMate(const shooter::Hud& h, float W, float H, float hk) {
+    if (!h.two) return;
+    const D3DCOLOR kLine = Argb(235, 74, 14, 6), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96), kIce = Argb(255, 176, 232, 255);
+    const float cx = std::round(W * 0.5f);
+    const std::string name = h.mate;
+    const auto bar = [&](float x, float y, float w, float at, D3DCOLOR c) {
+        const float bh = std::max(4.f, 7.f * hk);
+        Rect(x - 2.f, y - 2.f, w + 4.f, bh + 4.f, kLine);
+        Rect(x, y, w * std::clamp(at, 0.f, 1.f), bh, c);
+    };
+    const auto centred = [&](float px, float y, const std::string& t, D3DCOLOR c) { GameTextOutlined(px, std::round(cx - GameMeasure(px, t) * 0.5f), std::round(y), t, c, kLine); };
+    {   // how they are, over his own health
+        const float y = H - 136.f * hk, size = 36.f * hk;
+        GameTextOutlined(21.f * hk, 34.f * hk, y - 28.f * hk, name, h.mateFrozen ? kIce : kCream, kLine);
+        HudIcon(h.mateFrozen ? hudart::kHeartLost : hudart::kHeart, 52.f * hk, y + 18.f * hk, size, size);
+        if (h.mateFrozen) {
+            GameTextOutlined(24.f * hk, 80.f * hk, y + 4.f * hk, "Frozen", kIce, kLine);
+        } else {
+            const std::string n = Fmt("%d", h.mateHealth);
+            HudNumber(h.mateHealth <= 25 ? hudart::kRed : hudart::kGreen, n, 80.f * hk, y + 4.f * hk, hk * 0.58f);
+            if (h.mateArmour > 0) {
+                const float sx = 80.f * hk + hudart::Measure(n) * hk * 0.58f + 28.f * hk;
+                HudIcon(hudart::kShield, sx, y + 18.f * hk, size, size);
+                HudNumber(hudart::kGold, Fmt("%d", h.mateArmour), sx + 21.f * hk, y + 7.f * hk, hk * 0.5f);
+            }
+        }
+    }
+    const float bw = 220.f * hk;
+    if (h.frozen) {
+        centred(34.f * hk, H * 0.17f, h.thaw > 0.f ? name + " is thawing you" : name + " can thaw you", kIce);
+        if (h.thaw > 0.f) bar(cx - bw * 0.5f, H * 0.17f + 48.f * hk, bw, h.thaw, kIce);
+        else {
+            centred(22.f * hk, H * 0.17f + 46.f * hk, "Hold jump to give up", h.giveUp > 0.f ? kGoldC : kCream);
+            if (h.giveUp > 0.f) bar(cx - bw * 0.5f, H * 0.17f + 78.f * hk, bw, h.giveUp, kGoldC);
+        }
+    } else if (h.mateFrozen && h.thaw > 0.f) {
+        centred(30.f * hk, H * 0.17f, "Thawing " + name, kIce);
+        bar(cx - bw * 0.5f, H * 0.17f + 42.f * hk, bw, h.thaw, kIce);
+    } else if (h.exitWaits) centred(30.f * hk, H * 0.17f, "The exit waits for " + name, kGoldC);
+}
 void OverlayRenderer::DrawShooter(float W, float H) {
     const D3DCOLOR kLine = Argb(235, 74, 14, 6), kCream = Argb(255, 255, 246, 230), kGoldC = Argb(255, 255, 214, 96);
     const auto& ui=core::PluginMain::Instance().GetConfig();
@@ -1558,6 +1638,15 @@ void OverlayRenderer::DrawShooter(float W, float H) {
     if (const shooter::Summary s = shooter::GetSummary(); s.show) {   // the level is over: its count, along the bottom
         const auto clock = [](float t) { return Fmt("%d:%02d.%d", int(t) / 60, int(t) % 60, int(t * 10.f) % 10); };
         const std::string a = !s.creatures ? "Time " + clock(s.time) : Fmt("Creatures %d of %d     Hits %d in 100     Time %s", s.down, s.creatures, s.accuracy, clock(s.time).c_str());   // only letters, digits, : and . (every language's font has them)
+        if (s.two) {   // v125: together, and each of them
+            const std::string t = Fmt("Creatures %d of %d     Time %s", s.down, s.creatures, clock(s.time).c_str());
+            const auto many = [](int n) { return Fmt(n == 1 ? "%d creature" : "%d creatures", n); };
+            const std::string each = Fmt("You: %s, %d hits in 100     %s: %s, %d hits in 100", many(s.mine).c_str(), s.accuracy, s.name, many(s.theirs).c_str(), s.theirAccuracy);
+            const float px2 = 28.f * hk;
+            GameTextOutlined(px2, cx - GameMeasure(px2, t) * 0.5f, H - 96.f * hk, t, kCream, kLine);
+            GameTextOutlined(px2, cx - GameMeasure(px2, each) * 0.5f, H - 58.f * hk, each, kGoldC, kLine);
+            return;
+        }
         const std::string b = s.record ? (s.best > 0.f ? "A new best. Before " + clock(s.best) : std::string("A first best time")) : "Best " + clock(s.best);
         const float px = 28.f * hk;
         GameTextOutlined(px, cx - GameMeasure(px, a) * 0.5f, H - 96.f * hk, a, kCream, kLine);
@@ -1600,6 +1689,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
         return;
     }
     if (!h.show) return;
+    if (h.frozen) DrawFrost(W, H, 1.f - 0.6f * h.thaw);   // v125
     // A hit taken: red from the edges.
     if (h.hurt > 0.f) {
         const int a = int(150.f * h.hurt * h.fx);   // v67: as much as the player wants
@@ -1900,6 +1990,7 @@ void OverlayRenderer::DrawShooter(float W, float H) {
             HudNumber(hudart::kGold, Fmt("%d", h.armour), sx + r + 10.f * hk, y + 12.f * hk, hk * 0.78f);
         }
     }
+    DrawMate(h, W, H, hk);   // v125
     // What was just found, over the weapon; a new weapon in large letters under the crosshair.
     if (h.noteAge < 2.5f && h.note[0]) {
         alpha_mul_ = std::clamp((2.5f - h.noteAge) / 0.4f, 0.f, 1.f);
@@ -2373,7 +2464,8 @@ void OverlayRenderer::DrawHearts(float, float H) {
 void OverlayRenderer::DrawHazards(float W, float H) {
     shooter::ZoneView zs[24];
     const int n = gameplay::hazards::Views(zs, 24);
-    if (n <= 0 || (gameplay::hazards::rendered && shooter::afx::Ready())) return;   // (its pictures have their marks with them)
+    // (its pictures have their marks with them. v121: also when nothing has one just now: these signs flashed up at the end of every dive)
+    if (n <= 0 || ((gameplay::hazards::rendered || !gameplay::hazards::HasPictures()) && shooter::afx::Ready())) return;
     const float hk = game::HudScale(H);
     const auto size = [&](const shooter::math::V3& at, float metres, float& x, float& y, float& px) {
         float tx = 0.f, ty = 0.f;
@@ -2593,6 +2685,13 @@ void OverlayRenderer::DrawGhost(float W, float H) {
 void OverlayRenderer::DrawPartner(float W, float H) {
     const auto p = gameplay::coop::Get();
     if (!p.show) return;
+    if (shooter::Active()) {   // v125: in Blizzard they stand there in ice
+        if (shooter::GetSummary().show) return;
+        const bool ice = gameplay::coop::TeamNow().partner_down != 0;
+        const std::string t = ice ? "Thaw " + p.name : p.name;
+        DrawMarker(W, H, p.x, p.y, p.z, t, Fmt("%s  %.0f m", t.c_str(), double(p.distance)), ice ? Argb(255, 176, 232, 255) : Argb(255, 150, 215, 255), 1.0f, ice || !p.model);
+        return;
+    }
     if (gameplay::team::Get().partner_down) {   // v18
         const std::string text = p.name + ": touch the bubble!";
         DrawMarker(W, H, p.x, p.y + 0.5f, p.z, text, Fmt("%s  %.0f m", text.c_str(), double(p.distance)), Argb(255, 255, 214, 96), 1.0f, true);
@@ -2620,7 +2719,7 @@ void OverlayRenderer::Bubble(float cx, float cy, float r) {
 // v18 the Team style: the bubbles, how many are left, and what waits for both.
 void OverlayRenderer::DrawTeam(float W, float H) {
     const auto v = gameplay::team::Get();
-    if (!v.show) return;
+    if (!v.show || shooter::Active()) return;   // (Blizzard has its own words for it: DrawMate)
     const D3DCOLOR kFill = Argb(255, 255, 246, 230), kLine = Argb(235, 74, 14, 6), kTagGold = Argb(255, 255, 214, 96);
     const float k = H / 768.f, kGS = S(16), kGT = S(22);
     const float wob = 1.f + 0.03f * std::sin(static_cast<float>(Now()) * 4.f);

@@ -53,7 +53,9 @@ bool SameLevel() {
     void* first = nullptr;
     int e = 0, l = 0;
     if (!game::FirstElement(first) || !game::SessionLevel(e, l)) return false;
-    if (first != g_level || e != g_episode || l != g_number) {
+    static uint32_t s_run = 0;
+    if (first != g_level || e != g_episode || l != g_number || s_run != game::LevelRuns()) {
+        s_run = game::LevelRuns();
         g_level = first;
         g_episode = e;
         g_number = l;
@@ -78,6 +80,8 @@ bool DangerNear(const game::Vec3& at) {
 }
 
 } // namespace
+
+bool Quiet(const game::Vec3& at) { return !DangerNear(at); }
 
 void GroundStep(void* controller, const game::Vec3& feet) {
     if ((++g_step % 10) != 0 || !(On() || team::On()) || !game::ray::Usable() || !SameLevel()) return;
@@ -160,6 +164,7 @@ void Touched(const uint8_t* type, const float* pos) {
     }
     snprintf(g_touch, sizeof g_touch, "touched %s (%u) at (%.1f %.1f %.1f)", name, id, double(at.x), double(at.y), double(at.z));
 }
+void Struck(const char* by) { snprintf(g_touch, sizeof g_touch, "%s", by); }
 void Watch() {
     float death = -1.f;
     uint8_t* pl = game::Player();
